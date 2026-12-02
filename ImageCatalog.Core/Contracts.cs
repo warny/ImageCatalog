@@ -131,7 +131,7 @@ public sealed record PhotoText
     /// <param name="title">The image title to set</param>
     /// <param name="description">The image description to set</param>
     /// <param name="keywords">The array of keywords to set</param>
-    public PhotoText(string title, string description, string[] keywords, ExifData? exifData)
+    public PhotoText(string title, string description, string[] keywords, ExifData? exifData = null)
     {
         Title = title;
         Description = description;
@@ -145,7 +145,12 @@ public sealed record PhotoText
     /// </summary>
     /// <param name="message">Output parameter containing validation error message if any</param>
     /// <returns>true if the PhotoText is valid and passes all constraints</returns>
-    public bool Validate(out string message)
+    public bool Validate(out string message) => Validate(out message, requireKeywords: true);
+
+    /// <summary>
+    /// Validates the title and description, and validates keywords when they will be written.
+    /// </summary>
+    public bool Validate(out string message, bool requireKeywords)
     {
         var messageBuilder = new StringBuilder();
         if (string.IsNullOrWhiteSpace(Title) || Title.Length > 80)
@@ -154,6 +159,12 @@ public sealed record PhotoText
             messageBuilder.AppendLine($"Titre (1–80 caractères), Le titre \"{Title}\" fait {Title.Length} caractères et est donc trop long");
         if (string.IsNullOrWhiteSpace(Description))
             messageBuilder.AppendLine("Description requise");
+        if (!requireKeywords)
+        {
+            message = messageBuilder.ToString();
+            return string.IsNullOrWhiteSpace(message);
+        }
+
         Keywords = Keywords?.Where(kw => !string.IsNullOrWhiteSpace(kw)).ToArray() ?? [];
         if (Keywords is null || Keywords.Length < 3 || Keywords.Length > 8 || Keywords.Any(string.IsNullOrWhiteSpace))
             messageBuilder.AppendLine($"3 à 8 mots-clés requis. Aucun mot clef reçu");
@@ -254,6 +265,13 @@ public interface IPhotoIntelligence
     /// <param name="ct">A cancellation token to support async operations</param>
     /// <returns>The PhotoText containing extracted metadata</returns>
     Task<PhotoText> AnalyzeAsync(byte[] preview, string instruction, CancellationToken ct);
+
+    /// <summary>
+    /// Analyzes an image with EXIF metadata supplied separately from the user instructions.
+    /// </summary>
+    Task<PhotoText> AnalyzeAsync(byte[] preview, string instruction, ExifData exif, CancellationToken ct) =>
+        AnalyzeAsync(preview, instruction + "\nMétadonnées EXIF (JSON) :\n" +
+            System.Text.Json.JsonSerializer.Serialize(exif), ct);
 
     /// <summary>
     /// Generates a text summary from a list of observations.

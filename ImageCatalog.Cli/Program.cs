@@ -4,21 +4,19 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.IO.Enumeration;
 using CommandLine;
-using CommandLine.Text;
 using ImageCatalog.Cli;
 using ImageCatalog.Core;
 using ImageCatalog.Formats;
 using ImageCatalog.Ollama;
 
+return await Parser.Default.ParseArguments<Options>(args).MapResult(
+    Run,
+    errors => Task.FromResult(errors.All(error => error is HelpRequestedError or VersionRequestedError) ? 0 : 1));
+
 /// <summary>
 /// Application entry point for the Image Catalog CLI tool.
 /// Orchestrates image catalog generation and state management.
 /// </summary>
-static async Task<int> Run(Options o)
-{
-    using var stop = new CancellationTokenSource();
-}
-
 static async Task<int> Run(Options o)
 {
     using var stop = new CancellationTokenSource();

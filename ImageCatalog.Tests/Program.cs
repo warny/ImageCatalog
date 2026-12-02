@@ -63,11 +63,39 @@ try
         var preview = await factory.Open(path).OpenPreviewAsync(default);
         using var decoded = new MagickImage(preview);
         Assert(decoded.Width == 512 && decoded.Height == 512, ext + " preview dimensions");
-        await factory.Open(path).WriteMetadataAsync(text, default);
+        await factory.Open(path).WriteMetadataAsync(text, null, default);
         var after = SHA256.HashData(await File.ReadAllBytesAsync(path));
         Assert(before.SequenceEqual(after), ext + " original changed");
         Assert(File.Exists(writer.GetPath(path)), "missing sidecar");
     }
+    var exifPath = System.IO.Path.Combine(root, "with-exif.jpg");
+    var pngExifPath = System.IO.Path.Combine(root, "with-exif-png.png");
+    using (var image = new MagickImage(MagickColors.SkyBlue, 2, 2))
+    {
+        var profile = new ExifProfile();
+        profile.SetValue(ExifTag.DateTimeOriginal, "2024:03:02 11:22:33");
+        profile.SetValue(ExifTag.Model, "Test camera");
+        profile.SetValue(ExifTag.ExposureTime, new Rational(1, 125));
+        profile.SetValue(ExifTag.FNumber, new Rational(28, 10));
+        image.SetProfile(profile);
+        await image.WriteAsync(exifPath);
+        await image.WriteAsync(pngExifPath);
+    }
+
+    var exifImage = factory.Open(exifPath);
+    var exif = await exifImage.ReadExifAsync(default);
+    Assert(exif.DateTimeOriginal == "2024-03-02T11:22:33.0000000", "JPEG EXIF date");
+    Assert(exif.CameraModel == "Test camera", "JPEG EXIF model");
+    Assert((await factory.Open(paths[1]).ReadExifAsync(default)).DateTimeOriginal == "", "PNG without EXIF");
+    var pngExif = await factory.Open(pngExifPath).ReadExifAsync(default);
+    Assert(pngExif.DateTimeOriginal == exif.DateTimeOriginal && pngExif.CameraModel == "Test camera",
+        "PNG EXIF profile");
+    Assert(exif.ShutterSpeed == "1/125", "JPEG EXIF exposure time");
+    await exifImage.WriteMetadataAsync(text, exif, default);
+    XNamespace xmpExif = "http://ns.adobe.com/exif/1.0/";
+    Assert(XDocument.Load(writer.GetPath(exifPath)).Descendants(xmpExif + "DateTimeOriginal").Single().Value
+        == exif.DateTimeOriginal, "XMP EXIF date and namespace");
+
     /// <summary>
     /// XMP/RDF/XML test scenario: Modifies and validates XMP sidecar files, tests metadata preservation,
     /// backup file creation, XML validation against invalid content, and error handling for corrupted files.
@@ -80,9 +108,16 @@ try
     description.Add(new XAttribute(other + "rating", "5"));
     description.Element(dc + "title")!.Element(rdf + "Alt")!.Add(new XElement(rdf + "li", new XAttribute(XNamespace.Xml + "lang", "en"), "English title"));
     description.Element(dc + "subject")!.Element(rdf + "Bag")!.Add(new XElement(rdf + "li", "manuel"));
+    description.Add(new XElement(xmpExif + "ExposureTime", "1/250"));
     doc.Save(sidecar);
-    await writer.WriteAsync(paths[0], text with { Title = "Nouveau titre" }, default);
+    var expected = XDocument.Load(sidecar);
+    var expectedDescription = expected.Descendants(rdf + "Description").First();
+    expectedDescription.Element(dc + "title")!.Element(rdf + "Alt")!.Elements(rdf + "li").First().Value = "Nouveau titre";
+    expectedDescription.Element(dc + "description")!.Element(rdf + "Alt")!.Elements(rdf + "li").First().Value = "Nouvelle description";
+    await writer.WriteAsync(paths[0], new PhotoText("Nouveau titre", "Nouvelle description", []),
+        new ExifData { ShutterSpeed = "1/500", IsoSpeed = "800" }, default);
     doc = XDocument.Load(sidecar);
+    Assert(XNode.DeepEquals(expected, doc), "existing XMP changes only title and description");
     Assert(doc.Descendants().Attributes(other + "rating").Single().Value == "5", "custom metadata lost");
     Assert(doc.Descendants(rdf + "li").Any(x => x.Value == "English title"), "language lost");
     Assert(doc.Descendants(rdf + "li").Any(x => x.Value == "manuel"), "manual keyword lost");
@@ -97,7 +132,7 @@ try
     var good = await File.ReadAllBytesAsync(sidecar);
     await File.WriteAllTextAsync(sidecar, "<broken>");
     bool rejected = false;
-    try { await writer.WriteAsync(paths[0], text, default); } catch (System.Xml.XmlException) { rejected = true; }
+    try { await writer.WriteAsync(paths[0], text, null, default); } catch (System.Xml.XmlException) { rejected = true; }
     Assert(rejected && await File.ReadAllTextAsync(sidecar) == "<broken>", "invalid XMP overwritten");
     /// <summary>
     /// Restores valid XMP content after validation test to prevent corruption in subsequent tests.
@@ -174,6 +209,36 @@ try
     var result = await ollama.AnalyzeAsync([1, 2, 3], "consigne", default);
     Assert(result.Title == "Photo", "Ollama parsing");
     Assert(handler.SawImage, "Ollama image payload");
+    await factory.Open(pngExifPath).WriteMetadataAsync(text, new ExifData { ShutterSpeed = exif.ShutterSpeed }, default);
+    Assert(XDocument.Load(writer.GetPath(pngExifPath)).Descendants(xmpExif + "ExposureTime").Single().Value == "1/125",
+        "XMP exposure without EXIF timestamp");
+    var exifStore = new StateStore(System.IO.Path.Combine(root, "exif-state.json"));
+    var exifState = await exifStore.LoadAsync("exif", default);
+    File.Delete(writer.GetPath(exifPath));
+    await new CatalogPipeline(factory, ollama).RunAsync([exifPath], settings with { Instruction = "consigne EXIF" },
+        exifStore, exifState, false, default);
+    using var sentExif = JsonDocument.Parse(handler.ExifJson ?? throw new Exception("Ollama EXIF payload missing"));
+    Assert(handler.SawExifImage && sentExif.RootElement.GetProperty("CameraModel").GetString() == "Test camera"
+        && sentExif.RootElement.GetProperty("ShutterSpeed").GetString() == "1/125", "Ollama image and EXIF payload");
+    var savedExif = (await exifStore.LoadAsync("exif", default)).Photos[exifPath].Initial.ExifData;
+    Assert(savedExif?.DateTimeOriginal == exif.DateTimeOriginal, "EXIF saved in pipeline checkpoint");
+    var pipelineXmp = XDocument.Load(writer.GetPath(exifPath));
+    XNamespace xmpTiff = "http://ns.adobe.com/tiff/1.0/";
+    Assert(pipelineXmp.Descendants(xmpTiff + "Model").Single().Value == exif.CameraModel,
+        "new XMP includes camera model read from EXIF");
+    Assert(pipelineXmp.Descendants(xmpExif + "ExposureTime").Single().Value == "1/125"
+        && pipelineXmp.Descendants(xmpExif + "FNumber").Single().Value == exif.Aperture,
+        "pipeline writes EXIF exposure and aperture");
+
+    var legacyState = await exifStore.LoadAsync("exif", default);
+    legacyState.Photos[exifPath].Initial.ExifData = null;
+    await exifStore.SaveAsync(legacyState, default);
+    await new CatalogPipeline(factory, ollama).RunAsync([exifPath], settings, exifStore, legacyState, false, default);
+    Assert((await exifStore.LoadAsync("exif", default)).Photos[exifPath].Initial.ExifData?.CameraModel
+        == "Test camera", "legacy checkpoint recovers missing EXIF");
+    Assert(XDocument.Load(writer.GetPath(exifPath)).Descendants(xmpExif + "ExposureTime").Count() == 1,
+        "EXIF update keeps a single exposure value");
+
     /// <summary>
     /// Prints the test result summary showing the total number of verification checks completed.
     /// </summary>
@@ -215,13 +280,16 @@ sealed class FakeImage(string path, List<string> events) : IImageFile
     /// </summary>
     /// <param name="ct">Cancellation token for async operations.</param>
     public async Task<byte[]> OpenPreviewAsync(CancellationToken ct) { await Task.Delay(5, ct); return [1]; }
+    /// <summary>Returns empty EXIF metadata for the test image.</summary>
+    public Task<ExifData> ReadExifAsync(CancellationToken ct) => Task.FromResult(new ExifData());
+
     /// <summary>
     /// Simulates metadata writing to the image file and logs the event.
     /// Thread-safe implementation using a lock on the shared events list.
     /// </summary>
     /// <param name="text">Metadata text to be written.</param>
     /// <param name="ct">Cancellation token for async operations.</param>
-    public Task WriteMetadataAsync(PhotoText text, CancellationToken ct) { lock(events) events.Add("write"); return Task.CompletedTask; }
+    public Task WriteMetadataAsync(PhotoText text, ExifData? exif, CancellationToken ct) { lock(events) events.Add("write"); return Task.CompletedTask; }
 }
 /// <summary>
 /// FakeAi is a mock implementation of IPhotoIntelligence for testing the catalog pipeline.
@@ -271,10 +339,41 @@ sealed class FakeHandler : HttpMessageHandler
     /// Used to verify that images are correctly transmitted during Ollama analysis.
     /// </summary>
     public bool SawImage;
+    /// <summary>Captures the EXIF data block for image analysis requests.</summary>
+    public string? ExifJson { get; private set; }
+
+    /// <summary>Indicates that the EXIF analysis request also contained the preview.</summary>
+    public bool SawExifImage { get; private set; }
+
+    /// <summary>Captures image and metadata, and returns a simulated Ollama response.</summary>
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
     {
         using var doc = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(ct));
-        SawImage = request.RequestUri!.AbsolutePath == "/api/chat" && doc.RootElement.GetProperty("messages")[0].GetProperty("images")[0].GetString() == "AQID";
-        return new(HttpStatusCode.OK) { Content = new StringContent(JsonSerializer.Serialize(new { message = new { content = "{\"title\":\"Photo\",\"description\":\"Description\",\"keywords\":[\"un\",\"deux\",\"trois\"]}" } }), Encoding.UTF8, "application/json") };
+        var message = doc.RootElement.GetProperty("messages")[0];
+        var images = message.GetProperty("images");
+        var prompt = message.GetProperty("content").GetString()!;
+        const string marker = "MÉTADONNÉES EXIF (JSON) :";
+        var exifStart = prompt.IndexOf(marker, StringComparison.Ordinal);
+
+        if (images.ValueKind == JsonValueKind.Array)
+        {
+            SawImage = request.RequestUri!.AbsolutePath == "/api/chat" && images[0].GetString() == "AQID";
+            if (exifStart >= 0)
+            {
+                ExifJson = prompt[(exifStart + marker.Length)..].Trim();
+                SawExifImage = request.RequestUri!.AbsolutePath == "/api/chat"
+                    && prompt.Contains("Consigne utilisateur : consigne EXIF", StringComparison.Ordinal)
+                    && images[0].GetString() is { Length: > 4 };
+            }
+        }
+
+        string content = prompt.Contains("OBSERVATIONS JSON", StringComparison.Ordinal)
+            ? """{"context":"Contexte prudent."}"""
+            : """{"title":"Photo","description":"Description","keywords":["un","deux","trois"]}""";
+        return new(HttpStatusCode.OK)
+        {
+            Content = new StringContent(JsonSerializer.Serialize(new { message = new { content } }),
+                Encoding.UTF8, "application/json")
+        };
     }
 }

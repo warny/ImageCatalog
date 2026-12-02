@@ -1,3 +1,7 @@
+using ImageCatalog.Core;
+
+namespace ImageCatalog.Formats;
+
 /// <summary>
 /// Factory class responsible for creating and managing image file instances based on their format.
 /// Provides methods to generate sidecar XMP paths and open images in the appropriate format-specific wrapper.
@@ -6,7 +10,7 @@ public sealed class ImageFileFactory(XmpSidecarWriter writer) : IImageFileFactor
 {
     /// <summary>
     /// Generates the path to the associated XMP sidecar file for a given image path.
-    /// Appends ".xmp" extension by default; use parameter to control behavior.
+    /// Uses the naming convention configured on the sidecar writer.
     /// </summary>
     /// <param name="path">Absolute or relative path to the image file.</param>
     /// <returns>The full path to the XMP sidecar file (with optional .xmp extension).</returns>

@@ -25,21 +25,22 @@ public sealed class XmpSidecarWriter(bool appendExtension = false)
     /// <summary>
     /// Constants for EXIF namespaces and element names.
     /// </summary>
-    private static readonly string ExifNs = "http://ns.adobe.com/exif/1.0/";
+    private static readonly XNamespace ExifNs = "http://ns.adobe.com/exif/1.0/",
+        ExifExtension = "http://cipa.jp/exif/1.0/",
+        Tiff = "http://ns.adobe.com/tiff/1.0/";
     
     /// <summary>
-    /// Asynchronously writes photo metadata to an XMP sidecar file.
+    /// Creates a sidecar with available metadata or updates the title and description of an existing sidecar.
     /// </summary>
     /// <param name="imagePath">Path to the image file.</param>
     /// <param name="text">The photo text containing title, description, keywords.</param>
     /// <param name="exif">Optional EXIF metadata (date, focal length, aperture, ISO).</param>
     /// <param name="ct">Cancellation token.</param>
-    public async Task WriteAsync(string imagePath, PhotoText text, ExifData? exif = null, CancellationToken ct)
+    public async Task WriteAsync(string imagePath, PhotoText text, ExifData? exif, CancellationToken ct)
     {
-        if (!text.Validate(out string error)) throw new InvalidDataException(error);
-
         var path = GetPath(imagePath);
         var exists = File.Exists(path);
+        if (!text.Validate(out string error, requireKeywords: !exists)) throw new InvalidDataException(error);
         var before = exists ? await File.ReadAllBytesAsync(path, ct) : null;
         XDocument doc;
         // Load existing XMP file if it exists.
@@ -61,7 +62,8 @@ public sealed class XmpSidecarWriter(bool appendExtension = false)
         var target = descriptions[0];
 
         // Update or create title and description in the XMP metadata.
-        foreach (var (field, value) in new[] { ("title", text.Title), ("description", text.Description) })
+        (string Field, string Value)[] textFields = [("title", text.Title), ("description", text.Description)];
+        foreach (var (field, value) in textFields)
         {
             var properties = descriptions.SelectMany(d => d.Elements(Dc + field)).ToList();
             var property = properties.FirstOrDefault() ?? new XElement(Dc + field);
@@ -83,59 +85,7 @@ public sealed class XmpSidecarWriter(bool appendExtension = false)
             else alt.AddFirst(new XElement(Rdf + "li", new XAttribute(XNamespace.Xml + "lang", "x-default"), value));
         }
 
-        // Process subject and keywords.
-        var subjects = descriptions.SelectMany(d => d.Elements(Dc + "subject")).ToList();
-        // Extract keywords from subject elements and add the text's keywords.
-        var keywords = subjects.SelectMany(s => s.Descendants(Rdf + "li")).Select(e => e.Value)
-            .Concat(descriptions.Select(d => (string?)d.Attribute(Dc + "subject")).OfType<string>())
-            .Concat(text.Keywords).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
-
-        // Remove all existing subject elements and attributes to consolidate into a single Bag element.
-        foreach (var s in subjects) s.Remove();
-        foreach (var d in descriptions) d.Attribute(Dc + "subject")?.Remove();
-
-        // Add keywords as a new Bag element inside the Description element.
-        target.Add(new XElement(Dc + "subject", new XElement(Rdf + "Bag", keywords.Select(k => new XElement(Rdf + "li", k)))));
-
-        // Write EXIF data to XMP if available.
-        if (exif != null && !string.IsNullOrWhiteSpace(exif.DateTimeOriginal))
-        {
-            var exifRdflist = new List<XElement>();
-            
-            // DateTimeOriginal (EXIF 1.2+ or IPTC)
-            var dateTimeExif = new XElement(ExifNs + "DateTimeOriginal", DateTime.ParseExact(exif.DateTimeOriginal,
-                ("yyyy:MM'd HH':'mm:ss" + "Z").Split('\'')[0], null));
-            exifRdflist.Add(dateTimeExif);
-            
-            // FocalLength
-            var focalLengthExif = new XElement(ExifNs + "FocalLength", exif.FocalLength);
-            exifRdflist.Add(focalLengthExif);
-            
-            // Aperture
-            var apertureExif = new XElement(ExifNs + "Aperture", exif.Aperture);
-            exifRdflist.Add(apertureExif);
-            
-            // ShutterSpeedValue
-            if (!string.IsNullOrWhiteSpace(exif.ShutterSpeed))
-            {
-                var shutterSpeedExif = new XElement(ExifNs + "ShutterSpeedValue", exif.ShutterSpeed);
-                exifRdflist.Add(shutterSpeedExif);
-            }
-            
-            // ISOSpeedRatings
-            if (!string.IsNullOrWhiteSpace(exif.IsoSpeed))
-            {
-                var isoExif = new XElement(ExifNs + "ISOSpeedRatings", exif.IsoSpeed);
-                exifRdflist.Add(isoExif);
-            }
-
-            // Create and add EXIF element to Description
-            var exifElement = new XElement(ExifNs + "EXIF", 
-                new XAttribute(XNamespace.Xmlns + "ex", ExifNs),
-                exifRdflist.ToArray());
-            
-            target.Add(exifElement);
-        }
+        if (before is null) AddInitialMetadata(target, text.Keywords, exif);
 
         // Write the XMP file to disk atomically using a temporary file.
         var temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
@@ -144,7 +94,7 @@ public sealed class XmpSidecarWriter(bool appendExtension = false)
             // Create XML writer with UTF-8 encoding and pretty-print indentation.
             await using (var output = File.Create(temp))
             {
-                using var writer = XmlWriter.Create(output, new XmlWriterSettings { Encoding = new UTF8Encoding(false), Async = true, Indent = true });
+                using var writer = XmlWriter.Create(output, new XmlWriterSettings { Encoding = new UTF8Encoding(false), Async = true, Indent = before is null });
                 await doc.SaveAsync(writer, ct);
             }
 
@@ -168,4 +118,32 @@ public sealed class XmpSidecarWriter(bool appendExtension = false)
             if (File.Exists(temp)) File.Delete(temp);
         }
     }
+
+    /// <summary>
+    /// Adds keywords and available camera metadata to a newly created sidecar.
+    /// </summary>
+    private static void AddInitialMetadata(XElement target, string[] keywords, ExifData? exif)
+    {
+        target.Add(new XElement(Dc + "subject", new XElement(Rdf + "Bag",
+            keywords.Distinct(StringComparer.OrdinalIgnoreCase).Select(keyword => new XElement(Rdf + "li", keyword)))));
+
+        if (exif is null) return;
+
+        (XName Name, string Value)[] fields =
+        [
+            (ExifNs + "DateTimeOriginal", exif.DateTimeOriginal),
+            (ExifNs + "FocalLength", exif.FocalLength),
+            (ExifNs + "FNumber", exif.Aperture),
+            (ExifNs + "ExposureTime", exif.ShutterSpeed),
+            (ExifNs + "ISOSpeedRatings", exif.IsoSpeed),
+            (Tiff + "Model", exif.CameraModel),
+            (ExifExtension + "LensModel", exif.LensConstruction),
+            (ExifExtension + "LensSerialNumber", exif.LensSerialNumber)
+        ];
+        foreach (var (name, value) in fields)
+        {
+            if (!string.IsNullOrWhiteSpace(value)) target.Add(new XElement(name, value));
+        }
+    }
+
 }

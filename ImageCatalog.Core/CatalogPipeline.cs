@@ -34,7 +34,7 @@ public sealed class CatalogPipeline(IImageFileFactory factory, IPhotoIntelligenc
             throw new InvalidOperationException("Plusieurs images partagent le même XMP. Utiliser --sidecar-naming append.");
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         var ct = linked.Token;
-        var queue = Channel.CreateBounded<(string Path, SourceStamp Stamp, byte[] Preview, string ExifJson)>(settings.QueueCapacity);
+        var queue = Channel.CreateBounded<(string Path, SourceStamp Stamp, byte[] Preview, ExifData Exif)>(settings.QueueCapacity);
         // State mutations and snapshots share a lock; only small text records are retained.
         var stateGate = new SemaphoreSlim(1);
         
@@ -59,20 +59,29 @@ public sealed class CatalogPipeline(IImageFileFactory factory, IPhotoIntelligenc
                     var stamp = SourceStamp.Read(path);
                     await stateGate.WaitAsync(token);
                     bool cached;
-                    try { cached = state.Photos.TryGetValue(path, out var value) && value.Stamp == stamp; }
+                    try { cached = state.Photos.TryGetValue(path, out var value) && value.Stamp == stamp && value.Initial.ExifData is not null; }
                     finally { stateGate.Release(); }
                     if (cached) return;
                     log?.Invoke($"Lecture : {path}");
                     
                     // Read EXIF metadata before generating preview
-                    var exif = await factory.Open(path).ReadExifAsync(token);
+                    var image = factory.Open(path);
+                    ExifData exif;
+                    try
+                    {
+                        exif = await image.ReadExifAsync(token);
+                    }
+                    catch (Exception ex) when (ex is InvalidDataException or EndOfStreamException)
+                    {
+                        log?.Invoke($"EXIF illisible : {path} ({ex.Message})");
+                        exif = new ExifData();
+                    }
                     log?.Invoke($"  EXIF : Date={exif.DateTimeOriginal}, Focale={exif.FocalLength}, Aperture={exif.Aperture}, ISO={exif.IsoSpeed}");
 
                     // Generate preview and store EXIF for AI analysis
-                    var bytes = await factory.Open(path).OpenPreviewAsync(token);
-                    var exifJson = JsonSerializer.Serialize(exif);
+                    var bytes = await image.OpenPreviewAsync(token);
                     if (SourceStamp.Read(path) != stamp) throw new IOException($"Image modifiée pendant la lecture : {path}");
-                    await queue.Writer.WriteAsync((path, stamp, bytes, exifJson), token);
+                    await queue.Writer.WriteAsync((path, stamp, bytes, exif), token);
                 });
                 queue.Writer.TryComplete();
             }
@@ -87,31 +96,18 @@ public sealed class CatalogPipeline(IImageFileFactory factory, IPhotoIntelligenc
                 {
                     log?.Invoke($"Analyse : {item.Path}");
 
-                    // Parse EXIF data from JSON if available
-                    ExifData exif = new ExifData();
-                    if (!string.IsNullOrWhiteSpace(item.ExifJson))
-                    {
-                        try {
-                            var parsed = JsonSerializer.Deserialize<ExifData>(item.ExifJson);
-                            if (parsed != null) exif = parsed;
-                        }
-                        catch { /* Ignore EXIF parsing errors */ }
-                    }
-
-                    // Build instruction with EXIF data for AI
-                    string instruction = settings.Instruction + "\n" + item.ExifJson + " Analyse cette image. Consigne utilisateur :";
-
-                    PhotoText photoText = new PhotoText("", "", [], exif);
+                    PhotoText photoText = new();
                     bool validated = false;
                     string lastError = "";
                     for (int tries = 0; tries < 5 && !validated; tries++)
                     {
-                        photoText = await ai.AnalyzeAsync(item.Preview, instruction, ct);
+                        photoText = await ai.AnalyzeAsync(item.Preview, settings.Instruction, item.Exif, ct);
                         validated = photoText.Validate(out lastError);
                     }
                     if (!validated) throw new InvalidDataException (lastError);
                     
                     // Store EXIF data in the checkpoint
+                    photoText.ExifData = item.Exif;
                     var cachedPhoto = new CachedPhoto(item.Stamp, photoText, null, string.Empty);
                     await Checkpoint(item.Path, cachedPhoto);
                 }

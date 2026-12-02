@@ -189,7 +189,7 @@ public static class JpegExifReader
     /// All directory offsets are relative to the first byte of <paramref name="tiff"/>,
     /// not to the beginning of the JPEG file or APP1 segment.
     /// </remarks>
-    private static void ParseExif(ReadOnlySpan<byte> tiff, List<JpegExifTag> tags)
+    internal static void ParseExif(ReadOnlySpan<byte> tiff, List<JpegExifTag> tags)
     {
         if (tiff.Length < 8) throw new InvalidDataException("Truncated TIFF header.");
         bool littleEndian = tiff[0] == (byte)'I' && tiff[1] == (byte)'I';
@@ -458,13 +458,7 @@ public sealed record JpegExifTag(
     ushort TagId,
     ushort FieldType,
     uint Count,
-    object Value)
-{
-    public T GetValue(string name, T defaultValue = default)
-    {
-
-    }
-};
+    object Value);
 
 /// <summary>
 /// Represents a TIFF <c>RATIONAL</c> or <c>SRATIONAL</c> number as an exact fraction.

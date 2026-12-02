@@ -1,3 +1,5 @@
+using System.Globalization;
+using ImageMagick;
 using ImageCatalog.Core;
 
 namespace ImageCatalog.Formats;
@@ -14,60 +16,48 @@ public abstract class ImageFile(string path, XmpSidecarWriter writer) : IImageFi
     public string Path { get; } = System.IO.Path.GetFullPath(path);
 
     /// <summary>
-    /// Asynchronously reads and returns EXIF metadata from the image file.
-    /// Parses date/time, focal length, aperture, shutter speed, ISO, camera model, and sequence number.
+    /// Reads EXIF metadata from a JPEG file.
     /// </summary>
-    /// <param name="ct">A cancellation token that can be used to cancel the operation.</param>
-    /// <returns>A task containing an ExifData object with the extracted metadata.</returns>
-    public async Task<ExifData> ReadExifAsync(CancellationToken ct)
+    public virtual Task<ExifData> ReadExifAsync(CancellationToken ct)
     {
-        var exif = new ExifData();
-        await using var inputStream = new FileStream(Path, FileMode.Open, FileAccess.Read);
+        ct.ThrowIfCancellationRequested();
+        return Task.FromResult(new ExifData());
+    }
 
-        var exifTags = JpegExifReader.Read(inputStream);
-
-        foreach (var exifTag in exifTags)
+    /// <summary>
+    /// Maps decoded TIFF fields from their respective directories to catalog metadata.
+    /// </summary>
+    protected static ExifData ToExifData(IReadOnlyList<JpegExifTag> tags)
+    {
+        var fields = tags.ToLookup(tag => (tag.Directory, tag.TagId), tag => tag.Value);
+        var date = Field("Exif", 0x9003);
+        return new ExifData
         {
-            // Get date/time original
-            if (exifTag.TagId == 0x9C93 || exifTag.Directory == "DateTimeOriginal") // EXIF 1.2+ or IPTC 4.2
-            {
-                if (!string.IsNullOrEmpty(reader.StringValue))
-                {
-                    var dt = DateTime.ParseExact(reader.StringValue,
-                        ("yyyy:MM'd HH':'mm:ss" + "Z").Split('\'')[0], null);
-                    return new ExifData(dt, reader.GetValue("FocalLength", "35"),
-                        reader.GetValue("Aperture", 2.8f), reader.GetValue("ShutterSpeedValue", 1.0f), reader.GetValue("ISOSpeedRatings", 100));
-                }
-            }
-            // Get sequence number from image description for JPEG files
-            else if (exifTag.Directory == "ImageDescription")
-            {
-                // Extract sequence number like "1234:5678"
-                var parts = ((string)exifTag.Value).Split(':')[0].Trim();
-                var numbers = string.Concat(parts.Select(c => c >= '0' && c <= '9' ? c.ToString() : "")).Split('_');
-                if (numbers.Length > 1)
-                {
-                    return new ExifData(
-                        reader.GetValue("DateTimeOriginal", DateTime.Now),
-                        reader.GetValue("FocalLength", "35"), 
-                        reader.GetValue("Aperture", 2.8f),
-                        reader.GetValue("ShutterSpeedValue", 1.0f), 
-                        reader.GetValue("ISOSpeedRatings", 100));
-                }
-            }
-            // Get make and model
-            else if (reader.Name == "Make" || reader.TagId == "0x927C")
-            {
-                var make = reader.StringValue ?? string.Empty;
-                return new ExifData(reader.GetValue("DateTimeOriginal", DateTime.Now),
-                    reader.GetValue("FocalLength", "35"), reader.GetValue("Aperture", 2.8f),
-                    reader.GetValue("ShutterSpeedValue", 1.0f), reader.GetValue("ISOSpeedRatings", 100));
-            }
-        }
+            DateTimeOriginal = DateTime.TryParseExact(date, "yyyy:MM:dd HH:mm:ss",
+                CultureInfo.InvariantCulture, DateTimeStyles.None, out var timestamp)
+                ? timestamp.ToString("o", CultureInfo.InvariantCulture)
+                : string.Empty,
+            SequenceNumber = new string([.. Field("IFD0", 0x010E).Split(':')[0].Where(char.IsAsciiDigit)]),
+            CameraModel = (Field("IFD0", 0x010F) + " " + Field("IFD0", 0x0110)).Trim(),
+            FocalLength = Field("Exif", 0x920A),
+            Aperture = Field("Exif", 0x829D),
+            ShutterSpeed = Field("Exif", 0x829A),
+            IsoSpeed = Field("Exif", 0x8833) is { Length: > 0 } speed ? speed : Field("Exif", 0x8827),
+            LensSerialNumber = Field("Exif", 0xA435),
+            LensConstruction = Field("Exif", 0xA434)
+        };
 
-        return new ExifData(reader.GetValue("DateTimeOriginal", DateTime.Now),
-            reader.GetValue("FocalLength", "35"), reader.GetValue("Aperture", 2.8f),
-            reader.GetValue("ShutterSpeedValue", 1.0f), reader.GetValue("ISOSpeedRatings", 100));
+        /// <summary>Formats decoded EXIF values using a culture-independent representation.</summary>
+        string Field(string directory, ushort id)
+        {
+            var value = fields[(directory, id)].FirstOrDefault();
+            return value switch
+            {
+                object[] values => string.Join(", ", values.Select(element => Convert.ToString(element, CultureInfo.InvariantCulture))),
+                ExifRational { Denominator: 0 } => string.Empty,
+                _ => Convert.ToString(value, CultureInfo.InvariantCulture) ?? string.Empty
+            };
+        }
     }
 
     /// <summary>
@@ -106,13 +96,55 @@ public abstract class ImageFile(string path, XmpSidecarWriter writer) : IImageFi
 /// Wrapper class for JPEG images (both .jpg and .jpeg extensions).
 /// Inherits common functionality from ImageFile base class.
 /// </summary>
-public sealed class JpegImageFile(string path, XmpSidecarWriter writer) : ImageFile(path, writer);
+public sealed class JpegImageFile(string path, XmpSidecarWriter writer) : ImageFile(path, writer)
+{
+    /// <summary>
+    /// Opens the JPEG and delegates binary EXIF parsing to the JPEG reader.
+    /// </summary>
+    public override Task<ExifData> ReadExifAsync(CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        var tags = JpegExifReader.Read(Path);
+        ct.ThrowIfCancellationRequested();
+        return Task.FromResult(ToExifData(tags));
+    }
+}
 
 /// <summary>
 /// Wrapper class for PNG images (.png extension).
 /// Inherits common functionality from ImageFile base class.
 /// </summary>
-public sealed class PngImageFile(string path, XmpSidecarWriter writer) : ImageFile(path, writer);
+public sealed class PngImageFile(string path, XmpSidecarWriter writer) : ImageFile(path, writer)
+{
+    /// <summary>
+    /// Opens the PNG and delegates EXIF profile extraction to ImageMagick.
+    /// </summary>
+    public override Task<ExifData> ReadExifAsync(CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        using var input = File.OpenRead(Path);
+        return Task.FromResult(ReadExif(input, ct));
+    }
+
+    /// <summary>
+    /// Reads the PNG profile and passes its binary TIFF payload to the shared EXIF parser.
+    /// </summary>
+    private static ExifData ReadExif(Stream input, CancellationToken ct)
+    {
+        using var image = new MagickImage();
+        image.Ping(input);
+        ct.ThrowIfCancellationRequested();
+        var profile = image.GetExifProfile();
+        if (profile is null) return new ExifData();
+
+        ReadOnlySpan<byte> tiff = profile.ToByteArray();
+        // Image profiles may prefix the TIFF header with the six-byte EXIF identifier.
+        if (tiff.StartsWith("Exif\0\0"u8)) tiff = tiff[6..];
+        List<JpegExifTag> tags = [];
+        JpegExifReader.ParseExif(tiff, tags);
+        return ToExifData(tags);
+    }
+}
 
 /// <summary>
 /// Wrapper class for GIF images (.gif extension).
