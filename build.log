@@ -1,0 +1,16 @@
+  Identification des projets à restaurer...
+  Tous les projets sont à jour pour la restauration.
+  ImageCatalog.Core -> E:\projets\ImageCatalog\ImageCatalog.Core\bin\Debug\net10.0\ImageCatalog.Core.dll
+  ImageCatalog.Ollama -> E:\projets\ImageCatalog\ImageCatalog.Ollama\bin\Debug\net10.0\ImageCatalog.Ollama.dll
+  ImageCatalog.Formats -> E:\projets\ImageCatalog\ImageCatalog.Formats\bin\Debug\net10.0\ImageCatalog.Formats.dll
+E:\projets\ImageCatalog\ImageCatalog.Cli\Program.cs(19,49): error CS8421: Une fonction locale statique ne peut pas contenir de référence à 'args'. [E:\projets\ImageCatalog\ImageCatalog.Cli\ImageCatalog.Cli.csproj]
+E:\projets\ImageCatalog\ImageCatalog.Cli\Program.cs(16,24): error CS8321: La fonction locale 'ParseAndExecute' est déclarée, mais jamais utilisée [E:\projets\ImageCatalog\ImageCatalog.Cli\ImageCatalog.Cli.csproj]
+
+ÉCHEC de la build.
+
+E:\projets\ImageCatalog\ImageCatalog.Cli\Program.cs(19,49): error CS8421: Une fonction locale statique ne peut pas contenir de référence à 'args'. [E:\projets\ImageCatalog\ImageCatalog.Cli\ImageCatalog.Cli.csproj]
+E:\projets\ImageCatalog\ImageCatalog.Cli\Program.cs(16,24): error CS8321: La fonction locale 'ParseAndExecute' est déclarée, mais jamais utilisée [E:\projets\ImageCatalog\ImageCatalog.Cli\ImageCatalog.Cli.csproj]
+    0 Avertissement(s)
+    2 Erreur(s)
+
+Temps écoulé 00:00:03.77

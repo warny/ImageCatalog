@@ -1,0 +1,117 @@
+using CommandLine;
+namespace ImageCatalog.Cli;
+
+/// <summary>
+/// Command-line options for the image catalog application.
+/// Manages input/output paths, model configuration, and processing parameters.
+/// </summary>
+public sealed class Options
+{
+    /// <summary>
+    /// Directory containing images to process. Scanning is not recursive by default.
+    /// </summary>
+    [Option('d', "directory", Required = true, HelpText = "Directory of images (non-recursive by default).")]
+    public string Directory { get; set; } = "";
+
+    /// <summary>
+    /// AI model name to use for analysis. Default is qwen3.5:4b.
+    /// </summary>
+    [Option("model", Default = "qwen3.5:4b")]
+    public string Model { get; set; } = "qwen3.5:4b";
+
+    /// <summary>
+    /// Ollama API server URL. Default is http://localhost:11434/.
+    /// </summary>
+    [Option("ollama-url", Default = "http://localhost:11434/")]
+    public string Url { get; set; } = "http://localhost:11434/";
+
+    /// <summary>
+    /// Custom instruction provided by the user to guide AI analysis.
+    /// </summary>
+    [Option('i', "instruction", Default = "")]
+    public string Instruction { get; set; } = "";
+
+    /// <summary>
+    /// Number of parallel workers for reading image files from disk.
+    /// </summary>
+    [Option("readers", Default = 2)]
+    public int Readers { get; set; }
+
+    /// <summary>
+    /// Number of parallel AI analysis workers.
+    /// </summary>
+    [Option("ai-workers", Default = 1)]
+    public int AiWorkers { get; set; }
+
+    /// <summary>
+    /// Maximum queue capacity for the image reading pipeline.
+    /// </summary>
+    [Option("queue-capacity", Default = 4)]
+    public int QueueCapacity { get; set; }
+
+    /// <summary>
+    /// Character limit for individual image observations before batching.
+    /// </summary>
+    [Option("context-batch-chars", Default = 12000)]
+    public int ContextBatchChars { get; set; }
+
+    /// <summary>
+    /// AI context window size in tokens.
+    /// </summary>
+    [Option("context-window", Default = 16384)]
+    public int ContextWindow { get; set; }
+
+    /// <summary>
+    /// API request timeout in seconds.
+    /// </summary>
+    [Option("timeout-seconds", Default = 300)]
+    public int Timeout { get; set; }
+
+    /// <summary>
+    /// Path to the state file for persisting analysis results between runs.
+    /// </summary>
+    [Option("state", Default = "imagecatalog-state.json")]
+    public string State { get; set; } = "imagecatalog-state.json";
+
+    /// <summary>
+    /// Comma-separated list of image extensions to include (e.g., jpg;jpeg;png).
+    /// </summary>
+    [Option("include-extensions", Default = "jpg;jpeg;png;gif;bmp")]
+    public string IncludeExtensions { get; set; } = "jpg;jpeg;png;gif;bmp";
+
+    /// <summary>
+    /// Comma-separated list of image extensions to exclude.
+    /// </summary>
+    [Option("exclude-extensions", Default = "")]
+    public string ExcludeExtensions { get; set; } = "";
+
+    /// <summary>
+    /// File pattern (glob) for including files. Default is *.
+    /// </summary>
+    [Option("include-pattern", Default = "*")]
+    public string IncludePattern { get; set; } = "*";
+
+    /// <summary>
+    /// Regex pattern for excluding files based on name.
+    /// </summary>
+    [Option("exclude-pattern", Default = "", HelpText = "Regex exclusion pattern on filename.")]
+    public string ExcludePattern { get; set; } = "";
+
+    /// <summary>
+    /// If true, recursively scan the directory for matching files.
+    /// </summary>
+    [Option("recursive")]
+    public bool Recursive { get; set; }
+
+    /// <summary>
+    /// If true, perform analysis but do not write XMP sidecar files.
+    /// </summary>
+    [Option("dry-run", HelpText = "Analyze and save state without writing XMP files.")]
+    public bool DryRun { get; set; }
+
+    /// <summary>
+    /// Sidecar naming convention: "stem" (photo.xmp) or "append" (photo.jpg.xmp).
+    /// </summary>
+    [Option("sidecar-naming", Default = "stem", HelpText = "stem : photo.xmp ; append : photo.jpg.xmp.")]
+    public string Naming { get; set; } = "stem";
+}

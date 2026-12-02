@@ -1,0 +1,7 @@
+<Project Sdk="Microsoft.NET.Sdk">
+	<PropertyGroup></PropertyGroup>
+	<ItemGroup>
+		<PackageReference Include="Magick.NET-Q8-AnyCPU" Version="15.1.0" />
+		<ProjectReference Include="../ImageCatalog.Core/ImageCatalog.Core.csproj" />
+	</ItemGroup>
+</Project>

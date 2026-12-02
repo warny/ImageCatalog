@@ -1,0 +1,181 @@
+{
+  "Version": 1,
+  "WorkspaceRootPath": "E:\\projets\\ImageCatalog\\",
+  "Documents": [
+    {
+      "AbsoluteMoniker": "D:0:0:{19FEAFD9-D496-4E90-B1AC-3B79DCDE5967}|ImageCatalog.Formats\\ImageCatalog.Formats.csproj|e:\\projets\\imagecatalog\\imagecatalog.formats\\imagefiles.cs||{A6C744A8-0E4A-4FC6-886A-064283054674}",
+      "RelativeMoniker": "D:0:0:{19FEAFD9-D496-4E90-B1AC-3B79DCDE5967}|ImageCatalog.Formats\\ImageCatalog.Formats.csproj|solutionrelative:imagecatalog.formats\\imagefiles.cs||{A6C744A8-0E4A-4FC6-886A-064283054674}"
+    },
+    {
+      "AbsoluteMoniker": "D:0:0:{19FEAFD9-D496-4E90-B1AC-3B79DCDE5967}|ImageCatalog.Formats\\ImageCatalog.Formats.csproj|e:\\projets\\imagecatalog\\imagecatalog.formats\\jpegexifreader.cs||{A6C744A8-0E4A-4FC6-886A-064283054674}",
+      "RelativeMoniker": "D:0:0:{19FEAFD9-D496-4E90-B1AC-3B79DCDE5967}|ImageCatalog.Formats\\ImageCatalog.Formats.csproj|solutionrelative:imagecatalog.formats\\jpegexifreader.cs||{A6C744A8-0E4A-4FC6-886A-064283054674}"
+    },
+    {
+      "AbsoluteMoniker": "D:0:0:{3331EE2E-7F4B-46CE-A9B7-9E6BE009E4EC}|ImageCatalog.Core\\ImageCatalog.Core.csproj|e:\\projets\\imagecatalog\\imagecatalog.core\\catalogpipeline.cs||{A6C744A8-0E4A-4FC6-886A-064283054674}",
+      "RelativeMoniker": "D:0:0:{3331EE2E-7F4B-46CE-A9B7-9E6BE009E4EC}|ImageCatalog.Core\\ImageCatalog.Core.csproj|solutionrelative:imagecatalog.core\\catalogpipeline.cs||{A6C744A8-0E4A-4FC6-886A-064283054674}"
+    },
+    {
+      "AbsoluteMoniker": "D:0:0:{3331EE2E-7F4B-46CE-A9B7-9E6BE009E4EC}|ImageCatalog.Core\\ImageCatalog.Core.csproj|e:\\projets\\imagecatalog\\imagecatalog.core\\contracts.cs||{A6C744A8-0E4A-4FC6-886A-064283054674}",
+      "RelativeMoniker": "D:0:0:{3331EE2E-7F4B-46CE-A9B7-9E6BE009E4EC}|ImageCatalog.Core\\ImageCatalog.Core.csproj|solutionrelative:imagecatalog.core\\contracts.cs||{A6C744A8-0E4A-4FC6-886A-064283054674}"
+    },
+    {
+      "AbsoluteMoniker": "D:0:0:{436F2D67-058E-4A60-AFC4-98817538DDDA}|ImageCatalog.Cli\\ImageCatalog.Cli.csproj|e:\\projets\\imagecatalog\\imagecatalog.cli\\imagecatalog.cli.csproj||{FA3CD31E-987B-443A-9B81-186104E8DAC1}|",
+      "RelativeMoniker": "D:0:0:{436F2D67-058E-4A60-AFC4-98817538DDDA}|ImageCatalog.Cli\\ImageCatalog.Cli.csproj|solutionrelative:imagecatalog.cli\\imagecatalog.cli.csproj||{FA3CD31E-987B-443A-9B81-186104E8DAC1}|"
+    },
+    {
+      "AbsoluteMoniker": "D:0:0:{19FEAFD9-D496-4E90-B1AC-3B79DCDE5967}|ImageCatalog.Formats\\ImageCatalog.Formats.csproj|e:\\projets\\imagecatalog\\imagecatalog.formats\\imagecatalog.formats.csproj||{FA3CD31E-987B-443A-9B81-186104E8DAC1}|",
+      "RelativeMoniker": "D:0:0:{19FEAFD9-D496-4E90-B1AC-3B79DCDE5967}|ImageCatalog.Formats\\ImageCatalog.Formats.csproj|solutionrelative:imagecatalog.formats\\imagecatalog.formats.csproj||{FA3CD31E-987B-443A-9B81-186104E8DAC1}|"
+    },
+    {
+      "AbsoluteMoniker": "D:0:0:{9DBDD356-D2E6-49F2-93ED-35EAAD4D2D21}|ImageCatalog.Ollama\\ImageCatalog.Ollama.csproj|e:\\projets\\imagecatalog\\imagecatalog.ollama\\imagecatalog.ollama.csproj||{FA3CD31E-987B-443A-9B81-186104E8DAC1}|",
+      "RelativeMoniker": "D:0:0:{9DBDD356-D2E6-49F2-93ED-35EAAD4D2D21}|ImageCatalog.Ollama\\ImageCatalog.Ollama.csproj|solutionrelative:imagecatalog.ollama\\imagecatalog.ollama.csproj||{FA3CD31E-987B-443A-9B81-186104E8DAC1}|"
+    },
+    {
+      "AbsoluteMoniker": "D:0:0:{7185E691-3F87-4D37-AF48-39F98DB8BE91}|ImageCatalog.Tests\\ImageCatalog.Tests.csproj|e:\\projets\\imagecatalog\\imagecatalog.tests\\imagecatalog.tests.csproj||{FA3CD31E-987B-443A-9B81-186104E8DAC1}|",
+      "RelativeMoniker": "D:0:0:{7185E691-3F87-4D37-AF48-39F98DB8BE91}|ImageCatalog.Tests\\ImageCatalog.Tests.csproj|solutionrelative:imagecatalog.tests\\imagecatalog.tests.csproj||{FA3CD31E-987B-443A-9B81-186104E8DAC1}|"
+    },
+    {
+      "AbsoluteMoniker": "D:0:0:{3331EE2E-7F4B-46CE-A9B7-9E6BE009E4EC}|ImageCatalog.Core\\ImageCatalog.Core.csproj|e:\\projets\\imagecatalog\\imagecatalog.core\\imagecatalog.core.csproj||{FA3CD31E-987B-443A-9B81-186104E8DAC1}|",
+      "RelativeMoniker": "D:0:0:{3331EE2E-7F4B-46CE-A9B7-9E6BE009E4EC}|ImageCatalog.Core\\ImageCatalog.Core.csproj|solutionrelative:imagecatalog.core\\imagecatalog.core.csproj||{FA3CD31E-987B-443A-9B81-186104E8DAC1}|"
+    }
+  ],
+  "DocumentGroupContainers": [
+    {
+      "Orientation": 0,
+      "VerticalTabListWidth": 256,
+      "DocumentGroups": [
+        {
+          "DockedWidth": 200,
+          "SelectedChildIndex": 1,
+          "Children": [
+            {
+              "$type": "Document",
+              "DocumentIndex": 1,
+              "Title": "JpegExifReader.cs",
+              "DocumentMoniker": "E:\\projets\\ImageCatalog\\ImageCatalog.Formats\\JpegExifReader.cs",
+              "RelativeDocumentMoniker": "ImageCatalog.Formats\\JpegExifReader.cs",
+              "ToolTip": "E:\\projets\\ImageCatalog\\ImageCatalog.Formats\\JpegExifReader.cs",
+              "RelativeToolTip": "ImageCatalog.Formats\\JpegExifReader.cs",
+              "ViewState": "AgIAAK4BAAAAAAAAAAAhwNABAAAAAAAAAAAAAA==",
+              "Icon": "ae27a6b0-e345-4288-96df-5eaf394ee369.000738|",
+              "WhenOpened": "2026-11-18T17:01:22.601Z",
+              "EditorCaption": ""
+            },
+            {
+              "$type": "Document",
+              "DocumentIndex": 0,
+              "Title": "ImageFiles.cs",
+              "DocumentMoniker": "E:\\projets\\ImageCatalog\\ImageCatalog.Formats\\ImageFiles.cs",
+              "RelativeDocumentMoniker": "ImageCatalog.Formats\\ImageFiles.cs",
+              "ToolTip": "E:\\projets\\ImageCatalog\\ImageCatalog.Formats\\ImageFiles.cs",
+              "RelativeToolTip": "ImageCatalog.Formats\\ImageFiles.cs",
+              "ViewState": "AgIAABAAAAAAAAAAAAAgwDYAAAA/AAAAAAAAAA==",
+              "Icon": "ae27a6b0-e345-4288-96df-5eaf394ee369.000738|",
+              "WhenOpened": "2026-11-18T16:59:47.968Z",
+              "EditorCaption": ""
+            },
+            {
+              "$type": "Document",
+              "DocumentIndex": 6,
+              "Title": "ImageCatalog.Ollama",
+              "DocumentMoniker": "E:\\projets\\ImageCatalog\\ImageCatalog.Ollama\\ImageCatalog.Ollama.csproj",
+              "RelativeDocumentMoniker": "ImageCatalog.Ollama\\ImageCatalog.Ollama.csproj",
+              "ToolTip": "E:\\projets\\ImageCatalog\\ImageCatalog.Ollama\\ImageCatalog.Ollama.csproj",
+              "RelativeToolTip": "ImageCatalog.Ollama\\ImageCatalog.Ollama.csproj",
+              "ViewState": "AgIAAAAAAAAAAAAAAAAAAAYAAAAAAAAAAAAAAA==",
+              "Icon": "ae27a6b0-e345-4288-96df-5eaf394ee369.000758|",
+              "WhenOpened": "2026-11-18T16:29:38.11Z",
+              "EditorCaption": ""
+            },
+            {
+              "$type": "Document",
+              "DocumentIndex": 8,
+              "Title": "ImageCatalog.Core",
+              "DocumentMoniker": "E:\\projets\\ImageCatalog\\ImageCatalog.Core\\ImageCatalog.Core.csproj",
+              "RelativeDocumentMoniker": "ImageCatalog.Core\\ImageCatalog.Core.csproj",
+              "ToolTip": "E:\\projets\\ImageCatalog\\ImageCatalog.Core\\ImageCatalog.Core.csproj",
+              "RelativeToolTip": "ImageCatalog.Core\\ImageCatalog.Core.csproj",
+              "ViewState": "AgIAAAAAAAAAAAAAAAAAAAMAAAAKAAAAAAAAAA==",
+              "Icon": "ae27a6b0-e345-4288-96df-5eaf394ee369.000758|",
+              "WhenOpened": "2026-11-18T16:29:26.056Z",
+              "EditorCaption": ""
+            },
+            {
+              "$type": "Bookmark",
+              "Name": "ST:0:0:{aa2115a1-9712-457b-9047-dbb71ca2cdd2}"
+            },
+            {
+              "$type": "Bookmark",
+              "Name": "ST:128:0:{1fc202d4-d401-403c-9834-5b218574bb67}"
+            },
+            {
+              "$type": "Document",
+              "DocumentIndex": 7,
+              "Title": "ImageCatalog.Tests",
+              "DocumentMoniker": "E:\\projets\\ImageCatalog\\ImageCatalog.Tests\\ImageCatalog.Tests.csproj",
+              "RelativeDocumentMoniker": "ImageCatalog.Tests\\ImageCatalog.Tests.csproj",
+              "ToolTip": "E:\\projets\\ImageCatalog\\ImageCatalog.Tests\\ImageCatalog.Tests.csproj",
+              "RelativeToolTip": "ImageCatalog.Tests\\ImageCatalog.Tests.csproj",
+              "ViewState": "AgIAAAAAAAAAAAAAAAAAAAoAAAAAAAAAAAAAAA==",
+              "Icon": "ae27a6b0-e345-4288-96df-5eaf394ee369.000758|",
+              "WhenOpened": "2026-11-18T16:01:12.133Z",
+              "EditorCaption": ""
+            },
+            {
+              "$type": "Document",
+              "DocumentIndex": 5,
+              "Title": "ImageCatalog.Formats",
+              "DocumentMoniker": "E:\\projets\\ImageCatalog\\ImageCatalog.Formats\\ImageCatalog.Formats.csproj",
+              "RelativeDocumentMoniker": "ImageCatalog.Formats\\ImageCatalog.Formats.csproj",
+              "ToolTip": "E:\\projets\\ImageCatalog\\ImageCatalog.Formats\\ImageCatalog.Formats.csproj",
+              "RelativeToolTip": "ImageCatalog.Formats\\ImageCatalog.Formats.csproj",
+              "ViewState": "AgIAAAAAAAAAAAAAAAAAAAcAAAAAAAAAAAAAAA==",
+              "Icon": "ae27a6b0-e345-4288-96df-5eaf394ee369.000758|",
+              "WhenOpened": "2026-11-18T16:00:43.906Z",
+              "EditorCaption": ""
+            },
+            {
+              "$type": "Document",
+              "DocumentIndex": 4,
+              "Title": "ImageCatalog.Cli",
+              "DocumentMoniker": "E:\\projets\\ImageCatalog\\ImageCatalog.Cli\\ImageCatalog.Cli.csproj",
+              "RelativeDocumentMoniker": "ImageCatalog.Cli\\ImageCatalog.Cli.csproj",
+              "ToolTip": "E:\\projets\\ImageCatalog\\ImageCatalog.Cli\\ImageCatalog.Cli.csproj",
+              "RelativeToolTip": "ImageCatalog.Cli\\ImageCatalog.Cli.csproj",
+              "ViewState": "AgIAAAAAAAAAAAAAAAAAAAsAAAAAAAAAAAAAAA==",
+              "Icon": "ae27a6b0-e345-4288-96df-5eaf394ee369.000758|",
+              "WhenOpened": "2026-11-18T15:59:41.181Z",
+              "EditorCaption": ""
+            },
+            {
+              "$type": "Document",
+              "DocumentIndex": 2,
+              "Title": "CatalogPipeline.cs",
+              "DocumentMoniker": "E:\\projets\\ImageCatalog\\ImageCatalog.Core\\CatalogPipeline.cs",
+              "RelativeDocumentMoniker": "ImageCatalog.Core\\CatalogPipeline.cs",
+              "ToolTip": "E:\\projets\\ImageCatalog\\ImageCatalog.Core\\CatalogPipeline.cs",
+              "RelativeToolTip": "ImageCatalog.Core\\CatalogPipeline.cs",
+              "ViewState": "AgIAAGYAAAAAAAAAAAAIwI0AAAAuAAAAAAAAAA==",
+              "Icon": "ae27a6b0-e345-4288-96df-5eaf394ee369.000738|",
+              "WhenOpened": "2026-11-18T14:13:41.013Z",
+              "EditorCaption": ""
+            },
+            {
+              "$type": "Document",
+              "DocumentIndex": 3,
+              "Title": "Contracts.cs",
+              "DocumentMoniker": "E:\\projets\\ImageCatalog\\ImageCatalog.Core\\Contracts.cs",
+              "RelativeDocumentMoniker": "ImageCatalog.Core\\Contracts.cs",
+              "ToolTip": "E:\\projets\\ImageCatalog\\ImageCatalog.Core\\Contracts.cs",
+              "RelativeToolTip": "ImageCatalog.Core\\Contracts.cs",
+              "ViewState": "AgIAAFsAAAAAAAAAAAAhwHEAAAAvAAAAAAAAAA==",
+              "Icon": "ae27a6b0-e345-4288-96df-5eaf394ee369.000738|",
+              "WhenOpened": "2026-11-13T18:39:19.719Z",
+              "EditorCaption": ""
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

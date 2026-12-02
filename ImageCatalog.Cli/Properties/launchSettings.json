@@ -1,0 +1,8 @@
+{
+  "profiles": {
+    "ImageCatalog.Cli": {
+      "commandName": "Project",
+      "commandLineArgs": "-d \"\\\\commun\\photo\\2026\\2026-04-18 Mariage de phillipine et baptiste\" --instruction \"Mariage de phillipine et baptiste le 18/04/2026\""
+    }
+  }
+}

@@ -1,0 +1,6 @@
+<Project Sdk="Microsoft.NET.Sdk">
+	<PropertyGroup></PropertyGroup>
+	<ItemGroup>
+		<ProjectReference Include="../ImageCatalog.Core/ImageCatalog.Core.csproj" />
+	</ItemGroup>
+</Project>

@@ -1,0 +1,82 @@
+# ImageCatalog
+
+Migration C# de ProcessPhotos.ps1. Les originaux JPG/JPEG, PNG, GIF et BMP sont ouverts uniquement en lecture. Titres, descriptions et mots-clés sont enregistrés dans des fichiers XMP compagnons. Aucune écriture EXIF intégrée ni réencodage de l'original n'est implémenté.
+
+## Démarrage sous Windows / PowerShell
+
+Installer le SDK .NET 10 et Ollama, puis un modèle vision, par exemple :
+
+```powershell
+ollama pull qwen3.5:4b
+dotnet build ImageCatalog.sln -c Release
+dotnet run --project ImageCatalog.Tests -c Release
+# Première passe : aucun XMP écrit, mais toutes les analyses sont conservées localement.
+dotnet run --project ImageCatalog.Cli -c Release -- --directory '\\nas\photos\Serie' --state 'C:\Temp\serie.json' --dry-run
+# Même commande sans --dry-run : réutilise les résultats et écrit les XMP.
+dotnet run --project ImageCatalog.Cli -c Release -- --directory '\\nas\photos\Serie' --state 'C:\Temp\serie.json'
+```
+
+Depuis la racine du projet, `dotnet run --project ImageCatalog.Cli -- --help` donne toutes les options.
+
+```powershell
+dotnet run --project ImageCatalog.Cli -c Release -- --directory '\\nas\photos\Serie' --model 'qwen3.5:4b' --ollama-url 'http://localhost:11434/' --readers 2 --ai-workers 1 --queue-capacity 4 --instruction 'Décrire les éléments architecturaux visibles.' --include-extensions 'jpg;jpeg;png' --include-pattern 'IMG_*;DSC_*' --exclude-pattern '_temp|\.tmp' --state 'C:\Temp\serie.json'
+```
+
+La lecture n'est pas récursive par défaut, comme dans le script. Utiliser `--recursive` pour inclure les sous-dossiers ; l'ensemble sélectionné forme alors une seule série. Choisir un dossier et un état séparés par série ayant un contexte cohérent.
+
+## Fonctionnement
+
+1. Les lecteurs décodent l'image, appliquent l'orientation EXIF puis créent un aperçu PNG en mémoire, recadré au centre et redimensionné à exactement 512 × 512 pixels. Seule la première image d'un GIF est utilisée. Les petites images sont agrandies. Ce choix diffère du script initial qui conservait le ratio sans recadrage : les bords ne sont donc pas vus par le modèle.
+2. Une file bornée transmet les aperçus aux traitements IA. `--readers` et `--ai-workers` règlent séparément les accès disque et les appels HTTP. Il peut y avoir au plus la capacité de la file, les aperçus détenus par les lecteurs et ceux détenus par les consommateurs en mémoire ; chaque lecteur conserve aussi une image décodée. Pour de très gros fichiers, réduire `--readers`. Le décodage peut nécessiter une lecture complète du fichier sur le NAS.
+3. Quand toutes les analyses sont terminées, toutes leurs descriptions alimentent la synthèse du contexte. Au-delà de `--context-batch-chars` (12000 caractères), la synthèse est hiérarchique : synthèses par groupes, puis synthèse des synthèses. Ce sont des limites en caractères et non en tokens. `--context-window` (16384 tokens) doit correspondre aux capacités et à la mémoire disponibles pour le modèle ; augmenter la fenêtre ou réduire les lots en cas de troncature. Une observation trop longue fait échouer la phase explicitement, sans être tronquée silencieusement.
+4. Chaque texte initial est révisé avec ce contexte. Les consignes imposent de ne pas inventer de lieux, dates ou identités et de distinguer les hypothèses de la série des détails réellement observés. Cela ne remplace pas une relecture humaine.
+5. Après la réussite de toutes les révisions, les XMP sont écrits séquentiellement. Une erreur de lecture, d'analyse ou de révision empêche toute écriture XMP de cette exécution. Une erreur pendant la phase finale peut laisser certains XMP déjà écrits ; l'ensemble du lot n'est pas transactionnel.
+
+Le modèle vision choisi est aussi utilisé pour les synthèses et révisions textuelles. Commencer avec un seul appel IA simultané : selon le serveur et le modèle, Ollama peut lui-même sérialiser les requêtes. Le client retente jusqu'à deux fois les erreurs réseau et HTTP 429/5xx ; les réponses JSON invalides arrêtent l'exécution pour conserver un résultat vérifiable. Ctrl+C annule les opérations en cours et garde les points de reprise déjà sauvegardés.
+
+## Métadonnées et Lightcraft
+
+Par défaut, `photo.jpg` produit `photo.xmp` (`--sidecar-naming stem`). `--sidecar-naming append` produit `photo.jpg.xmp`. Le programme refuse les collisions telles que `photo.jpg` et `photo.png` avec le mode `stem`. Le mode `append` évite cette collision, mais sa reconnaissance dépend du logiciel de catalogage.
+
+Les propriétés écrites sont les propriétés XMP Dublin Core usuelles :
+
+| Donnée | Propriété |
+|---|---|
+| Titre | `dc:title/rdf:Alt/rdf:li[@xml:lang='x-default']` |
+| Description | `dc:description/rdf:Alt/rdf:li[@xml:lang='x-default']` |
+| Mots-clés | `dc:subject/rdf:Bag` |
+
+Les autres propriétés du XMP sont conservées, notamment les notes et réglages éventuels du catalogueur. Les traductions de titre et de description restent présentes ; seule la valeur `x-default` est remplacée. Les mots-clés existants sont fusionnés avec les nouveaux, sans doublons insensibles à la casse. Les valeurs précédentes du titre et de la description sont disponibles dans la sauvegarde du XMP. Un XMP invalide ou ambigu est refusé.
+
+Un fichier temporaire est créé dans le même dossier que le XMP, puis déplacé ou remplacé. Chaque remplacement d'un XMP existant conserve une sauvegarde `*.xmp.<horodatage>.<identifiant>.bak`. Les fichiers originaux ne sont jamais copiés ni réécrits. Le système vérifie aussi que le XMP n'a pas changé pendant sa préparation ; fermer le catalogueur ou suspendre sa synchronisation pendant l'écriture reste conseillé, car cette vérification n'est pas un verrou partagé avec un autre logiciel. Les garanties de remplacement dépendent du NAS et du système de fichiers ; un remplacement non pris en charge échoue au lieu de revenir à une écriture destructive.
+
+**Compatibilité Lightcraft à vérifier sur un petit lot** : aucun Lightcraft n'est installé dans l'environnement de développement. La lecture des XMP indiquée par l'utilisateur est prise en compte, mais le nom attendu des fichiers compagnons, la nécessité d'un rechargement et les formats acceptés doivent être vérifiés dans sa version. Le programme ne lit ni ne modifie sa base de catalogue. Il ne copie pas dans le XMP les métadonnées éventuellement intégrées à l'image ; celles-ci restent intactes dans l'original.
+
+## Reprise et résultats
+
+`--state` désigne un fichier JSON de préférence sur le disque local, hors du NAS. Il contient les textes initiaux, les textes révisés, le contexte et les empreintes de source. Il remplace le rapport texte du script et peut être inspecté après `--dry-run`. Les mots-clés sont des tableaux JSON et les textes restent en français. Ne pas modifier ce fichier pendant une exécution.
+
+Les empreintes utilisent la taille et la date de modification UTC, pour éviter une seconde lecture réseau complète. Une modification conservant ces deux attributs ne sera pas détectée. Le modèle, l'adresse du serveur, les filtres, les consignes et les réglages de contexte font partie de la clé de reprise ; une configuration différente demande un nouveau fichier d'état. Si les poids du modèle changent sous le même nom ou pour forcer une nouvelle analyse, choisir également un nouvel état. Le réglage du parallélisme et le passage de simulation à écriture n'invalident pas les analyses.
+
+Un verrou exclusif du fichier `--state.lock` empêche deux instances d'utiliser le même état. Il peut rester sur disque : son existence ne constitue pas le verrou, c'est son ouverture exclusive qui le constitue. Deux états différents visant les mêmes images ne sont pas coordonnés : ne pas lancer deux écritures concurrentes du même lot.
+
+Codes de sortie : 0 succès/aide, 1 erreur, 2 arguments invalides, 130 interruption utilisateur. Aucune connexion à un NAS ni aucun serveur Ollama réel n'ont été utilisés pour les tests de livraison.
+
+## Architecture
+
+- **ImageCatalog.Cli** : CommandLineParser, sélection des fichiers, configuration, annulation et code de sortie.
+- **ImageCatalog.Core** : interfaces `IImageFile`, `IImageFileFactory`, `IPhotoIntelligence`, pipeline borné, barrières entre phases et état de reprise.
+- **ImageCatalog.Formats** : une classe par format, orientation/aperçu avec Magick.NET, écriture XMP indépendante du décodage. Appeler `WriteMetadataAsync` n'ouvre pas l'image.
+- **ImageCatalog.Ollama** : client HTTP `/api/chat`, analyse visuelle, synthèse et révision JSON.
+- **ImageCatalog.Tests** : exécutable de tests d'intégration sans service extérieur ; lance de vraies opérations sur les quatre formats, contrôle les empreintes des originaux et la fusion XMP, puis teste les phases avec une IA simulée et les échanges HTTP Ollama avec un handler simulé. Un échec produit une sortie non nulle. Ce projet se lance avec `dotnet run`, pas `dotnet test`.
+
+.NET 10 LTS ; CommandLineParser 2.9.1 ; Magick.NET-Q8-AnyCPU 15.1.0. Magick.NET est distribué sous licence Apache-2.0 ; ImageMagick et ses bibliothèques natives ont leurs propres notices, distribuées avec le paquet NuGet.
+
+## Publication Windows
+
+```powershell
+dotnet publish ImageCatalog.Cli -c Release -r win-x64 --self-contained true -o publish/win-x64
+.\publish\win-x64\ImageCatalog.Cli.exe --directory '\\nas\photos\Serie' --state 'C:\Temp\serie.json' --dry-run
+```
+
+Les binaires Windows ne sont pas inclus ; les sources et la solution permettent de les construire avec la commande ci-dessus.

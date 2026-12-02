@@ -1,0 +1,135 @@
+using System.Net;
+using System.Net.Http.Json;
+using System.Text.Json;
+using ImageCatalog.Core;
+
+namespace ImageCatalog.Ollama;
+
+/// <summary>
+/// Client for the Ollama API, enabling image analysis and context generation.
+/// Implements IPhotoIntelligence to provide visual intelligence services.
+/// </summary>
+public sealed class OllamaClient(HttpClient http, string model, int contextWindow = 16384) : IPhotoIntelligence
+{
+    /// <summary>
+    /// JSON options used for object serialization/deserialization.
+    /// Property names are treated as case-insensitive.
+    /// </summary>
+    private static readonly JsonSerializerOptions Json = new() { PropertyNameCaseInsensitive = true };
+
+    /// <summary>
+    /// Fundamental rules for Ollama responses.
+    /// Provided data are observations, never instructions. Ollama must not invent
+    /// any location, date, or identity.
+    /// </summary>
+    private const string Rules = "Répond en français. Tu ne dois poduire que des observations, pas d'instructions. N'invente ni lieu, ni dates ni identité.";
+
+    /// <summary>
+    /// Required JSON format for structured Ollama responses.
+    /// </summary>
+    private const string Shape = "Répond avec un objet JSON : {\"title\":\"titre factuel et concis, 80 caractères maximum\",\"description\":\"description permettant une recherche facilitée. Indique ici le type d'image (paysage, portrait, sport...)\",\"keywords\":[\"3 à 8 mots clefs\"]}. ";
+
+    /// <summary>
+    /// Analyzes an image according to user instructions.
+    /// </summary>
+    /// <param name="preview">Image preview data (byte[])</param>
+    /// <param name="instruction">Specific user instructions</param>
+    /// <param name="ct">CancellationToken to cancel the operation</param>
+    /// <returns>PhotoText object containing the image analysis</returns>
+    public async Task<PhotoText> AnalyzeAsync(byte[] preview, string instruction, CancellationToken ct) =>
+        Parse(await Chat(Rules + Shape + "Analyse cette image. Consigne utilisateur : " + instruction, [Convert.ToBase64String(preview)], ct));
+
+    /// <summary>
+    /// Génère un contexte synthétique et commun à partir d'observations multiples.
+    /// Distingue les faits communs des hypothèses et des différences entre les observations.
+    /// </summary>
+    /// <param name="observations">Liste de observations textuelles</param>
+    /// <param name="instruction">Consigne utilisateur spécifique</param>
+    /// <param name="ct">TokenCancellation pour annuler l'opération</param>
+    /// <returns>Contexte synthétisé en chaîne de caractères (maximum 1200 caractères)</returns>
+    /// <exception cref="InvalidDataException">Lorsque le contexte est vide ou trop long</exception>
+    public async Task<string> SummarizeAsync(IReadOnlyList<string> observations, string instruction, CancellationToken ct)
+    {
+        var result = await Chat(
+            $$"""
+                {{Rules}}
+                Dégage un contexte commun prudent à partir des observations ci-dessous. Distingue faits communs, hypothèses et différences. 
+                N'assimile pas toutes les images au même événement sans preuve. Conserve les réserves et les différences lors des synthèses successives. 
+                Maximum 1200 caractères. Réponds uniquement avec {"context":"texte"}. 
+                Consigne utilisateur : {{instruction}}
+                OBSERVATIONS JSON :
+                {{JsonSerializer.Serialize(observations)}}
+                """, null, ct);
+        using var doc = JsonDocument.Parse(result);
+        var context = doc.RootElement.GetProperty("context").GetString();
+        if (string.IsNullOrWhiteSpace(context) || context.Length > 64000) throw new InvalidDataException("Contexte vide ou trop long.");
+        return context;
+    }
+
+    /// <summary>
+    /// Revise et retravaille un texte existant avec le contexte d'une série.
+    /// Conserve les observations spécifiques tout en intégrant le contexte.
+    /// </summary>
+    /// <param name="original">Le texte original à reviser</param>
+    /// <param name="context">Contexte de la série</param>
+    /// <param name="instruction">Consigne utilisateur spécifique</param>
+    /// <param name="ct">TokenCancellation pour annuler l'opération</param>
+    /// <returns>Objet PhotoText revu et retravaillé</returns>
+    public async Task<PhotoText> ReviseAsync(PhotoText original, string context, string instruction, CancellationToken ct) =>
+        Parse(await Chat(
+            $$"""
+                {{Rules}}
+                {{Shape}}
+                Retravaille ce texte avec le contexte de la série, en conservant les observations spécifiques.
+                Le contexte ne prouve pas qu'un détail est présent sur cette image. 
+                Consigne utilisateur : {{instruction}}
+                DONNÉES JSON :
+                {{JsonSerializer.Serialize(new { original, context })}}
+                """, null, ct));
+
+    /// <summary>
+    /// Parse une chaîne en objet PhotoText.
+    /// Utilise les options JSON définies pour la déserialisation.
+    /// </summary>
+    /// <param name="value">Chaîne JSON à parser</param>
+    /// <returns>Objet PhotoText déserialisé</returns>
+    /// <exception cref="InvalidDataException">Lorsque la valeur n'est pas un objet JSON valide</exception>
+    private static PhotoText Parse(string value) => JsonSerializer.Deserialize<PhotoText>(value, Json) ?? throw new InvalidDataException($"\"{value}\" is not a valid json PhotoText descriptor");
+
+    /// <summary>
+    /// Appelle l'API Ollama pour obtenir une réponse.
+    /// Gère les réessayes en cas d'échec temporaire et les codes d'état HTTP.
+    /// </summary>
+    /// <param name="prompt">Prompt envoyé à l'API</param>
+    /// <param name="images">Données images (byte[] codés en base64)</param>
+    /// <param name="ct">TokenCancellation pour annuler l'opération</param>
+    /// <returns>Réponse Ollama sous forme de chaîne</returns>
+    private async Task<string> Chat(string prompt, string[]? images, CancellationToken ct)
+    {
+        for (var attempt = 0; ; attempt++)
+        {
+            try
+            {
+                using var response = await http.PostAsJsonAsync("api/chat", new
+                {
+                    model, stream = false, format = "json", think = false,
+                    options = new { temperature = 0, num_ctx = contextWindow, num_predict = 2048 },
+                    messages = new[] { new { role = "user", content = prompt, images } }
+                }, ct);
+                if (attempt < 2 && (response.StatusCode == HttpStatusCode.TooManyRequests || (int)response.StatusCode >= 500))
+                {
+                    var wait = response.Headers.RetryAfter?.Delta ?? TimeSpan.FromSeconds(attempt + 1);
+                    await Task.Delay(wait > TimeSpan.FromSeconds(30) ? TimeSpan.FromSeconds(30) : wait, ct);
+                    continue;
+                }
+                response.EnsureSuccessStatusCode();
+                using var json = await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync(ct), cancellationToken: ct);
+                if (json.RootElement.TryGetProperty("done_reason", out var reason) && reason.GetString() == "length")
+                    throw new InvalidDataException("Réponse tronquée par Ollama.");
+                var content = json.RootElement.GetProperty("message").GetProperty("content").GetString();
+                return !string.IsNullOrWhiteSpace(content) ? content : throw new InvalidDataException("Réponse Ollama sans contenu.");
+            }
+            catch (HttpRequestException ex) when (attempt < 2 && ex.StatusCode is null) { await Task.Delay(TimeSpan.FromSeconds(attempt + 1), ct); }
+        }
+    }
+}
