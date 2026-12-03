@@ -1,3 +1,4 @@
+using ImageCatalog.Core;
 using System.IO.Enumeration;
 using System.Text.RegularExpressions;
 
@@ -22,8 +23,17 @@ public static class ImageSelection
         var regex = string.IsNullOrEmpty(excludePattern) ? null :
             new Regex(excludePattern, RegexOptions.IgnoreCase, TimeSpan.FromSeconds(1));
         var paths = new List<string>();
-        foreach (var path in Directory.EnumerateFiles(Path.GetFullPath(directory), "*",
-                     recursive ? SearchOption.AllDirectories : SearchOption.TopDirectoryOnly))
+        var root = Path.GetFullPath(directory);
+        token.ThrowIfCancellationRequested();
+        if (ThumbnailCachePath.ContainsDirectory(root)) return [];
+        var files = new FileSystemEnumerable<string>(root, (ref FileSystemEntry entry) => entry.ToFullPath(),
+            new EnumerationOptions { RecurseSubdirectories = recursive, AttributesToSkip = 0, IgnoreInaccessible = false })
+        {
+            ShouldIncludePredicate = (ref FileSystemEntry entry) => !entry.IsDirectory,
+            ShouldRecursePredicate = (ref FileSystemEntry entry) => !token.IsCancellationRequested &&
+                !ThumbnailCachePath.IsDirectory(entry.FileName) && (entry.Attributes & FileAttributes.ReparsePoint) == 0
+        };
+        foreach (var path in files)
         {
             token.ThrowIfCancellationRequested();
             var extension = Path.GetExtension(path);
@@ -33,6 +43,7 @@ public static class ImageSelection
             if (regex?.IsMatch(name) == true) continue;
             paths.Add(path);
         }
+        token.ThrowIfCancellationRequested();
         paths.Sort(StringComparer.Ordinal);
         return [.. paths];
     }

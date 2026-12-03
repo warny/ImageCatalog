@@ -290,6 +290,8 @@ public sealed class StateSession : IDisposable
     /// <summary>Rejects image, XMP, device, and ambiguous Windows artifact names.</summary>
     private static string Validate(string path, IEnumerable<string> imageExtensions, bool isState = false)
     {
+        if (ThumbnailCachePath.ContainsDirectory(path))
+            throw new ArgumentException("Le cache de miniatures .thumb est en lecture seule.");
         var name = System.IO.Path.GetFileName(path);
         if (name.Length == 0 || name != name.TrimEnd('.', ' ') ||
             (OperatingSystem.IsWindows() && (path.StartsWith(@"\\?\", StringComparison.Ordinal) ||
