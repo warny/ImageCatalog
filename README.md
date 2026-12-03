@@ -41,7 +41,7 @@ Dans **Paramètres**, renseignez l’adresse Ollama et un modèle vision utilisa
 Les préférences d’analyse sont enregistrées dans `%LocalAppData%\ImageCatalog\preferences.json`. Le chemin du fichier d’état est relatif au dossier des images par défaut. Choisissez un chemin local absolu pour conserver l’état sur le poste, par exemple si les images sont sur un NAS.
 
 
-La galerie et la vue détaillée consultent le cache mémoire, les sous-répertoires de miniatures configurés, puis le cache Windows avant d’améliorer l’image à partir de l’original. Une consultation trop lente laisse la place au fournisseur suivant. **Actualiser** renouvelle aussi les miniatures dont la taille et la date n’ont pas changé.
+La galerie et la vue détaillée consultent le cache mémoire, les sous-répertoires de miniatures configurés, puis le cache Windows avant d’améliorer l’image à partir de l’original. Une consultation trop lente laisse la place au fournisseur suivant. **Actualiser** renouvelle aussi les miniatures dont la taille et la date n’ont pas changé. Une tuile provisoire déjà visible après un échec de décodage se renouvelle à sa prochaine demande ou lors d’une actualisation manuelle. Les décodages locaux disposent de créneaux distincts des décodages réseau.
 
 Le fichier `thumbnail-providers.json`, livré à côté du CLI et de WPF, utilise par défaut `.thumb/{FileName}.jpg`. Dans l’environnement du propriétaire, Lightcraft associe ainsi `DSC08344.JPG` à `.thumb/DSC08344.JPG.jpg`. Les autres règles explicites peuvent utiliser `{FileNameWithoutExtension}` et `{Extension}`. Les dossiers déclarés sont en lecture seule et exclus de la sélection, y compris avec `--recursive`. Le moteur IA utilise toujours les originaux.
 

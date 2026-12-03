@@ -15,8 +15,9 @@ public sealed class ProgressiveThumbnailService<T>(
 {
     private readonly BoundedLruCache<string, ThumbnailResult<T>> cache = new(capacity);
     private readonly DirectoryIoLanes stamps = new(isRemote ?? DirectoryBrowser.IsRemote, 2, 2);
+    private readonly DirectoryIoLanes originals = new(isRemote ?? DirectoryBrowser.IsRemote, 2, 2);
     private readonly TimeSpan previewBudget = previewTimeout ?? TimeSpan.FromMilliseconds(150);
-    private readonly SemaphoreSlim subDirectorySlots = new(2), windowsSlots = new(2), originalSlots = new(2);
+    private readonly SemaphoreSlim subDirectorySlots = new(2), windowsSlots = new(2);
     private readonly Dictionary<string, Flight> flights = new(StringComparer.Ordinal);
     private readonly object gate = new();
     private IThumbnailProvider<T>[] subDirectories = [];
@@ -63,6 +64,7 @@ public sealed class ProgressiveThumbnailService<T>(
                 var scope = generation;
                 flight = new Flight(
                     ct => ReadFastAsync(path, providers, scope, ct),
+                    (request, ct) => ReadSubDirectoriesAsync(request, providers, null, scope, ct),
                     (request, ct) => ReadOriginalAsync(request, scope, ct));
                 flights.Add(path, flight);
             }
@@ -77,6 +79,14 @@ public sealed class ProgressiveThumbnailService<T>(
             if (!IsCurrent(path, flight)) yield break;
             if (fast.Result is { } preview) yield return preview;
             if (fast.Result?.Quality == ThumbnailQuality.Final) yield break;
+
+            if (fast.RecheckSubDirectories)
+            {
+                var preferred = await WaitForAsync(path, flight, flight.Preferred.Value, subscription.Token).ConfigureAwait(false);
+                subscription.Token.ThrowIfCancellationRequested();
+                if (!IsCurrent(path, flight)) yield break;
+                if (preferred is not null) yield return preferred;
+            }
 
             var final = await WaitForAsync(path, flight, flight.Final.Value, subscription.Token).ConfigureAwait(false);
             token.ThrowIfCancellationRequested();
@@ -116,28 +126,39 @@ public sealed class ProgressiveThumbnailService<T>(
     }
 
     /// <summary>Reads the current stamp, then consults memory, configured subdirectories and Windows in order.</summary>
-    private async Task<(ThumbnailRequest Request, ThumbnailResult<T>? Result)> ReadFastAsync(string path,
+    private async Task<(ThumbnailRequest Request, ThumbnailResult<T>? Result, bool RecheckSubDirectories)> ReadFastAsync(string path,
         IReadOnlyList<IThumbnailProvider<T>> providers, long scope, CancellationToken token)
     {
         var request = new ThumbnailRequest(path, await ReadStampAsync(path, token).ConfigureAwait(false));
         cache.TryGet(path, out var cached);
         if (cached?.Request != request) cached = null;
-        if (cached is { Quality: ThumbnailQuality.Final } or { Source: ThumbnailSource.WindowsCache })
-            return (request, cached);
+        if (cached is { Quality: ThumbnailQuality.Final }) return (request, cached, false);
+        if (cached is { Source: ThumbnailSource.WindowsCache }) return (request, cached, providers.Count != 0);
 
-        ThumbnailResult<T>? result = null;
-        foreach (var provider in providers)
-        {
-            result = await TryPreviewAsync(subDirectorySlots, provider, request, cached, token).ConfigureAwait(false);
-            if (result is not null) break;
-        }
-        result ??= await TryPreviewAsync(windowsSlots, windows, request, null, token).ConfigureAwait(false);
+        var result = await ReadSubDirectoriesAsync(request, providers, cached, scope, token).ConfigureAwait(false);
+        if (result is not null) return (request, result, false);
+        result = await TryPreviewAsync(windowsSlots, windows, request, null, token).ConfigureAwait(false);
         if (result is not null)
         {
             await VerifyStampAsync(request, scope, token).ConfigureAwait(false);
             Remember(result, scope, token);
         }
-        return (request, result);
+        return (request, result, false);
+    }
+
+    /// <summary>Consults configured providers in order without querying the Windows cache again.</summary>
+    private async Task<ThumbnailResult<T>?> ReadSubDirectoriesAsync(ThumbnailRequest request,
+        IReadOnlyList<IThumbnailProvider<T>> providers, ThumbnailResult<T>? cached, long scope, CancellationToken token)
+    {
+        foreach (var provider in providers)
+        {
+            var result = await TryPreviewAsync(subDirectorySlots, provider, request, cached, token).ConfigureAwait(false);
+            if (result is null) continue;
+            await VerifyStampAsync(request, scope, token).ConfigureAwait(false);
+            Remember(result, scope, token);
+            return result;
+        }
+        return null;
     }
 
     /// <summary>Abandons a slow cache consultation without releasing its slot or publishing a late result.</summary>
@@ -211,7 +232,7 @@ public sealed class ProgressiveThumbnailService<T>(
         ThumbnailResult<T>? result;
         try
         {
-            result = await RunAsync(originalSlots, () => original.Read(request, token), token, dedicated: true).ConfigureAwait(false);
+            result = await originals.RunAsync(request.Path, () => original.Read(request, token), token, dedicated: true).ConfigureAwait(false);
         }
         catch (ThumbnailSourceChangedException)
         {
@@ -259,23 +280,30 @@ public sealed class ProgressiveThumbnailService<T>(
         finally { slots.Release(); }
     }
 
-    /// <summary>Shares two lazy stages among subscribers for the same path.</summary>
+    /// <summary>Shares the lazy lookup, optional preview improvement and final decode for one path.</summary>
     private sealed class Flight
     {
         private readonly CancellationTokenSource cancellation = new();
         private bool disposed;
         public CancellationToken Token { get; }
-        public Lazy<Task<(ThumbnailRequest Request, ThumbnailResult<T>? Result)>> Fast { get; }
+        public Lazy<Task<(ThumbnailRequest Request, ThumbnailResult<T>? Result, bool RecheckSubDirectories)>> Fast { get; }
+        public Lazy<Task<ThumbnailResult<T>?>> Preferred { get; }
         public Lazy<Task<ThumbnailResult<T>>> Final { get; }
         public int Subscribers { get; set; }
 
         /// <summary>Creates a request whose final decode starts only when a consumer requests it.</summary>
-        public Flight(Func<CancellationToken, Task<(ThumbnailRequest Request, ThumbnailResult<T>? Result)>> fast,
+        public Flight(Func<CancellationToken, Task<(ThumbnailRequest Request, ThumbnailResult<T>? Result, bool RecheckSubDirectories)>> fast,
+            Func<ThumbnailRequest, CancellationToken, Task<ThumbnailResult<T>?>> preferred,
             Func<ThumbnailRequest, CancellationToken, Task<ThumbnailResult<T>>> final)
         {
             Token = cancellation.Token;
             Fast = new(() => Observe(fast(Token)));
+            Preferred = new(() => Observe(RecheckAsync()));
             Final = new(() => Observe(DecodeAsync()));
+
+            /// <summary>Rechecks the higher-priority providers after publishing a cached Windows preview.</summary>
+            async Task<ThumbnailResult<T>?> RecheckAsync() =>
+                await preferred((await Fast.Value.ConfigureAwait(false)).Request, Token).ConfigureAwait(false);
 
             /// <summary>Waits for the initial stage before starting the original provider.</summary>
             async Task<ThumbnailResult<T>> DecodeAsync() =>
@@ -295,7 +323,8 @@ public sealed class ProgressiveThumbnailService<T>(
         public void Finish()
         {
             Cancel();
-            var active = Final.IsValueCreated ? (Task)Final.Value : Fast.IsValueCreated ? Fast.Value : Task.CompletedTask;
+            Task active = Final.IsValueCreated ? Final.Value : Preferred.IsValueCreated ? Preferred.Value :
+                Fast.IsValueCreated ? Fast.Value : Task.CompletedTask;
             _ = active.ContinueWith(_ => DisposeCancellation(), CancellationToken.None,
                 TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
         }

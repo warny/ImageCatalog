@@ -18,6 +18,13 @@ public sealed record ThumbnailSubDirectory(string Name, string FileNamePattern)
         _ => Path.GetExtension(original)
     });
 
+    /// <summary>Returns the computed filename only if it is a safe, nonempty portable segment.</summary>
+    public string? ResolveSafeFileName(string original)
+    {
+        var name = ResolveFileName(original);
+        return ThumbnailProvidersConfiguration.IsSafeSegment(name) ? name : null;
+    }
+
     /// <summary>Validates literal characters, recognized tokens, and the resulting filename shape.</summary>
     internal bool IsValid() =>
         ThumbnailProvidersConfiguration.IsSafeSegment(Name) &&

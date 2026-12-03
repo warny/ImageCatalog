@@ -26,6 +26,11 @@ internal static class ProgressiveThumbnailTests
         await CheckConfigurationAsync(root, assert);
         await CheckIndexInvalidationAsync(root, assert);
         await CheckLateRefreshAsync(root, assert);
+        await CheckOriginalLanesAsync(assert);
+        await CheckClassificationAsync(assert);
+        await CheckWindowsReevaluationAsync(assert);
+        CheckCalculatedNames(assert);
+        await CheckIndexWorkLimitAsync(assert);
     }
 
     /// <summary>Checks exact names, case collisions, staleness and bounded read-only disk access.</summary>
@@ -554,6 +559,183 @@ internal static class ProgressiveThumbnailTests
         {
             release.Set();
             await WaitUntilAsync(() => Volatile.Read(ref finished) == 1);
+        }
+    }
+
+    /// <summary>Checks that canceled network decodes keep their slots without delaying a local original.</summary>
+    private static async Task CheckOriginalLanesAsync(Action<bool, string> assert)
+    {
+        using var release = new ManualResetEventSlim();
+        using var cancel = new CancellationTokenSource();
+        int entered = 0, active = 0;
+        var service = new ProgressiveThumbnailService<string>(new Provider((_, _) => null),
+            new Provider((request, _) =>
+            {
+                if (!request.Path.StartsWith("remote", StringComparison.Ordinal))
+                    return Result(request, request.Path, ThumbnailSource.Original);
+                var number = Interlocked.Increment(ref entered);
+                if (number <= 2)
+                {
+                    Interlocked.Increment(ref active);
+                    try
+                    {
+                        if (!release.Wait(TimeSpan.FromSeconds(8))) throw new TimeoutException(request.Path);
+                        return Result(request, "obsolete", ThumbnailSource.Original);
+                    }
+                    finally { Interlocked.Decrement(ref active); }
+                }
+                return Result(request, "fresh", ThumbnailSource.Original);
+            }), readStamp: _ => new(1, 1), isRemote: path => path.StartsWith("remote", StringComparison.Ordinal));
+        var pending = Enumerable.Range(0, 3).Select(i => service.LoadAsync($"remote-{i}", cancel.Token)).ToArray();
+        try
+        {
+            await WaitUntilAsync(() => Volatile.Read(ref active) == 2);
+            cancel.Cancel();
+            await service.SetSubDirectoryProviders([]);
+            var watch = Stopwatch.StartNew();
+            assert(await service.LoadAsync("local-original", default).WaitAsync(TimeSpan.FromSeconds(4)) == "local-original" &&
+                active == 2 && entered == 2, "A local original renders while both network decode slots stay occupied");
+            Console.WriteLine(FormattableString.Invariant(
+                $"K1 simulation | local_final_ms={watch.Elapsed.TotalMilliseconds:F1} network_decodes_active={active}"));
+            foreach (var task in pending)
+            {
+                try { await task; assert(false, "Old requests must not publish after navigation"); }
+                catch (OperationCanceledException) { }
+            }
+            release.Set();
+            await WaitUntilAsync(() => Volatile.Read(ref active) == 0);
+            assert(await service.LoadAsync("remote-0", default) == "fresh" && entered == 3,
+                "Late network results never repopulate the memory cache");
+        }
+        finally
+        {
+            release.Set();
+            await WaitUntilAsync(() => Volatile.Read(ref active) == 0);
+        }
+    }
+
+    /// <summary>Verifies that a potentially blocking drive classifier is bounded and asynchronous.</summary>
+    private static async Task CheckClassificationAsync(Action<bool, string> assert)
+    {
+        using var release = new ManualResetEventSlim();
+        using var cancel = new CancellationTokenSource();
+        int entered = 0;
+        var lanes = new ImageCatalog.Wpf.Features.DirectoryNavigation.DirectoryIoLanes(_ =>
+        {
+            Interlocked.Increment(ref entered);
+            if (!release.Wait(TimeSpan.FromSeconds(8))) throw new TimeoutException();
+            return true;
+        }, 2, 2);
+        // Keep the call's synchronous prefix distinct from its returned task.
+        var returned = new TaskCompletionSource<Task<int>[]>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var caller = Task.Run(() => returned.SetResult(Enumerable.Range(0, 4)
+            .Select(i => lanes.RunAsync($"mapped-{i}", () => i, cancel.Token)).ToArray()));
+        try
+        {
+            var pending = await returned.Task.WaitAsync(TimeSpan.FromSeconds(4));
+            await WaitUntilAsync(() => Volatile.Read(ref entered) == 2);
+            cancel.Cancel();
+            release.Set();
+            try { await Task.WhenAll(pending); }
+            catch (OperationCanceledException) { }
+            assert(entered == 2, "Only two classifications run and the caller returns without waiting for either");
+        }
+        finally
+        {
+            release.Set();
+            await caller;
+        }
+    }
+
+    /// <summary>Rechecks a preferred provider after publishing a cached Windows preview without delay.</summary>
+    private static async Task CheckWindowsReevaluationAsync(Action<bool, string> assert)
+    {
+        using var release = new ManualResetEventSlim();
+        int available = 0, windowsReads = 0;
+        var service = new ProgressiveThumbnailService<string>(new Provider((request, _) =>
+        {
+            windowsReads++;
+            return Result(request, "windows", ThumbnailSource.WindowsCache);
+        }), new Provider((_, _) => throw new InvalidDataException("Original unavailable.")),
+            readStamp: _ => new(1, 1), previewTimeout: TimeSpan.FromSeconds(3));
+        await service.SetSubDirectoryProviders([new Provider((request, _) =>
+        {
+            if (Volatile.Read(ref available) == 0) return null;
+            if (!release.Wait(TimeSpan.FromSeconds(5))) throw new TimeoutException();
+            return Result(request, "external", ThumbnailSource.SubDirectoryCache);
+        })]);
+        using var first = new TileLease(new ImageThumbnailViewModel<string>("original", service));
+        await first.Model.LoadAsync();
+        assert(first.Model.Preview == "windows", "The initially missing preferred provider falls back to Windows");
+        Interlocked.Exchange(ref available, 1);
+
+        await using var retry = service.StreamAsync("original", default).GetAsyncEnumerator();
+        try
+        {
+            assert(await retry.MoveNextAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(1)) && retry.Current.Pixels == "windows",
+                "The memory preview publishes without waiting for a preferred provider");
+            var improving = retry.MoveNextAsync().AsTask();
+            release.Set();
+            assert(await improving && retry.Current.Pixels == "external" && windowsReads == 1,
+                "A newly available preferred preview can improve the cached Windows raster");
+        }
+        finally { release.Set(); }
+    }
+
+    /// <summary>Validates actual substitutions rather than accepting a matching invalid filesystem entry.</summary>
+    private static void CheckCalculatedNames(Action<bool, string> assert)
+    {
+        string[] originals = [".profil", "été{Extension}", "portrait", "CON.JPG", ".jpg"];
+        var defaultRule = ThumbnailProvidersConfiguration.Default.SubDirectories[0];
+        var standard = new SubDirectoryThumbnailIndex([".profil.jpg", "été{Extension}.jpg", "portrait.jpg"],
+            defaultRule, originals);
+        assert(standard.Find(".profil") == ".profil.jpg" && standard.Find("été{Extension}") == "été{Extension}.jpg" &&
+            standard.Find("portrait") == "portrait.jpg", "Dot-leading, literal braces, Unicode and extensionless names work");
+        var stem = new SubDirectoryThumbnailIndex(["CON", "portrait"], new("preview", "{FileNameWithoutExtension}"), originals);
+        assert(stem.Find("CON.JPG") is null && stem.Find(".jpg") is null && stem.Find("portrait") == "portrait",
+            "Actual reserved or empty names are rejected and a normal stem still matches");
+        var extension = new ThumbnailSubDirectory("preview", "{Extension}");
+        assert(extension.ResolveSafeFileName("portrait") is null &&
+            new ThumbnailSubDirectory("preview", "{FileNameWithoutExtension}.").ResolveSafeFileName("portrait.JPG") is null,
+            "An absent extension or a trailing dot cannot become a cache lookup");
+    }
+
+    /// <summary>Verifies successive invalidation scopes share the same two subdirectory worker slots.</summary>
+    private static async Task CheckIndexWorkLimitAsync(Action<bool, string> assert)
+    {
+        using var release = new ManualResetEventSlim();
+        int entered = 0, active = 0;
+        var provider = new Provider((_, _) =>
+        {
+            Interlocked.Increment(ref entered);
+            Interlocked.Increment(ref active);
+            try
+            {
+                if (!release.Wait(TimeSpan.FromSeconds(8))) throw new TimeoutException();
+                return null;
+            }
+            finally { Interlocked.Decrement(ref active); }
+        });
+        var service = new ProgressiveThumbnailService<string>(new Provider((_, _) => null),
+            new Provider((request, _) => Result(request, "final", ThumbnailSource.Original)),
+            readStamp: _ => new(1, 1), previewTimeout: TimeSpan.FromMilliseconds(200));
+        await service.SetSubDirectoryProviders([provider]);
+        var old = Task.WhenAll(service.LoadAsync("a", default), service.LoadAsync("b", default));
+        try
+        {
+            await WaitUntilAsync(() => Volatile.Read(ref active) == 2);
+            await old;
+            for (int i = 0; i < 3; i++)
+            {
+                await service.SetSubDirectoryProviders([provider]);
+                assert(await service.LoadAsync($"new-{i}", default) == "final" && entered == 2 && active == 2,
+                    "Repeated index scopes cannot create a third active subdirectory operation");
+            }
+        }
+        finally
+        {
+            release.Set();
+            await WaitUntilAsync(() => Volatile.Read(ref active) == 0);
         }
     }
 

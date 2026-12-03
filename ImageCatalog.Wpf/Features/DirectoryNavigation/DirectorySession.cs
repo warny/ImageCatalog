@@ -24,13 +24,19 @@ public interface IDirectoryBrowser
 /// <summary>Bounds local and network reads independently while holding the slot until the operation returns.</summary>
 internal sealed class DirectoryIoLanes(Func<string, bool> isRemote, int localLimit, int remoteLimit)
 {
+    private static readonly SemaphoreSlim classificationSlots = new(2);
     private readonly SemaphoreSlim local = new(localLimit);
     private readonly SemaphoreSlim remote = new(remoteLimit);
 
     /// <summary>Runs one filesystem operation off the caller's thread in its matching lane.</summary>
     public async Task<T> RunAsync<T>(string path, Func<T> operation, CancellationToken token, bool dedicated = false)
     {
-        var gate = isRemote(path) ? remote : local;
+        // Drive classification can call Win32. Queue it only after reserving a worker slot.
+        await classificationSlots.WaitAsync(token).ConfigureAwait(false);
+        bool network;
+        try { network = await Task.Run(() => isRemote(path), token).ConfigureAwait(false); }
+        finally { classificationSlots.Release(); }
+        var gate = network ? remote : local;
         await gate.WaitAsync(token).ConfigureAwait(false);
         try
         {

@@ -21,7 +21,7 @@ public sealed class SubDirectoryThumbnailIndex
         canEstablishExactMatch = originals is not null || definition.FileNamePattern == "{FileName}.jpg";
         if (originals is not null)
         {
-            var names = originals.Distinct(StringComparer.Ordinal).Select(definition.ResolveFileName).ToArray();
+            var names = originals.Distinct(StringComparer.Ordinal).Select(definition.ResolveSafeFileName).OfType<string>().ToArray();
             foreach (var group in names.GroupBy(name => name, StringComparer.Ordinal))
                 if (group.Count() > 1) exactCollisions.Add(group.Key);
             foreach (var group in names.GroupBy(name => name, StringComparer.OrdinalIgnoreCase))
@@ -39,8 +39,8 @@ public sealed class SubDirectoryThumbnailIndex
     /// <summary>Finds the exact name first, then a unique case-insensitive match.</summary>
     public string? Find(string original)
     {
-        var name = definition.ResolveFileName(original);
-        if (exactCollisions.Contains(name)) return null;
+        var name = definition.ResolveSafeFileName(original);
+        if (name is null || exactCollisions.Contains(name)) return null;
         if (canEstablishExactMatch && exact.TryGetValue(name, out var path)) return path;
         return uniqueOriginals.Contains(name) ? folded.GetValueOrDefault(name) : null;
     }
