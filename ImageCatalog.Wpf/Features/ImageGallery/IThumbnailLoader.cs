@@ -17,5 +17,5 @@ public interface IThumbnailLoader<TThumbnail> where TThumbnail : class
     }
 
     /// <summary>Changes or refreshes the directory associated with the display request.</summary>
-    void OpenDirectory(string? directory) { }
+    void OpenDirectory(string? directory, IReadOnlyList<string>? originals = null, bool refresh = false) { }
 }

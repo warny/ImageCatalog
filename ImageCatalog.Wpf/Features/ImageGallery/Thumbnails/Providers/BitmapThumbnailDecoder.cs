@@ -22,20 +22,20 @@ internal static class BitmapThumbnailDecoder
     /// <summary>Reads the current original through a read-only stream and verifies its stamp around decoding.</summary>
     internal static ThumbnailResult<BitmapSource> ReadOriginal(ThumbnailRequest request, CancellationToken token)
     {
-        if (SourceStamp.Read(request.Path) != request.Stamp) throw new IOException("Image modifiée avant la lecture.");
+        if (SourceStamp.Read(request.Path) != request.Stamp) throw new ThumbnailSourceChangedException(request.Path);
         using var stream = File.OpenRead(request.Path);
         BitmapSource bitmap;
         try { bitmap = Decode(stream, Path.GetExtension(request.Path), token); }
         catch (FileFormatException ex) { throw new InvalidDataException(ex.Message, ex); }
-        if (SourceStamp.Read(request.Path) != request.Stamp) throw new IOException("Image modifiée pendant la lecture.");
+        if (SourceStamp.Read(request.Path) != request.Stamp) throw new ThumbnailSourceChangedException(request.Path);
         return Result(bitmap, request, ThumbnailSource.Original, ThumbnailQuality.Final);
     }
 
-    /// <summary>Decodes the bounded JPEG preview and applies only its own EXIF orientation.</summary>
-    internal static ThumbnailResult<BitmapSource> ReadNas(Stream stream, ThumbnailRequest request, SourceStamp stamp,
+    /// <summary>Decodes a bounded external preview using only its own EXIF orientation.</summary>
+    internal static ThumbnailResult<BitmapSource> ReadSubDirectory(Stream stream, string path, ThumbnailRequest request, SourceStamp stamp,
         CancellationToken token)
     {
-        try { return Result(Decode(stream, ".jpg", token, external: true), request, ThumbnailSource.NasCache, ThumbnailQuality.Preview, stamp); }
+        try { return Result(Decode(stream, Path.GetExtension(path), token, external: true), request, ThumbnailSource.SubDirectoryCache, ThumbnailQuality.Preview, stamp); }
         catch (FileFormatException ex) { throw new InvalidDataException(ex.Message, ex); }
     }
 
@@ -46,14 +46,12 @@ internal static class BitmapThumbnailDecoder
         token.ThrowIfCancellationRequested();
         // Delay pixel loading while inspecting the first frame's dimensions.
         var decoder = BitmapDecoder.Create(stream, BitmapCreateOptions.DelayCreation, BitmapCacheOption.None);
-        if (external && decoder is not JpegBitmapDecoder)
-            throw new InvalidDataException("La miniature NAS doit être un fichier JPEG.");
         var frame = decoder.Frames[0];
         int width = frame.PixelWidth;
         int height = frame.PixelHeight;
         if (external && (width <= 0 || height <= 0 || width > 4096 || height > 4096 ||
             (long)width * height > 4_000_000))
-            throw new InvalidDataException("Dimensions de la miniature NAS hors limites.");
+            throw new InvalidDataException("Dimensions de la miniature externe hors limites.");
         token.ThrowIfCancellationRequested();
         stream.Position = 0;
         var bitmap = new BitmapImage();

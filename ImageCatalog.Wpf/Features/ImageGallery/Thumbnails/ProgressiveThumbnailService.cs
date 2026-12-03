@@ -3,37 +3,43 @@ using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using ImageCatalog.Core;
 using ImageCatalog.Wpf.Infrastructure;
+using ImageCatalog.Wpf.Features.DirectoryNavigation;
 
 namespace ImageCatalog.Wpf.Features.ImageGallery.Thumbnails;
 
 /// <summary>Shares visible requests and separates waiters for cache reads from original decodes.</summary>
 public sealed class ProgressiveThumbnailService<T>(
     IThumbnailProvider<T> windows, IThumbnailProvider<T> original, long capacity = 64L * 1024 * 1024,
-    Func<string, SourceStamp>? readStamp = null) : IThumbnailLoader<T> where T : class
+    Func<string, SourceStamp>? readStamp = null, Func<string, bool>? isRemote = null,
+    TimeSpan? previewTimeout = null) : IThumbnailLoader<T> where T : class
 {
     private readonly BoundedLruCache<string, ThumbnailResult<T>> cache = new(capacity);
-    private readonly SemaphoreSlim stampSlots = new(4), nasSlots = new(2), windowsSlots = new(2), originalSlots = new(2);
+    private readonly DirectoryIoLanes stamps = new(isRemote ?? DirectoryBrowser.IsRemote, 2, 2);
+    private readonly TimeSpan previewBudget = previewTimeout ?? TimeSpan.FromMilliseconds(150);
+    private readonly SemaphoreSlim subDirectorySlots = new(2), windowsSlots = new(2), originalSlots = new(2);
     private readonly Dictionary<string, Flight> flights = new(StringComparer.Ordinal);
     private readonly object gate = new();
-    private IThumbnailProvider<T>? nas;
+    private IThumbnailProvider<T>[] subDirectories = [];
     private long generation;
 
     /// <summary>Changes the directory index and expires cached previews and outstanding publications.</summary>
-    public void SetNasProvider(IThumbnailProvider<T>? provider)
+    public Task SetSubDirectoryProviders(IReadOnlyList<IThumbnailProvider<T>> providers, string? refreshDirectory = null)
     {
-        IDisposable? retired;
+        IDisposable[] retired;
         Flight[] previous;
         lock (gate)
         {
-            retired = nas as IDisposable;
-            nas = provider;
+            retired = subDirectories.Where(provider => !providers.Contains(provider)).OfType<IDisposable>().ToArray();
+            subDirectories = [.. providers];
             generation++;
-            cache.RemoveWhere((_, item) => item.Quality == ThumbnailQuality.Preview);
+            if (refreshDirectory is not null)
+                cache.RemoveWhere(path => string.Equals(Path.GetDirectoryName(path), refreshDirectory,
+                    OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal));
             previous = [.. flights.Values];
             flights.Clear();
         }
         foreach (var flight in previous) flight.Cancel();
-        if (!ReferenceEquals(retired, provider)) retired?.Dispose();
+        return Task.WhenAll(retired.Select(provider => Task.Run(provider.Dispose)));
     }
 
     /// <inheritdoc />
@@ -53,25 +59,26 @@ public sealed class ProgressiveThumbnailService<T>(
         {
             if (!flights.TryGetValue(path, out flight!))
             {
-                var provider = nas;
+                var providers = subDirectories;
                 var scope = generation;
                 flight = new Flight(
-                    ct => ReadFastAsync(path, provider, scope, ct),
+                    ct => ReadFastAsync(path, providers, scope, ct),
                     (request, ct) => ReadOriginalAsync(request, scope, ct));
                 flights.Add(path, flight);
             }
             flight.Subscribers++;
         }
 
+        using var subscription = CancellationTokenSource.CreateLinkedTokenSource(token, flight.Token);
         try
         {
-            var fast = await flight.Fast.Value.WaitAsync(token).ConfigureAwait(false);
+            var fast = await WaitForAsync(path, flight, flight.Fast.Value, subscription.Token).ConfigureAwait(false);
             token.ThrowIfCancellationRequested();
             if (!IsCurrent(path, flight)) yield break;
             if (fast.Result is { } preview) yield return preview;
             if (fast.Result?.Quality == ThumbnailQuality.Final) yield break;
 
-            var final = await flight.Final.Value.WaitAsync(token).ConfigureAwait(false);
+            var final = await WaitForAsync(path, flight, flight.Final.Value, subscription.Token).ConfigureAwait(false);
             token.ThrowIfCancellationRequested();
             if (IsCurrent(path, flight)) yield return final;
         }
@@ -87,52 +94,138 @@ public sealed class ProgressiveThumbnailService<T>(
         }
     }
 
+    /// <summary>Detaches a failed source generation before subscribers can retry the same path.</summary>
+    private async Task<TResult> WaitForAsync<TResult>(string path, Flight flight, Task<TResult> work,
+        CancellationToken token)
+    {
+        try { return await work.WaitAsync(token).ConfigureAwait(false); }
+        catch (ThumbnailSourceChangedException)
+        {
+            lock (gate)
+            {
+                if (flights.GetValueOrDefault(path) == flight) flights.Remove(path);
+            }
+            throw;
+        }
+    }
+
     /// <summary>Checks that publication still belongs to the active directory and path.</summary>
     private bool IsCurrent(string path, Flight flight)
     {
         lock (gate) return flights.GetValueOrDefault(path) == flight && !flight.Token.IsCancellationRequested;
     }
 
-    /// <summary>Reads the current stamp, then consults memory, NAS and Windows in order.</summary>
+    /// <summary>Reads the current stamp, then consults memory, configured subdirectories and Windows in order.</summary>
     private async Task<(ThumbnailRequest Request, ThumbnailResult<T>? Result)> ReadFastAsync(string path,
-        IThumbnailProvider<T>? provider, long scope, CancellationToken token)
+        IReadOnlyList<IThumbnailProvider<T>> providers, long scope, CancellationToken token)
     {
-        var stamp = await RunAsync(stampSlots, () => readStamp is null ? SourceStamp.Read(path) : readStamp(path), token).ConfigureAwait(false);
-        var request = new ThumbnailRequest(path, stamp);
-        if (cache.TryGet(path, out var cached) && cached!.Request == request &&
-            (cached.Quality == ThumbnailQuality.Final || cached.Source != ThumbnailSource.NasCache ||
-                provider is not IThumbnailPreviewValidator<T> validator ||
-                await RunAsync(nasSlots, () => validator.IsCurrent(cached), token, dedicated: true).ConfigureAwait(false)))
+        var request = new ThumbnailRequest(path, await ReadStampAsync(path, token).ConfigureAwait(false));
+        cache.TryGet(path, out var cached);
+        if (cached?.Request != request) cached = null;
+        if (cached is { Quality: ThumbnailQuality.Final } or { Source: ThumbnailSource.WindowsCache })
             return (request, cached);
 
-        var result = await TryPreviewAsync(nasSlots, provider, request, token).ConfigureAwait(false) ??
-            await TryPreviewAsync(windowsSlots, windows, request, token).ConfigureAwait(false);
-        if (result is not null) Remember(result, scope, token);
+        ThumbnailResult<T>? result = null;
+        foreach (var provider in providers)
+        {
+            result = await TryPreviewAsync(subDirectorySlots, provider, request, cached, token).ConfigureAwait(false);
+            if (result is not null) break;
+        }
+        result ??= await TryPreviewAsync(windowsSlots, windows, request, null, token).ConfigureAwait(false);
+        if (result is not null)
+        {
+            await VerifyStampAsync(request, scope, token).ConfigureAwait(false);
+            Remember(result, scope, token);
+        }
         return (request, result);
     }
 
-    /// <summary>Attempts an external cache and treats expected provider failures as cache misses.</summary>
-    private static async Task<ThumbnailResult<T>?> TryPreviewAsync(SemaphoreSlim slots, IThumbnailProvider<T>? provider,
-        ThumbnailRequest request, CancellationToken token)
+    /// <summary>Abandons a slow cache consultation without releasing its slot or publishing a late result.</summary>
+    private async Task<ThumbnailResult<T>?> TryPreviewAsync(SemaphoreSlim slots, IThumbnailProvider<T> provider,
+        ThumbnailRequest request, ThumbnailResult<T>? cached, CancellationToken token)
     {
-        if (provider is null) return null;
+
+        var attempt = CancellationTokenSource.CreateLinkedTokenSource(token);
+        var attemptToken = attempt.Token;
+        var work = RunAsync(slots, () =>
+        {
+            if (cached is not null && (provider is not IThumbnailPreviewValidator<T> validator || validator.IsCurrent(cached)))
+                return cached;
+            return provider.Read(request, attemptToken);
+        }, attemptToken, dedicated: true);
         try
         {
-            var result = await RunAsync(slots, () => provider.Read(request, token), token, dedicated: true).ConfigureAwait(false);
+            var result = await work.WaitAsync(previewBudget, token).ConfigureAwait(false);
             return result?.Request == request ? result with { Quality = ThumbnailQuality.Preview } : null;
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or
+        catch (Exception ex) when (ex is TimeoutException or IOException or UnauthorizedAccessException or InvalidDataException or
             COMException or NotSupportedException or InvalidOperationException or ArgumentException or
             System.ComponentModel.Win32Exception or System.Security.SecurityException)
         {
             return null;
+        }
+        finally
+        {
+            _ = FinishAttemptAsync(work, attempt);
+        }
+    }
+
+    /// <summary>Cancels a queued attempt and observes work until its worker really exits.</summary>
+    private static async Task FinishAttemptAsync(Task work, CancellationTokenSource attempt)
+    {
+        try
+        {
+            if (!work.IsCompleted) await attempt.CancelAsync().ConfigureAwait(false);
+        }
+        catch (AggregateException ex) { System.Diagnostics.Trace.TraceWarning(ex.ToString()); }
+
+        try { await work.ConfigureAwait(false); }
+        catch (Exception) { /* Observed after detaching the provider from the visible request. */ }
+        finally { attempt.Dispose(); }
+    }
+
+    /// <summary>Reads a source identity in the local or network metadata lane.</summary>
+    private Task<SourceStamp> ReadStampAsync(string path, CancellationToken token) =>
+        stamps.RunAsync(path, () => readStamp is null ? SourceStamp.Read(path) : readStamp(path), token, dedicated: true);
+
+    /// <summary>Invalidates the old pixels if a fresh source check confirms a change.</summary>
+    private async Task VerifyStampAsync(ThumbnailRequest request, long scope, CancellationToken token)
+    {
+        if (await ReadStampAsync(request.Path, token).ConfigureAwait(false) == request.Stamp) return;
+        Expire(request, scope);
+        throw new ThumbnailSourceChangedException(request.Path);
+    }
+
+    /// <summary>Removes only the obsolete version belonging to the current directory epoch.</summary>
+    private void Expire(ThumbnailRequest request, long scope)
+    {
+        lock (gate)
+        {
+            if (scope == generation) cache.RemoveWhere((_, item) => item.Request == request);
         }
     }
 
     /// <summary>Decodes a verified original using the heavy-work slots.</summary>
     private async Task<ThumbnailResult<T>> ReadOriginalAsync(ThumbnailRequest request, long scope, CancellationToken token)
     {
-        var result = await RunAsync(originalSlots, () => original.Read(request, token), token, dedicated: true).ConfigureAwait(false);
+        ThumbnailResult<T>? result;
+        try
+        {
+            result = await RunAsync(originalSlots, () => original.Read(request, token), token, dedicated: true).ConfigureAwait(false);
+        }
+        catch (ThumbnailSourceChangedException)
+        {
+            Expire(request, scope);
+            throw;
+        }
+        catch (Exception ex) when (DirectorySession.IsFileError(ex) || ex is COMException or InvalidOperationException)
+        {
+            // Keep the original error on an inconclusive recheck. Confirmed changes invalidate the old preview.
+            try { await VerifyStampAsync(request, scope, token).ConfigureAwait(false); }
+            catch (Exception check) when (check is not ThumbnailSourceChangedException && DirectorySession.IsFileError(check)) { }
+            throw;
+        }
+        await VerifyStampAsync(request, scope, token).ConfigureAwait(false);
         if (result is null || result.Request != request || result.Quality != ThumbnailQuality.Final)
             throw new InvalidDataException("Aperçu original indisponible.");
         Remember(result, scope, token);

@@ -1,3 +1,4 @@
+using ImageCatalog.Core;
 using System.Windows.Media.Imaging;
 using ImageCatalog.Wpf.Features.ImageGallery.Thumbnails;
 using ImageCatalog.Wpf.Features.ImageGallery.Thumbnails.Providers;
@@ -5,7 +6,7 @@ using ImageCatalog.Wpf.Features.ImageGallery.Thumbnails.Providers;
 namespace ImageCatalog.Wpf.Features.ImageGallery;
 
 /// <summary>Composes the WPF thumbnail providers for the shared gallery and details views.</summary>
-public sealed class ThumbnailLoader : IThumbnailLoader<BitmapSource>
+public sealed class ThumbnailLoader(ThumbnailProvidersConfiguration? configuration = null) : IThumbnailLoader<BitmapSource>
 {
     private readonly ProgressiveThumbnailService<BitmapSource> service = new(new WindowsThumbnailProvider(), new OriginalProvider());
 
@@ -17,8 +18,14 @@ public sealed class ThumbnailLoader : IThumbnailLoader<BitmapSource>
         service.StreamAsync(path, token);
 
     /// <inheritdoc />
-    public void OpenDirectory(string? directory) => service.SetNasProvider(directory is null ? null :
-        new NasThumbnailProvider<BitmapSource>(directory, BitmapThumbnailDecoder.ReadNas));
+    public void OpenDirectory(string? directory, IReadOnlyList<string>? originals = null, bool refresh = false) =>
+        _ = service.SetSubDirectoryProviders(directory is null ? [] :
+            (configuration ?? ThumbnailProvidersConfiguration.Current).SubDirectories.Select(definition =>
+                new SubDirectoryThumbnailProvider<BitmapSource>(directory, definition,
+                    BitmapThumbnailDecoder.ReadSubDirectory, originals)).ToArray(), refresh ? directory : null);
+
+    /// <summary>Closes the directory and waits for its watchers to be disposed off the dispatcher.</summary>
+    public Task CloseDirectoryAsync() => service.SetSubDirectoryProviders([]);
 
     /// <summary>Supplies verified final rasters using the existing WPF decoding rules.</summary>
     private sealed class OriginalProvider : IThumbnailProvider<BitmapSource>

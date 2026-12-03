@@ -1,3 +1,4 @@
+using ImageCatalog.Core;
 using System.IO;
 using System.Security;
 using ImageCatalog.Formats;
@@ -27,17 +28,21 @@ internal sealed class DirectoryIoLanes(Func<string, bool> isRemote, int localLim
     private readonly SemaphoreSlim remote = new(remoteLimit);
 
     /// <summary>Runs one filesystem operation off the caller's thread in its matching lane.</summary>
-    public async Task<T> RunAsync<T>(string path, Func<T> operation, CancellationToken token)
+    public async Task<T> RunAsync<T>(string path, Func<T> operation, CancellationToken token, bool dedicated = false)
     {
         var gate = isRemote(path) ? remote : local;
         await gate.WaitAsync(token).ConfigureAwait(false);
-        try { return await Task.Run(operation, token).ConfigureAwait(false); }
+        try
+        {
+            var options = dedicated ? TaskCreationOptions.LongRunning : TaskCreationOptions.None;
+            return await Task.Factory.StartNew(operation, token, options, TaskScheduler.Default).ConfigureAwait(false);
+        }
         finally { gate.Release(); }
     }
 }
 
 /// <summary>Runs filesystem operations away from the calling thread.</summary>
-public sealed class DirectoryBrowser : IDirectoryBrowser
+public sealed class DirectoryBrowser(ThumbnailProvidersConfiguration? thumbnailProviders = null) : IDirectoryBrowser
 {
     private readonly DirectoryIoLanes scans = new(IsRemote, localLimit: 2, remoteLimit: 2);
     private readonly DirectoryIoLanes childListings = new(IsRemote, localLimit: 4, remoteLimit: 4);
@@ -47,7 +52,7 @@ public sealed class DirectoryBrowser : IDirectoryBrowser
         scans.RunAsync(path, () => Scan(path, token), token);
 
     /// <summary>Classifies UNC paths and Windows mapped network drives without opening their contents.</summary>
-    private static bool IsRemote(string path)
+    internal static bool IsRemote(string path)
     {
         if (path.TrimStart().Replace('/', '\\').StartsWith(@"\\", StringComparison.Ordinal)) return true;
         if (!OperatingSystem.IsWindows()) return false;
@@ -60,13 +65,13 @@ public sealed class DirectoryBrowser : IDirectoryBrowser
     }
 
     /// <summary>Normalizes an existing directory and enumerates its immediately available images.</summary>
-    private static DirectorySelection Scan(string path, CancellationToken token)
+    private DirectorySelection Scan(string path, CancellationToken token)
     {
         if (string.IsNullOrWhiteSpace(path)) throw new ArgumentException("Saisissez un chemin de dossier.");
         if (UncPath.TryParse(path, out var unc) && unc.Share is null)
             throw new ArgumentException("Saisissez un partage réseau ou un dossier.");
         var fullPath = Path.TrimEndingDirectorySeparator(Path.GetFullPath(path.Trim()));
-        return new DirectorySelection(fullPath, Array.AsReadOnly(ImageSelection.Enumerate(fullPath, token)));
+        return new DirectorySelection(fullPath, Array.AsReadOnly(ImageSelection.Enumerate(fullPath, token, thumbnailProviders: thumbnailProviders)));
     }
 
     /// <inheritdoc />
