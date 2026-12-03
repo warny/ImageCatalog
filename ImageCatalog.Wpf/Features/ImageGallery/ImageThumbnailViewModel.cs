@@ -10,7 +10,8 @@ namespace ImageCatalog.Wpf.Features.ImageGallery;
 public sealed class ImageThumbnailViewModel(string path, IThumbnailLoader loader) : ViewModel
 {
     private CancellationTokenSource? active;
-    public string Name { get; } = Path.GetFileName(path);
+    private readonly string fullPath = path;
+    public string Name => Path.GetFileName(fullPath);
     public BitmapSource? Preview { get; private set; }
     public string Hint { get; private set; } = path;
 
@@ -22,10 +23,10 @@ public sealed class ImageThumbnailViewModel(string path, IThumbnailLoader loader
         active = request;
         try
         {
-            var preview = await loader.LoadAsync(path, request.Token);
+            var preview = await loader.LoadAsync(fullPath, request.Token);
             if (request.IsCancellationRequested) return;
             Preview = preview;
-            Hint = path;
+            Hint = fullPath;
             Notify(nameof(Preview));
             Notify(nameof(Hint));
         }

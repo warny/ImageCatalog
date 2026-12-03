@@ -210,6 +210,7 @@ public sealed class CatalogPipeline(IImageFileFactory factory, IPhotoIntelligenc
                 Report(AnalysisPhase.Write, 4, files.Count, path, advance: true);
             }
         }
+        completed = files.Count;
         Report(AnalysisPhase.Complete, plannedStages, files.Count);
     }
     /// <summary>

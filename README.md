@@ -4,6 +4,21 @@ Documentation de référence du fonctionnement et de l'architecture : [FONCTIONN
 
 Migration C# de ProcessPhotos.ps1. Les originaux JPG/JPEG, PNG, GIF et BMP sont ouverts uniquement en lecture. Titres, descriptions et mots-clés sont enregistrés dans des fichiers XMP compagnons. Aucune écriture EXIF intégrée ni réencodage de l'original n'est implémenté.
 
+## Interface graphique Windows
+
+Avec le SDK .NET 10 sur Windows, depuis la racine du dépôt :
+
+```powershell
+dotnet build ImageCatalog.sln -c Release
+dotnet run --project ImageCatalog.Wpf -c Release
+```
+
+Ouvrez un dossier depuis la barre d’outils, l’arborescence ou le champ de chemin (Entrée). Les chemins locaux, les lecteurs montés et les chemins UNC sont acceptés. Utilisez Ctrl + molette ou les boutons de la barre de statut pour ajuster les miniatures. La consigne d’analyse est facultative et peut couvrir plusieurs lignes.
+
+Dans **Paramètres**, renseignez l’adresse Ollama et un modèle vision utilisable sur le serveur. Le mode **Simulation** enregistre les analyses sans écrire de fichiers XMP. **Analyser** reprend les points de reprise du fichier d’état configuré. **Forcer une réanalyse** démarre avec un nouveau fichier d’état, dont le chemin apparaît dans la barre de statut. Pour reprendre cette réanalyse après une interruption, copiez son chemin dans le réglage du fichier d’état, puis utilisez **Analyser**. Le bouton **Annuler l’analyse** conserve les points de reprise écrits.
+
+Les préférences d’analyse sont enregistrées dans `%LocalAppData%\ImageCatalog\preferences.json`. Le chemin du fichier d’état est relatif au dossier des images par défaut. Choisissez un chemin local absolu pour conserver l’état sur le poste, par exemple si les images sont sur un NAS.
+
 ## Démarrage sous Windows / PowerShell
 
 Installer le SDK .NET 10 et Ollama, puis un modèle vision, par exemple :

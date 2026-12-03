@@ -4,13 +4,13 @@
 
 ## 1. Finalité
 
-ImageCatalog est une application C# en ligne de commande qui analyse des **séries de photographies avec un modèle de vision utilisé via Ollama**. Elle extrait les métadonnées EXIF accessibles, produit un titre, une description et des mots-clés pour chaque image, synthétise un contexte commun à la série, puis révise les descriptions individuelles en tenant compte de ce contexte. Les métadonnées finales sont enregistrées dans des **fichiers XMP compagnons** (« sidecars »).
+ImageCatalog est une application C# disponible en ligne de commande et via une interface Windows, qui analyse des **séries de photographies avec un modèle de vision utilisé via Ollama**. Elle extrait les métadonnées EXIF accessibles, produit un titre, une description et des mots-clés pour chaque image, synthétise un contexte commun à la série, puis révise les descriptions individuelles en tenant compte de ce contexte. Les métadonnées finales sont enregistrées dans des **fichiers XMP compagnons** (« sidecars »).
 
-Les images originales sont **ouvertes en lecture uniquement** : pas de modification des EXIF intégrés ni de réencodage de l'original. Les résultats textuels de l'IA sont demandés en français. Ce programme ne constitue pas encore une base de recherche, un index vectoriel ou une interface graphique : il enrichit les images pour leur exploitation dans un catalogueur externe.
+Les images originales sont **ouvertes en lecture uniquement** : pas de modification des EXIF intégrés ni de réencodage de l'original. Les résultats textuels de l'IA sont demandés en français. Ce programme ne constitue pas encore une base de recherche ou un index vectoriel : il enrichit les images pour leur exploitation dans un catalogueur externe.
 
 **Formats admis :** JPEG (.jpg/.jpeg), PNG, GIF et BMP. Pour un GIF animé, seule la première trame est analysée.
 
-**Plateforme :** projets ciblant `net10.0` via `Directory.Build.props`, SDK 10.0.100 avec `rollForward: latestFeature` défini dans `global.json`. Dépendances principales : CommandLineParser 2.9.1 et Magick.NET-Q8-AnyCPU 15.1.0 ; Ollama accessible en HTTP(S).
+**Plateforme :** bibliothèques et CLI ciblant `net10.0` via `Directory.Build.props`, interface WPF ciblant `net10.0-windows`, SDK 10.0.100 avec `rollForward: latestFeature` défini dans `global.json`. Dépendances principales : CommandLineParser 2.9.1 et Magick.NET-Q8-AnyCPU 15.1.0 ; Ollama accessible en HTTP(S).
 
 ## 2. Architecture et responsabilités
 
@@ -193,3 +193,5 @@ La consigne multiligne est conservée pendant la navigation. Les réglages de l�
 Au lancement, le module Analysis capture le dossier, la liste des fichiers, la consigne et les préférences. Il invoque directement `CatalogPipeline`, via les adaptateurs de formats et Ollama, avec le verrou et la clé d’état version 1 du CLI. Les chemins relatifs d’état sont résolus dans le dossier analysé. **Analyser** reprend l’état configuré. **Réanalyser** crée à côté un état distinct de la forme `nom.reanalyse-<UTC>-<identifiant>.json` et repart sans observations ni révisions en cache. Pour reprendre précisément cette réanalyse, sélectionner son chemin d’état dans les paramètres puis cliquer sur **Analyser**. Les états précédents et les sauvegardes XMP sont conservés. Le mode simulation sauvegarde les points de reprise sans écrire de XMP.
 
 La progression structurée attribue une part égale aux étapes analyse (lecture et aperçu compris), synthèse, révision, vérification des empreintes et écriture. La simulation omet l’écriture. Les phases par image comptent les résultats réutilisés dès validation et les nouveaux résultats après traitement. La synthèse non réutilisée est indéterminée. La valeur globale reste monotone, plafonne à 99 % durant le traitement et passe à 100 % lorsque la dernière étape réussit.
+
+La barre d’outils expose les commandes des modules sans exécuter elle-même d’analyse. La barre de statut distingue le nombre d’images du dossier affiché de la progression du lot capturé au lancement. Le chemin de l’état d’analyse y est sélectionnable. La fermeture attend l’annulation coopérative avant de quitter. Une très petite largeur disponible borne la taille effective d’une tuile pour conserver sa visibilité.

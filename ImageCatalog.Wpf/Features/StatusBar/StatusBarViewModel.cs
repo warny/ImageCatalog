@@ -1,0 +1,88 @@
+using System.ComponentModel;
+using System.IO;
+using ImageCatalog.Core;
+using ImageCatalog.Wpf.Features.Analysis;
+using ImageCatalog.Wpf.Features.ImageGallery;
+using ImageCatalog.Wpf.Features.Settings;
+using ImageCatalog.Wpf.Infrastructure;
+
+namespace ImageCatalog.Wpf.Features.StatusBar;
+
+/// <summary>Presents gallery and analysis status from their respective owners.</summary>
+public sealed class StatusBarViewModel : ViewModel, IDisposable
+{
+    private readonly AnalysisViewModel analysis;
+    private readonly ImageGalleryViewModel gallery;
+    private readonly SettingsViewModel settings;
+
+    /// <summary>Subscribes to gallery, analysis, and preferences notifications.</summary>
+    public StatusBarViewModel(AnalysisViewModel analysis, ImageGalleryViewModel gallery, SettingsViewModel settings)
+    {
+        this.analysis = analysis;
+        this.gallery = gallery;
+        this.settings = settings;
+        gallery.PropertyChanged += OnGalleryChanged;
+        analysis.PropertyChanged += OnAnalysisChanged;
+        settings.PropertyChanged += OnSettingsChanged;
+    }
+
+    public GalleryZoom Zoom => gallery.Zoom;
+    public string ImageCount => gallery.IsLoading ? $"{ImageCountLabel} · Ouverture…" : ImageCountLabel;
+    public int Percent => analysis.Progress?.Percent ?? 0;
+    public bool IsIndeterminate => analysis.IsRunning && (analysis.Progress?.IsIndeterminate ?? true);
+    public string? StatePath => analysis.StatePath;
+    public string? Error => analysis.Error ?? settings.Error;
+    public string? RunDirectory => analysis.RunDirectory;
+    public string? CurrentFile => analysis.Progress?.File;
+
+    public string? Status
+    {
+        get
+        {
+            if (!analysis.IsRunning || analysis.Progress is not { } progress || !analysis.Cancel.CanExecute(null))
+                return analysis.Message;
+            string phase = PhaseLabel(progress.Phase);
+            string count = progress.WorkItems > 0 ? $" · {progress.Completed}/{progress.WorkItems}" :
+                $" · {progress.ImageCount} images";
+            return $"{phase}{count} · {Path.GetFileName(Path.TrimEndingDirectorySeparator(analysis.RunDirectory!)) switch
+            {
+                { Length: > 0 } name => name,
+                _ => analysis.RunDirectory
+            }}";
+        }
+    }
+
+    private string ImageCountLabel => $"{gallery.ImageCount} {(gallery.ImageCount == 1 ? "image" : "images")}";
+
+    /// <summary>Translates a structured pipeline stage into French.</summary>
+    private static string PhaseLabel(AnalysisPhase phase) => phase switch
+    {
+        AnalysisPhase.Analyze => "Lecture et analyse",
+        AnalysisPhase.Summarize => "Synthèse",
+        AnalysisPhase.Revise => "Révision",
+        AnalysisPhase.Verify => "Vérification des originaux",
+        AnalysisPhase.Write => "Écriture XMP",
+        _ => "Analyse terminée"
+    };
+
+    /// <summary>Refreshes the displayed directory count and loading state.</summary>
+    private void OnGalleryChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is nameof(ImageGalleryViewModel.ImageCount) or nameof(ImageGalleryViewModel.IsLoading))
+            Notify(nameof(ImageCount));
+    }
+
+    /// <summary>Refreshes status, checkpoint path and progress for the active run.</summary>
+    private void OnAnalysisChanged(object? sender, PropertyChangedEventArgs e) => Notify("");
+
+    /// <summary>Refreshes preference errors.</summary>
+    private void OnSettingsChanged(object? sender, PropertyChangedEventArgs e) => Notify(nameof(Error));
+
+    /// <summary>Unsubscribes from the contributing modules.</summary>
+    public void Dispose()
+    {
+        gallery.PropertyChanged -= OnGalleryChanged;
+        analysis.PropertyChanged -= OnAnalysisChanged;
+        settings.PropertyChanged -= OnSettingsChanged;
+    }
+}

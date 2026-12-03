@@ -57,7 +57,7 @@ public sealed class DirectoryTreeViewModel : ViewModel
             path = Path.Combine(path, part);
             node.IsExpanded = true;
             await node.LoadAsync();
-            if (!ReferenceEquals(current, session.Current) || session.IsLoading) return;
+            if (!ReferenceEquals(current, session.Current)) return;
             var child = Find(node.Children, path);
             if (child is null)
             {

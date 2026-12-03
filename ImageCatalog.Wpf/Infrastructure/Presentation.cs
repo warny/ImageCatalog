@@ -5,7 +5,7 @@ using System.Windows.Input;
 namespace ImageCatalog.Wpf.Infrastructure;
 
 /// <summary>Provides change notifications for presentation properties.</summary>
-public abstract class Observable
+public abstract class ViewModel : INotifyPropertyChanged
 {
     /// <summary>Raises property notifications for binding clients.</summary>
     public event PropertyChangedEventHandler? PropertyChanged;
@@ -14,9 +14,6 @@ public abstract class Observable
     protected void Notify([CallerMemberName] string? name = null) =>
         PropertyChanged?.Invoke(this, new(name));
 }
-
-/// <summary>Provides observable properties to WPF bindings.</summary>
-public abstract class ViewModel : Observable, INotifyPropertyChanged;
 
 /// <summary>Exposes a synchronous or asynchronous action to WPF.</summary>
 public sealed class Command(Func<Task> action, Func<bool>? available = null) : ICommand
