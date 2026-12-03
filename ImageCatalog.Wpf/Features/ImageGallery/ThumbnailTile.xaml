@@ -3,6 +3,8 @@
  xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
  xmlns:metadata="clr-namespace:ImageCatalog.Wpf.Features.ImageMetadata"
  xmlns:local="clr-namespace:ImageCatalog.Wpf.Features.ImageGallery"
+ x:Name="Tile"
+ PreviewHeight="{Binding DataContext.TileHeight, RelativeSource={RelativeSource AncestorType=local:ImageGalleryView}}"
  Loaded="OnLoaded" Unloaded="OnUnloaded" DataContextChanged="OnContextChanged"
  Width="{Binding DataContext.TileWidth, RelativeSource={RelativeSource AncestorType=local:ImageGalleryView}}"
  Margin="0,0,8,8">
@@ -15,7 +17,7 @@
             </ToolTip>
         </StackPanel.ToolTip>
         <Border Background="{StaticResource TileBrush}" CornerRadius="7"
-                Height="{Binding DataContext.TileHeight, RelativeSource={RelativeSource AncestorType=local:ImageGalleryView}}">
+                Height="{Binding PreviewHeight, ElementName=Tile}">
             <Grid>
                 <TextBlock Text="&#xEB9F;" FontFamily="Segoe MDL2 Assets" Foreground="#656565"
                            FontSize="21" HorizontalAlignment="Center" VerticalAlignment="Center">

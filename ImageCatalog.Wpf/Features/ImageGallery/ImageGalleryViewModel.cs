@@ -38,6 +38,8 @@ public sealed class ImageGalleryViewModel : ViewModel, IDisposable
     public GalleryZoom Zoom { get; }
     public int ImageCount => images.Length;
     public double TileWidth => double.Min(184 * Zoom.Percent / 100.0, double.Max(1, viewportWidth - 8));
+    public double DetailTileWidth => double.Min(TileWidth, double.Max(1, viewportWidth * 0.42));
+    public double DetailTileHeight => DetailTileWidth * 0.75;
     public double TileHeight => TileWidth * 0.75;
     public bool IsLoading => directory.IsLoading;
     public string? EmptyMessage => ImageCount > 0 ? null : IsLoading ? "Chargement du dossier…" :
@@ -74,6 +76,8 @@ public sealed class ImageGalleryViewModel : ViewModel, IDisposable
     {
         Notify(nameof(TileWidth));
         Notify(nameof(TileHeight));
+        Notify(nameof(DetailTileWidth));
+        Notify(nameof(DetailTileHeight));
         Reflow();
     }
 

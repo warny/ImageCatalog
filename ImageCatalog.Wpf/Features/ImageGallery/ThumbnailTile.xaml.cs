@@ -9,6 +9,15 @@ public partial class ThumbnailTile : UserControl
 {
     private ImageThumbnailViewModel<BitmapSource>? current;
 
+    public static readonly DependencyProperty PreviewHeightProperty = DependencyProperty.Register(
+        nameof(PreviewHeight), typeof(double), typeof(ThumbnailTile), new PropertyMetadata(120d));
+
+    public double PreviewHeight
+    {
+        get => (double)GetValue(PreviewHeightProperty);
+        set => SetValue(PreviewHeightProperty, value);
+    }
+
     /// <summary>Initializes the tile layout.</summary>
     public ThumbnailTile() => InitializeComponent();
 

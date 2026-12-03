@@ -5,55 +5,73 @@ using System.Windows.Threading;
 
 namespace ImageCatalog.Wpf.Features.ImageGallery;
 
-/// <summary>Connects viewport measurements and mouse input to the gallery model.</summary>
+/// <summary>Exposes a view-only position shared between the two image presentations.</summary>
+public interface IImagePresentation
+{
+    int FirstImageIndex { get; }
+
+    /// <summary>Brings the requested position into the active presentation.</summary>
+    void ShowImage(int index);
+}
+
+/// <summary>Hosts one image presentation at a time and transfers its scroll position on a mode change.</summary>
 public partial class ImageGalleryView : UserControl
 {
-    private GalleryScrollAnchor? anchor;
-    private DispatcherOperation? scrollRestore;
+    private ImageViewModeViewModel? attached;
+    private IImagePresentation? presentation;
+    private int? position;
 
-    /// <summary>Initializes the gallery viewport.</summary>
+    /// <summary>Initializes the gallery host.</summary>
     public ImageGalleryView() => InitializeComponent();
 
-    /// <summary>Reflows rows when the gallery is resized.</summary>
-    private void OnSizeChanged(object sender, SizeChangedEventArgs e) => UpdateViewport();
+    /// <summary>Subscribes when the gallery host becomes available.</summary>
+    private void OnLoaded(object sender, RoutedEventArgs e) => Attach();
 
-    /// <summary>Initializes the viewport when the gallery model is attached.</summary>
-    private void OnGalleryContextChanged(object sender, DependencyPropertyChangedEventArgs e)
+    /// <summary>Detaches from mode changes when the host is unloaded.</summary>
+    private void OnUnloaded(object sender, RoutedEventArgs e)
     {
-        if (e.OldValue is ImageGalleryViewModel oldModel) oldModel.LayoutChanging -= CaptureScroll;
-        if (e.NewValue is ImageGalleryViewModel newModel) newModel.LayoutChanging += CaptureScroll;
-        scrollRestore?.Abort();
-        scrollRestore = null;
-        anchor = null;
-        UpdateViewport();
+        if (attached is not null) attached.Changing -= CapturePosition;
+        attached = null;
+        presentation = null;
     }
 
-    /// <summary>Captures the visible image before reflow and restores its row after the next layout pass.</summary>
-    private void CaptureScroll(bool preserve)
+    /// <summary>Transfers mode subscriptions to a new gallery model.</summary>
+    private void OnContextChanged(object sender, DependencyPropertyChangedEventArgs e)
     {
-        if (Gallery.DataContext is not ImageGalleryViewModel model ||
-            Gallery.Template?.FindName("GalleryScroll", Gallery) is not ScrollViewer scroll) return;
-        if (!preserve) anchor = default(GalleryScrollAnchor);
-        else anchor ??= GalleryScrollAnchor.Capture(scroll.VerticalOffset, scroll.ExtentHeight, model.Rows.Count, model.Columns);
-        if (scrollRestore is not null) return;
-        scrollRestore = Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () =>
+        if (IsLoaded) Attach();
+    }
+
+    /// <summary>Attaches the current mode model.</summary>
+    private void Attach()
+    {
+        if (attached is not null) attached.Changing -= CapturePosition;
+        attached = (DataContext as ImageGalleryViewModel)?.ViewMode;
+        if (attached is not null) attached.Changing += CapturePosition;
+    }
+
+    /// <summary>Records the currently visible image before replacing the template.</summary>
+    private void CapturePosition() => position = presentation?.FirstImageIndex;
+
+    /// <summary>Restores the image anchor once the new presentation has been laid out.</summary>
+    private void OnPresentationLoaded(object sender, RoutedEventArgs e)
+    {
+        presentation = sender as IImagePresentation;
+        if (presentation is not { } target || position is not { } index) return;
+        position = null;
+        Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () =>
         {
-            var pending = anchor;
-            scrollRestore = null;
-            anchor = null;
-            if (pending is { } position)
-                scroll.ScrollToVerticalOffset(position.Restore(scroll.ExtentHeight, model.Rows.Count, model.Columns));
+            if (ReferenceEquals(target, presentation)) target.ShowImage(index);
         });
     }
 
-    /// <summary>Reserves the visible scrollbar gutter in the row layout.</summary>
-    private void UpdateViewport()
+    /// <summary>Keeps thumbnail sizes synchronized even if the details template is active.</summary>
+    private void OnViewportChanged(object sender, SizeChangedEventArgs e)
     {
-        if (Gallery?.DataContext is ImageGalleryViewModel model)
-            model.SetViewportWidth(Gallery.ActualWidth - SystemParameters.VerticalScrollBarWidth);
+        if (DataContext is ImageGalleryViewModel model)
+            model.SetViewportWidth(e.NewSize.Width - SystemParameters.VerticalScrollBarWidth);
     }
 
-    /// <summary>Applies Ctrl-wheel input to tile zoom.</summary>
+    /// <summary>Applies Ctrl-wheel zoom to either presentation.</summary>
     private void OnMouseWheel(object sender, MouseWheelEventArgs e)
     {
         if (!Keyboard.Modifiers.HasFlag(ModifierKeys.Control) || DataContext is not ImageGalleryViewModel model) return;
