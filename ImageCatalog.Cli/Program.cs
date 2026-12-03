@@ -1,8 +1,6 @@
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
-using System.Text.RegularExpressions;
-using System.IO.Enumeration;
 using CommandLine;
 using ImageCatalog.Cli;
 using ImageCatalog.Core;
@@ -37,31 +35,8 @@ static async Task<int> Run(Options o)
         if (!Uri.TryCreate(o.Url.TrimEnd('/') + "/", UriKind.Absolute, out var url) || url.Scheme is not ("http" or "https"))
             throw new ArgumentException("URL Ollama HTTP(S) requise.");
 
-        // Helper functions for extension parsing
-        string[] Split(string value) => value.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-        HashSet<string> Extensions(string value) => Split(value).Select(x => "." + x.TrimStart('*', '.')).ToHashSet(StringComparer.OrdinalIgnoreCase);
-
-        // Parse extension filters
-        var include = Extensions(o.IncludeExtensions);
-        var exclude = Extensions(o.ExcludeExtensions);
-
-        // Define supported image extensions
-        var supported = Extensions("jpg;jpeg;png;gif;bmp");
-
-        // Validate extension filter constraints
-        if (include.Count == 0 || !include.IsSubsetOf(supported)) throw new ArgumentException("Extensions acceptées : jpg, jpeg, png, gif, bmp.");
-
-        // Initialize regex pattern for filename exclusion
-        var regex = string.IsNullOrEmpty(o.ExcludePattern) ? null : new Regex(o.ExcludePattern, RegexOptions.IgnoreCase, TimeSpan.FromSeconds(1));
-
-        // Parse filename inclusion patterns
-        var patterns = Split(o.IncludePattern);
-
-        // Enumerate image files matching all criteria (extension filters, filename patterns, regex exclusion)
-        var files = Directory.EnumerateFiles(Path.GetFullPath(o.Directory), "*", o.Recursive ? SearchOption.AllDirectories : SearchOption.TopDirectoryOnly)
-            .Where(p => include.Contains(Path.GetExtension(p)) && !exclude.Contains(Path.GetExtension(p)))
-            .Where(p => patterns.Length == 0 || patterns.Any(x => FileSystemName.MatchesSimpleExpression(x, Path.GetFileName(p), true)))
-            .Where(p => regex is null || !regex.IsMatch(Path.GetFileName(p))).Order(StringComparer.Ordinal).ToArray();
+        var files = ImageSelection.Enumerate(o.Directory, stop.Token, o.Recursive,
+            o.IncludeExtensions, o.ExcludeExtensions, o.IncludePattern, o.ExcludePattern);
 
         // Log count of retained images
         Console.WriteLine($"Images retenues : {files.Length}");

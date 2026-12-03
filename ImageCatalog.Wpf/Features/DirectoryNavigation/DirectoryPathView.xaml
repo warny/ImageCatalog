@@ -1,0 +1,27 @@
+<UserControl x:Class="ImageCatalog.Wpf.Features.DirectoryNavigation.DirectoryPathView"
+ xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+ xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <Border Style="{StaticResource Panel}">
+        <StackPanel>
+            <Label Content="_Dossier courant" Target="{Binding ElementName=PathBox}" Padding="0,0,0,6"/>
+            <DockPanel>
+                <Button DockPanel.Dock="Right" Style="{StaticResource IconButton}" Content="&#xE8B7;"
+                        ToolTip="Sélectionner un dossier" AutomationProperties.Name="Sélectionner un dossier"
+                        Margin="5,0,0,0" Command="{Binding Browse}"/>
+                <TextBox x:Name="PathBox" Text="{Binding Text, UpdateSourceTrigger=PropertyChanged}"
+                         ToolTip="{Binding Text}" VerticalContentAlignment="Center" Padding="4">
+                    <TextBox.InputBindings><KeyBinding Key="Enter" Command="{Binding Validate}"/></TextBox.InputBindings>
+                </TextBox>
+            </DockPanel>
+            <TextBlock Text="{Binding Error}" Foreground="{StaticResource ErrorBrush}" TextWrapping="Wrap">
+                <TextBlock.Style>
+                    <Style TargetType="TextBlock">
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding Error}" Value="{x:Null}"><Setter Property="Visibility" Value="Collapsed"/></DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </TextBlock.Style>
+            </TextBlock>
+        </StackPanel>
+    </Border>
+</UserControl>

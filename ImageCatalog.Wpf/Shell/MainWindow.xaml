@@ -1,0 +1,48 @@
+<Window x:Class="ImageCatalog.Wpf.Shell.MainWindow"
+ xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+ xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+ xmlns:toolbar="clr-namespace:ImageCatalog.Wpf.Features.Toolbar"
+ xmlns:nav="clr-namespace:ImageCatalog.Wpf.Features.DirectoryNavigation"
+ xmlns:prompt="clr-namespace:ImageCatalog.Wpf.Features.PromptEditor"
+ xmlns:gallery="clr-namespace:ImageCatalog.Wpf.Features.ImageGallery"
+ xmlns:status="clr-namespace:ImageCatalog.Wpf.Features.StatusBar"
+ Title="ImageCatalog" Width="980" Height="870" MinWidth="600" MinHeight="460"
+ Background="{StaticResource CanvasBrush}" FontFamily="Segoe UI" FontSize="14" Language="fr-FR">
+    <Grid Margin="14">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+        <toolbar:ToolbarView DataContext="{Binding Toolbar}" Margin="0,0,0,10"/>
+        <Grid Grid.Row="1">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="3*" MinWidth="155"/>
+                <ColumnDefinition Width="10"/>
+                <ColumnDefinition Width="7*" MinWidth="305"/>
+            </Grid.ColumnDefinitions>
+            <Grid>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="*"/>
+                </Grid.RowDefinitions>
+                <nav:DirectoryPathView DataContext="{Binding Path}" Margin="0,0,0,10"/>
+                <nav:DirectoryTreeView Grid.Row="1" DataContext="{Binding Tree}"/>
+            </Grid>
+            <GridSplitter Grid.Column="1" HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
+                          Background="Transparent" ResizeDirection="Columns" ResizeBehavior="PreviousAndNext"/>
+            <Grid Grid.Column="2">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="1*" MinHeight="78"/>
+                    <RowDefinition Height="10"/>
+                    <RowDefinition Height="5*" MinHeight="120"/>
+                </Grid.RowDefinitions>
+                <prompt:PromptEditorView DataContext="{Binding Prompt}"/>
+                <GridSplitter Grid.Row="1" HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
+                              Background="Transparent" ResizeDirection="Rows" ResizeBehavior="PreviousAndNext"/>
+                <gallery:ImageGalleryView Grid.Row="2" DataContext="{Binding Gallery}"/>
+            </Grid>
+        </Grid>
+        <status:StatusBarView Grid.Row="2" DataContext="{Binding Status}" Margin="0,10,0,0"/>
+    </Grid>
+</Window>
