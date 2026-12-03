@@ -1,0 +1,97 @@
+using System.Diagnostics;
+using System.IO;
+
+namespace ImageCatalog.Wpf.Features.DirectoryNavigation.Network;
+
+/// <summary>Identifies where the application learned a server name.</summary>
+[Flags]
+public enum ServerOrigin { Known = 1, Visited = 2, Shell = 4, WNet = 8 }
+
+/// <summary>Represents a computer and the sources that have reported it.</summary>
+public sealed record NetworkComputer(string Name, ServerOrigin Origin);
+
+/// <summary>Enumerates disk shares on an explicitly requested server.</summary>
+public interface INetworkShareProvider
+{
+    /// <summary>Lists visible file shares without opening their contents.</summary>
+    Task<IReadOnlyList<string>> ListAsync(string server, CancellationToken token);
+}
+
+/// <summary>Provides lookups and in-session memory shared by autocomplete and the tree.</summary>
+public sealed class NetworkLocations(INetworkShareProvider provider)
+{
+    private readonly Dictionary<string, NetworkComputer> computers = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, HashSet<string>> visitedShares = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, string[]> listedShares = new(StringComparer.OrdinalIgnoreCase);
+    private readonly SemaphoreSlim slots = new(2);
+
+    /// <summary>Returns a thread-safe snapshot of known servers.</summary>
+    public NetworkComputer[] Computers()
+    {
+        lock (computers) return computers.Values.OrderBy(computer => computer.Name, StringComparer.OrdinalIgnoreCase).ToArray();
+    }
+
+    /// <summary>Adds provenance to a server, using the existing spelling when available.</summary>
+    public NetworkComputer Remember(string server, ServerOrigin origin)
+    {
+        lock (computers)
+        {
+            var existing = computers.GetValueOrDefault(server);
+            return computers[server] = new(existing?.Name ?? server, (existing?.Origin ?? 0) | origin);
+        }
+    }
+
+    /// <summary>Remembers a share successfully opened during this session.</summary>
+    public void Visit(UncPath path)
+    {
+        if (path.Share is not { } share) return;
+        lock (computers)
+        {
+            Remember(path.Server, ServerOrigin.Visited);
+            if (!visitedShares.TryGetValue(path.Server, out var names))
+                visitedShares.Add(path.Server, names = new(StringComparer.OrdinalIgnoreCase));
+            names.Add(share);
+        }
+    }
+
+    /// <summary>Lists disk shares and retains known shares if a provider is unavailable.</summary>
+    public async Task<string[]> SharesAsync(string server, bool refresh, CancellationToken token)
+    {
+        await slots.WaitAsync(token).ConfigureAwait(false);
+        try
+        {
+            bool cached;
+            lock (computers) cached = listedShares.ContainsKey(server);
+            if (refresh || !cached)
+            {
+                try
+                {
+                    var found = await provider.ListAsync(server, token).ConfigureAwait(false);
+                    token.ThrowIfCancellationRequested();
+                    lock (computers) listedShares[server] = found.ToArray();
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
+                {
+                    Trace.TraceWarning(ex.ToString());
+                    lock (computers)
+                        if (!visitedShares.ContainsKey(server) && !listedShares.ContainsKey(server)) throw;
+                }
+            }
+
+            lock (computers)
+                return (listedShares.GetValueOrDefault(server) ?? []).Concat(
+                        (IEnumerable<string>?)visitedShares.GetValueOrDefault(server) ?? [])
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .Order(StringComparer.OrdinalIgnoreCase).ToArray();
+        }
+        finally { slots.Release(); }
+    }
+}
+
+/// <summary>Provides an empty share list to hosts without a native network browser.</summary>
+internal sealed class EmptyNetworkShares : INetworkShareProvider
+{
+    /// <inheritdoc />
+    public Task<IReadOnlyList<string>> ListAsync(string server, CancellationToken token) =>
+        Task.FromResult<IReadOnlyList<string>>([]);
+}
