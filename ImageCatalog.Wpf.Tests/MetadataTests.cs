@@ -198,6 +198,78 @@ internal static partial class Program
             "Each successful write in a rapid batch refreshes companion presence without waiting for display throttling");
     }
 
+    /// <summary>Exercises the post-run file rescan and the metadata refresh without a file watcher.</summary>
+    private static async Task CheckAnalysisRefreshAsync(string root)
+    {
+        var folder = Directory.CreateDirectory(Path.Combine(root, "post-analysis")).FullName;
+        var kept = Path.Combine(folder, "kept.jpg");
+        var removed = Path.Combine(folder, "removed.jpg");
+        var added = Path.Combine(folder, "added.jpg");
+        foreach (var path in (string[])[kept, removed]) File.WriteAllText(path, "photo");
+        File.WriteAllText(kept + ".xmp", "alpha");
+        using var session = new DirectorySession(new DirectoryBrowser());
+        using var metadata = new MetadataDirectory(new ImageMetadataService((_, sidecar, _) =>
+            Task.FromResult(MakeMetadata(File.ReadAllText(sidecar.Selected!)))), () => true,
+            new MetadataContext(), watchChanges: false);
+        DirectorySelection? shown = null;
+        session.Changed += (_, _) =>
+        {
+            if (ReferenceEquals(shown, session.Current)) return;
+            shown = session.Current;
+            metadata.Open(shown);
+        };
+        await session.SelectAsync(folder);
+        await metadata.Indexing!;
+        Assert(shown!.Files.Contains(removed), "The initial visible selection includes the photo to be removed");
+
+        var before = metadata.For(kept);
+        before.Realize();
+        await WaitForMetadataAsync(() => Title(before) == "alpha");
+
+        using var model = new AnalysisViewModel(session, () => new CatalogPreferences(), () => "",
+            new CallbackAnalysisRunner(() =>
+            {
+                RewriteWithSameStamp(kept + ".xmp", "bravo");
+                File.Delete(removed);
+                File.WriteAllText(added, "photo");
+                File.WriteAllText(added + ".xmp", "new metadata");
+                return Task.CompletedTask;
+            }));
+        await model.Analyze.ExecuteAsync();
+        await metadata.Indexing!;
+        Assert(shown!.Files.SequenceEqual([added, kept]) && session.IsRefresh,
+            "Successful analysis rescans the displayed folder and publishes the new file list");
+        var item = metadata.For(kept);
+        item.Realize();
+        var newItem = metadata.For(added);
+        newItem.Realize();
+        await WaitForMetadataAsync(() => Title(item) == "bravo" && Title(newItem) == "new metadata");
+        Assert(Title(item) == "bravo" && Title(newItem) == "new metadata",
+            "The rescan discovers new and changed XMPs without watcher or write notifications");
+
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var finish = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var deferred = new AnalysisViewModel(session, () => new CatalogPreferences(), () => "",
+            new CallbackAnalysisRunner(() => { started.SetResult(); return finish.Task; }));
+        var analysis = deferred.Analyze.ExecuteAsync();
+        await started.Task;
+        await session.SelectAsync(root);
+        var selection = session.Current;
+        long generation = session.Generation;
+        finish.SetResult();
+        await analysis;
+        Assert(ReferenceEquals(selection, session.Current) && generation == session.Generation,
+            "Completing analysis never rescans or replaces a different active folder");
+    }
+
+    /// <summary>Completes analysis through a controlled callback without sending file notifications.</summary>
+    private sealed class CallbackAnalysisRunner(Func<Task> run) : IAnalysisRunner
+    {
+        /// <inheritdoc />
+        public Task RunAsync(AnalysisRequest request, IProgress<AnalysisProgress> progress, Action<string> stateOpened,
+            Action<string> diagnostic, CancellationToken token) => run();
+    }
+
     /// <summary>Simulates successful writes and feeds structured progress into the real presentation adapter.</summary>
     private sealed class WriteNotificationRunner : IAnalysisRunner
     {

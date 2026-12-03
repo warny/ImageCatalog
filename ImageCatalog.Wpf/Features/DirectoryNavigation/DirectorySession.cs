@@ -1,3 +1,4 @@
+using ImageCatalog.Core;
 using System.IO;
 using System.Security;
 using ImageCatalog.Formats;
@@ -23,21 +24,31 @@ public interface IDirectoryBrowser
 /// <summary>Bounds local and network reads independently while holding the slot until the operation returns.</summary>
 internal sealed class DirectoryIoLanes(Func<string, bool> isRemote, int localLimit, int remoteLimit)
 {
+    private static readonly SemaphoreSlim classificationSlots = new(2);
     private readonly SemaphoreSlim local = new(localLimit);
     private readonly SemaphoreSlim remote = new(remoteLimit);
 
     /// <summary>Runs one filesystem operation off the caller's thread in its matching lane.</summary>
-    public async Task<T> RunAsync<T>(string path, Func<T> operation, CancellationToken token)
+    public async Task<T> RunAsync<T>(string path, Func<T> operation, CancellationToken token, bool dedicated = false)
     {
-        var gate = isRemote(path) ? remote : local;
+        // Drive classification can call Win32. Queue it only after reserving a worker slot.
+        await classificationSlots.WaitAsync(token).ConfigureAwait(false);
+        bool network;
+        try { network = await Task.Run(() => isRemote(path), token).ConfigureAwait(false); }
+        finally { classificationSlots.Release(); }
+        var gate = network ? remote : local;
         await gate.WaitAsync(token).ConfigureAwait(false);
-        try { return await Task.Run(operation, token).ConfigureAwait(false); }
+        try
+        {
+            var options = dedicated ? TaskCreationOptions.LongRunning : TaskCreationOptions.None;
+            return await Task.Factory.StartNew(operation, token, options, TaskScheduler.Default).ConfigureAwait(false);
+        }
         finally { gate.Release(); }
     }
 }
 
 /// <summary>Runs filesystem operations away from the calling thread.</summary>
-public sealed class DirectoryBrowser : IDirectoryBrowser
+public sealed class DirectoryBrowser(ThumbnailProvidersConfiguration? thumbnailProviders = null) : IDirectoryBrowser
 {
     private readonly DirectoryIoLanes scans = new(IsRemote, localLimit: 2, remoteLimit: 2);
     private readonly DirectoryIoLanes childListings = new(IsRemote, localLimit: 4, remoteLimit: 4);
@@ -47,7 +58,7 @@ public sealed class DirectoryBrowser : IDirectoryBrowser
         scans.RunAsync(path, () => Scan(path, token), token);
 
     /// <summary>Classifies UNC paths and Windows mapped network drives without opening their contents.</summary>
-    private static bool IsRemote(string path)
+    internal static bool IsRemote(string path)
     {
         if (path.TrimStart().Replace('/', '\\').StartsWith(@"\\", StringComparison.Ordinal)) return true;
         if (!OperatingSystem.IsWindows()) return false;
@@ -60,13 +71,13 @@ public sealed class DirectoryBrowser : IDirectoryBrowser
     }
 
     /// <summary>Normalizes an existing directory and enumerates its immediately available images.</summary>
-    private static DirectorySelection Scan(string path, CancellationToken token)
+    private DirectorySelection Scan(string path, CancellationToken token)
     {
         if (string.IsNullOrWhiteSpace(path)) throw new ArgumentException("Saisissez un chemin de dossier.");
         if (UncPath.TryParse(path, out var unc) && unc.Share is null)
             throw new ArgumentException("Saisissez un partage réseau ou un dossier.");
         var fullPath = Path.TrimEndingDirectorySeparator(Path.GetFullPath(path.Trim()));
-        return new DirectorySelection(fullPath, Array.AsReadOnly(ImageSelection.Enumerate(fullPath, token)));
+        return new DirectorySelection(fullPath, Array.AsReadOnly(ImageSelection.Enumerate(fullPath, token, thumbnailProviders: thumbnailProviders)));
     }
 
     /// <inheritdoc />
@@ -136,6 +147,12 @@ public sealed class DirectorySession(IDirectoryBrowser browser) : ViewModel, IDi
     /// <summary>Refreshes the current directory and signals that its immediate tree neighbors should be refreshed.</summary>
     public Task RefreshAsync() => Current is { } current ? ScanAsync(current.Path, refresh: true) : Task.CompletedTask;
 
+    /// <summary>Refreshes a completed analysis folder only while it is still the active physical view.</summary>
+    internal Task RefreshAfterAnalysisAsync(string path, CancellationToken token) =>
+        !token.IsCancellationRequested && !IsLoading && Virtual is null &&
+        string.Equals(Current?.Path, path, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal)
+            ? ScanAsync(path, refresh: true, token) : Task.CompletedTask;
+
     /// <inheritdoc />
     public void SelectVirtual(VirtualLocation location)
     {
@@ -151,14 +168,14 @@ public sealed class DirectorySession(IDirectoryBrowser browser) : ViewModel, IDi
     }
 
     /// <summary>Starts a new generation and publishes only the result of the latest scan.</summary>
-    private async Task ScanAsync(string path, bool refresh)
+    private async Task ScanAsync(string path, bool refresh, CancellationToken token = default)
     {
         var previous = active;
         Generation++;
         IsRefresh = refresh;
         Virtual = null;
         AttemptedPath = path;
-        using var request = new CancellationTokenSource();
+        using var request = CancellationTokenSource.CreateLinkedTokenSource(token);
         active = request;
         previous?.Cancel();
         SetSelectionIssue(null);

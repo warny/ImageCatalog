@@ -18,7 +18,7 @@ internal static partial class Program
     private static int assertions;
 
     /// <summary>Runs the feature scenarios and cleans up temporary catalog files.</summary>
-    private static async Task Main()
+    private static async Task Main(string[] args)
     {
         var root = Directory.CreateTempSubdirectory("imagecatalog-wpf-");
         try
@@ -50,6 +50,7 @@ internal static partial class Program
             await CheckMetadataAsync(root.FullName);
             await CheckMetadataCacheAsync(root.FullName);
             await CheckCompanionNotificationsAsync(root.FullName);
+            await CheckAnalysisRefreshAsync(root.FullName);
             await CheckAccessFeedbackAsync();
             await CheckStableMetadataAsync(root.FullName);
             CheckMetadataInvalidationSources(root.FullName);
@@ -58,6 +59,9 @@ internal static partial class Program
             CheckGpsCoherence();
             await CheckLanguageVariantsAndWarningCacheAsync(root.FullName);
             await CheckMetadataScaleAsync(root.FullName);
+            await ProgressiveThumbnailTests.RunAsync(root.FullName, Assert);
+            if (args.Contains("--thumbnail-benchmark", StringComparer.Ordinal))
+                await ProgressiveThumbnailTests.MeasureAsync();
             Console.WriteLine($"PASS : {assertions} vérifications WPF sans interface graphique.");
         }
         finally { root.Delete(recursive: true); }
@@ -83,6 +87,18 @@ internal static partial class Program
         Assert(session.Current?.Path == sub && session.Current.Files.Count == 1 && session.Error is null,
             "Publish a valid selection after an error");
 
+        var cache = Directory.CreateDirectory(Path.Combine(sub, ".thumb")).FullName;
+        var childCache = Directory.CreateDirectory(Path.Combine(cache, "nested")).FullName;
+        await File.WriteAllTextAsync(Path.Combine(cache, "second.jpg.jpg"), "");
+        await File.WriteAllTextAsync(Path.Combine(childCache, "skip.JPG"), "");
+        Assert(ImageSelection.Enumerate(cache, default, recursive: true).Length == 0 &&
+            ImageSelection.Enumerate(childCache, default).Length == 0, "Never select images directly inside a NAS cache");
+        try
+        {
+            StateSession.Resolve(Path.Combine(cache, "state.json"), series, ImageSelection.ExtensionsForStateValidation);
+            Assert(false, "Reject state writes into the NAS cache");
+        }
+        catch (ArgumentException) { }
         var filtered = ImageSelection.Enumerate(series, default, recursive: true,
             includeExtensions: "*.jpg;jpeg;png", excludeExtensions: ".png", includePattern: "*",
             excludePattern: "^image");

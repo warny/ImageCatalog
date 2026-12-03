@@ -37,15 +37,18 @@ public sealed class BoundedLruCache<TKey, TValue>(long capacity) where TKey : no
         }
     }
 
-    /// <summary>Evicts all matching entries without changing the order of the remaining entries.</summary>
-    public void RemoveWhere(Predicate<TKey> predicate)
+    /// <summary>Evicts all matching keys without changing the order of the remaining entries.</summary>
+    public void RemoveWhere(Predicate<TKey> predicate) => RemoveWhere((key, _) => predicate(key));
+
+    /// <summary>Evicts entries matching a key and value predicate without promoting them.</summary>
+    public void RemoveWhere(Func<TKey, TValue, bool> predicate)
     {
         lock (entries)
         {
             for (var node = order.First; node is not null;)
             {
                 var next = node.Next;
-                if (predicate(node.Value.Key)) Remove(node);
+                if (predicate(node.Value.Key, node.Value.Value)) Remove(node);
                 node = next;
             }
         }

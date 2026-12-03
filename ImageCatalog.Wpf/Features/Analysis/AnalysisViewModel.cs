@@ -102,6 +102,8 @@ public sealed class AnalysisViewModel : ViewModel, IDisposable
             await runner.RunAsync(request, displayProgress, ((IProgress<string>)checkpoints).Report,
                 message => Trace.WriteLine(message), source.Token);
             var outcome = displayProgress.Outcome;
+            if (!request.Preferences.DryRun)
+                await directory.RefreshAfterAnalysisAsync(request.Directory, source.Token);
             Progress = new(AnalysisPhase.Complete, request.Files.Count, request.Files.Count, request.Files.Count, null, 100);
             Message = outcome?.CleanupWarning ??
                 (request.Preferences.DryRun ? "Simulation terminée. État de reprise conservé." :

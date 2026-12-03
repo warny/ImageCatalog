@@ -1,0 +1,8 @@
+{
+    "SubDirectories": [
+        {
+            "Name": ".thumb",
+            "FileNamePattern": "{FileName}.jpg"
+        }
+    ]
+}

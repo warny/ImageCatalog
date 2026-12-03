@@ -1,4 +1,5 @@
 using ImageCatalog.Wpf.Features.ImageMetadata;
+using ImageCatalog.Wpf.Features.ImageGallery.Thumbnails;
 using System.IO;
 using System.Runtime.InteropServices;
 using ImageCatalog.Wpf.Features.DirectoryNavigation;
@@ -28,23 +29,48 @@ public sealed class ImageThumbnailViewModel<TThumbnail>(string path, IThumbnailL
         active = request;
         try
         {
-            var preview = await loader.LoadAsync(fullPath, request.Token);
-            if (request.IsCancellationRequested) return;
-            Preview = preview;
-            Hint = fullPath;
-            Notify(nameof(Preview));
-            Notify(nameof(Hint));
+            for (int attempt = 0; ; attempt++)
+            {
+                try
+                {
+                    await PublishAsync(request);
+                    return;
+                }
+                catch (ThumbnailSourceChangedException) when (ReferenceEquals(active, request) && !request.IsCancellationRequested)
+                {
+                    Preview = null;
+                    Notify(nameof(Preview));
+                    if (attempt > 0) throw;
+                }
+            }
         }
         catch (OperationCanceledException) when (request.IsCancellationRequested) { }
         catch (Exception ex) when (DirectorySession.IsFileError(ex) || ex is COMException or InvalidOperationException)
         {
-            if (request.IsCancellationRequested) return;
+            if (request.IsCancellationRequested || Preview is not null) return;
             Hint = $"Aperçu indisponible. {ex.Message}";
             Notify(nameof(Hint));
         }
         finally
         {
             if (ReferenceEquals(active, request)) active = null;
+        }
+    }
+
+    /// <summary>Publishes only updates for this realization and never downgrades a final raster.</summary>
+    private async Task PublishAsync(CancellationTokenSource request)
+    {
+        bool final = false;
+        await foreach (var result in loader.StreamAsync(fullPath, request.Token))
+        {
+            if (!ReferenceEquals(active, request) || request.IsCancellationRequested ||
+                !string.Equals(result.Request.Path, fullPath, StringComparison.Ordinal)) return;
+            if (final) continue;
+            final = result.Quality == ThumbnailQuality.Final;
+            Preview = result.Pixels;
+            Hint = fullPath;
+            Notify(nameof(Preview));
+            Notify(nameof(Hint));
         }
     }
 

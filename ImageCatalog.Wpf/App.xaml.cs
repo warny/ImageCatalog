@@ -1,3 +1,4 @@
+using ImageCatalog.Core;
 using System.ComponentModel;
 using System.IO;
 using System.Windows;
@@ -33,7 +34,8 @@ public partial class App : Application
     private async Task RunAsync()
     {
         var errors = new WindowErrors();
-        var browser = new DirectoryBrowser();
+        var thumbnails = await Task.Run(() => ThumbnailProvidersConfiguration.Current);
+        var browser = new DirectoryBrowser(thumbnails);
         using var directory = new DirectorySession(browser);
         var network = new NetworkLocations(new WindowsNetworkShares());
         var autocomplete = new DirectoryAutocompleteViewModel(new DirectorySuggestionProvider(browser, network), errors: errors);
@@ -46,7 +48,7 @@ public partial class App : Application
         var mode = new ImageViewModeViewModel(Path.Combine(dataPath, "gallery-view.txt"), errors);
         using var metadata = new MetadataDirectory(new ImageMetadataService(), () => settings.Current.Naming == "append",
             new DispatcherSynchronizationContext(Dispatcher), errors);
-        using var gallery = new ImageGalleryViewModel(directory, new GalleryZoom(), new ThumbnailLoader(), errors, metadata, mode);
+        using var gallery = new ImageGalleryViewModel(directory, new GalleryZoom(), new ThumbnailLoader(thumbnails), errors, metadata, mode);
         settings.PropertyChanged += (_, args) =>
         {
             if (args.PropertyName == nameof(SettingsViewModel.Current)) metadata.PreferencesChanged();

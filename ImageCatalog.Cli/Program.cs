@@ -19,13 +19,15 @@ static async Task<int> Run(Options o)
     Console.CancelKeyPress += cancel;
     try
     {
+        var thumbnails = ThumbnailProvidersConfiguration.Current;
+
         // Ensure the source directory exists
         if (!Directory.Exists(o.Directory)) throw new DirectoryNotFoundException(o.Directory);
 
         var url = AnalysisDefaults.ValidateEndpoint(o.Url, o.Naming, o.Timeout, o.ContextWindow);
 
         var files = ImageSelection.Enumerate(o.Directory, stop.Token, o.Recursive,
-            o.IncludeExtensions, o.ExcludeExtensions, o.IncludePattern, o.ExcludePattern);
+            o.IncludeExtensions, o.ExcludeExtensions, o.IncludePattern, o.ExcludePattern, thumbnails);
 
         // Log count of retained images
         Console.WriteLine($"Images retenues : {files.Length}");

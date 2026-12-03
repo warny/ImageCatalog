@@ -16,6 +16,8 @@
     <Compile Include="../ImageCatalog.Wpf/Features/ImageGallery/ImageViewModeViewModel.cs" Link="Desktop/ImageViewModeViewModel.cs" />
     <Compile Include="../ImageCatalog.Wpf/Features/ImageMetadata/*.cs" Exclude="../ImageCatalog.Wpf/Features/ImageMetadata/*.xaml.cs" Link="Desktop/%(Filename)%(Extension)" />
     <Compile Include="../ImageCatalog.Wpf/Features/ImageGallery/GalleryZoom.cs" Link="Desktop/GalleryZoom.cs" />
+    <Compile Include="../ImageCatalog.Wpf/Features/ImageGallery/Thumbnails/*.cs" Link="Desktop/%(Filename)%(Extension)" />
+    <Compile Include="../ImageCatalog.Wpf/Features/ImageGallery/Thumbnails/Providers/SubDirectoryThumbnail*.cs" Link="Desktop/%(Filename)%(Extension)" />
     <Compile Include="../ImageCatalog.Wpf/Features/ImageGallery/IThumbnailLoader.cs" Link="Desktop/IThumbnailLoader.cs" />
     <Compile Include="../ImageCatalog.Wpf/Features/ImageGallery/ImageThumbnailViewModel.cs" Link="Desktop/ImageThumbnailViewModel.cs" />
     <Compile Include="../ImageCatalog.Wpf/Features/ImageGallery/ThumbnailOrientation.cs" Link="Desktop/ThumbnailOrientation.cs" />
