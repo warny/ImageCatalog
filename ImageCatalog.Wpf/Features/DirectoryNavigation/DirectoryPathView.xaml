@@ -9,9 +9,7 @@
                         ToolTip="Sélectionner un dossier" AutomationProperties.Name="Sélectionner un dossier"
                         Margin="5,0,0,0" Command="{Binding Browse}"/>
                 <TextBox x:Name="PathBox" Text="{Binding Text, UpdateSourceTrigger=PropertyChanged}"
-                         ToolTip="{Binding Text}" VerticalContentAlignment="Center" Padding="4">
-                    <TextBox.InputBindings><KeyBinding Key="Enter" Command="{Binding Validate}"/></TextBox.InputBindings>
-                </TextBox>
+                         ToolTip="{Binding Text}" VerticalContentAlignment="Center" Padding="4" PreviewKeyDown="OnPathKeyDown"/>
             </DockPanel>
             <TextBlock Text="{Binding Error}" Foreground="{StaticResource ErrorBrush}" TextWrapping="Wrap">
                 <TextBlock.Style>
