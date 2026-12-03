@@ -40,6 +40,9 @@ Dans **Paramètres**, renseignez l’adresse Ollama et un modèle vision utilisa
 
 Les préférences d’analyse sont enregistrées dans `%LocalAppData%\ImageCatalog\preferences.json`. Le chemin du fichier d’état est relatif au dossier des images par défaut. Choisissez un chemin local absolu pour conserver l’état sur le poste, par exemple si les images sont sur un NAS.
 
+
+La galerie et la vue détaillée affichent un aperçu rapide depuis le cache mémoire, le dossier NAS `.thumb` ou le cache Windows, puis l’améliorent à partir de l’original. Le nom NAS vérifié conserve l’extension d’origine. Par exemple, `DSC08344.JPG` utilise `.thumb/DSC08344.JPG.jpg`. Ce dossier est en lecture seule pour ImageCatalog et exclu de l’analyse, y compris avec `--recursive`. Le moteur IA utilise toujours les originaux.
+
 ## Démarrage sous Windows / PowerShell
 
 Installer le SDK .NET 10 et Ollama, puis un modèle vision, par exemple :

@@ -62,6 +62,7 @@ public sealed class ImageGalleryViewModel : ViewModel, IDisposable
         directory.Changed -= OnDirectoryChanged;
         Zoom.PropertyChanged -= OnZoomChanged;
         foreach (var image in images) image.Retire();
+        loader.OpenDirectory(null);
     }
 
     /// <summary>Updates the row layout and the rendered thumbnail dimensions.</summary>
@@ -90,6 +91,7 @@ public sealed class ImageGalleryViewModel : ViewModel, IDisposable
             LayoutChanging?.Invoke(sameFolder);
             foreach (var image in images) image.Retire();
             selection = directory.Current;
+            loader.OpenDirectory(selection?.Path);
             metadata?.Open(selection);
             images = selection?.Files.Select(path => new ImageThumbnailViewModel<BitmapSource>(path, loader, errors, metadata?.For(path))).ToArray() ?? [];
             Notify(nameof(Images));
