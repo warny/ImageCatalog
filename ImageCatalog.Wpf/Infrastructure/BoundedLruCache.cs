@@ -1,7 +1,7 @@
-namespace ImageCatalog.Wpf.Features.ImageGallery;
+namespace ImageCatalog.Wpf.Infrastructure;
 
-/// <summary>Retains recently used thumbnails within a fixed decoded byte budget.</summary>
-public sealed class ThumbnailCache<TKey, TValue>(long capacity) where TKey : notnull
+/// <summary>Retains recently used entries within a caller-defined byte budget.</summary>
+public sealed class BoundedLruCache<TKey, TValue>(long capacity) where TKey : notnull
 {
     private readonly Dictionary<TKey, LinkedListNode<(TKey Key, TValue Value, long Size)>> entries = [];
     private readonly LinkedList<(TKey Key, TValue Value, long Size)> order = [];
@@ -34,6 +34,20 @@ public sealed class ThumbnailCache<TKey, TValue>(long capacity) where TKey : not
             while (size > capacity - bytes) Remove(order.Last!);
             entries.Add(key, order.AddFirst((key, value, bytes)));
             size += bytes;
+        }
+    }
+
+    /// <summary>Evicts all matching entries without changing the order of the remaining entries.</summary>
+    public void RemoveWhere(Predicate<TKey> predicate)
+    {
+        lock (entries)
+        {
+            for (var node = order.First; node is not null;)
+            {
+                var next = node.Next;
+                if (predicate(node.Value.Key)) Remove(node);
+                node = next;
+            }
         }
     }
 

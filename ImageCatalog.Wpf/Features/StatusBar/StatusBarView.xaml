@@ -55,6 +55,15 @@
                     </Style>
                 </TextBlock.Style>
             </TextBlock>
+            <TextBlock x:Name="NavigationErrorText" Text="{Binding NavigationError}" Foreground="{StaticResource ErrorBrush}" MaxHeight="64" TextWrapping="Wrap" ToolTip="{Binding NavigationError}">
+                <TextBlock.Style>
+                    <Style TargetType="TextBlock">
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding NavigationError}" Value="{x:Null}"><Setter Property="Visibility" Value="Collapsed"/></DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </TextBlock.Style>
+            </TextBlock>
         </StackPanel>
     </Border>
 </UserControl>

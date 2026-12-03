@@ -14,7 +14,7 @@ public sealed class XmpSidecarWriter(bool appendExtension = false)
     /// </summary>
     /// <param name="imagePath">Path to the image file.</param>
     /// <returns>The path to the corresponding XMP sidecar file.</returns>
-    public string GetPath(string imagePath) => appendExtension ? imagePath + ".xmp" : System.IO.Path.ChangeExtension(imagePath, ".xmp");
+    public string GetPath(string imagePath) => Metadata.XmpSidecarResolver.PathFor(imagePath, appendExtension);
 
     /// <summary>
     /// Constants for XMP namespace URIs.

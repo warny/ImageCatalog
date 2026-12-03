@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.IO;
 using ImageCatalog.Core;
+using ImageCatalog.Wpf.Features.DirectoryNavigation;
 using ImageCatalog.Wpf.Features.Analysis;
 using ImageCatalog.Wpf.Features.ImageGallery;
 using ImageCatalog.Wpf.Features.Settings;
@@ -14,13 +15,16 @@ public sealed class StatusBarViewModel : ViewModel, IDisposable
     private readonly AnalysisViewModel analysis;
     private readonly ImageGalleryViewModel gallery;
     private readonly SettingsViewModel settings;
+    private readonly DirectorySession? directory;
 
     /// <summary>Subscribes to gallery, analysis, and preferences notifications.</summary>
-    public StatusBarViewModel(AnalysisViewModel analysis, ImageGalleryViewModel gallery, SettingsViewModel settings)
+    public StatusBarViewModel(AnalysisViewModel analysis, ImageGalleryViewModel gallery, SettingsViewModel settings, DirectorySession? directory = null)
     {
         this.analysis = analysis;
         this.gallery = gallery;
         this.settings = settings;
+        this.directory = directory;
+        if (directory is not null) directory.IssuesChanged += OnNavigationIssuesChanged;
         gallery.PropertyChanged += OnGalleryChanged;
         analysis.PropertyChanged += OnAnalysisChanged;
         settings.PropertyChanged += OnSettingsChanged;
@@ -32,6 +36,9 @@ public sealed class StatusBarViewModel : ViewModel, IDisposable
     public bool IsIndeterminate => analysis.IsRunning && (analysis.Progress?.IsIndeterminate ?? true);
     public string? StatePath => analysis.StatePath;
     public string? Error => analysis.Error ?? settings.Error;
+    public string? NavigationError => directory?.SelectionIssue?.Summary is { } selection
+        ? directory.ExpansionIssue?.Summary is { } expansion ? selection + "\n" + expansion : selection
+        : directory?.ExpansionIssue?.Summary;
     public string? RunDirectory => analysis.RunDirectory;
     public string? CurrentFile => analysis.Progress?.File;
 
@@ -78,11 +85,15 @@ public sealed class StatusBarViewModel : ViewModel, IDisposable
     /// <summary>Refreshes preference errors.</summary>
     private void OnSettingsChanged(object? sender, PropertyChangedEventArgs e) => Notify(nameof(Error));
 
+    /// <summary>Refreshes navigation feedback independently of analysis errors.</summary>
+    private void OnNavigationIssuesChanged(object? sender, EventArgs e) => Notify(nameof(NavigationError));
+
     /// <summary>Unsubscribes from the contributing modules.</summary>
     public void Dispose()
     {
         gallery.PropertyChanged -= OnGalleryChanged;
         analysis.PropertyChanged -= OnAnalysisChanged;
         settings.PropertyChanged -= OnSettingsChanged;
+        if (directory is not null) directory.IssuesChanged -= OnNavigationIssuesChanged;
     }
 }

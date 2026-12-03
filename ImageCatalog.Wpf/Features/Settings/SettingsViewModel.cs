@@ -48,6 +48,7 @@ public sealed class SettingsViewModel : ViewModel
         var editor = new SettingsEditor(Current, store, errors);
         if (!dialog.Edit(editor) || editor.SavedPreferences is not { } saved) return;
         Current = saved;
+        Notify(nameof(Current));
         Error = null;
         Notify(nameof(Error));
     }

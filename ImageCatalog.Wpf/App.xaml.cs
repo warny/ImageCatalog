@@ -8,6 +8,8 @@ using ImageCatalog.Wpf.Features.DirectoryNavigation.Network;
 using ImageCatalog.Wpf.Features.DirectoryNavigation.Network.Interop;
 using ImageCatalog.Wpf.Features.DirectoryNavigation.Network.Discovery;
 using ImageCatalog.Wpf.Features.ImageGallery;
+using ImageCatalog.Wpf.Features.ImageMetadata;
+using System.Windows.Threading;
 using ImageCatalog.Wpf.Features.PromptEditor;
 using ImageCatalog.Wpf.Features.Settings;
 using ImageCatalog.Wpf.Features.StatusBar;
@@ -39,15 +41,24 @@ public partial class App : Application
         var discovery = new NetworkDiscoverySession(network, new ShellNetworkDiscovery(), new WNetDiscovery());
         using var tree = new DirectoryTreeViewModel(browser, directory, errors, network, discovery);
         var prompt = new PromptEditorViewModel();
-        using var gallery = new ImageGalleryViewModel(directory, new GalleryZoom(), new ThumbnailLoader(), errors);
         var dataPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ImageCatalog");
         var settings = new SettingsViewModel(new PreferencesStore(Path.Combine(dataPath, "preferences.json")), new WindowsSettingsDialog(), errors);
+        var mode = new ImageViewModeViewModel(Path.Combine(dataPath, "gallery-view.txt"), errors);
+        using var metadata = new MetadataDirectory(new ImageMetadataService(), () => settings.Current.Naming == "append",
+            new DispatcherSynchronizationContext(Dispatcher), errors);
+        using var gallery = new ImageGalleryViewModel(directory, new GalleryZoom(), new ThumbnailLoader(), errors, metadata, mode);
+        settings.PropertyChanged += (_, args) =>
+        {
+            if (args.PropertyName == nameof(SettingsViewModel.Current)) metadata.PreferencesChanged();
+        };
         using var analysis = new AnalysisViewModel(directory, () => settings.Current, () => prompt.Instruction, new AnalysisRunner(), errors);
+        analysis.CompanionWritten += metadata.CompanionWritten;
         var toolbar = new ToolbarViewModel(path.Browse, path.Reload, analysis.Analyze, analysis.Reanalyze, analysis.Cancel, settings.Edit);
-        using var status = new StatusBarViewModel(analysis, gallery, settings);
+        using var status = new StatusBarViewModel(analysis, gallery, settings, directory);
         var window = new MainWindow { DataContext = new MainWindowViewModel(toolbar, path, tree, prompt, gallery, status) };
         MainWindow = window;
         await settings.InitializeAsync();
+        await mode.InitializeAsync();
 
         var closed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         bool closing = false;

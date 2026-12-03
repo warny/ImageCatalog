@@ -1,0 +1,44 @@
+<UserControl x:Class="ImageCatalog.Wpf.Features.ImageMetadata.ImageMetadataView"
+ xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+ xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+ Loaded="OnLoaded" Unloaded="OnUnloaded" DataContextChanged="OnContextChanged">
+    <StackPanel Margin="6">
+        <TextBlock Text="{Binding Name}" FontWeight="SemiBold"/>
+        <TextBlock Text="{Binding InitialFormat}" Foreground="#595959"/>
+        <TextBlock Text="Chargement des métadonnées…" Foreground="#595959">
+            <TextBlock.Style>
+                <Style TargetType="TextBlock">
+                    <Setter Property="Visibility" Value="Collapsed"/>
+                    <Style.Triggers>
+                        <DataTrigger Binding="{Binding IsLoading}" Value="True">
+                            <Setter Property="Visibility" Value="Visible"/>
+                        </DataTrigger>
+                    </Style.Triggers>
+                </Style>
+            </TextBlock.Style>
+        </TextBlock>
+        <ItemsControl ItemsSource="{Binding Groups}">
+            <ItemsControl.ItemTemplate>
+                <DataTemplate>
+                    <StackPanel Margin="0,6,0,0">
+                        <TextBlock Text="{Binding Title}" FontWeight="SemiBold"/>
+                        <ItemsControl ItemsSource="{Binding Lines}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <TextBlock TextWrapping="Wrap" ToolTip="{Binding Provenance}" Margin="0,1">
+                                        <Run FontWeight="SemiBold" Text="{Binding Label, Mode=OneWay}"/><Run Text=" — "/><Run Text="{Binding Value, Mode=OneWay}"/>
+                                    </TextBlock>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </StackPanel>
+                </DataTemplate>
+            </ItemsControl.ItemTemplate>
+        </ItemsControl>
+        <TextBlock Text="Fichier compagnon" FontWeight="SemiBold" Margin="0,6,0,0"/>
+        <TextBlock Text="{Binding XmpStatus}"/>
+        <TextBlock Text="{Binding CompanionName}"/>
+        <TextBlock TextWrapping="Wrap" Text="{Binding CompanionNotice}" Foreground="{StaticResource ErrorBrush}"/>
+        <TextBlock TextWrapping="Wrap" Text="{Binding Warning}" Foreground="{StaticResource ErrorBrush}"/>
+    </StackPanel>
+</UserControl>

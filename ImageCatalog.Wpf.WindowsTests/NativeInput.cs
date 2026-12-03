@@ -23,6 +23,14 @@ internal static class NativeInput
     /// <summary>Clicks the middle of a visible item in the test window or its popup.</summary>
     public static void Click(Window window, FrameworkElement target)
     {
+        Move(window, target);
+        Send([new() { Data = new() { Mouse = new() { Flags = 2 } } },
+              new() { Data = new() { Mouse = new() { Flags = 4 } } }]);
+    }
+
+    /// <summary>Moves the pointer over a visible test control without clicking.</summary>
+    public static void Move(Window window, FrameworkElement target)
+    {
         CheckForeground(window);
         if (!target.IsVisible || target.ActualWidth <= 0 || target.ActualHeight <= 0)
             throw new InvalidOperationException("The intended test item is not visible.");
@@ -33,8 +41,6 @@ internal static class NativeInput
             (hit != source.Handle && !IsChild(source.Handle, hit)))
             throw new InvalidOperationException("The intended test item is obscured by another window.");
         if (!SetCursorPos(coordinate.X, coordinate.Y)) throw new Win32Exception();
-        Send([new() { Data = new() { Mouse = new() { Flags = 2 } } },
-              new() { Data = new() { Mouse = new() { Flags = 4 } } }]);
     }
 
     /// <summary>Prevents native input from reaching another foreground window.</summary>

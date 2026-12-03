@@ -30,7 +30,7 @@ public sealed class NetworkLocations(INetworkShareProvider provider)
     private readonly Dictionary<string, string[]> listedShares = new(StringComparer.OrdinalIgnoreCase);
     private readonly SemaphoreSlim slots = new(2);
     private readonly Dictionary<object, HashSet<string>> lastDiscoveries = [];
-    private readonly HashSet<string> listingFailures = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, string> listingFailures = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> accessFailures = new(StringComparer.OrdinalIgnoreCase);
 
     public event Action<NetworkComputer>? ComputerKnown;
@@ -78,10 +78,16 @@ public sealed class NetworkLocations(INetworkShareProvider provider)
         lock (computers)
         {
             if (share is null)
-                return new(lastDiscoveries.Values.Any(names => names.Contains(server)), listingFailures.Contains(server));
+                return new(lastDiscoveries.Values.Any(names => names.Contains(server)), listingFailures.ContainsKey(server));
             return new(listedShares.TryGetValue(server, out var names) && names.Contains(share, StringComparer.OrdinalIgnoreCase),
                 accessFailures.Contains(server + "\\" + share));
         }
+    }
+
+    /// <summary>Returns the last share listing error even when known shares were usable as fallback.</summary>
+    public string? LastListingError(string server)
+    {
+        lock (computers) return listingFailures.GetValueOrDefault(server);
     }
 
     /// <summary>Records the result of a real share access rather than probing the network.</summary>
@@ -140,7 +146,7 @@ public sealed class NetworkLocations(INetworkShareProvider provider)
                     token.ThrowIfCancellationRequested();
                     lock (computers)
                     {
-                        if (listingGenerations[server] == generation) listingFailures.Add(server);
+                        if (listingGenerations[server] == generation) listingFailures[server] = ex.Message;
                         if (!knownShares.ContainsKey(server) && !listedShares.ContainsKey(server)) throw;
                     }
                 }

@@ -1,3 +1,4 @@
+using ImageCatalog.Wpf.Features.ImageMetadata;
 using System.Windows.Media.Imaging;
 using ImageCatalog.Wpf.Features.DirectoryNavigation;
 using ImageCatalog.Wpf.Infrastructure;
@@ -10,6 +11,7 @@ public sealed class ImageGalleryViewModel : ViewModel, IDisposable
     private readonly DirectorySession directory;
     private readonly IThumbnailLoader<BitmapSource> loader;
     private readonly IErrorPresenter? errors;
+    private readonly MetadataDirectory? metadata;
     private DirectorySelection? selection;
     private ImageThumbnailViewModel<BitmapSource>[] images = [];
     private int columns;
@@ -17,11 +19,13 @@ public sealed class ImageGalleryViewModel : ViewModel, IDisposable
 
     /// <summary>Observes the selection and zoom independently of the gallery view.</summary>
     public ImageGalleryViewModel(DirectorySession directory, GalleryZoom zoom, IThumbnailLoader<BitmapSource> loader,
-        IErrorPresenter? errors = null)
+        IErrorPresenter? errors = null, MetadataDirectory? metadata = null, ImageViewModeViewModel? viewMode = null)
     {
         this.directory = directory;
         this.loader = loader;
         this.errors = errors;
+        this.metadata = metadata;
+        ViewMode = viewMode ?? new(null, errors);
         Zoom = zoom;
         directory.Changed += OnDirectoryChanged;
         zoom.PropertyChanged += OnZoomChanged;
@@ -29,9 +33,13 @@ public sealed class ImageGalleryViewModel : ViewModel, IDisposable
 
     public event Action<bool>? LayoutChanging;
     public int Columns => columns;
+    public ImageViewModeViewModel ViewMode { get; }
+    public IReadOnlyList<ImageThumbnailViewModel<BitmapSource>> Images => images;
     public GalleryZoom Zoom { get; }
     public int ImageCount => images.Length;
     public double TileWidth => double.Min(184 * Zoom.Percent / 100.0, double.Max(1, viewportWidth - 8));
+    public double DetailTileWidth => double.Min(TileWidth, double.Max(1, viewportWidth * 0.42));
+    public double DetailTileHeight => DetailTileWidth * 0.75;
     public double TileHeight => TileWidth * 0.75;
     public bool IsLoading => directory.IsLoading;
     public string? EmptyMessage => ImageCount > 0 ? null : IsLoading ? "Chargement du dossier…" :
@@ -68,6 +76,8 @@ public sealed class ImageGalleryViewModel : ViewModel, IDisposable
     {
         Notify(nameof(TileWidth));
         Notify(nameof(TileHeight));
+        Notify(nameof(DetailTileWidth));
+        Notify(nameof(DetailTileHeight));
         Reflow();
     }
 
@@ -80,7 +90,9 @@ public sealed class ImageGalleryViewModel : ViewModel, IDisposable
             LayoutChanging?.Invoke(sameFolder);
             foreach (var image in images) image.Retire();
             selection = directory.Current;
-            images = selection?.Files.Select(path => new ImageThumbnailViewModel<BitmapSource>(path, loader, errors)).ToArray() ?? [];
+            metadata?.Open(selection);
+            images = selection?.Files.Select(path => new ImageThumbnailViewModel<BitmapSource>(path, loader, errors, metadata?.For(path))).ToArray() ?? [];
+            Notify(nameof(Images));
             Reflow(force: true);
             Notify(nameof(ImageCount));
         }

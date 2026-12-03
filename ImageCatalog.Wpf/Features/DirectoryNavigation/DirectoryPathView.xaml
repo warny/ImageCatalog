@@ -16,15 +16,6 @@
                    IsOpen="{Binding Autocomplete.IsOpen, Mode=OneWay}" Focusable="False" StaysOpen="True">
                 <auto:DirectoryAutocompleteView Completed="OnCompleted"/>
             </Popup>
-            <TextBlock Text="{Binding Error}" Foreground="{StaticResource ErrorBrush}" TextWrapping="Wrap">
-                <TextBlock.Style>
-                    <Style TargetType="TextBlock">
-                        <Style.Triggers>
-                            <DataTrigger Binding="{Binding Error}" Value="{x:Null}"><Setter Property="Visibility" Value="Collapsed"/></DataTrigger>
-                        </Style.Triggers>
-                    </Style>
-                </TextBlock.Style>
-            </TextBlock>
         </StackPanel>
     </Border>
 </UserControl>
