@@ -36,23 +36,12 @@ static async Task<int> Run(Options o)
         // Create ImageFileFactory with naming strategy for sidecar management
         var factory = new ImageFileFactory(new XmpSidecarWriter(o.Naming == "append"));
 
-        // Compute state file path and validate it doesn't conflict with any image or its XMP sidecar
-        var statePath = Path.GetFullPath(o.State, o.Directory);
-        if (files.Concat(files.Select(factory.SidecarPath)).Contains(statePath, StringComparer.OrdinalIgnoreCase))
-            throw new ArgumentException("--state ne doit désigner ni une image ni son XMP.");
-
-        // Create directory for lock file and state store
-        Directory.CreateDirectory(Path.GetDirectoryName(statePath)!);
-
-        // Acquire exclusive lock file for distributed access coordination
-        await using var runLock = new FileStream(statePath + ".lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
-
         var key = RunConfigurationKey.Create(o.Directory, o.Model, url, o.Instruction, o.ContextBatchChars,
             o.ContextWindow, o.Naming, o.IncludeExtensions, o.ExcludeExtensions, o.IncludePattern, o.ExcludePattern, o.Recursive);
 
-        // Initialize state store and load existing run state from the key
-        var store = new StateStore(statePath);
-        var state = await store.LoadAsync(key, stop.Token);
+        var extensions = ImageSelection.ExtensionsForStateValidation;
+        var statePath = StateSession.Resolve(o.State, o.Directory, extensions);
+        using var session = await StateSession.OpenAsync(statePath, key, factory, files, extensions, stop.Token);
 
         // Create HttpClient for Ollama API communication with configured timeout
         using var http = new HttpClient { BaseAddress = url, Timeout = TimeSpan.FromSeconds(o.Timeout) };
@@ -61,7 +50,7 @@ static async Task<int> Run(Options o)
         var pipeline = new CatalogPipeline(factory, new OllamaClient(http, o.Model, o.ContextWindow), Console.WriteLine);
 
         // Execute the main catalog processing pipeline
-        await pipeline.RunAsync(files, new(o.Readers, o.AiWorkers, o.QueueCapacity, o.ContextBatchChars, o.Instruction), store, state, o.DryRun, stop.Token);
+        await pipeline.RunAsync(files, new(o.Readers, o.AiWorkers, o.QueueCapacity, o.ContextBatchChars, o.Instruction), session.Store, session.State, o.DryRun, stop.Token);
 
         // Log completion message (original images remain unmodified)
         Console.WriteLine("Terminé. Les fichiers images originaux sont inchangés.");

@@ -29,6 +29,7 @@ internal static class Program
             await CheckPreferencesAsync(root.FullName);
             await CheckCommandSnapshotAsync();
             await CheckAnalysisAsync(root.FullName);
+            await CheckStatePathsAsync(root.FullName);
             Console.WriteLine($"PASS : {assertions} vérifications WPF sans interface graphique.");
         }
         finally { root.Delete(recursive: true); }
@@ -284,6 +285,68 @@ internal static class Program
         catch (OperationCanceledException) when (cancel.IsCancellationRequested) { }
         Assert(File.Exists(stateFile) && image.Writes == 2 && cancelled.Updates.All(update => update.Percent < 100),
             "Cancellation leaves checkpoints and never reports completion or writes XMP");
+
+        var interrupted = stateFile;
+        var restarted = new AnalysisRunner(_ => image, (_, _) => ai);
+        var analysesBeforeResume = ai.Analyses;
+        await restarted.RunAsync(writing, new ProgressLog(), state => stateFile = state, _ => { }, default);
+        Assert(stateFile == interrupted && ai.Analyses == analysesBeforeResume && image.Writes == 3,
+            "Restart resumes the latest interrupted generation and reuses its checkpoint");
+        var second = Directory.CreateDirectory(Path.Combine(root, "second-series")).FullName;
+        await restarted.RunAsync(request with { Directory = second }, new ProgressLog(), state => stateFile = state, _ => { }, default);
+        Assert(stateFile != interrupted && stateFile != prefs.StatePath && ai.Analyses == analysesBeforeResume + 1,
+            "A different series sharing an absolute state preference gets a separate state");
+        await restarted.RunAsync(request with { Instruction = "Nouvelle consigne" }, new ProgressLog(),
+            state => stateFile = state, _ => { }, default);
+        Assert(stateFile != interrupted && ai.Analyses == analysesBeforeResume + 2,
+            "An incompatible configuration does not reuse the active generation");
+
+    }
+
+    /// <summary>Checks protected artifact paths, configuration validation, and lock release.</summary>
+    private static async Task CheckStatePathsAsync(string root)
+    {
+        var path = Path.Combine(root, "safe.json");
+        var extensions = ImageSelection.ExtensionsForStateValidation;
+        var source = Path.Combine(root, "source.jpg");
+        var factory = new TestImage(source);
+        foreach (var name in new[] { "other.JPG", "other.XmP", "another.lock" })
+        {
+            try
+            {
+                StateSession.Resolve(name, root, extensions);
+                throw new InvalidOperationException("Reserved state name accepted");
+            }
+            catch (ArgumentException) { }
+        }
+        Assert(StateSession.Resolve("safe.json", root, extensions) == path, "Relative state path resolves against the series");
+        try
+        {
+            using var invalid = await StateSession.OpenAsync(path, "key", factory, [path + ".lock"], extensions, default);
+            throw new InvalidOperationException("Lock collision accepted");
+        }
+        catch (ArgumentException) { }
+        Assert(!File.Exists(path + ".lock"), "Lock colliding with an input is rejected before opening");
+
+        var lease = await StateSession.OpenAsync(path, "key", factory, [source], extensions, default);
+        using (lease)
+        {
+            await lease.Store.SaveAsync(lease.State, default);
+            try
+            {
+                using var second = await StateSession.OpenAsync(path, "key", factory, [source], extensions, default);
+                throw new InvalidOperationException("Concurrent state lease accepted");
+            }
+            catch (IOException) { }
+        }
+        try
+        {
+            using var incompatible = await StateSession.OpenAsync(path, "foreign", factory, [source], extensions, default);
+            throw new InvalidOperationException("Incompatible state accepted");
+        }
+        catch (StateConfigurationMismatchException) { }
+        using var reopened = await StateSession.OpenAsync(path, "key", factory, [source], extensions, default);
+        Assert(reopened.State.ConfigurationKey == "key", "A failed open releases its lease and preserves the state");
     }
 
     /// <summary>Checks ordered progress and reserves 100 percent for successful completion.</summary>
