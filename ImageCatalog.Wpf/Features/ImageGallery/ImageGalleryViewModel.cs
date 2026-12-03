@@ -9,21 +9,26 @@ public sealed class ImageGalleryViewModel : ViewModel, IDisposable
 {
     private readonly DirectorySession directory;
     private readonly IThumbnailLoader<BitmapSource> loader;
+    private readonly IErrorPresenter? errors;
     private DirectorySelection? selection;
     private ImageThumbnailViewModel<BitmapSource>[] images = [];
     private int columns;
     private double viewportWidth;
 
     /// <summary>Observes the selection and zoom independently of the gallery view.</summary>
-    public ImageGalleryViewModel(DirectorySession directory, GalleryZoom zoom, IThumbnailLoader<BitmapSource> loader)
+    public ImageGalleryViewModel(DirectorySession directory, GalleryZoom zoom, IThumbnailLoader<BitmapSource> loader,
+        IErrorPresenter? errors = null)
     {
         this.directory = directory;
         this.loader = loader;
+        this.errors = errors;
         Zoom = zoom;
         directory.Changed += OnDirectoryChanged;
         zoom.PropertyChanged += OnZoomChanged;
     }
 
+    public event Action<bool>? LayoutChanging;
+    public int Columns => columns;
     public GalleryZoom Zoom { get; }
     public int ImageCount => images.Length;
     public double TileWidth => double.Min(184 * Zoom.Percent / 100.0, double.Max(1, viewportWidth - 8));
@@ -38,10 +43,9 @@ public sealed class ImageGalleryViewModel : ViewModel, IDisposable
     public void SetViewportWidth(double width)
     {
         if (viewportWidth == width) return;
+        LayoutChanging?.Invoke(true);
         viewportWidth = width;
-        Notify(nameof(TileWidth));
-        Notify(nameof(TileHeight));
-        Reflow();
+        UpdateLayout();
     }
 
     /// <summary>Detaches subscriptions and releases the active directory's thumbnails.</summary>
@@ -49,11 +53,18 @@ public sealed class ImageGalleryViewModel : ViewModel, IDisposable
     {
         directory.Changed -= OnDirectoryChanged;
         Zoom.PropertyChanged -= OnZoomChanged;
-        foreach (var image in images) image.Release();
+        foreach (var image in images) image.Retire();
     }
 
     /// <summary>Updates the row layout and the rendered thumbnail dimensions.</summary>
     private void OnZoomChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        LayoutChanging?.Invoke(true);
+        UpdateLayout();
+    }
+
+    /// <summary>Publishes the dimensions and reflows rows if the number of columns changed.</summary>
+    private void UpdateLayout()
     {
         Notify(nameof(TileWidth));
         Notify(nameof(TileHeight));
@@ -65,9 +76,11 @@ public sealed class ImageGalleryViewModel : ViewModel, IDisposable
     {
         if (!ReferenceEquals(selection, directory.Current))
         {
-            foreach (var image in images) image.Release();
+            bool sameFolder = string.Equals(selection?.Path, directory.Current?.Path, StringComparison.OrdinalIgnoreCase);
+            LayoutChanging?.Invoke(sameFolder);
+            foreach (var image in images) image.Retire();
             selection = directory.Current;
-            images = selection?.Files.Select(path => new ImageThumbnailViewModel<BitmapSource>(path, loader)).ToArray() ?? [];
+            images = selection?.Files.Select(path => new ImageThumbnailViewModel<BitmapSource>(path, loader, errors)).ToArray() ?? [];
             Reflow(force: true);
             Notify(nameof(ImageCount));
         }

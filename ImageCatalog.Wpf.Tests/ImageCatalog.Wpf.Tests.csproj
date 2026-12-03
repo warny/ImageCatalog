@@ -8,9 +8,11 @@
     <Compile Include="../ImageCatalog.Wpf/Infrastructure/Presentation.cs" Link="Desktop/Presentation.cs" />
     <Compile Include="../ImageCatalog.Wpf/Features/DirectoryNavigation/DirectorySession.cs" Link="Desktop/DirectorySession.cs" />
     <Compile Include="../ImageCatalog.Wpf/Features/DirectoryNavigation/DirectoryTreeViewModel.cs" Link="Desktop/DirectoryTreeViewModel.cs" />
+    <Compile Include="../ImageCatalog.Wpf/Features/ImageGallery/GalleryScrollAnchor.cs" Link="Desktop/GalleryScrollAnchor.cs" />
     <Compile Include="../ImageCatalog.Wpf/Features/ImageGallery/GalleryZoom.cs" Link="Desktop/GalleryZoom.cs" />
     <Compile Include="../ImageCatalog.Wpf/Features/ImageGallery/IThumbnailLoader.cs" Link="Desktop/IThumbnailLoader.cs" />
     <Compile Include="../ImageCatalog.Wpf/Features/ImageGallery/ImageThumbnailViewModel.cs" Link="Desktop/ImageThumbnailViewModel.cs" />
+    <Compile Include="../ImageCatalog.Wpf/Features/ImageGallery/ThumbnailOrientation.cs" Link="Desktop/ThumbnailOrientation.cs" />
     <Compile Include="../ImageCatalog.Wpf/Features/ImageGallery/ThumbnailCache.cs" Link="Desktop/ThumbnailCache.cs" />
     <Compile Include="../ImageCatalog.Wpf/Features/Settings/CatalogPreferences.cs" Link="Desktop/CatalogPreferences.cs" />
     <Compile Include="../ImageCatalog.Wpf/Features/Settings/SettingsViewModel.cs" Link="Desktop/SettingsViewModel.cs" />

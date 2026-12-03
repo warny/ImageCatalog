@@ -28,8 +28,8 @@ public partial class ThumbnailTile : UserControl
     private void Attach(ImageThumbnailViewModel<BitmapSource>? next)
     {
         if (ReferenceEquals(current, next)) return;
-        current?.Release();
+        current?.Unrealize();
         current = next;
-        if (current is not null) _ = current.LoadAsync();
+        current?.Realize();
     }
 }

@@ -16,7 +16,7 @@
                               VirtualizingPanel.CacheLength="0">
                     <ItemsControl.Template>
                         <ControlTemplate TargetType="ItemsControl">
-                            <ScrollViewer CanContentScroll="True" VerticalScrollBarVisibility="Visible"
+                            <ScrollViewer x:Name="GalleryScroll" CanContentScroll="True" VerticalScrollBarVisibility="Visible"
                                           HorizontalScrollBarVisibility="Disabled" Padding="0">
                                 <ItemsPresenter/>
                             </ScrollViewer>

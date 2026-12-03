@@ -1,6 +1,8 @@
 using System.IO;
+using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using ImageCatalog.Core;
+using ImageCatalog.Formats;
 
 namespace ImageCatalog.Wpf.Features.ImageGallery;
 
@@ -25,8 +27,8 @@ public sealed class ThumbnailLoader : IThumbnailLoader<BitmapSource>
         var key = (path, SourceStamp.Read(path));
         if (cache.TryGet(key, out var cached)) return cached!;
         using var stream = File.OpenRead(path);
-        BitmapImage bitmap;
-        try { bitmap = Decode(stream, token); }
+        BitmapSource bitmap;
+        try { bitmap = Decode(stream, Path.GetExtension(path), token); }
         catch (FileFormatException ex) { throw new InvalidDataException(ex.Message, ex); }
         if (key.Item2 != SourceStamp.Read(path)) throw new IOException("Image modifiée pendant la lecture.");
         long stride = ((long)bitmap.PixelWidth * bitmap.Format.BitsPerPixel + 31) / 32 * 4;
@@ -35,8 +37,10 @@ public sealed class ThumbnailLoader : IThumbnailLoader<BitmapSource>
     }
 
     /// <summary>Reads frame dimensions before decoding to a bounded size and detaches the image from its stream.</summary>
-    private static BitmapImage Decode(Stream stream, CancellationToken token)
+    private static BitmapSource Decode(Stream stream, string extension, CancellationToken token)
     {
+        int orientation = PhotoOrientation.Read(stream, extension);
+        token.ThrowIfCancellationRequested();
         // Delay pixel loading while inspecting the first frame's dimensions.
         var decoder = BitmapDecoder.Create(stream, BitmapCreateOptions.DelayCreation, BitmapCacheOption.None);
         var frame = decoder.Frames[0];
@@ -51,8 +55,23 @@ public sealed class ThumbnailLoader : IThumbnailLoader<BitmapSource>
         if (width >= height) bitmap.DecodePixelWidth = int.Min(width, LongEdge);
         else bitmap.DecodePixelHeight = int.Min(height, LongEdge);
         bitmap.EndInit();
-        bitmap.Freeze();
         token.ThrowIfCancellationRequested();
-        return bitmap;
+        BitmapSource result = orientation == 1 ? bitmap : Orient(bitmap, orientation);
+        result.Freeze();
+        return result;
+    }
+
+    /// <summary>Applies EXIF orientation to the bounded raster and creates a detached WPF bitmap.</summary>
+    private static BitmapSource Orient(BitmapSource bitmap, int orientation)
+    {
+        // Normalize to packed BGRA so the same four-byte pixel can be copied without channel conversion.
+        var converted = new FormatConvertedBitmap(bitmap, PixelFormats.Bgra32, null, 0);
+        int width = converted.PixelWidth;
+        int height = converted.PixelHeight;
+        var pixels = new uint[checked(width * height)];
+        converted.CopyPixels(pixels, width * sizeof(uint), 0);
+        var (rotated, targetWidth, targetHeight) = ThumbnailOrientation.Apply(pixels, width, height, orientation);
+        return BitmapSource.Create(targetWidth, targetHeight, 96, 96, PixelFormats.Bgra32, null,
+            rotated, targetWidth * sizeof(uint));
     }
 }

@@ -32,7 +32,7 @@ public partial class App : Application
         var path = new DirectoryPathViewModel(directory, new WindowsFolderPicker(), errors);
         using var tree = new DirectoryTreeViewModel(browser, directory, errors);
         var prompt = new PromptEditorViewModel();
-        using var gallery = new ImageGalleryViewModel(directory, new GalleryZoom(), new ThumbnailLoader());
+        using var gallery = new ImageGalleryViewModel(directory, new GalleryZoom(), new ThumbnailLoader(), errors);
         var dataPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ImageCatalog");
         var settings = new SettingsViewModel(new PreferencesStore(Path.Combine(dataPath, "preferences.json")), new WindowsSettingsDialog(), errors);
         using var analysis = new AnalysisViewModel(directory, () => settings.Current, () => prompt.Instruction, new AnalysisRunner(), errors);

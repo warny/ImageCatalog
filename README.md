@@ -13,7 +13,7 @@ dotnet build ImageCatalog.sln -c Release
 dotnet run --project ImageCatalog.Wpf -c Release
 ```
 
-Ouvrez un dossier depuis la barre d’outils, l’arborescence ou le champ de chemin (Entrée). Les chemins locaux, les lecteurs montés et les chemins UNC sont acceptés. **Actualiser** recharge les images, les sous-dossiers immédiats et les dossiers voisins. Utilisez Ctrl + molette ou les boutons de la barre de statut pour ajuster les miniatures. La consigne d’analyse est facultative et peut couvrir plusieurs lignes.
+Ouvrez un dossier depuis la barre d’outils, l’arborescence ou le champ de chemin (Entrée). Les chemins locaux, les lecteurs montés et les chemins UNC sont acceptés. **Actualiser** recharge les images, les sous-dossiers immédiats et les dossiers voisins. Utilisez Ctrl + molette ou les boutons de la barre de statut pour ajuster les miniatures. Les miniatures suivent l’orientation EXIF, y compris les miroirs, et la galerie tente de conserver la position lors du zoom. La consigne d’analyse est facultative et peut couvrir plusieurs lignes.
 
 Dans **Paramètres**, renseignez l’adresse Ollama et un modèle vision utilisable sur le serveur. Le mode **Simulation** enregistre les analyses sans écrire de fichiers XMP. **Analyser** reprend automatiquement le dernier état compatible, y compris après un redémarrage. **Forcer une réanalyse** démarre avec un nouveau fichier d’état. La barre de statut indique le chemin effectivement utilisé. Le bouton **Annuler l’analyse** conserve les points de reprise écrits.
 

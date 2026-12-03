@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using ImageCatalog.Core;
+using ImageMagick;
 using ImageCatalog.Formats;
 using ImageCatalog.Wpf.Features.Analysis;
 using ImageCatalog.Wpf.Features.DirectoryNavigation;
@@ -29,6 +30,8 @@ internal static class Program
             await RefreshTreeAsync();
             await CheckCommandErrorsAsync();
             CheckCacheAndZoom();
+            CheckExifOrientation();
+            CheckGalleryReflow();
             await CancelObsoleteThumbnailAsync();
             await CheckPreferencesAsync(root.FullName);
             await CheckCommandSnapshotAsync();
@@ -255,6 +258,71 @@ internal static class Program
         Assert(zoom.Percent == GalleryZoom.Minimum + 10 && zoom.ZoomOut.CanExecute(null), "Zoom commands share current value");
     }
 
+    /// <summary>Checks EXIF extraction and pixel placement for all eight orientations on a non-square image.</summary>
+    private static void CheckExifOrientation()
+    {
+        uint[][] expected =
+        [
+            [1, 2, 3, 4, 5, 6], [3, 2, 1, 6, 5, 4], [6, 5, 4, 3, 2, 1], [4, 5, 6, 1, 2, 3],
+            [1, 4, 2, 5, 3, 6], [4, 1, 5, 2, 6, 3], [6, 3, 5, 2, 4, 1], [3, 6, 2, 5, 1, 4]
+        ];
+        for (byte orientation = 1; orientation <= 8; orientation++)
+        {
+            // A minimal JPEG metadata stream with one little-endian SHORT in IFD0.
+            byte[] jpeg =
+            [
+                0xff, 0xd8, 0xff, 0xe1, 0, 34, 69, 120, 105, 102, 0, 0,
+                73, 73, 42, 0, 8, 0, 0, 0, 1, 0, 0x12, 1, 3, 0,
+                1, 0, 0, 0, orientation, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xd9
+            ];
+            using var stream = new MemoryStream(jpeg);
+            int metadata = PhotoOrientation.Read(stream, ".JPG");
+            Assert(metadata == orientation && stream.Position == 0, $"Read EXIF orientation {orientation} without consuming the stream");
+            var (pixels, width, height) = ThumbnailOrientation.Apply([1, 2, 3, 4, 5, 6], 3, 2, metadata);
+            Assert(width == (orientation < 5 ? 3 : 2) && height == (orientation < 5 ? 2 : 3)
+                && pixels.SequenceEqual(expected[orientation - 1]), $"Apply EXIF orientation {orientation} to every pixel");
+        }
+        using var png = new MemoryStream();
+        using (var raw = new MemoryStream())
+        using (var photo = new MagickImage(MagickColors.White, 3, 2))
+        {
+            photo.Write(raw, MagickFormat.Png);
+            var untagged = raw.ToArray();
+            // The first 33 bytes comprise the signature and IHDR. Insert a valid eXIf chunk with its CRC.
+            png.Write(untagged.AsSpan(0, 33));
+            ReadOnlySpan<byte> exifChunk =
+            [
+                0, 0, 0, 26, 101, 88, 73, 102, 73, 73, 42, 0, 8, 0, 0, 0, 1,
+                0, 18, 1, 3, 0, 1, 0, 0, 0, 6, 0, 0, 0, 0, 0, 0, 0, 183, 72, 17, 41
+            ];
+            png.Write(exifChunk);
+            png.Write(untagged.AsSpan(33));
+        }
+        png.Position = 0;
+        Assert(PhotoOrientation.Read(png, ".png") == 6 && png.Position == 0,
+            "PNG EXIF metadata supplies the orientation without consuming the stream");
+        using var invalid = new MemoryStream([0xff, 0xd8, 0xff]);
+        Assert(PhotoOrientation.Read(invalid, ".jpg") == 1 && invalid.Position == 0,
+            "Corrupt EXIF falls back to unchanged pixels and restores the stream");
+    }
+
+    /// <summary>Verifies the portable reflow anchor and byte accounting for a large simulated gallery.</summary>
+    private static void CheckGalleryReflow()
+    {
+        var anchor = GalleryScrollAnchor.Capture(1275, 2500, 25, 4);
+        Assert(anchor.ImageIndex == 48 && anchor.Restore(7500, 50, 2) == 3712.5,
+            "Reflow keeps the same visible image and fractional row offset");
+
+        const int images = 10_000;
+        const int imageBytes = 384 * 384 * 4;
+        const int budget = 64 * 1024 * 1024;
+        var cache = new ThumbnailCache<int, string>(budget);
+        for (int i = 0; i < images; i++) cache.Add(i, "simulated thumbnail", imageBytes);
+        Assert(Enumerable.Range(0, images).Count(i => cache.TryGet(i, out _)) == budget / imageBytes,
+            "A 10,000-image cache simulation retains only the rasters that fit the byte budget");
+        Assert(cache.TryGet(images - 1, out _) && !cache.TryGet(0, out _), "Large galleries retain the latest cache entries");
+    }
+
     /// <summary>Verifies that released tiles cancel their old request and cannot publish stale pixels.</summary>
     private static async Task CancelObsoleteThumbnailAsync()
     {
@@ -283,6 +351,18 @@ internal static class Program
         Assert(tile.Preview == "pixels récents", "A recycled tile ignores stale decoded pixels");
         tile.Release();
         Assert(tile.Preview is null, "Released tiles drop their pixel references");
+
+        var overlap = new ImageThumbnailViewModel<string>("zoom.jpg",
+            new ThumbnailStub(_ => Task.FromResult("pixels")));
+        overlap.Realize();
+        overlap.Realize();
+        overlap.Unrealize();
+        Assert(overlap.Preview == "pixels", "A recycled row cannot release pixels still realized in the new layout");
+        overlap.Unrealize();
+        Assert(overlap.Preview is null, "The last recycled container releases its pixels");
+        overlap.Retire();
+        overlap.Realize();
+        Assert(overlap.Preview is null, "An old directory's container cannot restart decoding");
 
         var corrupt = new ImageThumbnailViewModel<string>("invalide.jpg",
             new ThumbnailStub(_ => Task.FromException<string>(new InvalidDataException("Codec"))));
