@@ -25,15 +25,7 @@ static async Task<int> Run(Options o)
         // Ensure the source directory exists
         if (!Directory.Exists(o.Directory)) throw new DirectoryNotFoundException(o.Directory);
 
-        // Validate naming strategy (must be "stem" or "append")
-        if (o.Naming is not ("stem" or "append")) throw new ArgumentException("--sidecar-naming : stem ou append.");
-
-        // Validate timeout and context window settings
-        if (o.Timeout < 1 || o.ContextWindow < 2048) throw new ArgumentException("Délai ou fenêtre de contexte invalide.");
-
-        // Validate Ollama URL scheme (must be HTTP or HTTPS)
-        if (!Uri.TryCreate(o.Url.TrimEnd('/') + "/", UriKind.Absolute, out var url) || url.Scheme is not ("http" or "https"))
-            throw new ArgumentException("URL Ollama HTTP(S) requise.");
+        var url = AnalysisDefaults.ValidateEndpoint(o.Url, o.Naming, o.Timeout, o.ContextWindow);
 
         var files = ImageSelection.Enumerate(o.Directory, stop.Token, o.Recursive,
             o.IncludeExtensions, o.ExcludeExtensions, o.IncludePattern, o.ExcludePattern);

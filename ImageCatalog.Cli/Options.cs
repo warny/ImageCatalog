@@ -1,5 +1,6 @@
 using CommandLine;
 using ImageCatalog.Formats;
+using ImageCatalog.Core;
 namespace ImageCatalog.Cli;
 
 /// <summary>
@@ -17,14 +18,14 @@ public sealed class Options
     /// <summary>
     /// AI model name to use for analysis. Default is qwen3.5:4b.
     /// </summary>
-    [Option("model", Default = "qwen3.5:4b")]
-    public string Model { get; set; } = "qwen3.5:4b";
+    [Option("model", Default = AnalysisDefaults.Model)]
+    public string Model { get; set; } = AnalysisDefaults.Model;
 
     /// <summary>
     /// Ollama API server URL. Default is http://localhost:11434/.
     /// </summary>
-    [Option("ollama-url", Default = "http://localhost:11434/")]
-    public string Url { get; set; } = "http://localhost:11434/";
+    [Option("ollama-url", Default = AnalysisDefaults.Url)]
+    public string Url { get; set; } = AnalysisDefaults.Url;
 
     /// <summary>
     /// Custom instruction provided by the user to guide AI analysis.
@@ -35,44 +36,44 @@ public sealed class Options
     /// <summary>
     /// Number of parallel workers for reading image files from disk.
     /// </summary>
-    [Option("readers", Default = 2)]
+    [Option("readers", Default = AnalysisDefaults.Readers)]
     public int Readers { get; set; }
 
     /// <summary>
     /// Number of parallel AI analysis workers.
     /// </summary>
-    [Option("ai-workers", Default = 1)]
+    [Option("ai-workers", Default = AnalysisDefaults.AiWorkers)]
     public int AiWorkers { get; set; }
 
     /// <summary>
     /// Maximum queue capacity for the image reading pipeline.
     /// </summary>
-    [Option("queue-capacity", Default = 4)]
+    [Option("queue-capacity", Default = AnalysisDefaults.QueueCapacity)]
     public int QueueCapacity { get; set; }
 
     /// <summary>
     /// Character limit for individual image observations before batching.
     /// </summary>
-    [Option("context-batch-chars", Default = 12000)]
+    [Option("context-batch-chars", Default = AnalysisDefaults.ContextBatchChars)]
     public int ContextBatchChars { get; set; }
 
     /// <summary>
     /// AI context window size in tokens.
     /// </summary>
-    [Option("context-window", Default = 16384)]
+    [Option("context-window", Default = AnalysisDefaults.ContextWindow)]
     public int ContextWindow { get; set; }
 
     /// <summary>
     /// API request timeout in seconds.
     /// </summary>
-    [Option("timeout-seconds", Default = 300)]
+    [Option("timeout-seconds", Default = AnalysisDefaults.TimeoutSeconds)]
     public int Timeout { get; set; }
 
     /// <summary>
     /// Path to the state file for persisting analysis results between runs.
     /// </summary>
-    [Option("state", Default = "imagecatalog-state.json")]
-    public string State { get; set; } = "imagecatalog-state.json";
+    [Option("state", Default = AnalysisDefaults.State)]
+    public string State { get; set; } = AnalysisDefaults.State;
 
     /// <summary>
     /// Comma-separated list of image extensions to include (e.g., jpg;jpeg;png).
@@ -113,6 +114,6 @@ public sealed class Options
     /// <summary>
     /// Sidecar naming convention: "stem" (photo.xmp) or "append" (photo.jpg.xmp).
     /// </summary>
-    [Option("sidecar-naming", Default = "stem", HelpText = "stem : photo.xmp ; append : photo.jpg.xmp.")]
-    public string Naming { get; set; } = "stem";
+    [Option("sidecar-naming", Default = AnalysisDefaults.Naming, HelpText = "stem : photo.xmp ; append : photo.jpg.xmp.")]
+    public string Naming { get; set; } = AnalysisDefaults.Naming;
 }

@@ -297,8 +297,9 @@ public interface IPhotoIntelligence
 /// Represents configuration settings for running the image analysis pipeline.
 /// Controls the number of concurrent workers and processing parameters.
 /// </summary>
-public sealed record RunSettings(int Readers = 2, int AiWorkers = 1, int QueueCapacity = 4,
-    int ContextBatchChars = 12000, string Instruction = "");
+public sealed record RunSettings(int Readers = AnalysisDefaults.Readers, int AiWorkers = AnalysisDefaults.AiWorkers,
+    int QueueCapacity = AnalysisDefaults.QueueCapacity, int ContextBatchChars = AnalysisDefaults.ContextBatchChars,
+    string Instruction = "");
 
 /// <summary>
 /// Represents cached photo data including source stamp, analysis results, and optional revision.
