@@ -30,6 +30,7 @@ public sealed class WindowsNetworkShares : INetworkShareProvider
                 int stride = Marshal.SizeOf<ShareInfo>();
                 for (int i = 0; i < read; i++)
                 {
+                    token.ThrowIfCancellationRequested();
                     var item = Marshal.PtrToStructure<ShareInfo>(IntPtr.Add(buffer, i * stride));
                     if ((item.Type & 0x800000ff) == 0 && Marshal.PtrToStringUni(item.Name) is { } name && !name.EndsWith('$'))
                         shares.Add(name);

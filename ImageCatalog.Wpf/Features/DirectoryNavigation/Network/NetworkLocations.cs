@@ -22,6 +22,8 @@ public sealed class NetworkLocations(INetworkShareProvider provider)
 {
     private readonly Dictionary<string, NetworkComputer> computers = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, HashSet<string>> visitedShares = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, long> listingGenerations = new(StringComparer.OrdinalIgnoreCase);
+    private long listingGeneration;
     private readonly Dictionary<string, string[]> listedShares = new(StringComparer.OrdinalIgnoreCase);
     private readonly SemaphoreSlim slots = new(2);
 
@@ -67,15 +69,22 @@ public sealed class NetworkLocations(INetworkShareProvider provider)
         await slots.WaitAsync(token).ConfigureAwait(false);
         try
         {
-            bool cached;
-            lock (computers) cached = listedShares.ContainsKey(server);
-            if (refresh || !cached)
+            long generation = 0;
+            lock (computers)
+            {
+                if (refresh || !listedShares.ContainsKey(server))
+                    listingGenerations[server] = generation = ++listingGeneration;
+            }
+            if (generation != 0)
             {
                 try
                 {
                     var found = await provider.ListAsync(server, token).ConfigureAwait(false);
                     token.ThrowIfCancellationRequested();
-                    lock (computers) listedShares[server] = found.ToArray();
+                    lock (computers)
+                    {
+                        if (listingGenerations[server] == generation) listedShares[server] = found.ToArray();
+                    }
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
                 {

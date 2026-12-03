@@ -35,6 +35,7 @@ public sealed class ShellNetworkDiscovery : NativeDiscoveryProvider
                         UncPath.TryParse(path, out var unc) && unc is { Server.Length: > 0, Share: null })
                         publish(new(unc.Server, ServerOrigin.Shell));
                 }
+                catch (COMException ex) { System.Diagnostics.Trace.TraceInformation(ex.Message); }
                 finally { Release(item); }
             }
         }

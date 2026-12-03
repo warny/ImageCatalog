@@ -2,6 +2,7 @@ using System.IO;
 using System.Security;
 using ImageCatalog.Formats;
 using ImageCatalog.Wpf.Infrastructure;
+using ImageCatalog.Wpf.Features.DirectoryNavigation.Network;
 
 namespace ImageCatalog.Wpf.Features.DirectoryNavigation;
 
@@ -22,16 +23,37 @@ public interface IDirectoryBrowser
 /// <summary>Runs filesystem operations away from the calling thread.</summary>
 public sealed class DirectoryBrowser : IDirectoryBrowser
 {
-    /// <inheritdoc />
-    public Task<DirectorySelection> ScanAsync(string path, CancellationToken token) => Task.Run(() =>
-    {
-        if (string.IsNullOrWhiteSpace(path)) throw new ArgumentException("Saisissez un chemin de dossier.");
-        var fullPath = Path.TrimEndingDirectorySeparator(Path.GetFullPath(path.Trim()));
-        return new DirectorySelection(fullPath, Array.AsReadOnly(ImageSelection.Enumerate(fullPath, token)));
-    }, token);
+    private readonly SemaphoreSlim scans = new(2);
+    private readonly SemaphoreSlim childListings = new(4);
 
     /// <inheritdoc />
-    public Task<string[]> ChildrenAsync(string path, CancellationToken token) => Task.Run(() =>
+    public async Task<DirectorySelection> ScanAsync(string path, CancellationToken token)
+    {
+        await scans.WaitAsync(token).ConfigureAwait(false);
+        try { return await Task.Run(() => Scan(path, token), token).ConfigureAwait(false); }
+        finally { scans.Release(); }
+    }
+
+    /// <summary>Normalizes an existing directory and enumerates its immediately available images.</summary>
+    private static DirectorySelection Scan(string path, CancellationToken token)
+    {
+        if (string.IsNullOrWhiteSpace(path)) throw new ArgumentException("Saisissez un chemin de dossier.");
+        if (UncPath.TryParse(path, out var unc) && unc.Share is null)
+            throw new ArgumentException("Saisissez un partage réseau ou un dossier.");
+        var fullPath = Path.TrimEndingDirectorySeparator(Path.GetFullPath(path.Trim()));
+        return new DirectorySelection(fullPath, Array.AsReadOnly(ImageSelection.Enumerate(fullPath, token)));
+    }
+
+    /// <inheritdoc />
+    public async Task<string[]> ChildrenAsync(string path, CancellationToken token)
+    {
+        await childListings.WaitAsync(token).ConfigureAwait(false);
+        try { return await Task.Run(() => ListChildren(path, token), token).ConfigureAwait(false); }
+        finally { childListings.Release(); }
+    }
+
+    /// <summary>Lists and sorts the immediate children of a single folder on a worker.</summary>
+    private static string[] ListChildren(string path, CancellationToken token)
     {
         var entries = new List<string>();
         foreach (var child in Directory.EnumerateDirectories(path))
@@ -41,7 +63,7 @@ public sealed class DirectoryBrowser : IDirectoryBrowser
         }
         entries.Sort(StringComparer.OrdinalIgnoreCase);
         return entries.ToArray();
-    }, token);
+    }
 
     /// <inheritdoc />
     public Task<string[]> RootsAsync() => Task.Run(() => DriveInfo.GetDrives().Select(drive => drive.Name).ToArray());

@@ -13,7 +13,7 @@ using ImageCatalog.Wpf.Infrastructure;
 namespace ImageCatalog.Wpf.Tests;
 
 /// <summary>Exercises the desktop feature logic on platforms without a graphical runtime.</summary>
-internal static class Program
+internal static partial class Program
 {
     private static int assertions;
 
@@ -37,6 +37,11 @@ internal static class Program
             await CheckCommandSnapshotAsync();
             await CheckAnalysisAsync(root.FullName);
             await CheckStatePathsAsync(root.FullName);
+            await CheckAddressCompletionAsync();
+            await CheckAutocompleteRacesAsync();
+            await CheckNetworkTreeAsync();
+            await CheckDiscoveryAsync();
+            await CheckConcurrentSharesAsync();
             Console.WriteLine($"PASS : {assertions} vérifications WPF sans interface graphique.");
         }
         finally { root.Delete(recursive: true); }

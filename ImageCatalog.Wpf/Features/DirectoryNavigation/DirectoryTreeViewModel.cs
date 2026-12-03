@@ -252,6 +252,7 @@ public sealed class DirectoryNode : ViewModel
     private bool selected;
     private bool loaded;
     private Task? loading;
+    private ServerOrigin origin;
 
     /// <summary>Initializes a node and its lazy expansion affordance.</summary>
     public DirectoryNode(DirectoryEntry entry, Func<DirectoryNode, Task> select,
@@ -270,7 +271,13 @@ public sealed class DirectoryNode : ViewModel
     public string? FullPath => entry.Path;
     public string Name => entry.Name;
     public DirectoryNodeKind Kind => entry.Kind;
-    public ServerOrigin Origin { get; internal set; }
+    public ServerOrigin Origin
+    {
+        get => origin;
+        internal set { origin = value; Notify(); Notify(nameof(OriginLabel)); }
+    }
+    public string? OriginLabel => Kind != DirectoryNodeKind.Server ? null :
+        (origin & (ServerOrigin.Shell | ServerOrigin.WNet)) != 0 ? "Ordinateur découvert par Windows" : "Ordinateur connu";
     public string? ChildrenError { get; private set; }
     public bool CanNavigate => Kind is DirectoryNodeKind.Drive or DirectoryNodeKind.Share or DirectoryNodeKind.Directory;
     public bool IsContainer => Kind != DirectoryNodeKind.Placeholder;
@@ -329,6 +336,8 @@ public sealed class DirectoryNode : ViewModel
             if (token.IsCancellationRequested) return;
             ApplyEntries(entries);
             loaded = true;
+            if (Children.Count == 0 && Kind == DirectoryNodeKind.NetworkGroup)
+                Children.Add(create(new(DirectoryNodeKind.Placeholder, "Aucun ordinateur connu")));
             ChildrenError = null;
             Notify(nameof(ChildrenError));
         }
@@ -359,7 +368,7 @@ public sealed class DirectoryNode : ViewModel
         {
             var key = UncPath.Identity(unique[i].Path!);
             if (!retained.TryGetValue(key, out var child)) Children.Insert(i, create(unique[i]));
-            else if (Children.IndexOf(child) is var current && current != i) Children.Move(current, i);
+            else if (!ReferenceEquals(Children[i], child)) Children.Move(Children.IndexOf(child), i);
         }
     }
 }

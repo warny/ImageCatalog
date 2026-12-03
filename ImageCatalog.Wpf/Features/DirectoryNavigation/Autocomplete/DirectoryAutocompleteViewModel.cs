@@ -15,6 +15,7 @@ public sealed class DirectoryAutocompleteViewModel(
 
     public IReadOnlyList<DirectorySuggestion> Suggestions { get; private set; } = [];
     public bool IsOpen => Suggestions.Count > 0;
+    public bool HasPendingSearch => active is not null;
     public DirectorySuggestion? Selected { get => selected; set { if (selected == value) return; selected = value; Notify(); } }
 
     /// <summary>Starts a search at the presentation error boundary.</summary>

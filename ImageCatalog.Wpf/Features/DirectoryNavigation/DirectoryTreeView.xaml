@@ -42,6 +42,7 @@
                                 <TextBlock.ToolTip>
                                     <StackPanel>
                                         <TextBlock Text="{Binding FullPath}"/>
+                                        <TextBlock Text="{Binding OriginLabel}"/>
                                         <TextBlock Text="{Binding ChildrenError}"/>
                                     </StackPanel>
                                 </TextBlock.ToolTip>

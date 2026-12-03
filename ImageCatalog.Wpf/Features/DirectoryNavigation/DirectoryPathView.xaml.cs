@@ -21,7 +21,7 @@ public partial class DirectoryPathView : UserControl
             return;
         }
         if (DataContext is not DirectoryPathViewModel path) return;
-        if (e.Key == Key.Escape && path.Autocomplete.IsOpen)
+        if (e.Key == Key.Escape && (path.Autocomplete.IsOpen || path.Autocomplete.HasPendingSearch))
         {
             e.Handled = true;
             path.Autocomplete.Close();
@@ -31,7 +31,7 @@ public partial class DirectoryPathView : UserControl
             e.Handled = true;
             path.Autocomplete.Move(e.Key == Key.Down ? 1 : -1);
         }
-        else if (e.Key == Key.Tab && path.Autocomplete.Selected is { } selected)
+        else if (e.Key == Key.Tab && e.KeyboardDevice.Modifiers == ModifierKeys.None && path.Autocomplete.Selected is { } selected)
         {
             e.Handled = true;
             OnCompleted(selected);

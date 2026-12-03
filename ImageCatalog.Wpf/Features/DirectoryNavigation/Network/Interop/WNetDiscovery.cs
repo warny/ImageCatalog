@@ -19,14 +19,20 @@ public sealed class WNetDiscovery : NativeDiscoveryProvider
     {
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var containers = new Queue<(NetworkResource Resource, int Depth)>();
+        /// <summary>Collects computers and queues only bounded network-provider containers.</summary>
         void Visit(NetworkResource resource, int depth)
         {
             if (resource.RemoteName is { } path && UncPath.TryParse(path, out var unc) && unc.Server.Length > 0)
             {
-                if (seen.Add(unc.Server)) publish(new(unc.Server, ServerOrigin.WNet));
-                return; // A known machine or mapped share must not cause share discovery.
+                if (resource.Type != 2 && (resource.DisplayType == DisplayServer || unc.Share is not null) &&
+                    seen.Add(unc.Server)) publish(new(unc.Server, ServerOrigin.WNet));
+                return; // Do not open a UNC resource as a network-provider container.
             }
-            if ((resource.Usage & Container) != 0 && resource.DisplayType != DisplayServer && depth < 4)
+            if (resource.DisplayType == DisplayServer && resource.RemoteName is { } name &&
+                UncPath.TryParse(@"\\" + name, out var server) && server is { Server.Length: > 0, Share: null } &&
+                seen.Add(server.Server))
+                publish(new(server.Server, ServerOrigin.WNet));
+            if ((resource.Usage & Container) != 0 && resource.DisplayType != DisplayServer && depth < 4 && containers.Count < 128)
                 containers.Enqueue((resource, depth + 1));
         }
 
@@ -100,6 +106,7 @@ public sealed class WNetDiscovery : NativeDiscoveryProvider
                 }
                 if (status != 0) throw new Win32Exception(status);
                 if (count <= 0) break;
+                if (count > capacity / stride) throw new Win32Exception(13);
                 for (int i = 0; i < count; i++)
                 {
                     token.ThrowIfCancellationRequested();

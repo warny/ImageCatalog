@@ -30,17 +30,17 @@ public sealed class DirectorySuggestionProvider(IDirectoryBrowser browser, Netwo
                     computer.Name, @"\\" + computer.Name, IsServer: true));
             else if (unc.Share is null || (unc.Directories.Count == 0 && separator < unc.ServerPath.Length + 1))
             {
-                var shares = await network.SharesAsync(unc.Server, refresh: false, token);
+                var shares = await network.SharesAsync(unc.Server, refresh: false, token).ConfigureAwait(false);
                 candidates = shares.Select(name => new DirectorySuggestion(name, unc.ServerPath + "\\" + name));
             }
-            else candidates = await DirectoriesAsync(text[..(separator + 1)], token);
+            else candidates = await DirectoriesAsync(text[..(separator + 1)], token).ConfigureAwait(false);
         }
         else
         {
             if (text.StartsWith(@"\\", StringComparison.Ordinal)) return [];
             candidates = separator < 0
-                ? (await browser.RootsAsync()).Select(path => new DirectorySuggestion(path.TrimEnd('\\', '/'), path))
-                : await DirectoriesAsync(text[..(separator + 1)], token);
+                ? (await browser.RootsAsync().ConfigureAwait(false)).Select(path => new DirectorySuggestion(path.TrimEnd('\\', '/'), path))
+                : await DirectoriesAsync(text[..(separator + 1)], token).ConfigureAwait(false);
         }
 
         token.ThrowIfCancellationRequested();
@@ -51,7 +51,7 @@ public sealed class DirectorySuggestionProvider(IDirectoryBrowser browser, Netwo
     /// <summary>Projects immediate child directories onto completion candidates.</summary>
     private async Task<IEnumerable<DirectorySuggestion>> DirectoriesAsync(string parent, CancellationToken token)
     {
-        var paths = await browser.ChildrenAsync(parent, token);
+        var paths = await browser.ChildrenAsync(parent, token).ConfigureAwait(false);
         return paths.Select(path => new DirectorySuggestion(UncPath.Leaf(path), path));
     }
 }

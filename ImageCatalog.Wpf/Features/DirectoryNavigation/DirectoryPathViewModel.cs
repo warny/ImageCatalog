@@ -18,6 +18,8 @@ public sealed class DirectoryPathViewModel : ViewModel, IDisposable
     private readonly NetworkLocations network;
     private DirectorySelection? displayed;
     private string text = "";
+    private long textRevision;
+    private long revisionAtNavigation;
 
     /// <summary>Connects typed paths, refresh, and the folder picker to the selection session.</summary>
     public DirectoryPathViewModel(DirectorySession session, IFolderPicker picker,
@@ -81,6 +83,7 @@ public sealed class DirectoryPathViewModel : ViewModel, IDisposable
     private void SetText(string value)
     {
         text = value;
+        textRevision++;
         Notify(nameof(Text));
     }
 
@@ -94,11 +97,15 @@ public sealed class DirectoryPathViewModel : ViewModel, IDisposable
     /// <summary>Updates the field after a successful navigation and refreshes validation feedback.</summary>
     private void OnSelectionChanged(object? sender, EventArgs e)
     {
-        if (session.Current is { } current && !ReferenceEquals(displayed, current))
+        if (session.IsLoading) revisionAtNavigation = textRevision;
+        else if (session.Current is { } current && !ReferenceEquals(displayed, current))
         {
             displayed = current;
-            Autocomplete.Close();
-            SetText(current.Path);
+            if (revisionAtNavigation == textRevision)
+            {
+                Autocomplete.Close();
+                SetText(current.Path);
+            }
         }
         Notify(nameof(Error));
         Reload.Refresh();
