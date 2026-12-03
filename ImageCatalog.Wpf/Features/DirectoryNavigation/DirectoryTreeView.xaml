@@ -1,0 +1,28 @@
+<UserControl x:Class="ImageCatalog.Wpf.Features.DirectoryNavigation.DirectoryTreeView"
+ xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+ xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <Border Style="{StaticResource Panel}">
+        <DockPanel>
+            <TextBlock DockPanel.Dock="Top" Text="Dossiers" Margin="0,0,0,8"/>
+            <TextBlock DockPanel.Dock="Top" Text="{Binding Error}" Foreground="{StaticResource ErrorBrush}" TextWrapping="Wrap"/>
+            <TreeView ItemsSource="{Binding Roots}" BorderThickness="0" AutomationProperties.Name="Dossiers"
+                      VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling">
+                <TreeView.ItemContainerStyle>
+                    <Style TargetType="TreeViewItem">
+                        <Setter Property="IsExpanded" Value="{Binding IsExpanded, Mode=TwoWay}"/>
+                        <Setter Property="IsSelected" Value="{Binding IsSelected, Mode=TwoWay}"/>
+                        <Setter Property="Focusable" Value="{Binding IsDirectory}"/>
+                    </Style>
+                </TreeView.ItemContainerStyle>
+                <TreeView.ItemTemplate>
+                    <HierarchicalDataTemplate ItemsSource="{Binding Children}">
+                        <StackPanel Orientation="Horizontal" Margin="0,3">
+                            <TextBlock FontFamily="Segoe MDL2 Assets" Text="&#xE8B7;" Margin="0,0,7,0"/>
+                            <TextBlock Text="{Binding Name}" ToolTip="{Binding FullPath}"/>
+                        </StackPanel>
+                    </HierarchicalDataTemplate>
+                </TreeView.ItemTemplate>
+            </TreeView>
+        </DockPanel>
+    </Border>
+</UserControl>

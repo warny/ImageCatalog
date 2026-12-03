@@ -179,3 +179,9 @@ Les éléments suivants nécessitent une validation en environnement réel : exa
 5. **Maintenance documentaire :** toute modification fonctionnelle, de contrat, de paramètres, de comportement XMP, de format, de flux IA, de tests ou de version .NET doit être reflétée **dans ce document au sein de la même modification**. Si un comportement décrit change, modifier aussi le README et les tests associés.
 
 Les tests XMP lisent les fichiers avant les comparaisons binaires afin de compiler avec le SDK .NET 10, avec les mêmes assertions.
+
+## Interface Windows
+
+Le projet `ImageCatalog.Wpf` cible `net10.0-windows` et assemble ses modules MVVM dans une fenêtre à panneaux redimensionnables. La navigation charge seulement les racines au démarrage et les enfants directs lors du développement d’un nœud. Un chemin UNC validé peut ajouter sa racine à l’arborescence. Un échec conserve la dernière sélection valide. Les scans travaillent hors du thread d’interface et seule la dernière demande en cours peut publier son résultat.
+
+La sélection non récursive des images de la galerie passe par `ImageSelection` dans Formats. Le CLI utilise le même service avec ses filtres et son option de récursion.

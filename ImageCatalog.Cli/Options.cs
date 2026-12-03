@@ -1,4 +1,5 @@
 using CommandLine;
+using ImageCatalog.Formats;
 namespace ImageCatalog.Cli;
 
 /// <summary>
@@ -76,8 +77,8 @@ public sealed class Options
     /// <summary>
     /// Comma-separated list of image extensions to include (e.g., jpg;jpeg;png).
     /// </summary>
-    [Option("include-extensions", Default = "jpg;jpeg;png;gif;bmp")]
-    public string IncludeExtensions { get; set; } = "jpg;jpeg;png;gif;bmp";
+    [Option("include-extensions", Default = ImageSelection.SupportedExtensions)]
+    public string IncludeExtensions { get; set; } = ImageSelection.SupportedExtensions;
 
     /// <summary>
     /// Comma-separated list of image extensions to exclude.
