@@ -177,3 +177,5 @@ Les éléments suivants nécessitent une validation en environnement réel : exa
 3. **Sécurité et robustesse :** aucune transaction multi-fichiers ; verrou exclusif uniquement sur l'état, pas sur les sidecars. Garder les sauvegardes XMP.
 4. **Ressources :** les gros décodages Magick.NET et les aperçus en mémoire peuvent augmenter l'usage RAM. La synthèse hiérarchique réduit les prompts mais ne garantit ni précision ni absence d'hallucinations.
 5. **Maintenance documentaire :** toute modification fonctionnelle, de contrat, de paramètres, de comportement XMP, de format, de flux IA, de tests ou de version .NET doit être reflétée **dans ce document au sein de la même modification**. Si un comportement décrit change, modifier aussi le README et les tests associés.
+
+Les tests XMP lisent les fichiers avant les comparaisons binaires afin de compiler avec le SDK .NET 10, avec les mêmes assertions.
