@@ -27,7 +27,6 @@
                 </Button>
                 <TextBlock Text="{Binding Discovery.Status}" TextWrapping="Wrap" Foreground="#595959"/>
             </DockPanel>
-            <TextBlock DockPanel.Dock="Top" Text="{Binding Error}" Foreground="{StaticResource ErrorBrush}" TextWrapping="Wrap"/>
             <TreeView x:Name="NavigationTree" ItemsSource="{Binding Roots}" BorderThickness="0"
                       ItemsPanel="{StaticResource VirtualizingTreeItems}" ScrollViewer.CanContentScroll="True"
                       VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling"
@@ -46,12 +45,22 @@
                     <HierarchicalDataTemplate ItemsSource="{Binding Children}">
                         <StackPanel Orientation="Horizontal" Margin="0,3">
                             <TextBlock FontFamily="Segoe MDL2 Assets" Text="&#xE8B7;" Margin="0,0,7,0"/>
-                            <TextBlock Text="{Binding Name}">
+                            <TextBlock Text="{Binding Name}" AutomationProperties.Name="{Binding AccessibilityName}">
+                                <TextBlock.Style>
+                                    <Style TargetType="TextBlock">
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding HasAccessFailure}" Value="True">
+                                                <Setter Property="Foreground" Value="{StaticResource ErrorBrush}"/>
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </TextBlock.Style>
                                 <TextBlock.ToolTip>
                                     <StackPanel>
                                         <TextBlock Text="{Binding FullPath}"/>
                                         <TextBlock Text="{Binding OriginLabel}"/>
                                         <TextBlock Text="{Binding NetworkStatusLabel}"/>
+                                        <TextBlock Text="{Binding SelectionError}"/>
                                         <TextBlock Text="{Binding ChildrenError}"/>
                                     </StackPanel>
                                 </TextBlock.ToolTip>

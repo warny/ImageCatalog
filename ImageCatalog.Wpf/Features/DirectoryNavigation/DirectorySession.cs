@@ -100,12 +100,29 @@ public interface IVirtualDirectoryNavigator
     void SelectVirtual(VirtualLocation location);
 }
 
+/// <summary>Distinguishes image scanning from child and share enumeration failures.</summary>
+public enum NavigationIssueOrigin { Selection, Children, Shares }
+
+/// <summary>Describes a failed navigation operation with its original path and diagnostic detail.</summary>
+public sealed record NavigationIssue(string Path, NavigationIssueOrigin Origin, string Message)
+{
+    public string Summary => (Origin switch
+    {
+        NavigationIssueOrigin.Selection => "Dossier inaccessible ou invalide",
+        NavigationIssueOrigin.Children => "Sous-dossiers inaccessibles",
+        _ => "Partages inaccessibles"
+    }) + $" : {Path} · {Message}";
+}
+
 /// <summary>Publishes the last successful selection and rejects superseded scan results.</summary>
 public sealed class DirectorySession(IDirectoryBrowser browser) : ViewModel, IDisposable, IVirtualDirectoryNavigator
 {
     private CancellationTokenSource? active;
     public DirectorySelection? Current { get; private set; }
-    public string? Error { get; private set; }
+    public string? Error => SelectionIssue?.Summary;
+    public NavigationIssue? SelectionIssue { get; private set; }
+    public NavigationIssue? ExpansionIssue { get; private set; }
+    public event EventHandler? IssuesChanged;
     public bool IsLoading => active is not null;
     public long Generation { get; private set; }
     public bool IsRefresh { get; private set; }
@@ -128,7 +145,7 @@ public sealed class DirectorySession(IDirectoryBrowser browser) : ViewModel, IDi
         Virtual = location;
         AttemptedPath = null;
         IsRefresh = false;
-        Error = null;
+        SetSelectionIssue(null);
         previous?.Cancel();
         Changed?.Invoke(this, EventArgs.Empty);
     }
@@ -143,7 +160,7 @@ public sealed class DirectorySession(IDirectoryBrowser browser) : ViewModel, IDi
         AttemptedPath = path;
         using var request = new CancellationTokenSource();
         active = request;
-        Error = null;
+        SetSelectionIssue(null);
         Changed?.Invoke(this, EventArgs.Empty);
         try
         {
@@ -153,7 +170,8 @@ public sealed class DirectorySession(IDirectoryBrowser browser) : ViewModel, IDi
         catch (OperationCanceledException) when (request.IsCancellationRequested) { }
         catch (Exception ex) when (IsFileError(ex))
         {
-            if (!request.IsCancellationRequested) Error = $"Dossier inaccessible ou invalide. {ex.Message}";
+            if (ReferenceEquals(active, request) && !request.IsCancellationRequested)
+                SetSelectionIssue(new(path, NavigationIssueOrigin.Selection, ex.Message));
         }
         finally
         {
@@ -167,7 +185,26 @@ public sealed class DirectorySession(IDirectoryBrowser browser) : ViewModel, IDi
 
     /// <summary>Classifies recoverable navigation and file access errors.</summary>
     public static bool IsFileError(Exception ex) =>
-        ex is IOException or InvalidDataException or UnauthorizedAccessException or SecurityException or ArgumentException or NotSupportedException;
+        ex is IOException or InvalidDataException or UnauthorizedAccessException or SecurityException or ArgumentException or NotSupportedException or System.ComponentModel.Win32Exception;
+
+    /// <summary>Publishes the latest expansion error only for a current navigation generation.</summary>
+    internal void ReportExpansion(string path, NavigationIssueOrigin origin, long generation, string? message)
+    {
+        if (generation != Generation) return;
+        if (message is not null) ExpansionIssue = new(path, origin, message);
+        else if (ExpansionIssue is { } issue && issue.Origin == origin &&
+                 string.Equals(issue.Path, path, StringComparison.OrdinalIgnoreCase)) ExpansionIssue = null;
+        else return;
+        IssuesChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    /// <summary>Refreshes selection feedback independently of physical selection notifications.</summary>
+    private void SetSelectionIssue(NavigationIssue? issue)
+    {
+        if (SelectionIssue == issue) return;
+        SelectionIssue = issue;
+        IssuesChanged?.Invoke(this, EventArgs.Empty);
+    }
 
     /// <summary>Cancels pending navigation when the window closes.</summary>
     public void Dispose()

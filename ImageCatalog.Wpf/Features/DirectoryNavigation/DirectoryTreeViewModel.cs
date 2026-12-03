@@ -117,8 +117,10 @@ public sealed class DirectoryTreeViewModel : ViewModel, IDisposable
     /// <summary>Reveals the current directory and refreshes only the selected branch.</summary>
     private async Task SynchronizeAsync(long generation)
     {
-        if (session.Error is not null)
+        if (session.SelectionIssue is { } issue)
         {
+            var failed = requested ?? FindOrAddFailedPath(issue.Path);
+            failed?.SetSelectionAccess(DirectoryAccessState.AccessFailed, issue.Summary);
             if (session.AttemptedPath is { } path && UncPath.TryParse(path, out var unc) &&
                 unc.SharePath is { } share && unc.Directories.Count == 0)
             {
@@ -141,8 +143,47 @@ public sealed class DirectoryTreeViewModel : ViewModel, IDisposable
             await node.LoadAsync(refresh: true);
             if (!IsCurrent(generation)) return;
         }
+        if (session.SelectionIssue is null) node.SetSelectionAccess(DirectoryAccessState.Accessible);
         synchronized = current;
         CommitSelection(node);
+    }
+
+    /// <summary>Identifies a failed typed path in the tree without any filesystem probes.</summary>
+    private DirectoryNode? FindOrAddFailedPath(string input)
+    {
+        string path = input.Trim();
+        if (path.Length == 0) return null;
+        DirectoryNode node;
+        IEnumerable<string> parts;
+        string parent;
+        var isUnc = UncPath.TryParse(path, out var unc);
+        if (isUnc && unc.SharePath is { } share)
+        {
+            var computer = network.Remember(unc.Server, ServerOrigin.Known);
+            var server = EnsureChild(NetworkRoot, ServerEntry(computer.Name));
+            node = EnsureChild(server, new(DirectoryNodeKind.Share, unc.Share!, share));
+            parts = unc.Directories;
+            parent = share;
+        }
+        else
+        {
+            try
+            {
+                path = Path.GetFullPath(path);
+                parent = Path.GetPathRoot(path)!;
+                if (string.IsNullOrEmpty(parent)) return null;
+                parts = Path.GetRelativePath(parent, path).Split(Path.DirectorySeparatorChar);
+            }
+            catch (Exception ex) when (DirectorySession.IsFileError(ex)) { return null; }
+            node = EnsureChild(ComputerRoot, new(DirectoryNodeKind.Drive, parent, parent));
+        }
+        foreach (var part in parts)
+        {
+            if (part == ".") break;
+            parent = isUnc ? parent + "\\" + part : Path.Combine(parent, part);
+            node = EnsureChild(node, new(DirectoryNodeKind.Directory, part, parent));
+        }
+        return node;
     }
 
     /// <summary>Builds the required local or UNC ancestry and preserves known accessible shares.</summary>
@@ -213,7 +254,29 @@ public sealed class DirectoryTreeViewModel : ViewModel, IDisposable
     private bool IsCurrent(long generation) => !token.IsCancellationRequested && session.Generation == generation;
 
     /// <summary>Creates a node which delegates navigation and child loading to the owning module.</summary>
-    private DirectoryNode CreateNode(DirectoryEntry entry) => new(entry, SelectNodeAsync, LoadEntriesAsync, CreateNode, token, errors);
+    private DirectoryNode CreateNode(DirectoryEntry entry) => new(entry, SelectNodeAsync, ListWithFeedbackAsync, CreateNode, token, errors);
+
+    /// <summary>Reports ordinary enumeration failures without invoking modal presentation.</summary>
+    private async Task<IReadOnlyList<DirectoryEntry>> ListWithFeedbackAsync(DirectoryEntry entry, bool refresh,
+        CancellationToken requestToken)
+    {
+        long generation = session.Generation;
+        var origin = entry.Kind == DirectoryNodeKind.Server ? NavigationIssueOrigin.Shares : NavigationIssueOrigin.Children;
+        string path = entry.Path ?? entry.Name;
+        try
+        {
+            var entries = await LoadEntriesAsync(entry, refresh, requestToken);
+            if (!requestToken.IsCancellationRequested)
+                session.ReportExpansion(path, origin, generation, entry.Kind == DirectoryNodeKind.Server
+                    ? network.LastListingError(entry.Name) : null);
+            return entries;
+        }
+        catch (Exception ex) when (DirectorySession.IsFileError(ex))
+        {
+            if (!requestToken.IsCancellationRequested) session.ReportExpansion(path, origin, generation, ex.Message);
+            throw;
+        }
+    }
 
     /// <summary>Lists only the resources immediately contained by a node.</summary>
     private async Task<IReadOnlyList<DirectoryEntry>> LoadEntriesAsync(DirectoryEntry entry, bool refresh, CancellationToken requestToken)
@@ -287,6 +350,9 @@ public sealed class DirectoryTreeViewModel : ViewModel, IDisposable
         string.Equals(UncPath.Identity(first), UncPath.Identity(second), StringComparison.OrdinalIgnoreCase);
 }
 
+/// <summary>Describes observed results of a directory selection attempt.</summary>
+public enum DirectoryAccessState { Unknown, Accessible, AccessFailed }
+
 /// <summary>Represents a lazy real or virtual resource in the directory tree.</summary>
 public sealed class DirectoryNode : ViewModel
 {
@@ -343,6 +409,21 @@ public sealed class DirectoryNode : ViewModel
     }
 
     public string? ChildrenError { get; private set; }
+    public string? SelectionError { get; private set; }
+    public DirectoryAccessState AccessState { get; private set; }
+    public bool HasAccessFailure => AccessState == DirectoryAccessState.AccessFailed || ChildrenError is not null;
+    public string AccessibilityName => HasAccessFailure ? $"{Name} · {(SelectionError is not null ? "Échec de l’accès" : "Échec de l’énumération")}" : Name;
+
+    /// <summary>Updates only selection access evidence, leaving child enumeration evidence independent.</summary>
+    internal void SetSelectionAccess(DirectoryAccessState state, string? message = null)
+    {
+        AccessState = state;
+        SelectionError = message;
+        Notify(nameof(AccessState));
+        Notify(nameof(SelectionError));
+        Notify(nameof(HasAccessFailure));
+        Notify(nameof(AccessibilityName));
+    }
     public bool CanNavigate => Kind is DirectoryNodeKind.Drive or DirectoryNodeKind.Share or DirectoryNodeKind.Directory;
     public DirectoryNode? Parent { get; private set; }
     public bool IsAttached { get; private set; } = true;
@@ -435,6 +516,8 @@ public sealed class DirectoryNode : ViewModel
                 Children.Add(create(new(DirectoryNodeKind.Placeholder, "Aucun ordinateur connu")));
             ChildrenError = null;
             Notify(nameof(ChildrenError));
+            Notify(nameof(HasAccessFailure));
+            Notify(nameof(AccessibilityName));
         }
         catch (OperationCanceledException) when (requestToken.IsCancellationRequested) { }
         catch (Exception ex) when (DirectorySession.IsFileError(ex) || ex is Win32Exception)
@@ -442,6 +525,8 @@ public sealed class DirectoryNode : ViewModel
             if (!IsAttached || requestToken.IsCancellationRequested) return;
             ChildrenError = ex.Message;
             Notify(nameof(ChildrenError));
+            Notify(nameof(HasAccessFailure));
+            Notify(nameof(AccessibilityName));
             if (Children.All(child => !child.IsContainer))
             {
                 Children.Clear();
