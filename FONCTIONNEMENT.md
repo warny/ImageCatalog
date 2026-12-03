@@ -1,0 +1,179 @@
+# ImageCatalog — fonctionnement général
+
+> Référence fonctionnelle et technique. État du code examiné le 3 décembre 2026. **Lire ce document avant de modifier le projet et le mettre à jour après chaque modification** (voir [AGENTS.md](AGENTS.md)).
+
+## 1. Finalité
+
+ImageCatalog est une application C# en ligne de commande qui analyse des **séries de photographies avec un modèle de vision utilisé via Ollama**. Elle extrait les métadonnées EXIF accessibles, produit un titre, une description et des mots-clés pour chaque image, synthétise un contexte commun à la série, puis révise les descriptions individuelles en tenant compte de ce contexte. Les métadonnées finales sont enregistrées dans des **fichiers XMP compagnons** (« sidecars »).
+
+Les images originales sont **ouvertes en lecture uniquement** : pas de modification des EXIF intégrés ni de réencodage de l'original. Les résultats textuels de l'IA sont demandés en français. Ce programme ne constitue pas encore une base de recherche, un index vectoriel ou une interface graphique : il enrichit les images pour leur exploitation dans un catalogueur externe.
+
+**Formats admis :** JPEG (.jpg/.jpeg), PNG, GIF et BMP. Pour un GIF animé, seule la première trame est analysée.
+
+**Plateforme :** projets ciblant `net10.0` via `Directory.Build.props`, SDK 10.0.100 avec `rollForward: latestFeature` défini dans `global.json`. Dépendances principales : CommandLineParser 2.9.1 et Magick.NET-Q8-AnyCPU 15.1.0 ; Ollama accessible en HTTP(S).
+
+## 2. Architecture et responsabilités
+
+| Projet | Responsabilités principales |
+| --- | --- |
+| `ImageCatalog.Cli` | Analyse des options, sélection des images, verrou du fichier d'état, configuration HTTP, Ctrl+C et codes de sortie |
+| `ImageCatalog.Core` | Contrats `IImageFile`, `IImageFileFactory`, `IPhotoIntelligence`; orchestration `CatalogPipeline`, validation `PhotoText`, état `RunState` / `StateStore` |
+| `ImageCatalog.Formats` | Adaptateurs de formats, lecture EXIF JPEG native, extraction EXIF PNG, génération d'aperçus avec Magick.NET et écriture XMP |
+| `ImageCatalog.Ollama` | Client HTTP `/api/chat`, prompts d'analyse/synthèse/révision et désérialisation JSON |
+| `ImageCatalog.Tests` | Exécutable de tests sur les formats, les XMP, la reprise, le pipeline et les échanges HTTP simulés |
+
+Le pipeline dépend d'**interfaces** plutôt que des implémentations de formats et de l'IA ; le CLI assemble les implémentations concrètes.
+
+## 3. Traitement complet
+
+```text
+Dossier -> filtrage et tri -> état JSON / verrou
+                               |
+              Cache valide ? --+-- oui : réemploi de l'analyse
+                               |
+                              non
+                               v
+                  Lecture EXIF + aperçu PNG 512x512
+                               |
+                   Canal borné de prévisualisations
+                               |
+                     Analyse IA individuelle
+                               |
+                  Validation + sauvegarde dans l'état
+                               |
+               [barrière : toutes les images analysées]
+                               |
+                  Synthèse du contexte de la série
+                               |
+                    Révision IA de chaque fiche
+                               |
+                  Validation + sauvegarde dans l'état
+                               |
+                 Vérification des empreintes sources
+                               |
+                 dry-run ? -- oui -> fin sans XMP
+                               |
+                              non
+                               v
+                    Écriture séquentielle des XMP
+```
+
+### 3.1 Sélection des fichiers
+
+L'application examine le dossier demandé par `--directory`. La recherche est **non récursive** par défaut ; `--recursive` inclut les sous-dossiers, qui sont alors considérés comme appartenant à **une seule série**. Les extensions acceptées sont configurables dans la liste des formats gérés. Les motifs d'inclusion sont des *globs* portant sur le nom du fichier et séparés par des points-virgules ; l'exclusion de noms est une **expression régulière**. Les fichiers retenus sont triés par chemin.
+
+Le nom du fichier d'état ne doit pas entrer en collision avec une image ou son sidecar. Un verrou exclusif sur `<state>.lock` interdit deux exécutions concurrentes utilisant le même état.
+
+### 3.2 EXIF et préparation de l'image
+
+Pour chaque fichier qui n'a pas d'analyse initiale réutilisable :
+
+1. Lire une empreinte `SourceStamp` formée de la **taille** et de la **date de dernière modification UTC**.
+2. Extraire les métadonnées EXIF. Sur les JPEG, `JpegExifReader` parcourt nativement les marqueurs JPEG et les segments APP1 EXIF, puis les répertoires TIFF (IFD0, EXIF, GPS, interopérabilité), avec gestion little/big endian, bornes d'offset et protection contre les cycles. Sur les PNG, Magick.NET extrait le profil EXIF et le parseur TIFF commun l'interprète. GIF/BMP renvoient actuellement des EXIF vides.
+3. Mapper les champs utiles dans `ExifData` : date d'origine, séquence dérivée de `ImageDescription`, appareil, focale, ouverture, vitesse, ISO et informations d'objectif. Une erreur EXIF de type `InvalidDataException` ou `EndOfStreamException` est journalisée et conduit à des EXIF vides ; une autre erreur peut interrompre l'exécution.
+4. Décoder la première trame avec Magick.NET, appliquer l'orientation automatique, agrandir/redimensionner puis **recadrer au centre en 512 × 512 pixels** et encoder l'aperçu en PNG en mémoire. Ce recadrage peut masquer les bords de l'original.
+5. Contrôler à nouveau l'empreinte avant de remettre l'aperçu et les EXIF à une file bornée.
+
+Les originaux peuvent être volumineux, notamment sur NAS ; le parallélisme des lecteurs augmente l'utilisation mémoire.
+
+### 3.3 Analyse IA
+
+Le client appelle `POST /api/chat` d'Ollama avec `stream=false`, `format=json`, `think=false`, `temperature=0`, une fenêtre `num_ctx` paramétrable et `num_predict=2048`. L'aperçu est envoyé sous forme Base64, avec les EXIF sérialisés séparément de la consigne.
+
+Les réponses sont structurées en `PhotoText` :
+- **Title** : non vide, 80 caractères maximum ;
+- **Description** : non vide, destinée notamment à la recherche et à l'identification du type d'image ;
+- **Keywords** : entre 3 et 8 chaînes non vides ;
+- **ExifData** : données extraites, associées à l'analyse initiale sauvegardée.
+
+Une réponse qui ne respecte pas les contraintes métier est redemandée jusqu'à **5 essais**. Le client HTTP retente au maximum deux fois supplémentaires les erreurs réseau admissibles et les réponses HTTP 429/5xx. Une réponse Ollama JSON invalide, vide ou explicitement tronquée fait échouer le traitement. Les prompts interdisent d'inventer une localisation, une date ou une identité.
+
+Chaque analyse validée produit immédiatement un **checkpoint JSON**.
+
+### 3.4 Contexte global puis révision
+
+Une fois **toutes les analyses initiales terminées**, leurs descriptions sérialisées constituent les observations de la série. Le modèle établit un contexte commun en distinguant éléments récurrents, hypothèses et différences. Lorsque le volume dépasse `--context-batch-chars`, une synthèse **hiérarchique** regroupe les observations en lots, puis les résumés, jusqu'à une synthèse unique. Les bornes sont en **caractères, pas en tokens** ; profondeur limitée à 16. Une observation unitaire trop grande ou une absence de réduction suffisante entraîne une erreur.
+
+Chaque `PhotoText` initial est ensuite **révisé séparément** avec le contexte partagé ; les informations propres à l'image doivent rester propres à cette image. Les résultats sont validés et enregistrés. Le contexte et les révisions disposent de clés de cache dépendant des observations et de la synthèse réelle.
+
+**Attention :** la synthèse de série reste une inférence. Elle ne prouve pas qu'un lieu, un événement ou une personne soit présent dans chaque photographie.
+
+### 3.5 Écriture des sidecars XMP
+
+L'application **n'écrit aucun XMP** tant que les phases d'analyse et de révision n'ont pas toutes réussi. Elle vérifie encore les empreintes des fichiers sources avant les écritures. Avec `--dry-run`, les analyses et l'état JSON sont conservés sans écrire de sidecars.
+
+| Mode | Fichier original | Sidecar |
+| --- | --- | --- |
+| `stem` (par défaut) | `photo.jpg` | `photo.xmp` |
+| `append` | `photo.jpg` | `photo.jpg.xmp` |
+
+Une collision entre sidecars de plusieurs images (ex. `photo.jpg` et `photo.png` en mode `stem`) entraîne un refus avant le traitement.
+
+**Nouveau XMP :** création d'un document RDF/XMP avec `dc:title` et `dc:description` en `rdf:Alt / x-default`, les mots-clés en `dc:subject / rdf:Bag` (sans doublons insensibles à la casse), et les informations EXIF disponibles dans les espaces de noms EXIF/TIFF/CIPA.
+
+**XMP existant :** modification de **`dc:title` et `dc:description` pour `x-default` uniquement**. Les autres langues et propriétés sont préservées. **Les mots-clés IA ne sont PAS fusionnés avec les mots-clés existants** et les EXIF ne sont pas actualisés : `AddInitialMetadata` n'est invoqué que pour la création d'un sidecar. Les structures XMP/XML invalides ou ambiguës sont rejetées.
+
+Le writer prépare un fichier temporaire dans le même répertoire. Pour un sidecar existant, il vérifie qu'il n'a pas été modifié pendant la préparation, puis utilise `File.Replace` avec sauvegarde `*.bak` horodatée. Les remplacements s'effectuent **séquentiellement**, mais **sans transaction globale** : si une écriture échoue en fin de lot, des XMP précédents peuvent déjà avoir été remplacés. Aucune exclusion mutuelle n'est assurée avec un logiciel de catalogage externe.
+
+## 4. Cache, reprise et concurrence
+
+- `--state` désigne un fichier JSON sauvegardant les observations initiales, révisions, EXIF, empreintes des sources et contexte. Son chemin relatif est résolu par rapport au dossier d'images.
+- Une **clé de configuration SHA-256** couvre le chemin source, le modèle, l'URL Ollama, les consignes, les paramètres de contexte, les filtres, la récursion et le mode de nommage XMP. Un changement incompatible exige un autre fichier d'état. Parallélisme, timeout et `--dry-run` n'invalident pas le cache.
+- Les images sont reconnues par leur chemin et leur couple **taille + date UTC**, non par le hachage du contenu. Une image modifiée sans changer ces attributs pourrait être considérée comme inchangée. Un nouveau jeu de poids Ollama sous le même nom ne provoque pas de nouvelle analyse.
+- `--readers` limite les lecteurs de fichiers ; `--ai-workers` limite les analyses et révisions IA ; `--queue-capacity` borne les aperçus en attente. Le serveur Ollama peut lui-même limiter la concurrence.
+- Le fichier `<state>.lock` protège un état contre deux processus, pas les images contre deux processus utilisant **des fichiers d'état distincts**.
+- `StateStore` sérialise l'état dans un fichier temporaire puis le déplace en remplacement du JSON principal. Ctrl+C annule les tâches et conserve les derniers checkpoints validés.
+- Les résultats d'anciennes images peuvent rester dans le JSON d'état, mais la synthèse courante ne porte que sur la sélection courante.
+
+## 5. Exécution et options
+
+Préparer un serveur Ollama et un **modèle réellement compatible vision** ; ne pas supposer qu'un modèle l'est uniquement parce qu'il est configuré par défaut.
+
+```powershell
+dotnet build ImageCatalog.sln -c Release
+dotnet run --project ImageCatalog.Tests -c Release
+
+# Première passe sans XMP : conserve l'état des analyses.
+dotnet run --project ImageCatalog.Cli -c Release -- --directory 'D:\Photos\Serie' --state 'C:\Temp\serie.json' --dry-run
+
+# Seconde passe : réutilise l'état et écrit les XMP.
+dotnet run --project ImageCatalog.Cli -c Release -- --directory 'D:\Photos\Serie' --state 'C:\Temp\serie.json'
+```
+
+| Option | Défaut | Usage |
+| --- | --- | --- |
+| `--directory` | obligatoire | Dossier d'origine |
+| `--recursive` | non | Inclure les sous-dossiers |
+| `--model` | `qwen3.5:4b` | Modèle Ollama |
+| `--ollama-url` | `http://localhost:11434/` | URL du serveur Ollama |
+| `--instruction` | vide | Consigne utilisateur |
+| `--readers` / `--ai-workers` | 2 / 1 | Niveaux de parallélisme |
+| `--queue-capacity` | 4 | Taille de la file bornée |
+| `--context-batch-chars` | 12000 | Taille d'un lot (caractères) |
+| `--context-window` | 16384 | Fenêtre du modèle (tokens) |
+| `--timeout-seconds` | 300 | Timeout HTTP en secondes |
+| `--state` | `imagecatalog-state.json` | Chemin de l'état |
+| `--include-extensions` | `jpg;jpeg;png;gif;bmp` | Extensions retenues |
+| `--exclude-extensions` | vide | Extensions ignorées |
+| `--include-pattern` | `*` | Globs d'inclusion, séparateur `;` |
+| `--exclude-pattern` | vide | Regex d'exclusion |
+| `--sidecar-naming` | `stem` | `stem` ou `append` |
+| `--dry-run` | non | Analyse sans écriture XMP |
+
+Afficher les arguments exacts : `dotnet run --project ImageCatalog.Cli -- --help`.
+
+**Codes de sortie constatés dans `Program.cs` :** `0` pour le succès/l'aide, `130` pour Ctrl+C et `1` pour les erreurs, y compris les arguments rejetés par CommandLineParser. La mention du code `2` dans le README d'origine était incorrecte.
+
+## 6. Tests et restrictions
+
+`ImageCatalog.Tests` est un **exécutable de vérification** à lancer avec `dotnet run`, pas une suite standard `dotnet test`. Il contrôle les formats pris en charge, les aperçus, l'immutabilité des images, les manipulations XMP, les barrières de phase, la reprise et le protocole HTTP avec un client simulé. `VERIFICATION.md` rapporte **24 vérifications réussies sur la version précédemment livrée** ; cela **ne vaut pas validation de la migration .NET 10**.
+
+Les éléments suivants nécessitent une validation en environnement réel : exactitude des descriptions générées, modèle vision disponible, performance sur NAS/SMB, fiabilité des remplacements de fichiers sur le système de fichiers cible, et import des XMP par la version de **Lightcraft** utilisée. Ne pas faire fonctionner un catalogueur externe en écriture simultanée sur les sidecars.
+
+## 7. Points d'attention et évolutions envisageables
+
+1. **Mots-clés d'un XMP existant :** l'implémentation actuelle les conserve, mais n'ajoute pas les nouveaux mots-clés IA. Vérifier la politique souhaitée avant toute évolution ; éviter une fusion implicite non documentée.
+2. **EXIF dans les XMP :** ajout uniquement lors de la création du sidecar et uniquement pour certains champs ; les valeurs sont des chaînes sérialisées et ne sont pas garanties conformes à tous les consommateurs XMP.
+3. **Sécurité et robustesse :** aucune transaction multi-fichiers ; verrou exclusif uniquement sur l'état, pas sur les sidecars. Garder les sauvegardes XMP.
+4. **Ressources :** les gros décodages Magick.NET et les aperçus en mémoire peuvent augmenter l'usage RAM. La synthèse hiérarchique réduit les prompts mais ne garantit ni précision ni absence d'hallucinations.
+5. **Maintenance documentaire :** toute modification fonctionnelle, de contrat, de paramètres, de comportement XMP, de format, de flux IA, de tests ou de version .NET doit être reflétée **dans ce document au sein de la même modification**. Si un comportement décrit change, modifier aussi le README et les tests associés.

@@ -1,5 +1,7 @@
 # ImageCatalog
 
+Documentation de référence du fonctionnement et de l'architecture : [FONCTIONNEMENT.md](FONCTIONNEMENT.md).
+
 Migration C# de ProcessPhotos.ps1. Les originaux JPG/JPEG, PNG, GIF et BMP sont ouverts uniquement en lecture. Titres, descriptions et mots-clés sont enregistrés dans des fichiers XMP compagnons. Aucune écriture EXIF intégrée ni réencodage de l'original n'est implémenté.
 
 ## Démarrage sous Windows / PowerShell
@@ -46,7 +48,7 @@ Les propriétés écrites sont les propriétés XMP Dublin Core usuelles :
 | Description | `dc:description/rdf:Alt/rdf:li[@xml:lang='x-default']` |
 | Mots-clés | `dc:subject/rdf:Bag` |
 
-Les autres propriétés du XMP sont conservées, notamment les notes et réglages éventuels du catalogueur. Les traductions de titre et de description restent présentes ; seule la valeur `x-default` est remplacée. Les mots-clés existants sont fusionnés avec les nouveaux, sans doublons insensibles à la casse. Les valeurs précédentes du titre et de la description sont disponibles dans la sauvegarde du XMP. Un XMP invalide ou ambigu est refusé.
+Les autres propriétés du XMP sont conservées, notamment les notes et réglages éventuels du catalogueur. Les traductions de titre et de description restent présentes ; seule la valeur `x-default` est remplacée. Lors de la création d'un XMP, les nouveaux mots-clés sont enregistrés sans doublons insensibles à la casse. Lors de la mise à jour d'un XMP existant, ses mots-clés sont conservés sans ajout des nouveaux mots-clés générés par l'IA. Les valeurs précédentes du titre et de la description sont disponibles dans la sauvegarde du XMP. Un XMP invalide ou ambigu est refusé.
 
 Un fichier temporaire est créé dans le même dossier que le XMP, puis déplacé ou remplacé. Chaque remplacement d'un XMP existant conserve une sauvegarde `*.xmp.<horodatage>.<identifiant>.bak`. Les fichiers originaux ne sont jamais copiés ni réécrits. Le système vérifie aussi que le XMP n'a pas changé pendant sa préparation ; fermer le catalogueur ou suspendre sa synchronisation pendant l'écriture reste conseillé, car cette vérification n'est pas un verrou partagé avec un autre logiciel. Les garanties de remplacement dépendent du NAS et du système de fichiers ; un remplacement non pris en charge échoue au lieu de revenir à une écriture destructive.
 
@@ -60,7 +62,7 @@ Les empreintes utilisent la taille et la date de modification UTC, pour éviter 
 
 Un verrou exclusif du fichier `--state.lock` empêche deux instances d'utiliser le même état. Il peut rester sur disque : son existence ne constitue pas le verrou, c'est son ouverture exclusive qui le constitue. Deux états différents visant les mêmes images ne sont pas coordonnés : ne pas lancer deux écritures concurrentes du même lot.
 
-Codes de sortie : 0 succès/aide, 1 erreur, 2 arguments invalides, 130 interruption utilisateur. Aucune connexion à un NAS ni aucun serveur Ollama réel n'ont été utilisés pour les tests de livraison.
+Codes de sortie : 0 succès/aide, 1 erreur (y compris arguments invalides), 130 interruption utilisateur. Aucune connexion à un NAS ni aucun serveur Ollama réel n'ont été utilisés pour les tests de livraison.
 
 ## Architecture
 
