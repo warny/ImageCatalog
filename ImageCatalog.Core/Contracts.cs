@@ -226,6 +226,13 @@ public interface IImageFile
     /// <param name="exif">Optional EXIF data including camera settings</param>
     /// <param name="ct">A cancellation token to support async operations</param>
     Task WriteMetadataAsync(PhotoText text, ExifData? exif, CancellationToken ct);
+
+    /// <summary>Returns the outcome and content identity when the adapter supports verified writes.</summary>
+    async Task<SidecarWriteResult> EnsureMetadataAsync(PhotoText text, ExifData? exif, CancellationToken ct)
+    {
+        await WriteMetadataAsync(text, exif, ct);
+        return new(true, null);
+    }
 }
 
 /// <summary>
@@ -305,7 +312,17 @@ public sealed record RunSettings(int Readers = AnalysisDefaults.Readers, int AiW
 /// Represents cached photo data including source stamp, analysis results, and optional revision.
 /// Used to store previous analysis results and detect when source files have changed.
 /// </summary>
-public sealed record CachedPhoto(SourceStamp Stamp, PhotoText Initial, PhotoText? Revised = null, string? ContextKey = null);
+public sealed record CachedPhoto(SourceStamp Stamp, PhotoText Initial, PhotoText? Revised = null,
+    string? ContextKey = null, SidecarCheckpoint? Sidecar = null);
+
+/// <summary>Identifies the sidecar content and revision verified for a cached source.</summary>
+public sealed record SidecarCheckpoint(string Path, string RevisionHash, string ContentHash);
+
+/// <summary>Reports whether the sidecar changed and identifies the verified bytes.</summary>
+public sealed record SidecarWriteResult(bool Changed, string? ContentHash);
+
+/// <summary>Distinguishes resumable work from a successful run awaiting cleanup.</summary>
+public enum RunLifecycle { Incomplete, Interrupted, Finalized }
 
 /// <summary>
 /// Represents the runtime state of the image analysis pipeline.
@@ -313,6 +330,15 @@ public sealed record CachedPhoto(SourceStamp Stamp, PhotoText Initial, PhotoText
 /// </summary>
 public sealed class RunState
 {
+    /// <summary>Tracks the last persisted lifecycle transition.</summary>
+    public RunLifecycle Lifecycle { get; set; }
+
+    /// <summary>Stores ordered input hashes and responses for the current synthesis tree.</summary>
+    public Dictionary<string, string> SummaryBatches { get; set; } = new(StringComparer.Ordinal);
+
+    /// <summary>Identifies the observations owning the intermediate responses.</summary>
+    public string? SummaryInputKey { get; set; }
+
     /// <summary>
     /// A unique key identifying this configuration (e.g., Ollama model name).
     /// Used to group photos that should share the same context.
