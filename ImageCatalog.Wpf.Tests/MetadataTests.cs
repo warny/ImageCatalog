@@ -211,7 +211,7 @@ internal static partial class Program
             foreach (var path in request.Files)
             {
                 await File.WriteAllTextAsync(path + ".xmp", "<xmp/>", token);
-                progress.Report(new(AnalysisPhase.Write, request.Files.Count, ++completed, request.Files.Count, path, 90));
+                progress.Report(new(AnalysisPhase.Write, request.Files.Count, ++completed, request.Files.Count, path, 90, FileChanged: true));
             }
         }
     }

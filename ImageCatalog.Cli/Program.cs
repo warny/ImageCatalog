@@ -41,7 +41,7 @@ static async Task<int> Run(Options o)
 
         var extensions = ImageSelection.ExtensionsForStateValidation;
         var statePath = StateSession.Resolve(o.State, o.Directory, extensions);
-        using var session = await StateSession.OpenAsync(statePath, key, factory, files, extensions, stop.Token);
+        using var session = await StateSession.OpenActiveAsync(statePath, key, o.Force, factory, files, extensions, stop.Token);
 
         // Create HttpClient for Ollama API communication with configured timeout
         using var http = new HttpClient { BaseAddress = url, Timeout = TimeSpan.FromSeconds(o.Timeout) };
@@ -50,7 +50,11 @@ static async Task<int> Run(Options o)
         var pipeline = new CatalogPipeline(factory, new OllamaClient(http, o.Model, o.ContextWindow), Console.WriteLine);
 
         // Execute the main catalog processing pipeline
-        await pipeline.RunAsync(files, new(o.Readers, o.AiWorkers, o.QueueCapacity, o.ContextBatchChars, o.Instruction), session.Store, session.State, o.DryRun, stop.Token);
+        if (session.State.Photos.Count > 0) Console.WriteLine($"Reprise du traitement précédent : {session.Path}");
+        var outcome = await session.ExecuteAsync(pipeline, files,
+            new(o.Readers, o.AiWorkers, o.QueueCapacity, o.ContextBatchChars, o.Instruction), o.DryRun, stop.Token);
+        if (outcome.CleanupWarning is { } warning) Console.Error.WriteLine(warning);
+        if (outcome.StateDeleted) Console.WriteLine("État de reprise supprimé.");
 
         // Log completion message (original images remain unmodified)
         Console.WriteLine("Terminé. Les fichiers images originaux sont inchangés.");

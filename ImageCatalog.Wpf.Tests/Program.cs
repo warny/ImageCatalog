@@ -478,6 +478,7 @@ internal static partial class Program
             "Fresh summary is indeterminate");
         CheckProgress(progress.Updates);
 
+        var previous = await File.ReadAllTextAsync(prefs.StatePath);
         progress.Updates.Clear();
         var writing = request with { Preferences = prefs with { DryRun = false } };
         await runner.RunAsync(writing, progress, _ => { }, _ => { }, default);
@@ -488,10 +489,11 @@ internal static partial class Program
             "Cached results count towards progress");
         CheckProgress(progress.Updates);
 
-        var previous = await File.ReadAllTextAsync(prefs.StatePath);
+        Assert(!File.Exists(prefs.StatePath), "Successful real run removes the simulated state after writing");
+        await File.WriteAllTextAsync(prefs.StatePath, previous);
         await runner.RunAsync(writing with { Force = true }, new ProgressLog(), state => stateFile = state, _ => { }, default);
         Assert(ai.Analyses == 2 && ai.Revisions == 2 && image.Writes == 2, "Force performs new AI analysis and writes");
-        Assert(stateFile is not null && stateFile != prefs.StatePath && File.Exists(stateFile) &&
+        Assert(stateFile is not null && stateFile != prefs.StatePath && !File.Exists(stateFile) &&
             await File.ReadAllTextAsync(prefs.StatePath) == previous, "Force preserves previous state in place");
         Assert(await File.ReadAllTextAsync(path) == "original", "Runner preserves source files");
 

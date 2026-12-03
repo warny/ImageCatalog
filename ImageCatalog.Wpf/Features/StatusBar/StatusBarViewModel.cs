@@ -48,7 +48,10 @@ public sealed class StatusBarViewModel : ViewModel, IDisposable
         {
             if (!analysis.IsRunning || analysis.Progress is not { } progress || !analysis.Cancel.CanExecute(null))
                 return analysis.Message;
+            if (progress is { IsResuming: true, Phase: AnalysisPhase.Write })
+                return $"Reprise du traitement précédent — {progress.ReusedWrites} écritures sur {progress.ImageCount} vérifiées";
             string phase = PhaseLabel(progress.Phase);
+            if (progress.IsResuming) phase = $"Reprise du traitement précédent — {phase}";
             string count = progress.WorkItems > 0 ? $" · {progress.Completed}/{progress.WorkItems}" :
                 $" · {progress.ImageCount} images";
             return $"{phase}{count} · {Path.GetFileName(Path.TrimEndingDirectorySeparator(analysis.RunDirectory!)) switch
