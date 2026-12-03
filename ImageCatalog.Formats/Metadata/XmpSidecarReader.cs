@@ -36,13 +36,15 @@ public sealed class XmpSidecarReader
         var graph = document.Root?.Name == Rdf + "RDF" ? document.Root :
             document.Root?.Elements(Rdf + "RDF").FirstOrDefault();
         if (graph is null) return new(fields, ["Structure RDF XMP non prise en charge."]);
-        var resources = graph.Elements(Rdf + "Description").GroupBy(element =>
+        var resources = graph.Elements(Rdf + "Description").Select((element, index) => new
         {
-            var node = (string?)element.Attribute(Rdf + "nodeID");
-            return node is null ? (string?)element.Attribute(Rdf + "about") ?? "" : "_:" + node;
-        }).ToArray();
-        var resource = resources.FirstOrDefault(group => group.Key.Length == 0) ??
-            resources.FirstOrDefault(group => imageName is not null && group.Key == imageName) ??
+            Element = element,
+            Resource = (string?)element.Attribute(Rdf + "about"),
+            Anonymous = (string?)element.Attribute(Rdf + "nodeID") ?? "#" + index
+        }).GroupBy(item => (item.Resource, Anonymous: item.Resource is null ? item.Anonymous : null),
+            item => item.Element).ToArray();
+        var resource = resources.FirstOrDefault(group => group.Key.Resource == "") ??
+            resources.FirstOrDefault(group => imageName is not null && group.Key.Resource == imageName) ??
             (resources.Length == 1 ? resources[0] : null);
         if (resource is null) return new(fields, ["Ressource RDF principale indéterminée."]);
         var localized = new Dictionary<string, int>(StringComparer.Ordinal);
@@ -101,7 +103,7 @@ public sealed class XmpSidecarReader
         var names = new Dictionary<XName, string>();
         Map("http://purl.org/dc/elements/1.1/", "title:Title description:Description subject:Keywords creator:Author rights:Copyright");
         Map("http://ns.adobe.com/tiff/1.0/", "Make Model Orientation Software ImageWidth:DeclaredWidth ImageLength:DeclaredHeight Copyright");
-        Map("http://ns.adobe.com/exif/1.0/", "DateTimeOriginal FocalLength FNumber:Aperture ExposureTime ISOSpeedRatings:Iso PhotographicSensitivity:Iso PixelXDimension:DeclaredWidth PixelYDimension:DeclaredHeight GPSLatitude GPSLongitude GPSAltitude GPSAltitudeRef");
+        Map("http://ns.adobe.com/exif/1.0/", "DateTimeOriginal FocalLength FNumber:Aperture ExposureTime ISOSpeedRatings:Iso PhotographicSensitivity:Iso PixelXDimension:DeclaredWidth PixelYDimension:DeclaredHeight GPSLatitude GPSLongitude GPSAltitude GPSAltitudeRef ImageNumber:Sequence SequenceNumber:Sequence");
         Map("http://cipa.jp/exif/1.0/", "LensModel LensSerialNumber LensConstruction:LensModel PhotographicSensitivity:Iso");
         Map("http://ns.adobe.com/exif/1.0/aux/", "Lens:LensModel LensSerialNumber ImageNumber:Sequence");
         Map("http://ns.adobe.com/xap/1.0/", "Rating MetadataDate ModifyDate CreatorTool:Software");

@@ -46,6 +46,11 @@ internal static partial class Program
             await CheckNodeInvalidationAsync();
             await CheckNetworkStateAsync();
             await CheckDirectoryIoLanesAsync();
+            await CheckMetadataAsync(root.FullName);
+            await CheckMetadataCacheAsync(root.FullName);
+            await CheckCompanionNotificationsAsync(root.FullName);
+            await CheckAccessFeedbackAsync();
+            await CheckMetadataScaleAsync(root.FullName);
             Console.WriteLine($"PASS : {assertions} vérifications WPF sans interface graphique.");
         }
         finally { root.Delete(recursive: true); }
@@ -244,7 +249,7 @@ internal static partial class Program
     /// <summary>Verifies LRU promotion, byte limits, replacement accounting and zoom commands.</summary>
     private static void CheckCacheAndZoom()
     {
-        var cache = new ThumbnailCache<string, string>(10);
+        var cache = new BoundedLruCache<string, string>(10);
         cache.Add("a", "preview A", 4);
         cache.Add("b", "preview B", 4);
         Assert(cache.TryGet("a", out _), "Cache hit promotes entry");
@@ -325,7 +330,7 @@ internal static partial class Program
         const int images = 10_000;
         const int imageBytes = 384 * 384 * 4;
         const int budget = 64 * 1024 * 1024;
-        var cache = new ThumbnailCache<int, string>(budget);
+        var cache = new BoundedLruCache<int, string>(budget);
         for (int i = 0; i < images; i++) cache.Add(i, "simulated thumbnail", imageBytes);
         Assert(Enumerable.Range(0, images).Count(i => cache.TryGet(i, out _)) == budget / imageBytes,
             "A 10,000-image cache simulation retains only the rasters that fit the byte budget");

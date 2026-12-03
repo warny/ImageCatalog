@@ -70,6 +70,9 @@ public static class FrenchMetadataFormatter
             long.TryParse(width, out var w) && long.TryParse(height, out var h))
             return $"{w.ToString("N0", French)} × {h.ToString("N0", French)} px";
         if (key is "Keywords" or "Author") return value.Replace("\n", ", ");
+        if (key == "Format") return value.ToUpperInvariant();
+        if (key is "GPSLatitude" or "GPSLongitude" && ImageMetadataReader.TryCoordinate(value, out var coordinate))
+            return $"{coordinate.ToString("0.######", French)}°";
         if (!ImageMetadataReader.TryNumber(value, out var number)) return value;
         var localized = number.ToString("0.######", French);
         return key switch

@@ -10,7 +10,7 @@ public partial class ThumbnailTile : UserControl
     private ImageThumbnailViewModel<BitmapSource>? current;
 
     public static readonly DependencyProperty PreviewHeightProperty = DependencyProperty.Register(
-        nameof(PreviewHeight), typeof(double), typeof(ThumbnailTile), new PropertyMetadata(120d));
+        nameof(PreviewHeight), typeof(double), typeof(ThumbnailTile), new PropertyMetadata(0d));
 
     public double PreviewHeight
     {

@@ -18,6 +18,7 @@ public sealed class ImageMetadataViewModel(string path, IImageMetadataService se
     public string XmpStatus => !HasXmp ? "Aucun fichier XMP associé" :
         companion.Ambiguous is not null ? "Fichier XMP associé présent · association ambiguë" :
         "Fichier XMP associé présent";
+    public string BadgeHint => Warning is null ? XmpStatus : $"{XmpStatus}\n{Warning}";
     public string? CompanionNotice => string.Join("\n", new[]
     {
         companion.Alternative is { } alternate ? $"Autre compagnon détecté : {Path.GetFileName(alternate)}." : null,
@@ -34,6 +35,7 @@ public sealed class ImageMetadataViewModel(string path, IImageMetadataService se
         companion = value;
         Notify(nameof(HasXmp));
         Notify(nameof(XmpStatus));
+        Notify(nameof(BadgeHint));
         Notify(nameof(CompanionName));
         Notify(nameof(CompanionNotice));
         Cancel();
@@ -84,6 +86,7 @@ public sealed class ImageMetadataViewModel(string path, IImageMetadataService se
                 Warning = data.Warnings.Count > 0 ? string.Join("\n", data.Warnings) : null;
                 Notify(nameof(Groups));
                 Notify(nameof(Warning));
+                Notify(nameof(BadgeHint));
             }
             catch (OperationCanceledException) when (request.IsCancellationRequested) { }
             finally
@@ -108,5 +111,6 @@ public sealed class ImageMetadataViewModel(string path, IImageMetadataService se
         Notify(nameof(IsLoading));
         Notify(nameof(Groups));
         Notify(nameof(Warning));
+        Notify(nameof(BadgeHint));
     }
 }

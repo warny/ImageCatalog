@@ -1,7 +1,7 @@
 using System.IO;
 using ImageCatalog.Core;
 using ImageCatalog.Formats.Metadata;
-using ImageCatalog.Wpf.Features.ImageGallery;
+using ImageCatalog.Wpf.Infrastructure;
 
 namespace ImageCatalog.Wpf.Features.ImageMetadata;
 
@@ -19,7 +19,7 @@ public sealed class ImageMetadataService(
 {
     private readonly SemaphoreSlim readers = new(2);
     private readonly SemaphoreSlim[] lanes = Enumerable.Range(0, 32).Select(_ => new SemaphoreSlim(1)).ToArray();
-    private readonly ThumbnailCache<MetadataCacheKey, ConsultedMetadata> cache = new(capacity);
+    private readonly BoundedLruCache<MetadataCacheKey, ConsultedMetadata> cache = new(capacity);
     private readonly Func<string, XmpCompanion, CancellationToken, Task<ConsultedMetadata>> reader =
         read ?? new ImageMetadataReader().ReadAsync;
 

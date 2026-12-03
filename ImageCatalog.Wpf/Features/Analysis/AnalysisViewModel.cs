@@ -96,7 +96,8 @@ public sealed class AnalysisViewModel : ViewModel, IDisposable
         });
         try
         {
-            IProgress<string> written = new Progress<string>(path => CompanionWritten?.Invoke(path));
+            IProgress<string>? written = request.Preferences.DryRun ? null :
+                new Progress<string>(path => CompanionWritten?.Invoke(path));
             var displayProgress = new DisplayProgress(progress, written);
             await runner.RunAsync(request, displayProgress, ((IProgress<string>)checkpoints).Report,
                 message => Trace.WriteLine(message), source.Token);
@@ -122,7 +123,7 @@ public sealed class AnalysisViewModel : ViewModel, IDisposable
     }
 
     /// <summary>Limits dispatcher updates while retaining stage transitions and the latest terminal value.</summary>
-    private sealed class DisplayProgress(IProgress<AnalysisProgress> target, IProgress<string> written) : IProgress<AnalysisProgress>
+    private sealed class DisplayProgress(IProgress<AnalysisProgress> target, IProgress<string>? written) : IProgress<AnalysisProgress>
     {
         private AnalysisPhase? phase;
         private long updatedAt;
@@ -130,7 +131,7 @@ public sealed class AnalysisViewModel : ViewModel, IDisposable
         /// <summary>Forwards stage changes immediately and limits within-stage refreshes to ten per second.</summary>
         public void Report(AnalysisProgress update)
         {
-            if (update is { Phase: AnalysisPhase.Write, File: { } path } && update.Completed > 0) written.Report(path);
+            if (update is { Phase: AnalysisPhase.Write, File: { } path } && update.Completed > 0) written?.Report(path);
             long now = Stopwatch.GetTimestamp();
             if (phase == update.Phase && Stopwatch.GetElapsedTime(updatedAt, now) < TimeSpan.FromMilliseconds(100)) return;
             phase = update.Phase;

@@ -1,3 +1,4 @@
+using ImageCatalog.Wpf.Infrastructure;
 using System.IO;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
@@ -11,7 +12,7 @@ public sealed class ThumbnailLoader : IThumbnailLoader<BitmapSource>
 {
     private const int LongEdge = 384;
     private readonly SemaphoreSlim slots = new(2);
-    private readonly ThumbnailCache<(string, SourceStamp), BitmapSource> cache = new(64L * 1024 * 1024);
+    private readonly BoundedLruCache<(string, SourceStamp), BitmapSource> cache = new(64L * 1024 * 1024);
 
     /// <inheritdoc />
     public async Task<BitmapSource> LoadAsync(string path, CancellationToken token)

@@ -145,7 +145,14 @@ public sealed class ImageMetadataReader
             if (key == "Keywords")
                 preferred = string.Join("\n", preferred.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
                     .Distinct(StringComparer.OrdinalIgnoreCase));
-            var conflict = source != MetadataSource.SidecarXmp && xmp is not null && !Equivalent(key, preferred, xmp) ? xmp : null;
+            bool modelIncludesMaker = key == "Model" && embedded.GetValueOrDefault("Make") is { Length: > 0 } maker &&
+                string.Equals($"{maker} {preferred}", xmp, StringComparison.OrdinalIgnoreCase);
+            var conflict = source != MetadataSource.SidecarXmp && xmp is not null &&
+                !modelIncludesMaker && !Equivalent(key, preferred, xmp) ? xmp : null;
+            if (conflict is null && (key is "DeclaredWidth" or "DeclaredHeight") &&
+                measured.GetValueOrDefault("Dimensions")?.Split('x') is [var width, var height] &&
+                Equivalent(key, preferred, key == "DeclaredWidth" ? width : height))
+                continue;
             result.Add(new(key, preferred, source, conflict));
         }
         return result;
@@ -165,12 +172,42 @@ public sealed class ImageMetadataReader
         catch (OverflowException) { return false; }
     }
 
-    /// <summary>Compares known numeric fields independent of formatting and treats other values as text.</summary>
+    /// <summary>Converts conventional XMP GPS notation with hemisphere to decimal degrees.</summary>
+    public static bool TryCoordinate(string value, out decimal coordinate)
+    {
+        coordinate = 0;
+        var text = value.Trim();
+        if (text.Length == 0) return false;
+        int sign = char.ToUpperInvariant(text[^1]) switch { 'N' or 'E' => 1, 'S' or 'W' => -1, _ => 0 };
+        if (sign == 0) return TryNumber(text, out coordinate);
+        var parts = text[..^1].Split(',');
+        if (parts.Length is < 1 or > 3 || !TryNumber(parts[0], out var degrees) || degrees is < 0 or > 180) return false;
+        decimal total = degrees;
+        for (int i = 1; i < parts.Length; i++)
+        {
+            if (!TryNumber(parts[i], out var part) || part is < 0 or >= 60) return false;
+            total += part / (i == 1 ? 60 : 3600);
+        }
+        coordinate = total * sign;
+        return true;
+    }
+
+    /// <summary>Compares known numeric and coordinate fields independent of formatting.</summary>
     private static bool Equivalent(string key, string left, string right) =>
         string.Equals(left, right, StringComparison.OrdinalIgnoreCase) ||
+        (key == "DateTimeOriginal" && EquivalentCaptureTime(left, right)) ||
+        ((key is "GPSLatitude" or "GPSLongitude") &&
+            TryCoordinate(left, out var first) && TryCoordinate(right, out var second) &&
+            decimal.Round(first, 8) == decimal.Round(second, 8)) ||
         ((key is "FocalLength" or "Aperture" or "ExposureTime" or "Iso" or "Orientation" or "GPSAltitude"
-            or "GPSLatitude" or "GPSLongitude" or "DeclaredWidth" or "DeclaredHeight") &&
+            or "DeclaredWidth" or "DeclaredHeight") &&
             TryNumber(left, out var a) && TryNumber(right, out var b) && a == b);
+
+    /// <summary>Compares equivalent wall clock capture values with no declared timezone.</summary>
+    private static bool EquivalentCaptureTime(string left, string right) =>
+        DateTime.TryParseExact(left, "yyyy:MM:dd HH:mm:ss", Invariant, DateTimeStyles.None, out var first) &&
+        DateTime.TryParseExact(right, ["yyyy-MM-dd'T'HH:mm:ss", "yyyy-MM-dd'T'HH:mm:ss.FFFFFFF"],
+            Invariant, DateTimeStyles.None, out var second) && first == second;
 
     /// <summary>Filters values that carry no usable information.</summary>
     private static string? NonEmpty(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();

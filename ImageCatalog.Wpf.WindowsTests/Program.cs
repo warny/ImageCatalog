@@ -17,7 +17,7 @@ using ImageCatalog.Wpf.Features.DirectoryNavigation.Network.Interop;
 namespace ImageCatalog.Wpf.WindowsTests;
 
 /// <summary>Exercises WPF input routing and optionally probes real Windows network providers.</summary>
-internal static class Program
+internal static partial class Program
 {
     /// <summary>Runs the checks inside a real WPF STA dispatcher.</summary>
     [STAThread]
@@ -36,6 +36,7 @@ internal static class Program
             try
             {
                 await CheckControlsAsync();
+                await CheckMetadataControlsAsync();
                 await CheckWorkerLifetimeAsync();
                 if (args.Contains("--network", StringComparer.Ordinal)) await RunNetworkProbeAsync(args.Contains("--shell-diagnostics", StringComparer.Ordinal));
                 else Console.WriteLine("Découverte réseau native ignorée par défaut. Utilisez --network sur le réseau de test.");

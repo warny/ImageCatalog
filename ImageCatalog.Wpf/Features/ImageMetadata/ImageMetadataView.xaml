@@ -2,7 +2,7 @@
  xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
  xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
  Loaded="OnLoaded" Unloaded="OnUnloaded" DataContextChanged="OnContextChanged">
-    <StackPanel Margin="6" TextBlock.TextWrapping="Wrap">
+    <StackPanel Margin="6">
         <TextBlock Text="{Binding Name}" FontWeight="SemiBold"/>
         <TextBlock Text="{Binding InitialFormat}" Foreground="#595959"/>
         <TextBlock Text="Chargement des métadonnées…" Foreground="#595959">
@@ -38,7 +38,7 @@
         <TextBlock Text="Fichier compagnon" FontWeight="SemiBold" Margin="0,6,0,0"/>
         <TextBlock Text="{Binding XmpStatus}"/>
         <TextBlock Text="{Binding CompanionName}"/>
-        <TextBlock Text="{Binding CompanionNotice}" Foreground="{StaticResource ErrorBrush}"/>
-        <TextBlock Text="{Binding Warning}" Foreground="{StaticResource ErrorBrush}"/>
+        <TextBlock TextWrapping="Wrap" Text="{Binding CompanionNotice}" Foreground="{StaticResource ErrorBrush}"/>
+        <TextBlock TextWrapping="Wrap" Text="{Binding Warning}" Foreground="{StaticResource ErrorBrush}"/>
     </StackPanel>
 </UserControl>

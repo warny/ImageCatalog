@@ -1,7 +1,7 @@
-namespace ImageCatalog.Wpf.Features.ImageGallery;
+namespace ImageCatalog.Wpf.Infrastructure;
 
-/// <summary>Retains recently used thumbnails within a fixed decoded byte budget.</summary>
-public sealed class ThumbnailCache<TKey, TValue>(long capacity) where TKey : notnull
+/// <summary>Retains recently used entries within a caller-defined byte budget.</summary>
+public sealed class BoundedLruCache<TKey, TValue>(long capacity) where TKey : notnull
 {
     private readonly Dictionary<TKey, LinkedListNode<(TKey Key, TValue Value, long Size)>> entries = [];
     private readonly LinkedList<(TKey Key, TValue Value, long Size)> order = [];
