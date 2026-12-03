@@ -6,10 +6,13 @@ using ImageCatalog.Wpf.Infrastructure;
 namespace ImageCatalog.Wpf.Features.ImageGallery;
 
 /// <summary>Owns the thumbnail request for one realized gallery tile.</summary>
-public sealed class ImageThumbnailViewModel<TThumbnail>(string path, IThumbnailLoader<TThumbnail> loader) : ViewModel
+public sealed class ImageThumbnailViewModel<TThumbnail>(string path, IThumbnailLoader<TThumbnail> loader,
+    IErrorPresenter? errors = null) : ViewModel
     where TThumbnail : class
 {
     private CancellationTokenSource? active;
+    private int realizations;
+    private bool retired;
     private readonly string fullPath = path;
     public string Name => Path.GetFileName(fullPath);
     public TThumbnail? Preview { get; private set; }
@@ -18,7 +21,7 @@ public sealed class ImageThumbnailViewModel<TThumbnail>(string path, IThumbnailL
     /// <summary>Requests a thumbnail and takes ownership of the result if the tile is still realized.</summary>
     public async Task LoadAsync()
     {
-        if (active is not null || Preview is not null) return;
+        if (retired || active is not null || Preview is not null) return;
         using var request = new CancellationTokenSource();
         active = request;
         try
@@ -41,6 +44,28 @@ public sealed class ImageThumbnailViewModel<TThumbnail>(string path, IThumbnailL
         {
             if (ReferenceEquals(active, request)) active = null;
         }
+    }
+
+    /// <summary>Observes the decode requested by a newly realized container.</summary>
+    public void Realize()
+    {
+        if (retired) return;
+        realizations++;
+        UiTasks.Start(LoadAsync, errors);
+    }
+
+    /// <summary>Releases pixels only after the last realized container detaches.</summary>
+    public void Unrealize()
+    {
+        if (realizations > 0 && --realizations == 0) Release();
+    }
+
+    /// <summary>Discards pixels and refuses new requests from rows belonging to an obsolete directory.</summary>
+    public void Retire()
+    {
+        retired = true;
+        realizations = 0;
+        Release();
     }
 
     /// <summary>Cancels a request and releases the tile's decoded image.</summary>

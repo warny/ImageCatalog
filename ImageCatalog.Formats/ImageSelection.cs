@@ -7,6 +7,7 @@ namespace ImageCatalog.Formats;
 public static class ImageSelection
 {
     public const string SupportedExtensions = "jpg;jpeg;png;gif;bmp";
+    public static IReadOnlyList<string> ExtensionsForStateValidation { get; } = Array.AsReadOnly(SupportedExtensions.Split(';'));
 
     /// <summary>Validates filters and returns sorted paths from the requested directory.</summary>
     public static string[] Enumerate(string directory, CancellationToken token, bool recursive = false,

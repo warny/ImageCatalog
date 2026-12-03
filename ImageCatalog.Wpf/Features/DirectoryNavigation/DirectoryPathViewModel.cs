@@ -29,10 +29,10 @@ public sealed class DirectoryPathViewModel : ViewModel
     private string text = "";
 
     /// <summary>Connects typed paths, refresh, and the folder picker to the selection session.</summary>
-    public DirectoryPathViewModel(DirectorySession session, IFolderPicker picker)
+    public DirectoryPathViewModel(DirectorySession session, IFolderPicker picker, IErrorPresenter? errors = null)
     {
         this.session = session;
-        Validate = new(() => session.SelectAsync(Text));
+        Validate = new(() => session.SelectAsync(Text), errors: errors, allowConcurrent: true);
         Browse = new(async () =>
         {
             if (picker.Pick(session.Current?.Path) is { } path)
@@ -40,8 +40,8 @@ public sealed class DirectoryPathViewModel : ViewModel
                 Text = path;
                 await session.SelectAsync(path);
             }
-        });
-        Reload = new(() => session.SelectAsync(session.Current!.Path), () => session.Current is not null && !session.IsLoading);
+        }, errors: errors);
+        Reload = new(session.RefreshAsync, () => session.Current is not null && !session.IsLoading, errors);
         session.Changed += OnSelectionChanged;
     }
 

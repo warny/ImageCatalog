@@ -2,11 +2,13 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using ImageCatalog.Core;
+using ImageMagick;
 using ImageCatalog.Formats;
 using ImageCatalog.Wpf.Features.Analysis;
 using ImageCatalog.Wpf.Features.DirectoryNavigation;
 using ImageCatalog.Wpf.Features.ImageGallery;
 using ImageCatalog.Wpf.Features.Settings;
+using ImageCatalog.Wpf.Infrastructure;
 
 namespace ImageCatalog.Wpf.Tests;
 
@@ -24,11 +26,17 @@ internal static class Program
             await ValidateDirectoryAsync(root.FullName);
             await RejectObsoleteNavigationAsync();
             await LoadTreeLazilyAsync();
+            await RejectObsoleteTreeSyncAsync();
+            await RefreshTreeAsync();
+            await CheckCommandErrorsAsync();
             CheckCacheAndZoom();
+            CheckExifOrientation();
+            CheckGalleryReflow();
             await CancelObsoleteThumbnailAsync();
             await CheckPreferencesAsync(root.FullName);
             await CheckCommandSnapshotAsync();
             await CheckAnalysisAsync(root.FullName);
+            await CheckStatePathsAsync(root.FullName);
             Console.WriteLine($"PASS : {assertions} vérifications WPF sans interface graphique.");
         }
         finally { root.Delete(recursive: true); }
@@ -113,6 +121,117 @@ internal static class Program
             "An inaccessible tree node restores the last valid selection");
     }
 
+    /// <summary>Reproduces out-of-order scans, an older ancestry response during a newer scan, and closure.</summary>
+    private static async Task RejectObsoleteTreeSyncAsync()
+    {
+        string root = Path.GetPathRoot(Path.GetTempPath())!;
+        string older = Path.Combine(root, "older");
+        string newer = Path.Combine(root, "newer");
+        string delayed = Path.Combine(root, "delayed");
+        string deepest = Path.Combine(delayed, "child");
+        var oldChildren = new TaskCompletionSource<string[]>();
+        var newScan = new TaskCompletionSource<DirectorySelection>();
+        var supersededScan = new TaskCompletionSource<DirectorySelection>();
+        var lateChildren = new TaskCompletionSource<string[]>();
+        var browser = new BrowserStub((path, _) =>
+        {
+            if (path == newer) return newScan.Task;
+            if (path == delayed) return supersededScan.Task;
+            return Task.FromResult(new DirectorySelection(path, []));
+        }, path => path == root ? oldChildren.Task : lateChildren.Task, [root]);
+        using var session = new DirectorySession(browser);
+        var tree = new DirectoryTreeViewModel(browser, session);
+        await tree.InitializeAsync();
+
+        await session.SelectAsync(older);
+        var staleSync = tree.PendingSynchronization;
+        var superseded = session.SelectAsync(delayed);
+        var latest = session.SelectAsync(newer);
+        oldChildren.SetResult([older, newer, delayed]);
+        await staleSync;
+        Assert(session.IsLoading && tree.Roots[0].Children.All(node => !node.IsSelected),
+            "An old tree response cannot select a node while a newer scan is pending");
+        newScan.SetResult(new(newer, []));
+        await latest;
+        await tree.PendingSynchronization;
+        supersededScan.SetResult(new(delayed, []));
+        await superseded;
+        Assert(tree.Roots[0].Children.Single(node => node.IsSelected).FullPath == newer,
+            "An out-of-order navigation cannot replace the latest tree selection");
+
+        await session.SelectAsync(deepest);
+        var closing = tree.PendingSynchronization;
+        var closingNode = tree.Roots[0].Children.Single(node => node.FullPath == delayed);
+        tree.Dispose();
+        lateChildren.SetResult([deepest]);
+        await closing;
+        Assert(closingNode.Children.All(node => node.FullPath != deepest) && !closingNode.IsSelected,
+            "A closed tree ignores enumeration results returning after disposal");
+    }
+
+    /// <summary>Checks that a refresh finds added folders, removes deleted siblings, and preserves surviving nodes.</summary>
+    private static async Task RefreshTreeAsync()
+    {
+        string root = Path.GetPathRoot(Path.GetTempPath())!;
+        string series = Path.Combine(root, "series");
+        string deleted = Path.Combine(root, "deleted");
+        string added = Path.Combine(root, "added");
+        string oldChild = Path.Combine(series, "before");
+        string newChild = Path.Combine(series, "after");
+        bool refreshed = false;
+        var calls = new List<string>();
+        var browser = new BrowserStub((path, _) => Task.FromResult(new DirectorySelection(path, [])), path =>
+        {
+            calls.Add(path);
+            if (path == root) return Task.FromResult(refreshed ? new[] { added, series } : [deleted, series]);
+            return Task.FromResult(refreshed ? new[] { newChild } : [oldChild]);
+        }, [root]);
+        using var session = new DirectorySession(browser);
+        using var tree = new DirectoryTreeViewModel(browser, session);
+        await tree.InitializeAsync();
+        await session.SelectAsync(series);
+        await tree.PendingSynchronization;
+        var seriesNode = tree.Roots[0].Children.Single(node => node.FullPath == series);
+        seriesNode.IsExpanded = true;
+        await seriesNode.LoadAsync();
+        calls.Clear();
+        refreshed = true;
+        await session.RefreshAsync();
+        await tree.PendingSynchronization;
+        Assert(calls.SequenceEqual([root, series]), "Refresh reloads the series and its parent without traversing descendants");
+        Assert(tree.Roots[0].Children.Select(node => node.FullPath).SequenceEqual([added, series]) &&
+            seriesNode.Children.Select(node => node.FullPath).SequenceEqual([newChild]),
+            "Refresh adds new directories and removes absent directories");
+        Assert(ReferenceEquals(tree.Roots[0].Children[1], seriesNode) && seriesNode.IsExpanded && seriesNode.IsSelected,
+            "Refresh preserves a surviving node's identity, selection, and expansion");
+    }
+
+    /// <summary>Exercises command errors before and after awaiting, execution gating, and cancellation.</summary>
+    private static async Task CheckCommandErrorsAsync()
+    {
+        var errors = new RecordingErrors();
+        var sync = new Command((Action)(() => throw new InvalidOperationException("synchrone")), errors: errors);
+        await sync.ExecuteAsync();
+        var asyncFailure = new TaskCompletionSource();
+        var asynchronous = new Command(() => asyncFailure.Task, errors: errors);
+        var notifications = new List<bool>();
+        asynchronous.CanExecuteChanged += (_, _) => notifications.Add(asynchronous.CanExecute(null));
+        var pending = asynchronous.ExecuteAsync();
+        Assert(!asynchronous.CanExecute(null), "A running command is disabled");
+        await asynchronous.ExecuteAsync();
+        asyncFailure.SetException(new IOException("asynchrone"));
+        await pending;
+        Assert(errors.Messages.SequenceEqual(["synchrone", "asynchrone"]) &&
+            notifications.SequenceEqual([false, true]), "Both command failures are presented once and release the execution gate");
+
+        using var stop = new CancellationTokenSource();
+        var cancellable = new Command(token => Task.Delay(Timeout.Infinite, token), errors: errors);
+        var cancelled = cancellable.ExecuteAsync(stop.Token);
+        stop.Cancel();
+        await cancelled;
+        Assert(cancellable.CanExecute(null) && errors.Messages.Count == 2, "Requested cancellation restores availability without an error");
+    }
+
     /// <summary>Verifies LRU promotion, byte limits, replacement accounting and zoom commands.</summary>
     private static void CheckCacheAndZoom()
     {
@@ -137,6 +256,71 @@ internal static class Program
         Assert(zoom.Percent == GalleryZoom.Minimum && !zoom.ZoomOut.CanExecute(null), "Lower zoom bound and command");
         zoom.ZoomIn.Execute(null);
         Assert(zoom.Percent == GalleryZoom.Minimum + 10 && zoom.ZoomOut.CanExecute(null), "Zoom commands share current value");
+    }
+
+    /// <summary>Checks EXIF extraction and pixel placement for all eight orientations on a non-square image.</summary>
+    private static void CheckExifOrientation()
+    {
+        uint[][] expected =
+        [
+            [1, 2, 3, 4, 5, 6], [3, 2, 1, 6, 5, 4], [6, 5, 4, 3, 2, 1], [4, 5, 6, 1, 2, 3],
+            [1, 4, 2, 5, 3, 6], [4, 1, 5, 2, 6, 3], [6, 3, 5, 2, 4, 1], [3, 6, 2, 5, 1, 4]
+        ];
+        for (byte orientation = 1; orientation <= 8; orientation++)
+        {
+            // A minimal JPEG metadata stream with one little-endian SHORT in IFD0.
+            byte[] jpeg =
+            [
+                0xff, 0xd8, 0xff, 0xe1, 0, 34, 69, 120, 105, 102, 0, 0,
+                73, 73, 42, 0, 8, 0, 0, 0, 1, 0, 0x12, 1, 3, 0,
+                1, 0, 0, 0, orientation, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xd9
+            ];
+            using var stream = new MemoryStream(jpeg);
+            int metadata = PhotoOrientation.Read(stream, ".JPG");
+            Assert(metadata == orientation && stream.Position == 0, $"Read EXIF orientation {orientation} without consuming the stream");
+            var (pixels, width, height) = ThumbnailOrientation.Apply([1, 2, 3, 4, 5, 6], 3, 2, metadata);
+            Assert(width == (orientation < 5 ? 3 : 2) && height == (orientation < 5 ? 2 : 3)
+                && pixels.SequenceEqual(expected[orientation - 1]), $"Apply EXIF orientation {orientation} to every pixel");
+        }
+        using var png = new MemoryStream();
+        using (var raw = new MemoryStream())
+        using (var photo = new MagickImage(MagickColors.White, 3, 2))
+        {
+            photo.Write(raw, MagickFormat.Png);
+            var untagged = raw.ToArray();
+            // The first 33 bytes comprise the signature and IHDR. Insert a valid eXIf chunk with its CRC.
+            png.Write(untagged.AsSpan(0, 33));
+            ReadOnlySpan<byte> exifChunk =
+            [
+                0, 0, 0, 26, 101, 88, 73, 102, 73, 73, 42, 0, 8, 0, 0, 0, 1,
+                0, 18, 1, 3, 0, 1, 0, 0, 0, 6, 0, 0, 0, 0, 0, 0, 0, 183, 72, 17, 41
+            ];
+            png.Write(exifChunk);
+            png.Write(untagged.AsSpan(33));
+        }
+        png.Position = 0;
+        Assert(PhotoOrientation.Read(png, ".png") == 6 && png.Position == 0,
+            "PNG EXIF metadata supplies the orientation without consuming the stream");
+        using var invalid = new MemoryStream([0xff, 0xd8, 0xff]);
+        Assert(PhotoOrientation.Read(invalid, ".jpg") == 1 && invalid.Position == 0,
+            "Corrupt EXIF falls back to unchanged pixels and restores the stream");
+    }
+
+    /// <summary>Verifies the portable reflow anchor and byte accounting for a large simulated gallery.</summary>
+    private static void CheckGalleryReflow()
+    {
+        var anchor = GalleryScrollAnchor.Capture(1275, 2500, 25, 4);
+        Assert(anchor.ImageIndex == 48 && anchor.Restore(7500, 50, 2) == 3712.5,
+            "Reflow keeps the same visible image and fractional row offset");
+
+        const int images = 10_000;
+        const int imageBytes = 384 * 384 * 4;
+        const int budget = 64 * 1024 * 1024;
+        var cache = new ThumbnailCache<int, string>(budget);
+        for (int i = 0; i < images; i++) cache.Add(i, "simulated thumbnail", imageBytes);
+        Assert(Enumerable.Range(0, images).Count(i => cache.TryGet(i, out _)) == budget / imageBytes,
+            "A 10,000-image cache simulation retains only the rasters that fit the byte budget");
+        Assert(cache.TryGet(images - 1, out _) && !cache.TryGet(0, out _), "Large galleries retain the latest cache entries");
     }
 
     /// <summary>Verifies that released tiles cancel their old request and cannot publish stale pixels.</summary>
@@ -168,6 +352,18 @@ internal static class Program
         tile.Release();
         Assert(tile.Preview is null, "Released tiles drop their pixel references");
 
+        var overlap = new ImageThumbnailViewModel<string>("zoom.jpg",
+            new ThumbnailStub(_ => Task.FromResult("pixels")));
+        overlap.Realize();
+        overlap.Realize();
+        overlap.Unrealize();
+        Assert(overlap.Preview == "pixels", "A recycled row cannot release pixels still realized in the new layout");
+        overlap.Unrealize();
+        Assert(overlap.Preview is null, "The last recycled container releases its pixels");
+        overlap.Retire();
+        overlap.Realize();
+        Assert(overlap.Preview is null, "An old directory's container cannot restart decoding");
+
         var corrupt = new ImageThumbnailViewModel<string>("invalide.jpg",
             new ThumbnailStub(_ => Task.FromException<string>(new InvalidDataException("Codec"))));
         await corrupt.LoadAsync();
@@ -192,6 +388,27 @@ internal static class Program
         }
         catch (ArgumentOutOfRangeException) { }
         Assert(await store.LoadAsync() == changed, "Invalid edits preserve the previous settings file");
+        var cancelled = new SettingsViewModel(store, new SettingsDialogStub(editor =>
+        {
+            editor.Model = "annulé";
+            return false;
+        }));
+        await cancelled.InitializeAsync();
+        await cancelled.Edit.ExecuteAsync();
+        Assert(cancelled.Current == changed, "Closing the dialog discards the edited draft");
+        // A synchronous store allows this fake to emulate the modal return after the save completes.
+        var memory = new ImmediatePreferencesStore(changed);
+        var accepted = new SettingsViewModel(memory, new SettingsDialogStub(editor =>
+        {
+            editor.Model = "modèle-test";
+            editor.Save.Execute(null);
+            return true;
+        }));
+        await accepted.InitializeAsync();
+        await accepted.Edit.ExecuteAsync();
+        Assert(accepted.Current.Model == "modèle-test" && (await memory.LoadAsync()) == accepted.Current,
+            "The ViewModel applies the persisted settings returned through the dialog contract");
+
     }
 
     /// <summary>Checks launch availability, immutable capture, and cooperative cancellation using a fake runner.</summary>
@@ -284,6 +501,77 @@ internal static class Program
         catch (OperationCanceledException) when (cancel.IsCancellationRequested) { }
         Assert(File.Exists(stateFile) && image.Writes == 2 && cancelled.Updates.All(update => update.Percent < 100),
             "Cancellation leaves checkpoints and never reports completion or writes XMP");
+
+        var interrupted = stateFile;
+        var restarted = new AnalysisRunner(_ => image, (_, _) => ai);
+        var analysesBeforeResume = ai.Analyses;
+        await restarted.RunAsync(writing, new ProgressLog(), state => stateFile = state, _ => { }, default);
+        Assert(stateFile == interrupted && ai.Analyses == analysesBeforeResume && image.Writes == 3,
+            "Restart resumes the latest interrupted generation and reuses its checkpoint");
+        var second = Directory.CreateDirectory(Path.Combine(root, "second-series")).FullName;
+        await restarted.RunAsync(request with { Directory = second }, new ProgressLog(), state => stateFile = state, _ => { }, default);
+        Assert(stateFile != interrupted && stateFile != prefs.StatePath && ai.Analyses == analysesBeforeResume + 1,
+            "A different series sharing an absolute state preference gets a separate state");
+        await restarted.RunAsync(request with { Instruction = "Nouvelle consigne" }, new ProgressLog(),
+            state => stateFile = state, _ => { }, default);
+        Assert(stateFile != interrupted && ai.Analyses == analysesBeforeResume + 2,
+            "An incompatible configuration does not reuse the active generation");
+
+        const string legacyBase = "legacy-state.json";
+        var legacy = Path.Combine(root, $"legacy-state.reanalyse-20261203-090000-{Guid.NewGuid():N}.json");
+        await File.WriteAllTextAsync(legacy, previous);
+        int beforeLegacy = ai.Analyses;
+        await restarted.RunAsync(request with { Preferences = prefs with { StatePath = legacyBase } }, new ProgressLog(),
+            state => stateFile = state, _ => { }, default);
+        Assert(stateFile == legacy && ai.Analyses == beforeLegacy, "A compatible reanalysis from before the update is resumed");
+
+
+    }
+
+    /// <summary>Checks protected artifact paths, configuration validation, and lock release.</summary>
+    private static async Task CheckStatePathsAsync(string root)
+    {
+        var path = Path.Combine(root, "safe.json");
+        var extensions = ImageSelection.ExtensionsForStateValidation;
+        var source = Path.Combine(root, "source.jpg");
+        var factory = new TestImage(source);
+        foreach (var name in new[] { "other.JPG", "other.XmP", "another.lock" })
+        {
+            try
+            {
+                StateSession.Resolve(name, root, extensions);
+                throw new InvalidOperationException("Reserved state name accepted");
+            }
+            catch (ArgumentException) { }
+        }
+        Assert(StateSession.Resolve("safe.json", root, extensions) == path, "Relative state path resolves against the series");
+        try
+        {
+            using var invalid = await StateSession.OpenAsync(path, "key", factory, [path + ".lock"], extensions, default);
+            throw new InvalidOperationException("Lock collision accepted");
+        }
+        catch (ArgumentException) { }
+        Assert(!File.Exists(path + ".lock"), "Lock colliding with an input is rejected before opening");
+
+        var lease = await StateSession.OpenAsync(path, "key", factory, [source], extensions, default);
+        using (lease)
+        {
+            await lease.Store.SaveAsync(lease.State, default);
+            try
+            {
+                using var second = await StateSession.OpenAsync(path, "key", factory, [source], extensions, default);
+                throw new InvalidOperationException("Concurrent state lease accepted");
+            }
+            catch (IOException) { }
+        }
+        try
+        {
+            using var incompatible = await StateSession.OpenAsync(path, "foreign", factory, [source], extensions, default);
+            throw new InvalidOperationException("Incompatible state accepted");
+        }
+        catch (StateConfigurationMismatchException) { }
+        using var reopened = await StateSession.OpenAsync(path, "key", factory, [source], extensions, default);
+        Assert(reopened.State.ConfigurationKey == "key", "A failed open releases its lease and preserves the state");
     }
 
     /// <summary>Checks ordered progress and reserves 100 percent for successful completion.</summary>
@@ -318,6 +606,36 @@ internal static class Program
     {
         /// <inheritdoc />
         public Task<string> LoadAsync(string path, CancellationToken token) => load(token);
+    }
+
+    /// <summary>Emulates a modal dialog returning a controlled outcome.</summary>
+    private sealed class SettingsDialogStub(Func<SettingsEditor, bool> edit) : ISettingsDialog
+    {
+        /// <inheritdoc />
+        public bool Edit(SettingsEditor editor) => edit(editor);
+    }
+
+    /// <summary>Persists editor preferences synchronously in memory for modal dialog tests.</summary>
+    private sealed class ImmediatePreferencesStore(CatalogPreferences current) : IPreferencesStore
+    {
+        /// <inheritdoc />
+        public Task<CatalogPreferences> LoadAsync() => Task.FromResult(current);
+
+        /// <inheritdoc />
+        public Task SaveAsync(CatalogPreferences preferences)
+        {
+            current = preferences;
+            return Task.CompletedTask;
+        }
+    }
+
+    /// <summary>Records errors delivered to the presentation boundary.</summary>
+    private sealed class RecordingErrors : IErrorPresenter
+    {
+        public List<string> Messages { get; } = [];
+
+        /// <inheritdoc />
+        public void Show(Exception error) => Messages.Add(error.Message);
     }
 
     /// <summary>Records the captured request and waits until cancellation.</summary>

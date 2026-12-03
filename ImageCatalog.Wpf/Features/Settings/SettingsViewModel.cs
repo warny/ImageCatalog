@@ -4,16 +4,27 @@ using ImageCatalog.Wpf.Infrastructure;
 
 namespace ImageCatalog.Wpf.Features.Settings;
 
+/// <summary>Displays an editable settings draft and returns whether it was saved.</summary>
+public interface ISettingsDialog
+{
+    /// <summary>Shows the modal editor for the supplied draft.</summary>
+    bool Edit(SettingsEditor editor);
+}
+
 /// <summary>Owns the active preferences and opens a dialog with an editable copy.</summary>
 public sealed class SettingsViewModel : ViewModel
 {
     private readonly IPreferencesStore store;
+    private readonly ISettingsDialog dialog;
+    private readonly IErrorPresenter? errors;
 
     /// <summary>Creates a preferences editor backed by the local store.</summary>
-    public SettingsViewModel(IPreferencesStore store)
+    public SettingsViewModel(IPreferencesStore store, ISettingsDialog dialog, IErrorPresenter? errors = null)
     {
         this.store = store;
-        Edit = new(EditSettings);
+        this.dialog = dialog;
+        this.errors = errors;
+        Edit = new(EditSettings, errors: errors);
     }
 
     public CatalogPreferences Current { get; private set; } = new();
@@ -34,10 +45,9 @@ public sealed class SettingsViewModel : ViewModel
     /// <summary>Opens the preferences dialog and applies its result only after it has been saved.</summary>
     private void EditSettings()
     {
-        var editor = new SettingsEditor(Current, store);
-        var dialog = new SettingsWindow(editor) { Owner = System.Windows.Application.Current.MainWindow };
-        if (dialog.ShowDialog() != true) return;
-        Current = editor.CreatePreferences();
+        var editor = new SettingsEditor(Current, store, errors);
+        if (!dialog.Edit(editor) || editor.SavedPreferences is not { } saved) return;
+        Current = saved;
         Error = null;
         Notify(nameof(Error));
     }
@@ -50,7 +60,7 @@ public sealed class SettingsEditor : ViewModel
     private bool saving;
 
     /// <summary>Copies the active settings into editable fields.</summary>
-    public SettingsEditor(CatalogPreferences preferences, IPreferencesStore store)
+    public SettingsEditor(CatalogPreferences preferences, IPreferencesStore store, IErrorPresenter? errors = null)
     {
         this.store = store;
         Url = preferences.Url;
@@ -64,7 +74,7 @@ public sealed class SettingsEditor : ViewModel
         Naming = preferences.Naming;
         StatePath = preferences.StatePath;
         DryRun = preferences.DryRun;
-        Save = new(SaveAsync, () => !saving);
+        Save = new(SaveAsync, () => !saving, errors);
     }
 
     public string Url { get; set; }
@@ -82,6 +92,7 @@ public sealed class SettingsEditor : ViewModel
     public string? Error { get; private set; }
     public Command Save { get; }
     public event EventHandler? Saved;
+    public CatalogPreferences? SavedPreferences { get; private set; }
 
     /// <summary>Converts text fields to a validated immutable settings snapshot.</summary>
     public CatalogPreferences CreatePreferences() => new(Url.Trim(), Model.Trim(),
@@ -102,7 +113,9 @@ public sealed class SettingsEditor : ViewModel
         Save.Refresh();
         try
         {
-            await store.SaveAsync(CreatePreferences());
+            var preferences = CreatePreferences();
+            await store.SaveAsync(preferences);
+            SavedPreferences = preferences;
             Saved?.Invoke(this, EventArgs.Empty);
         }
         catch (Exception ex) when (DirectorySession.IsFileError(ex))

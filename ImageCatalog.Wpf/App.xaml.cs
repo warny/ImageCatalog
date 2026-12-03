@@ -9,6 +9,7 @@ using ImageCatalog.Wpf.Features.Settings;
 using ImageCatalog.Wpf.Features.StatusBar;
 using ImageCatalog.Wpf.Features.Toolbar;
 using ImageCatalog.Wpf.Shell;
+using ImageCatalog.Wpf.Infrastructure;
 
 namespace ImageCatalog.Wpf;
 
@@ -16,18 +17,25 @@ namespace ImageCatalog.Wpf;
 public partial class App : Application
 {
     /// <summary>Creates the independent feature modules and initializes the user preferences.</summary>
-    protected override async void OnStartup(StartupEventArgs e)
+    protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
+        UiTasks.Start(RunAsync, new WindowErrors(shutdownOnFailure: true));
+    }
+
+    /// <summary>Runs the application for the lifetime of the main window.</summary>
+    private async Task RunAsync()
+    {
+        var errors = new WindowErrors();
         var browser = new DirectoryBrowser();
         using var directory = new DirectorySession(browser);
-        var path = new DirectoryPathViewModel(directory, new WindowsFolderPicker());
-        using var tree = new DirectoryTreeViewModel(browser, directory);
+        var path = new DirectoryPathViewModel(directory, new WindowsFolderPicker(), errors);
+        using var tree = new DirectoryTreeViewModel(browser, directory, errors);
         var prompt = new PromptEditorViewModel();
-        using var gallery = new ImageGalleryViewModel(directory, new GalleryZoom(), new ThumbnailLoader());
+        using var gallery = new ImageGalleryViewModel(directory, new GalleryZoom(), new ThumbnailLoader(), errors);
         var dataPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ImageCatalog");
-        var settings = new SettingsViewModel(new PreferencesStore(Path.Combine(dataPath, "preferences.json")));
-        using var analysis = new AnalysisViewModel(directory, () => settings.Current, () => prompt.Instruction, new AnalysisRunner());
+        var settings = new SettingsViewModel(new PreferencesStore(Path.Combine(dataPath, "preferences.json")), new WindowsSettingsDialog(), errors);
+        using var analysis = new AnalysisViewModel(directory, () => settings.Current, () => prompt.Instruction, new AnalysisRunner(), errors);
         var toolbar = new ToolbarViewModel(path.Browse, path.Reload, analysis.Analyze, analysis.Reanalyze, analysis.Cancel, settings.Edit);
         using var status = new StatusBarViewModel(analysis, gallery, settings);
         var window = new MainWindow { DataContext = new MainWindowViewModel(toolbar, path, tree, prompt, gallery, status) };
@@ -41,22 +49,48 @@ public partial class App : Application
         window.Closed += (_, _) => closed.TrySetResult();
         ShutdownMode = ShutdownMode.OnExplicitShutdown;
         window.Show();
-        _ = tree.InitializeAsync();
+        UiTasks.Start(tree.InitializeAsync, errors);
         await closed.Task;
         window.Closing -= CloseAfterAnalysis;
         Shutdown();
 
         /// <summary>Waits for the pipeline to release files and preserve completed checkpoints before closing.</summary>
-        async void CloseAfterAnalysis(object? sender, CancelEventArgs args)
+        void CloseAfterAnalysis(object? sender, CancelEventArgs args)
         {
             if (allowClose || !analysis.IsRunning) return;
             args.Cancel = true;
             if (closing) return;
             closing = true;
             window.IsEnabled = false;
-            await analysis.StopAsync();
-            allowClose = true;
-            window.Close();
+            UiTasks.Start(FinishCloseAsync, errors);
+        }
+
+        /// <summary>Defers the close until the closing event has returned and the analysis has stopped.</summary>
+        async Task FinishCloseAsync()
+        {
+            try
+            {
+                await Task.Yield();
+                await analysis.StopAsync();
+                allowClose = true;
+                window.Close();
+            }
+            finally
+            {
+                closing = false;
+                if (!allowClose) window.IsEnabled = true;
+            }
+        }
+    }
+
+    /// <summary>Presents unexpected UI failures and terminates on fatal startup errors.</summary>
+    private sealed class WindowErrors(bool shutdownOnFailure = false) : IErrorPresenter
+    {
+        /// <inheritdoc />
+        public void Show(Exception error)
+        {
+            MessageBox.Show(error.Message, "ImageCatalog", MessageBoxButton.OK, MessageBoxImage.Error);
+            if (shutdownOnFailure) Current.Shutdown(1);
         }
     }
 }

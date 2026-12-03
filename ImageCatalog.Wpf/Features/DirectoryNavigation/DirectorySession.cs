@@ -54,12 +54,22 @@ public sealed class DirectorySession(IDirectoryBrowser browser) : ViewModel, IDi
     public DirectorySelection? Current { get; private set; }
     public string? Error { get; private set; }
     public bool IsLoading => active is not null;
+    public long Generation { get; private set; }
+    public bool IsRefresh { get; private set; }
     public event EventHandler? Changed;
 
     /// <summary>Attempts to select a directory while preserving the previous selection on failure.</summary>
-    public async Task SelectAsync(string path)
+    public Task SelectAsync(string path) => ScanAsync(path, refresh: false);
+
+    /// <summary>Refreshes the current directory and signals that its immediate tree neighbors should be refreshed.</summary>
+    public Task RefreshAsync() => Current is { } current ? ScanAsync(current.Path, refresh: true) : Task.CompletedTask;
+
+    /// <summary>Starts a new generation and publishes only the result of the latest scan.</summary>
+    private async Task ScanAsync(string path, bool refresh)
     {
         active?.Cancel();
+        Generation++;
+        IsRefresh = refresh;
         using var request = new CancellationTokenSource();
         active = request;
         Error = null;
