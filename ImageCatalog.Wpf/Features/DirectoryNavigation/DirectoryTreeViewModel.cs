@@ -2,6 +2,7 @@ using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.IO;
 using ImageCatalog.Wpf.Features.DirectoryNavigation.Network;
+using ImageCatalog.Wpf.Features.DirectoryNavigation.Network.Discovery;
 using ImageCatalog.Wpf.Infrastructure;
 
 namespace ImageCatalog.Wpf.Features.DirectoryNavigation;
@@ -28,7 +29,7 @@ public sealed class DirectoryTreeViewModel : ViewModel, IDisposable
 
     /// <summary>Creates the computer and network groups and observes committed folder selection.</summary>
     public DirectoryTreeViewModel(IDirectoryBrowser browser, DirectorySession session, IErrorPresenter? errors = null,
-        NetworkLocations? network = null)
+        NetworkLocations? network = null, NetworkDiscoverySession? discovery = null)
     {
         this.browser = browser;
         this.session = session;
@@ -38,6 +39,14 @@ public sealed class DirectoryTreeViewModel : ViewModel, IDisposable
         ComputerRoot = CreateNode(new(DirectoryNodeKind.ComputerGroup, "Ce PC"));
         NetworkRoot = CreateNode(new(DirectoryNodeKind.NetworkGroup, "Réseau"));
         Roots = [ComputerRoot, NetworkRoot];
+        Discovery = discovery ?? new(this.network);
+        RefreshNetwork = new(() =>
+        {
+            if (NetworkRoot.IsExpanded) UiTasks.Start(Discovery.RefreshAsync, errors);
+            else NetworkRoot.IsExpanded = true;
+        }, errors: errors);
+        CancelNetwork = new(Discovery.Cancel, errors: errors);
+        NetworkRoot.PropertyChanged += OnNetworkExpansion;
         foreach (var computer in this.network.Computers()) OnComputerKnown(computer);
         this.network.ComputerKnown += OnComputerKnown;
         session.Changed += OnChanged;
@@ -47,6 +56,9 @@ public sealed class DirectoryTreeViewModel : ViewModel, IDisposable
     public ObservableCollection<DirectoryNode> Roots { get; }
     public DirectoryNode ComputerRoot { get; }
     public DirectoryNode NetworkRoot { get; }
+    public NetworkDiscoverySession Discovery { get; }
+    public Command RefreshNetwork { get; }
+    public Command CancelNetwork { get; }
     public string? Error { get => error; private set { error = value; Notify(); } }
 
     /// <summary>Shows drive roots without touching their children.</summary>
@@ -55,6 +67,14 @@ public sealed class DirectoryTreeViewModel : ViewModel, IDisposable
         ComputerRoot.IsExpanded = true;
         await ComputerRoot.LoadAsync();
         if (!token.IsCancellationRequested) Error = ComputerRoot.ChildrenError;
+    }
+
+    /// <summary>Discovers machines on expansion and invalidates pending discovery on collapse.</summary>
+    private void OnNetworkExpansion(object? sender, PropertyChangedEventArgs args)
+    {
+        if (args.PropertyName != nameof(DirectoryNode.IsExpanded)) return;
+        if (NetworkRoot.IsExpanded) UiTasks.Start(Discovery.RefreshAsync, errors);
+        else Discovery.Cancel();
     }
 
     /// <summary>Starts synchronization for the completed navigation generation.</summary>
@@ -190,6 +210,8 @@ public sealed class DirectoryTreeViewModel : ViewModel, IDisposable
     {
         session.Changed -= OnChanged;
         network.ComputerKnown -= OnComputerKnown;
+        NetworkRoot.PropertyChanged -= OnNetworkExpansion;
+        Discovery.Dispose();
         lifetime.Cancel();
         lifetime.Dispose();
     }

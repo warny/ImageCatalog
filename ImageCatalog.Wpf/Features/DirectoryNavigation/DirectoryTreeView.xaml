@@ -3,7 +3,27 @@
  xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
     <Border Style="{StaticResource Panel}">
         <DockPanel>
-            <TextBlock DockPanel.Dock="Top" Text="Dossiers" Margin="0,0,0,8"/>
+            <DockPanel DockPanel.Dock="Top" Margin="0,0,0,5">
+                <Button DockPanel.Dock="Right" Style="{StaticResource IconButton}" Content="&#xE72C;"
+                        Command="{Binding RefreshNetwork}" ToolTip="Actualiser le réseau"
+                        AutomationProperties.Name="Actualiser le réseau"/>
+                <TextBlock Text="Dossiers" VerticalAlignment="Center"/>
+            </DockPanel>
+            <DockPanel DockPanel.Dock="Top">
+                <Button DockPanel.Dock="Right" Content="Annuler" Command="{Binding CancelNetwork}">
+                    <Button.Style>
+                        <Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+                            <Setter Property="Visibility" Value="Collapsed"/>
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding Discovery.IsDiscovering}" Value="True">
+                                    <Setter Property="Visibility" Value="Visible"/>
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </Button.Style>
+                </Button>
+                <TextBlock Text="{Binding Discovery.Status}" TextWrapping="Wrap" Foreground="#595959"/>
+            </DockPanel>
             <TextBlock DockPanel.Dock="Top" Text="{Binding Error}" Foreground="{StaticResource ErrorBrush}" TextWrapping="Wrap"/>
             <TreeView ItemsSource="{Binding Roots}" BorderThickness="0" AutomationProperties.Name="Dossiers"
                       TreeViewItem.Selected="OnTreeItemSelected">

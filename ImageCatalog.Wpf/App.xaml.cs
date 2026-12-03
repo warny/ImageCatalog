@@ -6,6 +6,7 @@ using ImageCatalog.Wpf.Features.DirectoryNavigation;
 using ImageCatalog.Wpf.Features.DirectoryNavigation.Autocomplete;
 using ImageCatalog.Wpf.Features.DirectoryNavigation.Network;
 using ImageCatalog.Wpf.Features.DirectoryNavigation.Network.Interop;
+using ImageCatalog.Wpf.Features.DirectoryNavigation.Network.Discovery;
 using ImageCatalog.Wpf.Features.ImageGallery;
 using ImageCatalog.Wpf.Features.PromptEditor;
 using ImageCatalog.Wpf.Features.Settings;
@@ -35,7 +36,8 @@ public partial class App : Application
         var network = new NetworkLocations(new WindowsNetworkShares());
         var autocomplete = new DirectoryAutocompleteViewModel(new DirectorySuggestionProvider(browser, network), errors: errors);
         using var path = new DirectoryPathViewModel(directory, new WindowsFolderPicker(), autocomplete, network, errors);
-        using var tree = new DirectoryTreeViewModel(browser, directory, errors, network);
+        var discovery = new NetworkDiscoverySession(network, new ShellNetworkDiscovery(), new WNetDiscovery());
+        using var tree = new DirectoryTreeViewModel(browser, directory, errors, network, discovery);
         var prompt = new PromptEditorViewModel();
         using var gallery = new ImageGalleryViewModel(directory, new GalleryZoom(), new ThumbnailLoader(), errors);
         var dataPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ImageCatalog");

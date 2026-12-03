@@ -8,6 +8,7 @@
     <Compile Include="../ImageCatalog.Wpf/Infrastructure/Presentation.cs" Link="Desktop/Presentation.cs" />
     <Compile Include="../ImageCatalog.Wpf/Features/DirectoryNavigation/DirectoryPathViewModel.cs" Link="Desktop/DirectoryPathViewModel.cs" />
     <Compile Include="../ImageCatalog.Wpf/Features/DirectoryNavigation/Autocomplete/*.cs" Exclude="../ImageCatalog.Wpf/Features/DirectoryNavigation/Autocomplete/*.xaml.cs" Link="Desktop/%(Filename)%(Extension)" />
+    <Compile Include="../ImageCatalog.Wpf/Features/DirectoryNavigation/Network/Discovery/*.cs" Link="Desktop/%(Filename)%(Extension)" />
     <Compile Include="../ImageCatalog.Wpf/Features/DirectoryNavigation/Network/*.cs" Link="Desktop/%(Filename)%(Extension)" />
     <Compile Include="../ImageCatalog.Wpf/Features/DirectoryNavigation/DirectorySession.cs" Link="Desktop/DirectorySession.cs" />
     <Compile Include="../ImageCatalog.Wpf/Features/DirectoryNavigation/DirectoryTreeViewModel.cs" Link="Desktop/DirectoryTreeViewModel.cs" />
