@@ -15,6 +15,19 @@ dotnet run --project ImageCatalog.Wpf -c Release
 
 Ouvrez un dossier depuis la barre d’outils, l’arborescence ou le champ de chemin (Entrée). Les chemins locaux, les lecteurs montés et les chemins UNC sont acceptés. **Actualiser** recharge les images, les sous-dossiers immédiats et les dossiers voisins. Utilisez Ctrl + molette ou les boutons de la barre de statut pour ajuster les miniatures. Les miniatures suivent l’orientation EXIF, y compris les miroirs, et la galerie tente de conserver la position lors du zoom. La consigne d’analyse est facultative et peut couvrir plusieurs lignes.
 
+Le champ affiche des suggestions pour les lecteurs, les dossiers et les chemins UNC. Utilisez les flèches pour parcourir la liste, Tab ou le clic pour compléter, Entrée pour ouvrir le dossier et Échap pour fermer la liste. La saisie et la navigation laissent le moteur de reconnaissance inactif. Les actions **Analyser** et **Forcer une réanalyse** lancent le moteur.
+
+Sous **Ce PC** se trouvent les lecteurs locaux ou montés. Développez **Réseau** pour découvrir les ordinateurs signalés par Windows. Développer un ordinateur charge ses partages SMB. Le bouton **Actualiser le réseau** relance la découverte et conserve les ordinateurs connus. La visibilité des ordinateurs dépend du réseau, du VPN, du pare-feu, des services et des autorisations Windows. Vous pouvez toujours saisir un chemin UNC autorisé, même si Windows ne liste pas le serveur ou ses autres partages.
+
+Tests de navigation sous Windows, sur un bureau interactif :
+
+```powershell
+dotnet run --project ImageCatalog.Wpf.WindowsTests -c Release
+# Test facultatif des fournisseurs natifs et des partages d’un serveur autorisé
+$env:IMAGECATALOG_TEST_UNC_SERVER = 'NAS'
+dotnet run --project ImageCatalog.Wpf.WindowsTests -c Release -- --network
+```
+
 Dans **Paramètres**, renseignez l’adresse Ollama et un modèle vision utilisable sur le serveur. Le mode **Simulation** enregistre les analyses sans écrire de fichiers XMP. **Analyser** reprend automatiquement le dernier état compatible, y compris après un redémarrage. **Forcer une réanalyse** démarre avec un nouveau fichier d’état. La barre de statut indique le chemin effectivement utilisé. Le bouton **Annuler l’analyse** conserve les points de reprise écrits.
 
 Les préférences d’analyse sont enregistrées dans `%LocalAppData%\ImageCatalog\preferences.json`. Le chemin du fichier d’état est relatif au dossier des images par défaut. Choisissez un chemin local absolu pour conserver l’état sur le poste, par exemple si les images sont sur un NAS.

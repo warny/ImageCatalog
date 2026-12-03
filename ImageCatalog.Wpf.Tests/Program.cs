@@ -13,7 +13,7 @@ using ImageCatalog.Wpf.Infrastructure;
 namespace ImageCatalog.Wpf.Tests;
 
 /// <summary>Exercises the desktop feature logic on platforms without a graphical runtime.</summary>
-internal static class Program
+internal static partial class Program
 {
     private static int assertions;
 
@@ -37,6 +37,11 @@ internal static class Program
             await CheckCommandSnapshotAsync();
             await CheckAnalysisAsync(root.FullName);
             await CheckStatePathsAsync(root.FullName);
+            await CheckAddressCompletionAsync();
+            await CheckAutocompleteRacesAsync();
+            await CheckNetworkTreeAsync();
+            await CheckDiscoveryAsync();
+            await CheckConcurrentSharesAsync();
             Console.WriteLine($"PASS : {assertions} vérifications WPF sans interface graphique.");
         }
         finally { root.Delete(recursive: true); }
@@ -106,18 +111,18 @@ internal static class Program
         using var session = new DirectorySession(browser);
         using var tree = new DirectoryTreeViewModel(browser, session);
         await tree.InitializeAsync();
-        Assert(tree.Roots.Count == 1 && childRequests.Count == 0, "Startup creates roots without scanning them");
-        tree.Roots[0].IsExpanded = true;
-        await tree.Roots[0].LoadAsync();
-        Assert(childRequests.SequenceEqual([root]) && tree.Roots[0].Children[0].FullPath == child, "Expansion scans one level");
+        Assert(tree.Roots.Count == 2 && tree.ComputerRoot.Children.Count == 1 && childRequests.Count == 0, "Startup creates roots without scanning them");
+        tree.ComputerRoot.Children[0].IsExpanded = true;
+        await tree.ComputerRoot.Children[0].LoadAsync();
+        Assert(childRequests.SequenceEqual([root]) && tree.ComputerRoot.Children[0].Children[0].FullPath == child, "Expansion scans one level");
         await session.SelectAsync(grandchild);
         Assert(childRequests.SequenceEqual([root, child]), "Typed path expands only its ancestors");
-        Assert(tree.Roots[0].Children[0].Children[0].IsSelected, "Typed path selects the matching tree node");
-        tree.Roots[0].Children[0].IsSelected = true;
+        Assert(tree.ComputerRoot.Children[0].Children[0].Children[0].IsSelected, "Typed path selects the matching tree node");
+        tree.ComputerRoot.Children[0].Children[0].IsSelected = true;
         Assert(session.Current?.Path == child, "Tree selection navigates the current directory");
-        var inaccessible = tree.Roots[0].Children[0].Children[1];
+        var inaccessible = tree.ComputerRoot.Children[0].Children[0].Children[1];
         inaccessible.IsSelected = true;
-        Assert(!inaccessible.IsSelected && tree.Roots[0].Children[0].IsSelected && session.Current?.Path == child,
+        Assert(!inaccessible.IsSelected && tree.ComputerRoot.Children[0].Children[0].IsSelected && session.Current?.Path == child,
             "An inaccessible tree node restores the last valid selection");
     }
 
@@ -149,19 +154,19 @@ internal static class Program
         var latest = session.SelectAsync(newer);
         oldChildren.SetResult([older, newer, delayed]);
         await staleSync;
-        Assert(session.IsLoading && tree.Roots[0].Children.All(node => !node.IsSelected),
+        Assert(session.IsLoading && tree.ComputerRoot.Children[0].Children.All(node => !node.IsSelected),
             "An old tree response cannot select a node while a newer scan is pending");
         newScan.SetResult(new(newer, []));
         await latest;
         await tree.PendingSynchronization;
         supersededScan.SetResult(new(delayed, []));
         await superseded;
-        Assert(tree.Roots[0].Children.Single(node => node.IsSelected).FullPath == newer,
+        Assert(tree.ComputerRoot.Children[0].Children.Single(node => node.IsSelected).FullPath == newer,
             "An out-of-order navigation cannot replace the latest tree selection");
 
         await session.SelectAsync(deepest);
         var closing = tree.PendingSynchronization;
-        var closingNode = tree.Roots[0].Children.Single(node => node.FullPath == delayed);
+        var closingNode = tree.ComputerRoot.Children[0].Children.Single(node => node.FullPath == delayed);
         tree.Dispose();
         lateChildren.SetResult([deepest]);
         await closing;
@@ -191,7 +196,7 @@ internal static class Program
         await tree.InitializeAsync();
         await session.SelectAsync(series);
         await tree.PendingSynchronization;
-        var seriesNode = tree.Roots[0].Children.Single(node => node.FullPath == series);
+        var seriesNode = tree.ComputerRoot.Children[0].Children.Single(node => node.FullPath == series);
         seriesNode.IsExpanded = true;
         await seriesNode.LoadAsync();
         calls.Clear();
@@ -199,10 +204,10 @@ internal static class Program
         await session.RefreshAsync();
         await tree.PendingSynchronization;
         Assert(calls.SequenceEqual([root, series]), "Refresh reloads the series and its parent without traversing descendants");
-        Assert(tree.Roots[0].Children.Select(node => node.FullPath).SequenceEqual([added, series]) &&
+        Assert(tree.ComputerRoot.Children[0].Children.Select(node => node.FullPath).SequenceEqual([added, series]) &&
             seriesNode.Children.Select(node => node.FullPath).SequenceEqual([newChild]),
             "Refresh adds new directories and removes absent directories");
-        Assert(ReferenceEquals(tree.Roots[0].Children[1], seriesNode) && seriesNode.IsExpanded && seriesNode.IsSelected,
+        Assert(ReferenceEquals(tree.ComputerRoot.Children[0].Children[1], seriesNode) && seriesNode.IsExpanded && seriesNode.IsSelected,
             "Refresh preserves a surviving node's identity, selection, and expansion");
     }
 
