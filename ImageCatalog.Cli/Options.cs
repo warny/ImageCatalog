@@ -111,6 +111,10 @@ public sealed class Options
     [Option("dry-run", HelpText = "Analyze and save state without writing XMP files.")]
     public bool DryRun { get; set; }
 
+    /// <summary>Starts a separate generation while preserving the previous checkpoint.</summary>
+    [Option("force", HelpText = "Start a new generation and retire previous compatible checkpoints.")]
+    public bool Force { get; set; }
+
     /// <summary>
     /// Sidecar naming convention: "stem" (photo.xmp) or "append" (photo.jpg.xmp).
     /// </summary>

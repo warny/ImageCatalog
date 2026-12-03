@@ -7,6 +7,7 @@ namespace ImageCatalog.Core;
 /// </summary>
 public sealed class StateStore(string path) : IDisposable
 {
+    private static readonly JsonSerializerOptions WriteOptions = new() { WriteIndented = true };
     private readonly SemaphoreSlim gate = new(1);
     /// <inheritdoc />
     public void Dispose() => ((IDisposable)gate).Dispose();
@@ -22,10 +23,30 @@ public sealed class StateStore(string path) : IDisposable
     /// <exception cref="InvalidOperationException">Thrown when the configuration key does not match</exception>
     public async Task<RunState> LoadAsync(string key, CancellationToken ct)
     {
-        if (!File.Exists(path)) return new() { ConfigurationKey = key };
-        await using var input = File.OpenRead(path);
-        var state = await JsonSerializer.DeserializeAsync<RunState>(input, cancellationToken: ct)
-            ?? throw new InvalidDataException("État de reprise vide.");
+        FileStream input;
+        try { input = File.OpenRead(path); }
+        catch (FileNotFoundException) { return new() { ConfigurationKey = key }; }
+        catch (DirectoryNotFoundException) { return new() { ConfigurationKey = key }; }
+        await using var opened = input;
+        return await ReadAsync(opened, key, ct);
+    }
+
+    /// <summary>Reads and validates the JSON object from the opened checkpoint stream.</summary>
+    private async Task<RunState> ReadAsync(Stream input, string key, CancellationToken ct)
+    {
+        RunState state;
+        try
+        {
+            state = await JsonSerializer.DeserializeAsync<RunState>(input, cancellationToken: ct)
+                ?? throw new InvalidDataException($"État de reprise vide : {path}");
+        }
+        catch (JsonException ex)
+        {
+            throw new InvalidDataException($"État de reprise JSON illisible : {path}", ex);
+        }
+        if (string.IsNullOrEmpty(state.ConfigurationKey) || state.Photos is null || state.SummaryBatches is null ||
+            !Enum.IsDefined(state.Lifecycle) || state.Photos.Values.Any(photo => photo is null))
+            throw new InvalidDataException($"État de reprise invalide : {path}");
         if (state.ConfigurationKey != key)
             throw new StateConfigurationMismatchException();
         return state;
@@ -36,7 +57,6 @@ public sealed class StateStore(string path) : IDisposable
     /// </summary>
     /// <param name="state">The RunState object to persist</param>
     /// <param name="ct">CancellationToken to cancel the operation</param>
-    /// <exception cref="Exception">Thrown when saving fails after multiple retry attempts</exception>
     public async Task SaveAsync(RunState state, CancellationToken ct)
     {
         await gate.WaitAsync(ct);
@@ -44,27 +64,21 @@ public sealed class StateStore(string path) : IDisposable
         try
         {
             Directory.CreateDirectory(System.IO.Path.GetDirectoryName(System.IO.Path.GetFullPath(path))!);
-            await using (var output = File.Create(temp))
-                await JsonSerializer.SerializeAsync(output, state, new JsonSerializerOptions { WriteIndented = true }, ct);
+            // Serialize and flush the complete document before replacing the previous checkpoint.
+            await using (var output = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                await JsonSerializer.SerializeAsync(output, state, WriteOptions, ct);
 
-            int tries = 3;
-            while (tries > 0)
-            {
-                try
-                {
-                    File.Move(temp, path, true);
-                    break;
-                }
-                catch (Exception ex)
-                {
-                    Console.Write($"Move {temp} ==> {path} KO");
-                    Console.WriteLine($"[{ex.GetType().Name}] {ex.Source} :  {ex.Message}");
-                    Console.WriteLine(ex.StackTrace);
-                    tries--;
-                    if (tries == 0) throw;
-                }
-            }
+            ct.ThrowIfCancellationRequested();
+            File.Move(temp, path, true);
         }
-        finally { if (File.Exists(temp)) File.Delete(temp); gate.Release(); }
+        finally
+        {
+            try { File.Delete(temp); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                System.Diagnostics.Trace.TraceWarning("Impossible de supprimer le checkpoint temporaire {0} : {1}", temp, ex.Message);
+            }
+            finally { gate.Release(); }
+        }
     }
 }

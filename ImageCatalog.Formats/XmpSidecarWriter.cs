@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using System.Text;
 using System.Xml;
 using System.Xml.Linq;
@@ -36,7 +37,11 @@ public sealed class XmpSidecarWriter(bool appendExtension = false)
     /// <param name="text">The photo text containing title, description, keywords.</param>
     /// <param name="exif">Optional EXIF metadata (date, focal length, aperture, ISO).</param>
     /// <param name="ct">Cancellation token.</param>
-    public async Task WriteAsync(string imagePath, PhotoText text, ExifData? exif, CancellationToken ct)
+    public async Task WriteAsync(string imagePath, PhotoText text, ExifData? exif, CancellationToken ct) =>
+        _ = await EnsureAsync(imagePath, text, exif, ct);
+
+    /// <summary>Applies the normal metadata merge and leaves an already compliant document untouched.</summary>
+    public async Task<SidecarWriteResult> EnsureAsync(string imagePath, PhotoText text, ExifData? exif, CancellationToken ct)
     {
         var path = GetPath(imagePath);
         var exists = File.Exists(path);
@@ -55,6 +60,7 @@ public sealed class XmpSidecarWriter(bool appendExtension = false)
             new XElement(Rdf + "RDF", new XAttribute(XNamespace.Xmlns + "rdf", Rdf),
                 new XElement(Rdf + "Description", new XAttribute(Rdf + "about", "")))));
 
+        var original = before is null ? null : new XDocument(doc);
         var rdf = doc.Descendants(Rdf + "RDF").Single();
         var descriptions = rdf.Elements(Rdf + "Description").Where(d => (string?)d.Attribute(Rdf + "about") is null or "").ToList();
         if (descriptions.Count == 0) { var d = new XElement(Rdf + "Description", new XAttribute(Rdf + "about", "")); rdf.Add(d); descriptions.Add(d); }
@@ -81,12 +87,21 @@ public sealed class XmpSidecarWriter(bool appendExtension = false)
             // Update the value based on the lang attribute of list items.
             var defaults = alt.Elements(Rdf + "li").Where(e => (string?)e.Attribute(XNamespace.Xml + "lang") == "x-default").ToList();
             if (defaults.Count > 1) throw new InvalidDataException("Plusieurs valeurs x-default.");
-            if (defaults.Count == 1) defaults[0].Value = value;
+            if (defaults.Count == 1)
+            {
+                if (defaults[0].Value != value) defaults[0].Value = value;
+            }
             else alt.AddFirst(new XElement(Rdf + "li", new XAttribute(XNamespace.Xml + "lang", "x-default"), value));
         }
 
         if (text.Keywords is { Length: > 0 }) MergeKeywords(descriptions, target, text.Keywords);
         if (before is null) AddInitialMetadata(target, exif);
+
+        if (before is not null && XNode.DeepEquals(original, doc))
+        {
+            await VerifyUnchangedAsync(path, before, ct);
+            return new(false, Convert.ToHexString(SHA256.HashData(before)));
+        }
 
         // Write the XMP file to disk atomically using a temporary file.
         var temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
@@ -99,25 +114,36 @@ public sealed class XmpSidecarWriter(bool appendExtension = false)
                 await doc.SaveAsync(writer, ct);
             }
 
-            // Throw if cancellation was requested during processing.
+            // Hash the prepared bytes before publishing them and close the stream before replacement.
+            string hash;
+            await using (var prepared = File.OpenRead(temp))
+                hash = Convert.ToHexString(await SHA256.HashDataAsync(prepared, ct));
             ct.ThrowIfCancellationRequested();
 
             // Validate that the file content hasn't been modified externally.
             if (before is not null)
             {
-                if (!File.Exists(path) || !(await File.ReadAllBytesAsync(path, ct)).SequenceEqual(before))
-                    throw new IOException($"XMP modifié pendant le traitement : {path}");
+                await VerifyUnchangedAsync(path, before, ct);
 
                 // Keep every previous revision by copying to a backup file. Move/replace are in the same NAS directory.
                 var backup = path + "." + DateTime.UtcNow.ToString("yyyyMMddTHHmmssfff") + "." + Guid.NewGuid().ToString("N") + ".bak";
                 File.Replace(temp, path, backup);
             }
             else File.Move(temp, path, false);
+            return new(true, hash);
         }
         finally {
             // Delete the temporary file after successful write or exception.
             if (File.Exists(temp)) File.Delete(temp);
         }
+    }
+
+    /// <summary>Checks that the bytes read during preparation still match the sidecar.</summary>
+    private static async Task VerifyUnchangedAsync(string path, byte[] before, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (!(await File.ReadAllBytesAsync(path, ct)).AsSpan().SequenceEqual(before))
+            throw new IOException($"XMP modifié pendant le traitement : {path}");
     }
 
     /// <summary>

@@ -13,6 +13,12 @@ using ImageCatalog.Formats;
 using ImageCatalog.Ollama;
 using ImageMagick;
 
+if (args is ["--exit-during-write", var folder])
+{
+    await ImageCatalog.Tests.RecoveryTests.ExitDuringWriteAsync(folder);
+    return;
+}
+
 /// <summary>
 /// Main test program that orchestrates comprehensive tests for the ImageCatalog system.
 /// Sets up temporary directories, executes test scenarios, and verifies results.
@@ -322,6 +328,17 @@ try
     /// <summary>
     /// Prints the test result summary showing the total number of verification checks completed.
     /// </summary>
+    await ImageCatalog.Tests.RecoveryTests.RunAsync(root, exifPath, Assert);
+    await ImageCatalog.Tests.RecoveryTests.CheckFinalizationAsync(root, exifPath, Assert);
+    await ImageCatalog.Tests.RecoveryTests.CheckAbruptExitAsync(root, exifPath, Assert);
+    await ImageCatalog.Tests.RecoveryTests.CheckIntermediateAsync(root, exifPath, Assert);
+    await ImageCatalog.Tests.RecoveryTests.CheckSupersessionAsync(root, exifPath, Assert);
+    await ImageCatalog.Tests.RecoveryTests.CheckTerminalFailuresAsync(root, exifPath, Assert);
+    await ImageCatalog.Tests.RecoveryTests.CheckRevalidationAsync(root, exifPath, Assert);
+    await ImageCatalog.Tests.RecoveryTests.CheckPrimaryExceptionAsync(root, exifPath, Assert);
+    if (args.Contains("--checkpoint-benchmark", StringComparer.Ordinal))
+        foreach (var size in (int[])[50, 200, 500])
+            await ImageCatalog.Tests.RecoveryTests.BenchmarkAsync(root, exifPath, size, Assert);
     Console.WriteLine($"PASS : {checks} vérifications (formats, XMP, pipeline, reprise, échec et HTTP Ollama simulé).");
 }
 finally { Directory.Delete(root, true); }

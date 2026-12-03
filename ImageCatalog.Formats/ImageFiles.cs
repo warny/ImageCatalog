@@ -90,6 +90,10 @@ public abstract class ImageFile(string path, XmpSidecarWriter writer) : IImageFi
     /// <param name="exif">Optional ExifData containing EXIF metadata like camera settings.</param>
     /// <param name="ct">A cancellation token that can be used to cancel the operation.</param>
     public Task WriteMetadataAsync(PhotoText text, ExifData? exif, CancellationToken ct) => writer.WriteAsync(Path, text, exif, ct);
+
+    /// <inheritdoc />
+    public Task<SidecarWriteResult> EnsureMetadataAsync(PhotoText text, ExifData? exif, CancellationToken ct) =>
+        writer.EnsureAsync(Path, text, exif, ct);
 }
 
 /// <summary>

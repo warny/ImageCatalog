@@ -35,6 +35,7 @@ internal static partial class Program
             await CancelObsoleteThumbnailAsync();
             await CheckPreferencesAsync(root.FullName);
             await CheckCommandSnapshotAsync();
+            await CheckCleanupWarningAsync();
             await CheckAnalysisAsync(root.FullName);
             await CheckStatePathsAsync(root.FullName);
             await CheckAddressCompletionAsync();
@@ -458,6 +459,33 @@ internal static partial class Program
             !model.Cancel.CanExecute(null), "Propagate cancellation and release the run");
     }
 
+    /// <summary>Checks that a cleanup warning is presented after successful writes.</summary>
+    private static async Task CheckCleanupWarningAsync()
+    {
+        using var directory = new DirectorySession(new BrowserStub((path, _) =>
+            Task.FromResult(new DirectorySelection(path, ["first.jpg"]))));
+        await directory.SelectAsync("with-images");
+        const string warning = "Écritures XMP terminées. Nettoyage de l’état incomplet.";
+        using var model = new AnalysisViewModel(directory, () => new CatalogPreferences(), () => "",
+            new CleanupWarningRunner(warning));
+        await model.Analyze.ExecuteAsync();
+        Assert(model.Message == warning && model.Error is null &&
+            model.Progress is { Phase: AnalysisPhase.Complete, Percent: 100 },
+            "A cleanup warning does not turn successful XMP writes into an analysis failure");
+    }
+
+    /// <summary>Publishes the structured result of successful writes with unsuccessful cleanup.</summary>
+    private sealed class CleanupWarningRunner(string warning) : IAnalysisRunner
+    {
+        /// <inheritdoc />
+        public Task RunAsync(AnalysisRequest request, IProgress<AnalysisProgress> progress, Action<string> stateOpened,
+            Action<string> diagnostic, CancellationToken token)
+        {
+            progress.Report(new(AnalysisPhase.Complete, 1, 1, 1, null, 100, Outcome: new(false, warning)));
+            return Task.CompletedTask;
+        }
+    }
+
     /// <summary>Exercises the real pipeline with simulated image adapters and AI.</summary>
     private static async Task CheckAnalysisAsync(string root)
     {
@@ -478,6 +506,7 @@ internal static partial class Program
             "Fresh summary is indeterminate");
         CheckProgress(progress.Updates);
 
+        var previous = await File.ReadAllTextAsync(prefs.StatePath);
         progress.Updates.Clear();
         var writing = request with { Preferences = prefs with { DryRun = false } };
         await runner.RunAsync(writing, progress, _ => { }, _ => { }, default);
@@ -488,11 +517,17 @@ internal static partial class Program
             "Cached results count towards progress");
         CheckProgress(progress.Updates);
 
-        var previous = await File.ReadAllTextAsync(prefs.StatePath);
+        Assert(!File.Exists(prefs.StatePath), "Successful real run removes the simulated state after writing");
+        await File.WriteAllTextAsync(prefs.StatePath, previous);
         await runner.RunAsync(writing with { Force = true }, new ProgressLog(), state => stateFile = state, _ => { }, default);
         Assert(ai.Analyses == 2 && ai.Revisions == 2 && image.Writes == 2, "Force performs new AI analysis and writes");
-        Assert(stateFile is not null && stateFile != prefs.StatePath && File.Exists(stateFile) &&
-            await File.ReadAllTextAsync(prefs.StatePath) == previous, "Force preserves previous state in place");
+        using var replaced = JsonDocument.Parse(await File.ReadAllTextAsync(prefs.StatePath));
+        using var originalState = JsonDocument.Parse(previous);
+        Assert(stateFile is not null && stateFile != prefs.StatePath && !File.Exists(stateFile) &&
+            replaced.RootElement.GetProperty("Lifecycle").GetInt32() == (int)RunLifecycle.Superseded &&
+            replaced.RootElement.GetProperty("Photos").GetRawText() == originalState.RootElement.GetProperty("Photos").GetRawText() &&
+            replaced.RootElement.GetProperty("ConfigurationKey").GetString() == originalState.RootElement.GetProperty("ConfigurationKey").GetString(),
+            "Force preserves previous results in place and marks them as superseded");
         Assert(await File.ReadAllTextAsync(path) == "original", "Runner preserves source files");
 
         var url = prefs.Validate();

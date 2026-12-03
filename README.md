@@ -93,13 +93,15 @@ Un fichier temporaire est créé dans le même dossier que le XMP, puis déplac�
 
 ## Reprise et résultats
 
-`--state` désigne un fichier JSON de préférence sur le disque local, hors du NAS. Il contient les textes initiaux, les textes révisés, le contexte et les empreintes de source. Il remplace le rapport texte du script et peut être inspecté après `--dry-run`. Les mots-clés sont des tableaux JSON et les textes restent en français. Ne pas modifier ce fichier pendant une exécution.
+`--state` désigne l’état JSON, de préférence sur un disque local. Un chemin relatif est résolu dans le dossier de photos. Le CLI et WPF reprennent automatiquement un état compatible. La simulation conserve l’état avec les résultats IA et peut être suivie d’un traitement réel sans refaire les analyses valides. Après les écritures réelles, une dernière vérification des empreintes précède la suppression du JSON sous verrou. Si le nettoyage échoue, un avertissement distinct indique le chemin à reprendre.
 
-Les empreintes utilisent la taille et la date de modification UTC, pour éviter une seconde lecture réseau complète. Une modification conservant ces deux attributs ne sera pas détectée. Le modèle, l'adresse du serveur, les filtres, les consignes et les réglages de contexte font partie de la clé de reprise ; une configuration différente demande un nouveau fichier d'état. Si les poids du modèle changent sous le même nom ou pour forcer une nouvelle analyse, choisir également un nouvel état. Le réglage du parallélisme et le passage de simulation à écriture n'invalident pas les analyses.
+Au redémarrage, la taille et la date UTC des sources sont vérifiées. Les écritures XMP sont réutilisées lorsque la révision et le contenu du compagnon correspondent. Les compagnons manquants ou modifiés passent par la fusion habituelle des métadonnées. Un XMP déjà conforme garde ses octets et ne crée aucune sauvegarde supplémentaire. Les sauvegardes existantes sont conservées.
 
-Un verrou exclusif du fichier `--state.lock` empêche deux instances d'utiliser le même état. Il peut rester sur disque : son existence ne constitue pas le verrou, c'est son ouverture exclusive qui le constitue. Deux états différents visant les mêmes images ne sont pas coordonnés : ne pas lancer deux écritures concurrentes du même lot.
+Pour repartir de zéro, utiliser **Forcer une réanalyse** dans WPF ou `--force` dans le CLI. Pour reprendre après interruption, utiliser **Analyser** ou relancer le CLI sans `--force`. La réanalyse forcée marque les anciens états compatibles comme remplacés. Leurs résultats restent sur disque et sont exclus de la reprise automatique. Les états d’autres séries ou configurations restent inchangés.
 
-Codes de sortie : 0 succès/aide, 1 erreur (y compris arguments invalides), 130 interruption utilisateur. Aucune connexion à un NAS ni aucun serveur Ollama réel n'ont été utilisés pour les tests de livraison.
+Les fichiers `.lock` peuvent subsister après fermeture. Leur ouverture exclusive protège l’état et la sélection pour un même chemin configuré. Deux chemins d’état différents peuvent viser les mêmes XMP. Les garanties en cas de coupure électrique dépendent du système de fichiers. Voir [le fonctionnement de la reprise](FONCTIONNEMENT.md#4-cache-reprise-et-concurrence).
+
+Le CLI renvoie 0 pour un succès ou l’aide, 1 pour une erreur et 130 après interruption utilisateur.
 
 ## Architecture
 

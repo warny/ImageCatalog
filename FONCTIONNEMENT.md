@@ -58,6 +58,10 @@ Dossier -> filtrage et tri -> état JSON / verrou
                               non
                                v
                     Écriture séquentielle des XMP
+                               |
+                    Vérification finale des sources
+                               |
+                    Finalisation sous verrou
 ```
 
 ### 3.1 Sélection des fichiers
@@ -119,13 +123,51 @@ Le writer prépare un fichier temporaire dans le même répertoire. Pour un side
 
 ## 4. Cache, reprise et concurrence
 
-- `--state` désigne un fichier JSON sauvegardant les observations initiales, révisions, EXIF, empreintes des sources et contexte. Son chemin relatif est résolu par rapport au dossier d'images.
-- Une **clé de configuration SHA-256** couvre le chemin source, le modèle, l'URL Ollama, les consignes, les paramètres de contexte, les filtres, la récursion et le mode de nommage XMP. Un changement incompatible exige un autre fichier d'état. Parallélisme, timeout et `--dry-run` n'invalident pas le cache.
-- Les images sont reconnues par leur chemin et leur couple **taille + date UTC**, non par le hachage du contenu. Une image modifiée sans changer ces attributs pourrait être considérée comme inchangée. Un nouveau jeu de poids Ollama sous le même nom ne provoque pas de nouvelle analyse.
-- `--readers` limite les lecteurs de fichiers ; `--ai-workers` limite les analyses et révisions IA ; `--queue-capacity` borne les aperçus en attente. Le serveur Ollama peut lui-même limiter la concurrence.
-- Le fichier `<state>.lock` protège un état contre deux processus, pas les images contre deux processus utilisant **des fichiers d'état distincts**.
-- `StateStore` sérialise l'état dans un fichier temporaire puis le déplace en remplacement du JSON principal. Ctrl+C annule les tâches et conserve les derniers checkpoints validés.
-- Les résultats d'anciennes images peuvent rester dans le JSON d'état, mais la synthèse courante ne porte que sur la sélection courante.
+### Sélection et cycle de vie
+
+Le CLI et WPF utilisent `StateSession` pour ouvrir, reprendre et finaliser un traitement. Le chemin relatif de l’état est résolu dans le dossier d’images. La clé SHA-256 version 1 conserve les mêmes champs et la même sérialisation que les versions précédentes. Elle couvre le dossier source, le modèle, l’URL, les consignes, le contexte, la sélection et la convention XMP. Les réglages de concurrence, le délai HTTP et la simulation sont indépendants de cette clé.
+
+**Analyser** et le lancement CLI ordinaire cherchent la génération compatible et reprenable la plus récente, puis essaient le chemin configuré. Le JSON est relu sous verrou pour vérifier sa clé. Les anciens noms de réanalyse reconnus par WPF restent pris en charge. Un état incompatible est conservé. Un JSON illisible est signalé avec son chemin et laissé sur disque.
+
+**Forcer une réanalyse** et l’option CLI `--force` réservent une nouvelle génération vierge sous le verrou de sélection. Le JSON de la nouvelle génération porte d’abord `SupersessionPending`. Tous les états compatibles de la même famille, y compris au chemin configuré et sous l’ancienne convention de nommage, sont ensuite marqués comme remplacés sous leurs verrous respectifs. Leurs données restent sur disque. Le marqueur de la nouvelle génération est effacé avant le premier travail. Une reprise ordinaire termine la transition si elle a été interrompue après la réservation. Après la suppression du JSON d’une génération forcée terminée, les générations qu’elle a remplacées restent exclues de la sélection.
+
+Les valeurs numériques JSON de `Lifecycle` sont stables :
+
+- `0` (`Incomplete`) désigne un traitement incomplet ou dont de nouveaux travaux sont en cours.
+- `1` (`Interrupted`) indique une interruption enregistrée. Un arrêt brutal peut laisser le statut précédent et la reprise reste possible.
+- `2` (`Finalized`) indique que les écritures ont abouti et que le nettoyage reste à faire. La reprise revalide les dépendances. Avant tout nouveau travail, l’état revient à `Incomplete`. Une simulation qui réutilise tous les résultats conserve le statut terminal et le JSON.
+- `3` (`Superseded`) exclut le JSON de la sélection. Les résultats restent sur disque.
+
+Les nouveaux champs sont additifs. L’absence de `Lifecycle` vaut état incomplet. L’absence de checkpoint XMP déclenche la vérification de conformité par le writer.
+
+### Points de reprise
+
+- L’analyse initiale et chaque révision sont enregistrées individuellement après validation. Leur réutilisation exige une clé compatible et des données valides. Une photo est identifiée par son chemin, sa taille et sa date UTC. Une modification qui conserve taille et date peut échapper à la détection.
+- La synthèse globale conserve sa clé d’observations. Les réponses intermédiaires sont indexées par SHA-256 des entrées ordonnées, sous la clé d’observations courante. L’état en conserve au plus 1 024, chacune bornée à la taille de lot configurée. Une synthèse terminée libère ces résultats intermédiaires. Le contexte et sa réponse déterminent la réutilisation des révisions.
+- Le moteur vérifie toutes les sources avant la phase XMP. Il vérifie à nouveau chaque source autour de l’opération individuelle, puis la série complète avant toute finalisation réelle. Cette dernière passe lit les tailles et dates UTC. Une modification détectée conserve l’état et les XMP déjà publiés. Une modification ultérieure ou qui préserve les deux attributs peut échapper aux vérifications.
+- Chaque checkpoint XMP associe l’empreinte et le contexte du résultat mis en cache au chemin du compagnon, au SHA-256 de la révision et au SHA-256 des octets publiés ou vérifiés. Un compagnon modifié ou manquant repasse par les règles de fusion du writer. Un compagnon déjà conforme conserve ses octets, même si le processus s’est arrêté avant le checkpoint. Les propriétés tierces et les variantes linguistiques restent présentes.
+- Les XMP vérifiés comptent dans la progression. Seule une création ou modification effective déclenche la notification utilisée par la galerie.
+
+### Finalisation, concurrence et durabilité
+
+Après le succès de toutes les étapes réelles, la session enregistre l’état terminal et supprime le JSON sous son verrou. Une annulation observée avant la finalisation conserve le dernier checkpoint validé. La finalisation engagée va jusqu’au résultat de nettoyage. Le marquage d’une interruption relit le dernier JSON durable. Une erreur pendant ce marquage est journalisée et laisse remonter l’erreur ou l’annulation du traitement. En cas d’échec de nettoyage, les écritures restent réussies et l’interface affiche un avertissement distinct. La reprise revalide les dépendances et permet de retenter le nettoyage. Une simulation conserve toujours ses résultats IA et son JSON, et peut être suivie d’une exécution réelle avec la même clé.
+
+Les verrous exclusifs `<état>.lock` et `<état configuré>.selection.lock` protègent respectivement le checkpoint et la sélection de générations utilisant le même chemin configuré. Les fichiers de verrou restent sur disque pour éviter une course sur leur recréation. Des chemins configurés différents, des alias de répertoires ou des logiciels tiers peuvent toujours viser les mêmes XMP. Les protections contre les collisions nominales et les liens sur les fichiers d’état et de verrou sont conservées. Les anciennes générations, les temporaires orphelins et les sauvegardes XMP restent en place.
+
+Le JSON complet est sérialisé vers un temporaire unique dans le même dossier. Le flux est fermé avant le remplacement atomique du JSON principal. Le vidage des buffers système jusqu’au support physique et la synchronisation du répertoire dépendent du système de fichiers et du NAS. Une coupure électrique peut donc remettre en cause le dernier checkpoint. Les écritures XMP et JSON constituent deux opérations distinctes.
+
+### Mesure sur 500 photographies
+
+La commande `dotnet run --project ImageCatalog.Tests -c Release -- --checkpoint-benchmark` prépare des séries de 50, 200 et 500 JPEG dérivés d’une image de test avec EXIF, avec des réponses IA simulées. Elle utilise le writer réel et mesure séparément chaque sérialisation complète avec remplacement atomique du JSON. Le temps des sauvegardes exclut les écritures XMP, l’inférence, la lecture des photos et le checkpoint de finalisation. Le temps de reprise inclut le chargement du JSON, la vérification des XMP et la vérification finale des sources.
+
+| Photos | État avant XMP | État avec XMP | Checkpoints XMP | Volume JSON cumulé | Temps checkpoints | Reprise | Appels IA et modifications XMP évités |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 50 | 87 234 o | 101 884 o | 50 | 4 735 275 o | 65 ms | 5,4 ms | 104 / 50 |
+| 200 | 347 684 o | 406 484 o | 200 | 75 446 200 o | 230 ms | 15,6 ms | 411 / 200 |
+| 500 | 868 484 o | 1 015 484 o | 500 | 471 065 500 o | 1 188 ms | 18,0 ms | 1 026 / 500 |
+
+Sur 500 photos, le checkpoint médian prend 1,96 ms et le 95e centile 3,07 ms. Le volume cumulé représente les octets JSON sérialisés au fil des remplacements. Chaque version remplace la précédente. Le résultat sur stockage local Linux justifie de conserver la sérialisation complète. Le coût sur SMB reste à mesurer.
+
 
 ## 5. Exécution et options
 
@@ -161,6 +203,7 @@ dotnet run --project ImageCatalog.Cli -c Release -- --directory 'D:\Photos\Serie
 | `--exclude-pattern` | vide | Regex d'exclusion |
 | `--sidecar-naming` | `stem` | `stem` ou `append` |
 | `--dry-run` | non | Analyse sans écriture XMP |
+| `--force` | non | Démarre une nouvelle génération d’analyse |
 
 Afficher les arguments exacts : `dotnet run --project ImageCatalog.Cli -- --help`.
 
@@ -192,9 +235,9 @@ La galerie regroupe les miniatures en rangées selon la largeur et le zoom. Un `
 
 La consigne multiligne est conservée pendant la navigation. Les réglages de l’analyse sont édités dans une boîte de dialogue et enregistrés dans `%LocalAppData%\ImageCatalog\preferences.json` par remplacement d’un fichier temporaire. Le CLI et l’interface partagent les valeurs par défaut et la validation de l’URL, du nommage, des délais et des capacités via `AnalysisDefaults`.
 
-Au lancement, le module Analysis capture le dossier, la liste des fichiers, la consigne et les préférences. Il invoque directement `CatalogPipeline`, via les adaptateurs de formats et Ollama, avec le verrou et la clé d’état version 1 du CLI. Les chemins relatifs d’état sont résolus dans le dossier analysé. **Analyser** reprend automatiquement le dernier état actif de sa série et de sa configuration. **Réanalyser** réserve un fichier distinct à côté du chemin configuré, avec la clé et un horodatage UTC dans son nom. La commande vérifie la clé dans le JSON avant de reprendre. En l’absence de génération active, elle essaie l’état configuré puis crée un état distinct si la clé est incompatible. Les anciens noms d’état générés par WPF restent détectés et leur compatibilité est vérifiée dans le JSON. Les états précédents et les sauvegardes XMP sont conservés. Le mode simulation sauvegarde les points de reprise sans écrire de XMP.
+Au lancement, le module Analysis capture le dossier, la liste des fichiers, la consigne et les préférences. Il invoque le même gestionnaire de session que le CLI. La barre de statut indique la reprise et le nombre d’écritures déjà vérifiées, la conservation de l’état après interruption, sa suppression après réussite ou un avertissement lorsque le nettoyage reste incomplet.
 
-La progression structurée attribue une part égale aux étapes analyse (lecture et aperçu compris), synthèse, révision, vérification des empreintes et écriture. La simulation omet l’écriture. Les phases par image comptent les résultats réutilisés dès validation et les nouveaux résultats après traitement. La synthèse non réutilisée est indéterminée. La valeur globale reste monotone, plafonne à 99 % durant le traitement et passe à 100 % lorsque la dernière étape réussit.
+La progression structurée attribue une part égale aux étapes analyse (lecture et aperçu compris), synthèse, révision, vérification des empreintes, écriture et vérification finale. La simulation omet l’écriture et la vérification finale. Les phases par image comptent les résultats réutilisés dès validation et les nouveaux résultats après traitement. La synthèse non réutilisée est indéterminée. La valeur globale reste monotone, plafonne à 99 % durant le traitement et passe à 100 % lorsque la dernière étape réussit.
 
 La barre d’outils expose les commandes des modules sans exécuter elle-même d’analyse. La barre de statut distingue le nombre d’images du dossier affiché de la progression du lot capturé au lancement. Le chemin de l’état d’analyse y est sélectionnable. La fermeture attend l’annulation coopérative avant de quitter. Une très petite largeur disponible borne la taille effective d’une tuile pour conserver sa visibilité.
 

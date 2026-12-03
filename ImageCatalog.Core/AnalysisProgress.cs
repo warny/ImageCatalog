@@ -8,9 +8,11 @@ public enum AnalysisPhase
     Revise,
     Verify,
     Write,
-    Complete
+    Complete,
+    VerifyFinal
 }
 
 /// <summary>Reports completed work, counting cached operations after their reuse has been verified.</summary>
 public sealed record AnalysisProgress(AnalysisPhase Phase, int ImageCount, int Completed, int WorkItems,
-    string? File, int Percent, bool IsIndeterminate = false);
+    string? File, int Percent, bool IsIndeterminate = false, bool FileChanged = false,
+    int ReusedWrites = 0, bool IsResuming = false, RunCompletion? Outcome = null);

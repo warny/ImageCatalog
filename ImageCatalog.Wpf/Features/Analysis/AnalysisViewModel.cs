@@ -101,8 +101,11 @@ public sealed class AnalysisViewModel : ViewModel, IDisposable
             var displayProgress = new DisplayProgress(progress, written);
             await runner.RunAsync(request, displayProgress, ((IProgress<string>)checkpoints).Report,
                 message => Trace.WriteLine(message), source.Token);
+            var outcome = displayProgress.Outcome;
             Progress = new(AnalysisPhase.Complete, request.Files.Count, request.Files.Count, request.Files.Count, null, 100);
-            Message = request.Preferences.DryRun ? "Simulation terminée" : "Analyse terminée";
+            Message = outcome?.CleanupWarning ??
+                (request.Preferences.DryRun ? "Simulation terminée. État de reprise conservé." :
+                    outcome?.StateDeleted == true ? "Analyse terminée. État de reprise supprimé." : "Analyse terminée");
         }
         catch (OperationCanceledException) when (source.IsCancellationRequested)
         {
@@ -112,7 +115,8 @@ public sealed class AnalysisViewModel : ViewModel, IDisposable
         {
             Trace.TraceError(ex.ToString());
             Error = Describe(ex);
-            Message = "Échec de l’analyse";
+            Message = StatePath is not null
+                ? "Échec de l’analyse. État de reprise conservé." : "Échec de l’analyse";
         }
         finally
         {
@@ -127,11 +131,14 @@ public sealed class AnalysisViewModel : ViewModel, IDisposable
     {
         private AnalysisPhase? phase;
         private long updatedAt;
+        public RunCompletion? Outcome { get; private set; }
 
         /// <summary>Forwards stage changes immediately and limits within-stage refreshes to ten per second.</summary>
         public void Report(AnalysisProgress update)
         {
-            if (update is { Phase: AnalysisPhase.Write, File: { } path } && update.Completed > 0) written?.Report(path);
+            if (update.Outcome is { } outcome) Outcome = outcome;
+            if (update is { Phase: AnalysisPhase.Write, File: { } path, FileChanged: true } && update.Completed > 0)
+                written?.Report(path);
             long now = Stopwatch.GetTimestamp();
             if (phase == update.Phase && Stopwatch.GetElapsedTime(updatedAt, now) < TimeSpan.FromMilliseconds(100)) return;
             phase = update.Phase;
