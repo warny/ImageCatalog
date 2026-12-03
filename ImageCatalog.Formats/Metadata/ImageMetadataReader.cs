@@ -107,15 +107,13 @@ public sealed class ImageMetadataReader
         AddCoordinate(1, 2, "GPSLatitude");
         AddCoordinate(3, 4, "GPSLongitude");
 
-        /// <summary>Converts a standard degree/minute/second coordinate to signed decimal degrees.</summary>
+        /// <summary>Preserves the raw axis and reference from the same EXIF directory.</summary>
         void AddCoordinate(ushort referenceTag, ushort coordinateTag, string key)
         {
             if (lookup[("GPS", coordinateTag)].FirstOrDefault() is not object[] { Length: 3 } parts ||
-                !TryNumber(Raw(parts[0]), out var degrees) || !TryNumber(Raw(parts[1]), out var minutes) ||
-                !TryNumber(Raw(parts[2]), out var seconds) ||
                 lookup[("GPS", referenceTag)].FirstOrDefault() is not string { Length: > 0 } reference) return;
-            var coordinate = (degrees + minutes / 60 + seconds / 3600) * (reference[0] is 'S' or 'W' ? -1 : 1);
-            fields[key] = coordinate.ToString(Invariant);
+            fields[key] = string.Join(",", parts.Select(Raw));
+            fields[key + "Ref"] = reference;
         }
     }
 
@@ -131,12 +129,16 @@ public sealed class ImageMetadataReader
     public static IReadOnlyList<MetadataField> Consolidate(IReadOnlyDictionary<string, string> embedded,
         IReadOnlyDictionary<string, string> sidecar, IReadOnlyDictionary<string, string> measured)
     {
+        embedded = GpsMetadata.Normalize(embedded);
+        sidecar = GpsMetadata.Normalize(sidecar);
+        bool hasEmbeddedPosition = embedded.Keys.Any(GpsMetadata.IsAxis);
         var result = new List<MetadataField>();
         foreach (var key in measured.Keys.Concat(embedded.Keys).Concat(sidecar.Keys).Distinct())
         {
             var file = NonEmpty(measured.GetValueOrDefault(key));
             var exif = NonEmpty(embedded.GetValueOrDefault(key));
             var xmp = NonEmpty(sidecar.GetValueOrDefault(key));
+            if (GpsMetadata.IsAxis(key) && hasEmbeddedPosition && exif is null) continue;
             bool editorial = key is "Title" or "Description" or "Keywords";
             var preferred = file ?? (editorial ? xmp ?? exif : exif ?? xmp);
             if (preferred is null) continue;
@@ -172,32 +174,12 @@ public sealed class ImageMetadataReader
         catch (OverflowException) { return false; }
     }
 
-    /// <summary>Converts conventional XMP GPS notation with hemisphere to decimal degrees.</summary>
-    public static bool TryCoordinate(string value, out decimal coordinate)
-    {
-        coordinate = 0;
-        var text = value.Trim();
-        if (text.Length == 0) return false;
-        int sign = char.ToUpperInvariant(text[^1]) switch { 'N' or 'E' => 1, 'S' or 'W' => -1, _ => 0 };
-        if (sign == 0) return TryNumber(text, out coordinate);
-        var parts = text[..^1].Split(',');
-        if (parts.Length is < 1 or > 3 || !TryNumber(parts[0], out var degrees) || degrees is < 0 or > 180) return false;
-        decimal total = degrees;
-        for (int i = 1; i < parts.Length; i++)
-        {
-            if (!TryNumber(parts[i], out var part) || part is < 0 or >= 60) return false;
-            total += part / (i == 1 ? 60 : 3600);
-        }
-        coordinate = total * sign;
-        return true;
-    }
-
     /// <summary>Compares known numeric and coordinate fields independent of formatting.</summary>
     private static bool Equivalent(string key, string left, string right) =>
         string.Equals(left, right, StringComparison.OrdinalIgnoreCase) ||
         (key == "DateTimeOriginal" && EquivalentCaptureTime(left, right)) ||
         ((key is "GPSLatitude" or "GPSLongitude") &&
-            TryCoordinate(left, out var first) && TryCoordinate(right, out var second) &&
+            TryNumber(left, out var first) && TryNumber(right, out var second) &&
             decimal.Round(first, 8) == decimal.Round(second, 8)) ||
         ((key is "FocalLength" or "Aperture" or "ExposureTime" or "Iso" or "Orientation" or "GPSAltitude"
             or "DeclaredWidth" or "DeclaredHeight") &&

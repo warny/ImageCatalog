@@ -17,6 +17,8 @@ Ouvrez un dossier depuis la barre d’outils, l’arborescence ou le champ de ch
 
 Les boutons **Galerie** et **Vue détaillée** changent la présentation et mémorisent le choix. Survolez une miniature pour consulter ses métadonnées EXIF et XMP, ou ouvrez la vue détaillée pour les lire à côté de la photo. Une étoile dorée signale la présence d’un fichier XMP compagnon. La fiche signale séparément son éventuelle ambiguïté ou erreur de lecture. La consultation ouvre les originaux et leurs compagnons en lecture seule.
 
+**Actualiser** force la relecture des métadonnées affichées, même si les fichiers ont conservé leur taille et leur date de modification. Si un fichier change pendant sa lecture, la fiche retente une fois et signale une modification persistante. Les références GPS restent liées à leur source, y compris pour les altitudes sous le niveau de la mer.
+
 Un échec d’accès ordinaire apparaît dans la barre de statut et dans l’infobulle du nœud marqué en rouge. Le dernier dossier ouvert et ses miniatures restent disponibles pendant que vous réessayez.
 
 Le champ affiche des suggestions pour les lecteurs, les dossiers et les chemins UNC. Utilisez les flèches pour parcourir la liste, Tab ou le clic pour compléter, Entrée pour ouvrir le dossier et Échap pour fermer la liste. La saisie et la navigation laissent le moteur de reconnaissance inactif. Les actions **Analyser** et **Forcer une réanalyse** lancent le moteur.

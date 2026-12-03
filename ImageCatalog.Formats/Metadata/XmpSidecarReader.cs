@@ -103,7 +103,7 @@ public sealed class XmpSidecarReader
         var names = new Dictionary<XName, string>();
         Map("http://purl.org/dc/elements/1.1/", "title:Title description:Description subject:Keywords creator:Author rights:Copyright");
         Map("http://ns.adobe.com/tiff/1.0/", "Make Model Orientation Software ImageWidth:DeclaredWidth ImageLength:DeclaredHeight Copyright");
-        Map("http://ns.adobe.com/exif/1.0/", "DateTimeOriginal FocalLength FNumber:Aperture ExposureTime ISOSpeedRatings:Iso PhotographicSensitivity:Iso PixelXDimension:DeclaredWidth PixelYDimension:DeclaredHeight GPSLatitude GPSLongitude GPSAltitude GPSAltitudeRef ImageNumber:Sequence SequenceNumber:Sequence");
+        Map("http://ns.adobe.com/exif/1.0/", "DateTimeOriginal FocalLength FNumber:Aperture ExposureTime ISOSpeedRatings:Iso PhotographicSensitivity:Iso PixelXDimension:DeclaredWidth PixelYDimension:DeclaredHeight GPSLatitude GPSLatitudeRef GPSLongitude GPSLongitudeRef GPSAltitude GPSAltitudeRef ImageNumber:Sequence SequenceNumber:Sequence");
         Map("http://cipa.jp/exif/1.0/", "LensModel LensSerialNumber LensConstruction:LensModel PhotographicSensitivity:Iso");
         Map("http://ns.adobe.com/exif/1.0/aux/", "Lens:LensModel LensSerialNumber ImageNumber:Sequence");
         Map("http://ns.adobe.com/xap/1.0/", "Rating MetadataDate ModifyDate CreatorTool:Software");

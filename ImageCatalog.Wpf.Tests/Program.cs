@@ -50,6 +50,11 @@ internal static partial class Program
             await CheckMetadataCacheAsync(root.FullName);
             await CheckCompanionNotificationsAsync(root.FullName);
             await CheckAccessFeedbackAsync();
+            await CheckStableMetadataAsync(root.FullName);
+            CheckMetadataInvalidationSources(root.FullName);
+            CheckMetadataJournal(root.FullName);
+            await CheckSupersededTreeFailureAsync();
+            CheckGpsCoherence();
             await CheckMetadataScaleAsync(root.FullName);
             Console.WriteLine($"PASS : {assertions} vérifications WPF sans interface graphique.");
         }

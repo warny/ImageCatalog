@@ -153,13 +153,14 @@ public sealed class DirectorySession(IDirectoryBrowser browser) : ViewModel, IDi
     /// <summary>Starts a new generation and publishes only the result of the latest scan.</summary>
     private async Task ScanAsync(string path, bool refresh)
     {
-        active?.Cancel();
+        var previous = active;
         Generation++;
         IsRefresh = refresh;
         Virtual = null;
         AttemptedPath = path;
         using var request = new CancellationTokenSource();
         active = request;
+        previous?.Cancel();
         SetSelectionIssue(null);
         Changed?.Invoke(this, EventArgs.Empty);
         try

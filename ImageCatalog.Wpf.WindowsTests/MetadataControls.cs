@@ -151,6 +151,9 @@ internal static partial class Program
         public int Reads { get; private set; }
 
         /// <inheritdoc />
+        public void Invalidate(IEnumerable<string> imagePaths) { }
+
+        /// <inheritdoc />
         public async Task<ConsultedMetadata> LoadAsync(string path, XmpCompanion companion, CancellationToken token)
         {
             Reads++;

@@ -37,6 +37,20 @@ public sealed class BoundedLruCache<TKey, TValue>(long capacity) where TKey : no
         }
     }
 
+    /// <summary>Evicts all matching entries without changing the order of the remaining entries.</summary>
+    public void RemoveWhere(Predicate<TKey> predicate)
+    {
+        lock (entries)
+        {
+            for (var node = order.First; node is not null;)
+            {
+                var next = node.Next;
+                if (predicate(node.Value.Key)) Remove(node);
+                node = next;
+            }
+        }
+    }
+
     /// <summary>Removes an entry while holding the cache lock.</summary>
     private void Remove(LinkedListNode<(TKey Key, TValue Value, long Size)> item)
     {

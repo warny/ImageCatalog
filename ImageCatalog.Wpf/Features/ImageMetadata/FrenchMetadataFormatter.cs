@@ -35,14 +35,14 @@ public static class FrenchMetadataFormatter
         foreach (var (title, definitions) in Groups)
         {
             var lines = definitions.Where(definition => fields.ContainsKey(definition.Key))
-                .Select(definition => Line(definition.Label, fields[definition.Key], fields)).ToArray();
+                .Select(definition => Line(definition.Label, fields[definition.Key])).ToArray();
             if (lines.Length > 0) groups.Add(new(title, lines));
         }
         return groups;
     }
 
     /// <summary>Formats a value and renders provenance and conflicting declarations in its tooltip.</summary>
-    private static MetadataLine Line(string label, MetadataField field, IReadOnlyDictionary<string, MetadataField> fields)
+    private static MetadataLine Line(string label, MetadataField field)
     {
         var source = field.Source switch
         {
@@ -50,9 +50,7 @@ public static class FrenchMetadataFormatter
             MetadataSource.SidecarXmp => "XMP compagnon",
             _ => "Propriétés techniques du fichier"
         };
-        var value = field.Value;
-        if (field.Key == "GPSAltitude" && fields.GetValueOrDefault("GPSAltitudeRef")?.Value == "1") value = "-" + value;
-        return new(label, Display(field.Key, value),
+        return new(label, Display(field.Key, field.Value),
             field.XmpAlternative is { } alternative ? $"{source} · Valeur XMP différente : {Display(field.Key, alternative)}" : source);
     }
 
@@ -71,8 +69,6 @@ public static class FrenchMetadataFormatter
             return $"{w.ToString("N0", French)} × {h.ToString("N0", French)} px";
         if (key is "Keywords" or "Author") return value.Replace("\n", ", ");
         if (key == "Format") return value.ToUpperInvariant();
-        if (key is "GPSLatitude" or "GPSLongitude" && ImageMetadataReader.TryCoordinate(value, out var coordinate))
-            return $"{coordinate.ToString("0.######", French)}°";
         if (!ImageMetadataReader.TryNumber(value, out var number)) return value;
         var localized = number.ToString("0.######", French);
         return key switch

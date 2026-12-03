@@ -23,7 +23,7 @@ public sealed class DirectoryTreeViewModel : ViewModel, IDisposable
     private readonly CancellationToken token;
     private readonly IErrorPresenter? errors;
     private DirectoryNode? selected;
-    private DirectoryNode? requested;
+    private SelectionIntent? requested;
     private DirectorySelection? synchronized;
     private string? error;
 
@@ -107,7 +107,7 @@ public sealed class DirectoryTreeViewModel : ViewModel, IDisposable
     private void CommitSelection(DirectoryNode node)
     {
         if (selected != node) selected?.MarkSelected(false);
-        if (requested != node) requested?.MarkSelected(false);
+        if (requested?.Node != node) requested?.Node.MarkSelected(false);
         selected = node;
         requested = null;
         node.MarkSelected(true);
@@ -119,7 +119,8 @@ public sealed class DirectoryTreeViewModel : ViewModel, IDisposable
     {
         if (session.SelectionIssue is { } issue)
         {
-            var failed = requested ?? FindOrAddFailedPath(issue.Path);
+            var failed = requested is { } intent && intent.Generation == generation && intent.Node.IsAttached &&
+                SameNavigationPath(intent.Path, issue.Path) ? intent.Node : FindOrAddFailedPath(issue.Path);
             failed?.SetSelectionAccess(DirectoryAccessState.AccessFailed, issue.Summary);
             if (session.AttemptedPath is { } path && UncPath.TryParse(path, out var unc) &&
                 unc.SharePath is { } share && unc.Directories.Count == 0)
@@ -130,7 +131,7 @@ public sealed class DirectoryTreeViewModel : ViewModel, IDisposable
                 var failedShare = EnsureChild(server, new(DirectoryNodeKind.Share, unc.Share!, share));
                 failedShare.SetNetworkStatus(network.State(unc.Server, unc.Share));
             }
-            requested?.MarkSelected(false);
+            requested?.Node.MarkSelected(false);
             requested = null;
             selected?.MarkSelected(true);
         }
@@ -312,7 +313,7 @@ public sealed class DirectoryTreeViewModel : ViewModel, IDisposable
             session.SelectVirtual(new(node.Kind, node.Kind == DirectoryNodeKind.Server ? node.Name : null));
             return Task.CompletedTask;
         }
-        requested = node;
+        requested = new(node, node.FullPath!, session.Generation + 1);
         return session.SelectAsync(node.FullPath!);
     }
 
@@ -344,6 +345,18 @@ public sealed class DirectoryTreeViewModel : ViewModel, IDisposable
     /// <summary>Finds a node using Windows path comparison rules.</summary>
     private static DirectoryNode? Find(DirectoryNode parent, string path) =>
         parent.Children.FirstOrDefault(node => node.FullPath is { } candidate && SamePath(candidate, path));
+
+    /// <summary>Matches normalized UNC or local paths for a particular navigation intent.</summary>
+    private static bool SameNavigationPath(string first, string second)
+    {
+        if (UncPath.TryParse(first, out _) || UncPath.TryParse(second, out _))
+            return SamePath(first.Trim(), second.Trim());
+        try { return SamePath(Path.GetFullPath(first.Trim()), Path.GetFullPath(second.Trim())); }
+        catch (Exception ex) when (DirectorySession.IsFileError(ex)) { return false; }
+    }
+
+    /// <summary>Associates a tree selection with the exact physical navigation it initiated.</summary>
+    private sealed record SelectionIntent(DirectoryNode Node, string Path, long Generation);
 
     /// <summary>Compares paths case-insensitively without trailing separators.</summary>
     private static bool SamePath(string first, string second) =>

@@ -319,6 +319,9 @@ internal static partial class Program
         : IImageMetadataService
     {
         /// <inheritdoc />
+        public void Invalidate(IEnumerable<string> imagePaths) { }
+
+        /// <inheritdoc />
         public Task<ConsultedMetadata> LoadAsync(string path, XmpCompanion companion, CancellationToken token) =>
             load(path, companion, token);
     }

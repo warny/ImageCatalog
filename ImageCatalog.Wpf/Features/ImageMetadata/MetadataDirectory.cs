@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using System.IO;
 using ImageCatalog.Formats.Metadata;
 using ImageCatalog.Wpf.Features.DirectoryNavigation;
@@ -8,29 +7,41 @@ namespace ImageCatalog.Wpf.Features.ImageMetadata;
 
 /// <summary>Tracks a directory's companion index and batches invalidations for realized photographs.</summary>
 public sealed class MetadataDirectory(
-    IImageMetadataService service, Func<bool> preferAppend, SynchronizationContext ui, IErrorPresenter? errors = null) : IDisposable
+    IImageMetadataService service, Func<bool> preferAppend, SynchronizationContext ui, IErrorPresenter? errors = null,
+    Func<string, CancellationToken, IEnumerable<string>>? listFiles = null, bool watchChanges = true) : IDisposable
 {
     private readonly SemaphoreSlim indexLane = new(1);
-    private readonly ConcurrentDictionary<string, byte> dirty = new(StringComparer.OrdinalIgnoreCase);
     private Dictionary<string, ImageMetadataViewModel> images = new(StringComparer.Ordinal);
     private FileSystemWatcher? watcher;
     private CancellationTokenSource? pending;
-    private string? directory;
-    private int notificationPosted;
+    private FolderChanges? folder;
     private bool disposed;
     private bool repeat;
+    internal Task? Indexing { get; private set; }
 
     /// <summary>Replaces directory membership without reading individual image or XMP metadata.</summary>
     public void Open(DirectorySelection? selection)
     {
-        foreach (var image in images.Values) image.Retire();
+        if (disposed) return;
         var next = selection?.Path;
-        if (!string.Equals(directory, next, StringComparison.Ordinal))
+        if (!string.Equals(folder?.Path, next, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
         {
+            if (folder is { } previous)
+            {
+                var outstanding = previous.Stop();
+                service.Invalidate(images.Keys.Where(path => Affected(path, outstanding)));
+            }
             watcher?.Dispose();
             watcher = null;
-            directory = next;
+            folder = next is null ? null : new(next);
         }
+        else if (folder is { } current)
+        {
+            // A new physical selection in the same folder is an explicit refresh.
+            service.Invalidate(images.Keys.Concat(selection?.Files ?? []));
+            current.Record("");
+        }
+        foreach (var image in images.Values) image.Retire();
         images = selection?.Files.ToDictionary(path => path, path => new ImageMetadataViewModel(path, service, errors),
             StringComparer.Ordinal) ?? new(StringComparer.Ordinal);
         Schedule(immediate: true);
@@ -42,12 +53,15 @@ public sealed class MetadataDirectory(
     /// <summary>Reconsiders the current index after a naming preference change.</summary>
     public void PreferencesChanged() => Schedule(immediate: true);
 
-    /// <summary>Queues a companion refresh for a successful write affecting the displayed directory.</summary>
+    /// <summary>Invalidates a successful write even if its directory is no longer displayed.</summary>
     public void CompanionWritten(string path)
     {
-        if (string.Equals(Path.GetDirectoryName(path), directory, StringComparison.OrdinalIgnoreCase))
+        if (disposed) return;
+        service.Invalidate([path]);
+        if (folder is { } current &&
+            string.Equals(Path.GetDirectoryName(path), current.Path, StringComparison.OrdinalIgnoreCase))
         {
-            MarkDirty(path);
+            current.Record(path);
             Schedule(immediate: false);
         }
     }
@@ -56,20 +70,20 @@ public sealed class MetadataDirectory(
     public void Dispose()
     {
         disposed = true;
+        folder?.Stop();
         pending?.Cancel();
         watcher?.Dispose();
         foreach (var image in images.Values) image.Retire();
     }
 
-    /// <summary>Coalesces filesystem notifications onto the UI context.</summary>
-    private void PostUpdate(FileSystemWatcher sender)
+    /// <summary>Coalesces filesystem notifications onto the UI context for their original directory.</summary>
+    private void PostUpdate(FolderChanges source)
     {
-        string watchedPath = sender.Path;
-        if (Interlocked.Exchange(ref notificationPosted, 1) == 1) return;
+        if (Interlocked.Exchange(ref source.NotificationPosted, 1) == 1) return;
         ui.Post(_ =>
         {
-            Interlocked.Exchange(ref notificationPosted, 0);
-            if (string.Equals(watchedPath, directory, StringComparison.OrdinalIgnoreCase)) Schedule(immediate: false);
+            Interlocked.Exchange(ref source.NotificationPosted, 0);
+            if (ReferenceEquals(source, folder)) Schedule(immediate: false);
         }, null);
     }
 
@@ -85,18 +99,17 @@ public sealed class MetadataDirectory(
         pending?.Cancel();
         pending = null;
         repeat = false;
-        if (directory is null) return;
+        if (folder is not { } current) return;
         var request = new CancellationTokenSource();
         pending = request;
         var snapshot = images;
-        string folder = directory;
         bool append = preferAppend();
-        bool watch = watcher is null;
-        UiTasks.Start(() => RefreshAsync(folder, snapshot, append, immediate, watch, request), errors);
+        bool watch = watchChanges && watcher is null;
+        Indexing = UiTasks.RunAsync(() => RefreshAsync(current, snapshot, append, immediate, watch, request), errors);
     }
 
-    /// <summary>Rebuilds the filename index off the dispatcher and rejects results from retired requests.</summary>
-    private async Task RefreshAsync(string folder, Dictionary<string, ImageMetadataViewModel> snapshot, bool append,
+    /// <summary>Indexes off the dispatcher and acknowledges only changes applied by the current request.</summary>
+    private async Task RefreshAsync(FolderChanges source, Dictionary<string, ImageMetadataViewModel> snapshot, bool append,
         bool immediate, bool watch, CancellationTokenSource request)
     {
         using (request)
@@ -106,18 +119,22 @@ public sealed class MetadataDirectory(
             try
             {
                 if (!immediate) await Task.Delay(180, token);
-                var changed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                foreach (var path in dirty.Keys)
-                    if (dirty.TryRemove(path, out _)) changed.Add(path);
                 await indexLane.WaitAsync(token);
                 IReadOnlyDictionary<string, XmpCompanion> index;
+                ChangeBatch batch;
+                HashSet<string> affected;
                 try
                 {
+                    if (!ReferenceEquals(pending, request)) return;
+                    batch = source.Capture();
+                    affected = snapshot.Keys.Where(path => Affected(path, batch.Paths)).ToHashSet(StringComparer.Ordinal);
+                    service.Invalidate(affected);
+                    repeat = false;
                     index = await Task.Run(() =>
                     {
-                        if (watch) created = CreateWatcher(folder);
+                        if (watch) created = CreateWatcher(source);
                         var files = new List<string>();
-                        foreach (var file in Directory.EnumerateFiles(folder))
+                        foreach (var file in listFiles?.Invoke(source.Path, token) ?? Directory.EnumerateFiles(source.Path))
                         {
                             token.ThrowIfCancellationRequested();
                             files.Add(file);
@@ -133,13 +150,10 @@ public sealed class MetadataDirectory(
                     watcher = created;
                     created = null;
                 }
-                foreach (var (path, image) in snapshot)
-                {
-                    var companion = index[path];
-                    bool refresh = immediate || changed.Contains("") || changed.Contains(path) ||
-                        companion.Selected is { } selected && changed.Contains(selected);
-                    image.SetCompanion(companion, refresh);
-                }
+                // Fence reads started while the filename index was being rebuilt.
+                service.Invalidate(affected);
+                foreach (var (path, image) in snapshot) image.SetCompanion(index[path], affected.Contains(path));
+                source.Acknowledge(batch.Revision);
             }
             catch (OperationCanceledException) when (token.IsCancellationRequested) { }
             catch (Exception ex) when (DirectorySession.IsFileError(ex))
@@ -162,24 +176,28 @@ public sealed class MetadataDirectory(
         }
     }
 
-    /// <summary>Starts a best-effort filesystem watch without blocking the UI.</summary>
-    private FileSystemWatcher? CreateWatcher(string folder)
+    /// <summary>Matches image paths and both companion conventions, including removed companions.</summary>
+    private static bool Affected(string image, HashSet<string> changed) =>
+        changed.Contains("") || changed.Contains(image) ||
+        changed.Contains(XmpSidecarResolver.PathFor(image, false)) || changed.Contains(XmpSidecarResolver.PathFor(image, true));
+
+    /// <summary>Starts a best-effort filesystem watch owned by one directory generation.</summary>
+    private FileSystemWatcher? CreateWatcher(FolderChanges source)
     {
         FileSystemWatcher? created = null;
         try
         {
-            created = new FileSystemWatcher(folder)
+            created = new FileSystemWatcher(source.Path)
             {
                 NotifyFilter = NotifyFilters.FileName | NotifyFilters.LastWrite | NotifyFilters.Size
             };
-            created.Changed += OnFileChanged;
-            created.Created += OnFileChanged;
-            created.Deleted += OnFileChanged;
-            created.Renamed += OnFileChanged;
+            created.Changed += (_, args) => OnFileChanged(source, args);
+            created.Created += (_, args) => OnFileChanged(source, args);
+            created.Deleted += (_, args) => OnFileChanged(source, args);
+            created.Renamed += (_, args) => OnFileChanged(source, args);
             created.Error += (_, _) =>
             {
-                MarkDirty("");
-                PostUpdate(created);
+                if (source.Record("")) PostUpdate(source);
             };
             created.EnableRaisingEvents = true;
             return created;
@@ -192,24 +210,13 @@ public sealed class MetadataDirectory(
         }
     }
 
-    /// <summary>Schedules an index pass for an image or XMP change, ignoring temporary state files.</summary>
-    private void OnFileChanged(object sender, FileSystemEventArgs args)
+    /// <summary>Records image and companion changes but ignores unrelated state files.</summary>
+    private void OnFileChanged(FolderChanges source, FileSystemEventArgs args)
     {
-        bool relevant = IsRelevant(args.FullPath);
-        if (relevant) MarkDirty(args.FullPath);
+        bool relevant = IsRelevant(args.FullPath) && source.Record(args.FullPath);
         if (args is RenamedEventArgs renamed && IsRelevant(renamed.OldFullPath))
-        {
-            MarkDirty(renamed.OldFullPath);
-            relevant = true;
-        }
-        if (relevant) PostUpdate((FileSystemWatcher)sender);
-    }
-
-    /// <summary>Bounds queued path invalidations, falling back to rechecking visible images on overflow.</summary>
-    private void MarkDirty(string path)
-    {
-        if (dirty.Count > 1024) dirty.TryAdd("", 0);
-        else dirty.TryAdd(path, 0);
+            relevant = source.Record(renamed.OldFullPath) || relevant;
+        if (relevant) PostUpdate(source);
     }
 
     /// <summary>Recognizes observable files involved in metadata consultation.</summary>
@@ -218,5 +225,58 @@ public sealed class MetadataDirectory(
         var extension = Path.GetExtension(path);
         return extension.Equals(".xmp", StringComparison.OrdinalIgnoreCase) ||
             ImageCatalog.Formats.ImageSelection.ExtensionsForStateValidation.Contains(extension.TrimStart('.'), StringComparer.OrdinalIgnoreCase);
+    }
+
+    /// <summary>Identifies the changes observed before an index pass began.</summary>
+    private sealed record ChangeBatch(long Revision, HashSet<string> Paths);
+
+    /// <summary>Retains bounded, versioned invalidations across failed or superseded passes.</summary>
+    private sealed class FolderChanges(string path)
+    {
+        private readonly Dictionary<string, long> changes = new(StringComparer.OrdinalIgnoreCase);
+        private long revision;
+        private bool stopped;
+        public string Path { get; } = path;
+        public int NotificationPosted;
+
+        /// <summary>Records a notification unless the watcher has been retired.</summary>
+        public bool Record(string file)
+        {
+            lock (changes)
+            {
+                if (stopped) return false;
+                if (file.Length == 0 || changes.ContainsKey("") || changes.Count >= 1024)
+                {
+                    changes.Clear();
+                    file = "";
+                }
+                changes[file] = ++revision;
+                return true;
+            }
+        }
+
+        /// <summary>Copies the outstanding paths while retaining their acknowledgement watermark.</summary>
+        public ChangeBatch Capture()
+        {
+            lock (changes) return new(revision, changes.Keys.ToHashSet(StringComparer.OrdinalIgnoreCase));
+        }
+
+        /// <summary>Removes only changes observed by the successful pass.</summary>
+        public void Acknowledge(long processed)
+        {
+            lock (changes)
+                foreach (var file in changes.Where(pair => pair.Value <= processed).Select(pair => pair.Key).ToArray())
+                    changes.Remove(file);
+        }
+
+        /// <summary>Detaches this watcher and returns pending changes so old cache entries can be evicted.</summary>
+        public HashSet<string> Stop()
+        {
+            lock (changes)
+            {
+                stopped = true;
+                return changes.Keys.ToHashSet(StringComparer.OrdinalIgnoreCase);
+            }
+        }
     }
 }
