@@ -1,0 +1,409 @@
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using ImageCatalog.Core;
+using ImageCatalog.Formats;
+using ImageCatalog.Wpf.Features.Analysis;
+using ImageCatalog.Wpf.Features.DirectoryNavigation;
+using ImageCatalog.Wpf.Features.ImageGallery;
+using ImageCatalog.Wpf.Features.Settings;
+
+namespace ImageCatalog.Wpf.Tests;
+
+/// <summary>Exercises the desktop feature logic on platforms without a graphical runtime.</summary>
+internal static class Program
+{
+    private static int assertions;
+
+    /// <summary>Runs the feature scenarios and cleans up temporary catalog files.</summary>
+    private static async Task Main()
+    {
+        var root = Directory.CreateTempSubdirectory("imagecatalog-wpf-");
+        try
+        {
+            await ValidateDirectoryAsync(root.FullName);
+            await RejectObsoleteNavigationAsync();
+            await LoadTreeLazilyAsync();
+            CheckCacheAndZoom();
+            await CancelObsoleteThumbnailAsync();
+            await CheckPreferencesAsync(root.FullName);
+            await CheckCommandSnapshotAsync();
+            await CheckAnalysisAsync(root.FullName);
+            Console.WriteLine($"PASS : {assertions} vérifications WPF sans interface graphique.");
+        }
+        finally { root.Delete(recursive: true); }
+    }
+
+    /// <summary>Checks path validation, immediate selection, CLI filters and preservation of valid state.</summary>
+    private static async Task ValidateDirectoryAsync(string root)
+    {
+        var series = Directory.CreateDirectory(Path.Combine(root, "photos")).FullName;
+        var sub = Directory.CreateDirectory(Path.Combine(series, "sous-dossier")).FullName;
+        foreach (var name in new[] { "IMG.JPG", "image.jpeg", "slide.pNg", "anim.gif", "dessin.bmp", "notes.txt" })
+            await File.WriteAllTextAsync(Path.Combine(series, name), "");
+        await File.WriteAllTextAsync(Path.Combine(sub, "second.jpg"), "");
+        using var session = new DirectorySession(new DirectoryBrowser());
+        await session.SelectAsync(series + Path.DirectorySeparatorChar);
+        var current = session.Current;
+        Assert(current?.Path == series && current.Files.Count == 5, "Select only compatible direct children");
+        await session.SelectAsync(Path.Combine(series, "inexistant"));
+        Assert(ReferenceEquals(session.Current, current) && session.Error is not null, "Keep selection on inaccessible path");
+        await session.SelectAsync("  ");
+        Assert(ReferenceEquals(session.Current, current) && session.Error is not null, "Reject empty paths");
+        await session.SelectAsync(sub);
+        Assert(session.Current?.Path == sub && session.Current.Files.Count == 1 && session.Error is null,
+            "Publish a valid selection after an error");
+
+        var filtered = ImageSelection.Enumerate(series, default, recursive: true,
+            includeExtensions: "*.jpg;jpeg;png", excludeExtensions: ".png", includePattern: "*",
+            excludePattern: "^image");
+        Assert(filtered.Select(Path.GetFileName).SequenceEqual(["IMG.JPG", "second.jpg"]), "Retain CLI filters and recursion");
+    }
+
+    /// <summary>Simulates navigation to a second directory while a NAS call still holds the first scan.</summary>
+    private static async Task RejectObsoleteNavigationAsync()
+    {
+        var oldScan = new TaskCompletionSource<DirectorySelection>();
+        CancellationToken firstToken = default;
+        var browser = new BrowserStub((path, token) =>
+        {
+            if (path != "old") return Task.FromResult(new DirectorySelection(path, []));
+            firstToken = token;
+            return oldScan.Task;
+        });
+        using var session = new DirectorySession(browser);
+        var pending = session.SelectAsync("old");
+        Assert(session.IsLoading && session.Current is null, "Expose loading without changing selection");
+        await session.SelectAsync("new");
+        Assert(firstToken.IsCancellationRequested, "Cancel obsolete enumeration");
+        oldScan.SetResult(new("old", ["obsolete.jpg"]));
+        await pending;
+        Assert(session.Current?.Path == "new" && !session.IsLoading, "Discard stale result after cancellation");
+    }
+
+    /// <summary>Verifies lazy child loading and synchronization with a typed directory.</summary>
+    private static async Task LoadTreeLazilyAsync()
+    {
+        string root = Path.GetPathRoot(Path.GetTempPath())!;
+        string child = Path.Combine(root, "photos");
+        string grandchild = Path.Combine(child, "vacances");
+        var childRequests = new List<string>();
+        var browser = new BrowserStub((path, _) => path == Path.Combine(child, "vers-erreur") ?
+            Task.FromException<DirectorySelection>(new IOException("Accès refusé")) :
+            Task.FromResult(new DirectorySelection(path, [])), path =>
+        {
+            childRequests.Add(path);
+            return Task.FromResult(path == root ? new[] { child } : new[] { grandchild, Path.Combine(child, "vers-erreur") });
+        }, [root]);
+        using var session = new DirectorySession(browser);
+        using var tree = new DirectoryTreeViewModel(browser, session);
+        await tree.InitializeAsync();
+        Assert(tree.Roots.Count == 1 && childRequests.Count == 0, "Startup creates roots without scanning them");
+        tree.Roots[0].IsExpanded = true;
+        await tree.Roots[0].LoadAsync();
+        Assert(childRequests.SequenceEqual([root]) && tree.Roots[0].Children[0].FullPath == child, "Expansion scans one level");
+        await session.SelectAsync(grandchild);
+        Assert(childRequests.SequenceEqual([root, child]), "Typed path expands only its ancestors");
+        Assert(tree.Roots[0].Children[0].Children[0].IsSelected, "Typed path selects the matching tree node");
+        tree.Roots[0].Children[0].IsSelected = true;
+        Assert(session.Current?.Path == child, "Tree selection navigates the current directory");
+        var inaccessible = tree.Roots[0].Children[0].Children[1];
+        inaccessible.IsSelected = true;
+        Assert(!inaccessible.IsSelected && tree.Roots[0].Children[0].IsSelected && session.Current?.Path == child,
+            "An inaccessible tree node restores the last valid selection");
+    }
+
+    /// <summary>Verifies LRU promotion, byte limits, replacement accounting and zoom commands.</summary>
+    private static void CheckCacheAndZoom()
+    {
+        var cache = new ThumbnailCache<string, string>(10);
+        cache.Add("a", "preview A", 4);
+        cache.Add("b", "preview B", 4);
+        Assert(cache.TryGet("a", out _), "Cache hit promotes entry");
+        cache.Add("c", "preview C", 4);
+        Assert(!cache.TryGet("b", out _) && cache.TryGet("a", out _), "Evict the least recent entry by byte budget");
+        cache.Add("oversize", "large preview", 11);
+        Assert(!cache.TryGet("oversize", out _) && cache.TryGet("c", out _), "Skip oversized entries without disturbing cache");
+        cache.Add("a", "updated A", 10);
+        Assert(cache.TryGet("a", out var value) && value == "updated A" && !cache.TryGet("c", out _),
+            "Replacement updates byte accounting");
+
+        var zoom = new GalleryZoom();
+        Assert(zoom.Percent == GalleryZoom.Default, "Default zoom");
+        zoom.Percent = 999;
+        zoom.ZoomIn.Execute(null);
+        Assert(zoom.Percent == GalleryZoom.Maximum && !zoom.ZoomIn.CanExecute(null), "Upper zoom bound and command");
+        zoom.Percent = -99;
+        Assert(zoom.Percent == GalleryZoom.Minimum && !zoom.ZoomOut.CanExecute(null), "Lower zoom bound and command");
+        zoom.ZoomIn.Execute(null);
+        Assert(zoom.Percent == GalleryZoom.Minimum + 10 && zoom.ZoomOut.CanExecute(null), "Zoom commands share current value");
+    }
+
+    /// <summary>Verifies that released tiles cancel their old request and cannot publish stale pixels.</summary>
+    private static async Task CancelObsoleteThumbnailAsync()
+    {
+        var old = new TaskCompletionSource<string>();
+        var newPreview = new TaskCompletionSource<string>();
+        var requested = 0;
+        CancellationToken oldToken = default;
+        var loader = new ThumbnailStub(token =>
+        {
+            if (++requested == 1)
+            {
+                oldToken = token;
+                return old.Task;
+            }
+            return newPreview.Task;
+        });
+        var tile = new ImageThumbnailViewModel<string>("photo.jpg", loader);
+        var obsolete = tile.LoadAsync();
+        tile.Release();
+        Assert(oldToken.IsCancellationRequested && tile.Preview is null, "Releasing a tile cancels its request");
+        var current = tile.LoadAsync();
+        newPreview.SetResult("pixels récents");
+        await current;
+        old.SetResult("pixels obsolètes");
+        await obsolete;
+        Assert(tile.Preview == "pixels récents", "A recycled tile ignores stale decoded pixels");
+        tile.Release();
+        Assert(tile.Preview is null, "Released tiles drop their pixel references");
+
+        var corrupt = new ImageThumbnailViewModel<string>("invalide.jpg",
+            new ThumbnailStub(_ => Task.FromException<string>(new InvalidDataException("Codec"))));
+        await corrupt.LoadAsync();
+        Assert(corrupt.Preview is null && corrupt.Hint.Contains("Codec", StringComparison.Ordinal),
+            "Corrupt images retain the placeholder and display the decode error");
+    }
+
+    /// <summary>Checks settings defaults, round-trip persistence and rejection of an invalid edit.</summary>
+    private static async Task CheckPreferencesAsync(string root)
+    {
+        var store = new PreferencesStore(Path.Combine(root, "settings", "preferences.json"));
+        var defaults = await store.LoadAsync();
+        Assert(defaults == new CatalogPreferences() && defaults.Readers == new RunSettings().Readers,
+            "Missing settings use CLI and pipeline defaults");
+        var changed = defaults with { DryRun = true, ContextWindow = 8192, Naming = "append" };
+        await store.SaveAsync(changed);
+        Assert(await store.LoadAsync() == changed, "User preferences round trip");
+        try
+        {
+            await store.SaveAsync(changed with { QueueCapacity = 0 });
+            throw new InvalidOperationException("Invalid queue was accepted");
+        }
+        catch (ArgumentOutOfRangeException) { }
+        Assert(await store.LoadAsync() == changed, "Invalid edits preserve the previous settings file");
+    }
+
+    /// <summary>Checks launch availability, immutable capture, and cooperative cancellation using a fake runner.</summary>
+    private static async Task CheckCommandSnapshotAsync()
+    {
+        using var directory = new DirectorySession(new BrowserStub((path, _) =>
+            Task.FromResult(new DirectorySelection(path, path == "empty" ? [] : ["first.jpg"]))));
+        var runner = new BlockingRunner();
+        var instruction = "Première consigne";
+        var preferences = new CatalogPreferences();
+        using var model = new AnalysisViewModel(directory, () => preferences, () => instruction, runner);
+        Assert(!model.Analyze.CanExecute(null) && !model.Cancel.CanExecute(null), "No commands without a directory");
+        await directory.SelectAsync("empty");
+        Assert(!model.Analyze.CanExecute(null), "Disable on empty selection");
+        await directory.SelectAsync("with-images");
+        Assert(model.Analyze.CanExecute(null) && model.Reanalyze.CanExecute(null), "Enable both analysis modes");
+        model.Reanalyze.Execute(null);
+        instruction = "Consigne modifiée";
+        preferences = preferences with { Model = "autre-modèle" };
+        await directory.SelectAsync("empty");
+        Assert(runner.Request is { Force: true, Instruction: "Première consigne", Directory: "with-images" } snapshot &&
+            snapshot.Files.SequenceEqual(["first.jpg"]) && snapshot.Preferences.Model == AnalysisDefaults.Model, "Capture inputs at launch");
+        Assert(model.Cancel.CanExecute(null) && !model.Analyze.CanExecute(null) && !model.Reanalyze.CanExecute(null),
+            "Block overlapping runs while enabling cancellation");
+        await model.StopAsync();
+        Assert(runner.Token.IsCancellationRequested && model.Message?.Contains("annulée", StringComparison.Ordinal) == true &&
+            !model.Cancel.CanExecute(null), "Propagate cancellation and release the run");
+    }
+
+    /// <summary>Exercises the real pipeline with simulated image adapters and AI.</summary>
+    private static async Task CheckAnalysisAsync(string root)
+    {
+        var path = Path.Combine(root, "source.jpg");
+        await File.WriteAllTextAsync(path, "original");
+        var image = new TestImage(path);
+        var ai = new TestIntelligence();
+        var runner = new AnalysisRunner(_ => image, (_, _) => ai);
+        var prefs = new CatalogPreferences(StatePath: Path.Combine(root, "run.json"), DryRun: true);
+        var request = new AnalysisRequest(root, [path], "Consigne", prefs, false);
+        var progress = new ProgressLog();
+        string? stateFile = null;
+        await runner.RunAsync(request, progress, state => stateFile = state, _ => { }, default);
+        Assert(stateFile == prefs.StatePath && File.Exists(stateFile) && image.Writes == 0, "Dry run saves state without XMP");
+        Assert(ai.Analyses == 1 && ai.Syntheses == 1 && ai.Revisions == 1, "First run executes all AI phases");
+        Assert(ai.Instruction?.StartsWith("Consigne", StringComparison.Ordinal) == true, "Pass instruction to pipeline");
+        Assert(progress.Updates.Any(update => update.Phase == AnalysisPhase.Summarize && update.IsIndeterminate),
+            "Fresh summary is indeterminate");
+        CheckProgress(progress.Updates);
+
+        progress.Updates.Clear();
+        var writing = request with { Preferences = prefs with { DryRun = false } };
+        await runner.RunAsync(writing, progress, _ => { }, _ => { }, default);
+        Assert(ai.Analyses == 1 && ai.Syntheses == 1 && ai.Revisions == 1 && image.Writes == 1,
+            "Resume reuses cached AI results when switching to writes");
+        Assert(progress.Updates.Any(update => update.Phase == AnalysisPhase.Analyze && update.Completed == 1) &&
+            progress.Updates.Any(update => update.Phase == AnalysisPhase.Revise && update.Completed == 1),
+            "Cached results count towards progress");
+        CheckProgress(progress.Updates);
+
+        var previous = await File.ReadAllTextAsync(prefs.StatePath);
+        await runner.RunAsync(writing with { Force = true }, new ProgressLog(), state => stateFile = state, _ => { }, default);
+        Assert(ai.Analyses == 2 && ai.Revisions == 2 && image.Writes == 2, "Force performs new AI analysis and writes");
+        Assert(stateFile is not null && stateFile != prefs.StatePath && File.Exists(stateFile) &&
+            await File.ReadAllTextAsync(prefs.StatePath) == previous, "Force preserves previous state in place");
+        Assert(await File.ReadAllTextAsync(path) == "original", "Runner preserves source files");
+
+        var url = prefs.Validate();
+        var oldPayload = JsonSerializer.Serialize(new
+        {
+            Version = 1, Directory = root, prefs.Model, Url = url.AbsoluteUri, request.Instruction,
+            prefs.ContextBatchChars, prefs.ContextWindow, prefs.Naming,
+            IncludeExtensions = ImageSelection.SupportedExtensions, ExcludeExtensions = "", IncludePattern = "*",
+            ExcludePattern = "", Recursive = false
+        });
+        var oldKey = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(oldPayload)));
+        using var parsedState = JsonDocument.Parse(previous);
+        var actualKey = parsedState.RootElement.GetProperty("ConfigurationKey").GetString();
+        Assert(actualKey == oldKey, "Preserve the version-one CLI checkpoint key");
+
+        using var cancel = new CancellationTokenSource();
+        var cancelled = new ProgressLog(p =>
+        {
+            if (p.Phase == AnalysisPhase.Analyze && p.Completed == 1) cancel.Cancel();
+        });
+        try
+        {
+            await runner.RunAsync(writing with { Force = true }, cancelled, state => stateFile = state, _ => { }, cancel.Token);
+            throw new InvalidOperationException("Cancellation was ignored");
+        }
+        catch (OperationCanceledException) when (cancel.IsCancellationRequested) { }
+        Assert(File.Exists(stateFile) && image.Writes == 2 && cancelled.Updates.All(update => update.Percent < 100),
+            "Cancellation leaves checkpoints and never reports completion or writes XMP");
+    }
+
+    /// <summary>Checks ordered progress and reserves 100 percent for successful completion.</summary>
+    private static void CheckProgress(List<AnalysisProgress> updates)
+    {
+        var values = updates.Select(update => update.Percent).ToArray();
+        Assert(values.First() == 0 && values.Last() == 100 && values.SequenceEqual(values.Order()) &&
+            values[..^1].All(value => value >= 0 && value <= 99), "Monotone, bounded progress");
+    }
+
+    /// <summary>Records a passing assertion or terminates the executable with a failed invariant.</summary>
+    private static void Assert(bool condition, string name)
+    {
+        if (!condition) throw new InvalidOperationException(name);
+        assertions++;
+    }
+
+    /// <summary>Supplies deterministic directory responses without filesystem delays.</summary>
+    private sealed class BrowserStub(Func<string, CancellationToken, Task<DirectorySelection>> scan,
+        Func<string, Task<string[]>>? children = null, string[]? roots = null) : IDirectoryBrowser
+    {
+        /// <inheritdoc />
+        public Task<DirectorySelection> ScanAsync(string path, CancellationToken token) => scan(path, token);
+        /// <inheritdoc />
+        public Task<string[]> ChildrenAsync(string path, CancellationToken token) => children!(path);
+        /// <inheritdoc />
+        public Task<string[]> RootsAsync() => Task.FromResult(roots ?? []);
+    }
+
+    /// <summary>Simulates thumbnail decoding and controlled completion.</summary>
+    private sealed class ThumbnailStub(Func<CancellationToken, Task<string>> load) : IThumbnailLoader<string>
+    {
+        /// <inheritdoc />
+        public Task<string> LoadAsync(string path, CancellationToken token) => load(token);
+    }
+
+    /// <summary>Records the captured request and waits until cancellation.</summary>
+    private sealed class BlockingRunner : IAnalysisRunner
+    {
+        public AnalysisRequest? Request { get; private set; }
+        public CancellationToken Token { get; private set; }
+
+        /// <inheritdoc />
+        public Task RunAsync(AnalysisRequest request, IProgress<AnalysisProgress> progress, Action<string> stateOpened,
+            Action<string> diagnostic, CancellationToken token)
+        {
+            Request = request;
+            Token = token;
+            return Task.Delay(Timeout.Infinite, token);
+        }
+    }
+
+    /// <summary>Collects serialized progress updates for assertions.</summary>
+    private sealed class ProgressLog(Action<AnalysisProgress>? onUpdate = null) : IProgress<AnalysisProgress>
+    {
+        public List<AnalysisProgress> Updates { get; } = [];
+
+        /// <inheritdoc />
+        public void Report(AnalysisProgress update)
+        {
+            Updates.Add(update);
+            onUpdate?.Invoke(update);
+        }
+    }
+
+    /// <summary>Simulates image operations while leaving the source intact.</summary>
+    private sealed class TestImage(string path) : IImageFile, IImageFileFactory
+    {
+        public string Path { get; } = path;
+        public int Writes { get; private set; }
+
+        /// <inheritdoc />
+        public IImageFile Open(string path) => this;
+        /// <inheritdoc />
+        public string SidecarPath(string path) => System.IO.Path.ChangeExtension(path, ".xmp");
+        /// <inheritdoc />
+        public Task<byte[]> OpenPreviewAsync(CancellationToken ct) => Task.FromResult<byte[]>([1]);
+        /// <inheritdoc />
+        public Task<ExifData> ReadExifAsync(CancellationToken ct) => Task.FromResult(new ExifData());
+        /// <inheritdoc />
+        public Task WriteMetadataAsync(PhotoText text, ExifData? exif, CancellationToken ct)
+        {
+            ct.ThrowIfCancellationRequested();
+            Writes++;
+            return Task.CompletedTask;
+        }
+    }
+
+    /// <summary>Produces valid workflow responses without accessing Ollama.</summary>
+    private sealed class TestIntelligence : IPhotoIntelligence
+    {
+        public string? Instruction { get; private set; }
+        public int Analyses { get; private set; }
+        public int Syntheses { get; private set; }
+        public int Revisions { get; private set; }
+
+        /// <inheritdoc />
+        public Task<PhotoText> AnalyzeAsync(byte[] preview, string instruction, CancellationToken ct)
+        {
+            Instruction = instruction;
+            Analyses++;
+            return Task.FromResult(ValidPhoto());
+        }
+
+        /// <inheritdoc />
+        public Task<string> SummarizeAsync(IReadOnlyList<string> observations, string instruction, CancellationToken ct)
+        {
+            ct.ThrowIfCancellationRequested();
+            Syntheses++;
+            return Task.FromResult("Contexte");
+        }
+
+        /// <inheritdoc />
+        public Task<PhotoText> ReviseAsync(PhotoText original, string context, string instruction, CancellationToken ct)
+        {
+            Revisions++;
+            return Task.FromResult(ValidPhoto());
+        }
+
+        /// <summary>Returns a fresh result with valid title, description and keywords.</summary>
+        private static PhotoText ValidPhoto() => new("Titre", "Description", ["arbre", "ciel", "lac"]);
+    }
+}

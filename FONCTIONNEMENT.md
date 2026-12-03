@@ -21,8 +21,10 @@ Les images originales sont **ouvertes en lecture uniquement** : pas de modificat
 | `ImageCatalog.Formats` | Adaptateurs de formats, lecture EXIF JPEG native, extraction EXIF PNG, génération d'aperçus avec Magick.NET et écriture XMP |
 | `ImageCatalog.Ollama` | Client HTTP `/api/chat`, prompts d'analyse/synthèse/révision et désérialisation JSON |
 | `ImageCatalog.Tests` | Exécutable de tests sur les formats, les XMP, la reprise, le pipeline et les échanges HTTP simulés |
+| `ImageCatalog.Wpf` | Interface Windows, navigation, galerie, préférences et orchestration d’une analyse dans le processus |
+| `ImageCatalog.Wpf.Tests` | Exécutable de tests des composants portables de l’interface |
 
-Le pipeline dépend d'**interfaces** plutôt que des implémentations de formats et de l'IA ; le CLI assemble les implémentations concrètes.
+Le pipeline dépend d'**interfaces** plutôt que des implémentations de formats et de l'IA ; le CLI et l’application Windows assemblent les implémentations concrètes.
 
 ## 3. Traitement complet
 
@@ -195,3 +197,7 @@ Au lancement, le module Analysis capture le dossier, la liste des fichiers, la c
 La progression structurée attribue une part égale aux étapes analyse (lecture et aperçu compris), synthèse, révision, vérification des empreintes et écriture. La simulation omet l’écriture. Les phases par image comptent les résultats réutilisés dès validation et les nouveaux résultats après traitement. La synthèse non réutilisée est indéterminée. La valeur globale reste monotone, plafonne à 99 % durant le traitement et passe à 100 % lorsque la dernière étape réussit.
 
 La barre d’outils expose les commandes des modules sans exécuter elle-même d’analyse. La barre de statut distingue le nombre d’images du dossier affiché de la progression du lot capturé au lancement. Le chemin de l’état d’analyse y est sélectionnable. La fermeture attend l’annulation coopérative avant de quitter. Une très petite largeur disponible borne la taille effective d’une tuile pour conserver sa visibilité.
+
+Les notifications visuelles de progression sont limitées à dix rafraîchissements par seconde au sein d’une même phase. Les changements de phase sont transmis immédiatement. La fermeture annule également les demandes d’énumération de l’arborescence. Un appel de système de fichiers déjà bloqué peut rester en cours jusqu’au retour du système.
+
+`ImageCatalog.Wpf.Tests` exécute des vérifications sur les composants portables de l’interface, sans WPF ni Ollama. Les scénarios contrôlent la navigation et ses erreurs, la sélection obsolète, l’arborescence paresseuse, les filtres partagés, l’annulation des demandes de miniatures recyclées, les images corrompues, le cache et le zoom, les préférences, la capture des paramètres, les commandes, l’annulation, la simulation, la reprise, la réanalyse et la progression. Le démarrage de l’interface, le comportement visuel de la virtualisation WPF, le décodage WIC et l’accès à un NAS restent à valider sous Windows.
