@@ -139,6 +139,83 @@ try
     /// </summary>
     await File.WriteAllBytesAsync(sidecar, good);
 
+    // A reanalysis must merge the revised keywords without losing manual metadata.
+    var originalHash = SHA256.HashData(await File.ReadAllBytesAsync(paths[0]));
+    var previousXmp = await File.ReadAllBytesAsync(sidecar);
+    var previousBackups = Directory.GetFiles(root, "*.bak").ToHashSet();
+    var revisedText = new PhotoText("Titre réanalysé", "Description réanalysée", ["ARBRE", "montagne", "lac", "MONTAGNE"]);
+    await writer.WriteAsync(paths[0], revisedText, null, default);
+    var merged = XDocument.Load(sidecar);
+    var mergedSubject = merged.Descendants(dc + "subject").Single();
+    string[] expectedKeywords = ["arbre", "ciel", "paysage", "manuel", "montagne", "lac"];
+    Assert(mergedSubject.Element(rdf + "Bag")!.Elements(rdf + "li").Select(e => e.Value)
+        .SequenceEqual(expectedKeywords), "reanalysis merges keywords without case-insensitive duplicates");
+    Assert(merged.Descendants().Attributes(other + "rating").Single().Value == "5"
+        && merged.Descendants(rdf + "li").Any(e => e.Value == "English title")
+        && merged.Descendants(xmpExif + "ExposureTime").Single().Value == "1/250",
+        "keyword update preserves unrelated XMP metadata");
+    var keywordBackup = Directory.GetFiles(root, "*.bak").Single(p => !previousBackups.Contains(p));
+    Assert((await File.ReadAllBytesAsync(keywordBackup)).SequenceEqual(previousXmp), "keyword update backup differs");
+    await writer.WriteAsync(paths[0], revisedText, null, default);
+    Assert(XNode.DeepEquals(merged, XDocument.Load(sidecar)), "keyword merge is not idempotent");
+    Assert(originalHash.SequenceEqual(SHA256.HashData(await File.ReadAllBytesAsync(paths[0]))),
+        "keyword update changed original image");
+
+    // A missing or empty subject must be populated on an existing sidecar.
+    var withoutSubject = XDocument.Load(sidecar);
+    withoutSubject.Descendants(dc + "subject").Single().Remove();
+    withoutSubject.Save(sidecar);
+    await writer.WriteAsync(paths[0], text, null, default);
+    Assert(XDocument.Load(sidecar).Descendants(dc + "subject").Single().Element(rdf + "Bag")!
+        .Elements(rdf + "li").Select(e => e.Value).SequenceEqual(text.Keywords), "missing subject not created");
+    var emptySubject = XDocument.Load(sidecar);
+    emptySubject.Descendants(dc + "subject").Single().RemoveNodes();
+    emptySubject.Save(sidecar);
+    await writer.WriteAsync(paths[0], text, null, default);
+    Assert(XDocument.Load(sidecar).Descendants(dc + "subject").Single().Element(rdf + "Bag")!
+        .Elements(rdf + "li").Select(e => e.Value).SequenceEqual(text.Keywords), "empty subject not populated");
+
+    // A subject in a different description of the same resource must be reused.
+    var splitSubject = XDocument.Load(sidecar);
+    var movedSubject = splitSubject.Descendants(dc + "subject").Single();
+    movedSubject.Remove();
+    splitSubject.Descendants(rdf + "RDF").Single().Add(new XElement(rdf + "Description",
+        new XAttribute(rdf + "about", ""), movedSubject));
+    splitSubject.Save(sidecar);
+    await writer.WriteAsync(paths[0], revisedText, null, default);
+    Assert(XDocument.Load(sidecar).Descendants(dc + "subject").Single().Element(rdf + "Bag")!
+        .Elements(rdf + "li").Any(e => e.Value == "montagne"), "subject in another description ignored");
+
+    // Ambiguous and unsupported subject structures must fail without overwriting the XMP.
+    foreach (var invalidSubject in new[] {
+        new XElement(dc + "subject", new XElement(rdf + "Seq")),
+        new XElement(dc + "subject", new XElement(rdf + "Bag"), new XElement(rdf + "Bag")),
+        new XElement(dc + "subject", new XElement(rdf + "Bag", new XElement(rdf + "li", new XElement(other + "nested"))))
+    })
+    {
+        var invalidDoc = XDocument.Load(sidecar);
+        invalidDoc.Descendants(dc + "subject").Single().ReplaceWith(invalidSubject);
+        invalidDoc.Save(sidecar);
+        var invalidBytes = await File.ReadAllBytesAsync(sidecar);
+        bool invalidRejected = false;
+        try { await writer.WriteAsync(paths[0], text, null, default); }
+        catch (InvalidDataException) { invalidRejected = true; }
+        Assert(invalidRejected && invalidBytes.SequenceEqual(await File.ReadAllBytesAsync(sidecar)),
+            "invalid subject overwritten");
+        await File.WriteAllBytesAsync(sidecar, good);
+    }
+    var duplicateSubject = XDocument.Load(sidecar);
+    duplicateSubject.Descendants(rdf + "Description").First().Add(new XElement(dc + "subject", new XElement(rdf + "Bag")));
+    duplicateSubject.Save(sidecar);
+    var duplicateBytes = await File.ReadAllBytesAsync(sidecar);
+    bool duplicateRejected = false;
+    try { await writer.WriteAsync(paths[0], text, null, default); }
+    catch (InvalidDataException) { duplicateRejected = true; }
+    Assert(duplicateRejected && duplicateBytes.SequenceEqual(await File.ReadAllBytesAsync(sidecar)),
+        "duplicate subject overwritten");
+    await File.WriteAllBytesAsync(sidecar, good);
+
+
     /// <summary>
     /// Pipeline test scenario: Simulates catalog processing with mocked AI and factory components.
     /// Tests analysis execution order, execution barriers between stages, dry-run mode,
