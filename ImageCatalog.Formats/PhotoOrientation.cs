@@ -29,7 +29,7 @@ public static class PhotoOrientation
     }
 
     /// <summary>Reads the PNG eXIf chunk by skipping pixel chunks and decoding only the bounded TIFF payload.</summary>
-    private static IReadOnlyList<JpegExifTag> ReadPng(Stream input)
+    internal static IReadOnlyList<JpegExifTag> ReadPng(Stream input)
     {
         Span<byte> header = stackalloc byte[8];
         input.ReadExactly(header);
