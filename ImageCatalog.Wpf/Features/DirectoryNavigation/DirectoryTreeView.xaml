@@ -18,7 +18,14 @@
                     <HierarchicalDataTemplate ItemsSource="{Binding Children}">
                         <StackPanel Orientation="Horizontal" Margin="0,3">
                             <TextBlock FontFamily="Segoe MDL2 Assets" Text="&#xE8B7;" Margin="0,0,7,0"/>
-                            <TextBlock Text="{Binding Name}" ToolTip="{Binding FullPath}"/>
+                            <TextBlock Text="{Binding Name}">
+                                <TextBlock.ToolTip>
+                                    <StackPanel>
+                                        <TextBlock Text="{Binding FullPath}"/>
+                                        <TextBlock Text="{Binding ChildrenError}"/>
+                                    </StackPanel>
+                                </TextBlock.ToolTip>
+                            </TextBlock>
                         </StackPanel>
                     </HierarchicalDataTemplate>
                 </TreeView.ItemTemplate>

@@ -7,6 +7,7 @@ using ImageCatalog.Wpf.Features.Analysis;
 using ImageCatalog.Wpf.Features.DirectoryNavigation;
 using ImageCatalog.Wpf.Features.ImageGallery;
 using ImageCatalog.Wpf.Features.Settings;
+using ImageCatalog.Wpf.Infrastructure;
 
 namespace ImageCatalog.Wpf.Tests;
 
@@ -24,6 +25,9 @@ internal static class Program
             await ValidateDirectoryAsync(root.FullName);
             await RejectObsoleteNavigationAsync();
             await LoadTreeLazilyAsync();
+            await RejectObsoleteTreeSyncAsync();
+            await RefreshTreeAsync();
+            await CheckCommandErrorsAsync();
             CheckCacheAndZoom();
             await CancelObsoleteThumbnailAsync();
             await CheckPreferencesAsync(root.FullName);
@@ -114,6 +118,117 @@ internal static class Program
             "An inaccessible tree node restores the last valid selection");
     }
 
+    /// <summary>Reproduces out-of-order scans, an older ancestry response during a newer scan, and closure.</summary>
+    private static async Task RejectObsoleteTreeSyncAsync()
+    {
+        string root = Path.GetPathRoot(Path.GetTempPath())!;
+        string older = Path.Combine(root, "older");
+        string newer = Path.Combine(root, "newer");
+        string delayed = Path.Combine(root, "delayed");
+        string deepest = Path.Combine(delayed, "child");
+        var oldChildren = new TaskCompletionSource<string[]>();
+        var newScan = new TaskCompletionSource<DirectorySelection>();
+        var supersededScan = new TaskCompletionSource<DirectorySelection>();
+        var lateChildren = new TaskCompletionSource<string[]>();
+        var browser = new BrowserStub((path, _) =>
+        {
+            if (path == newer) return newScan.Task;
+            if (path == delayed) return supersededScan.Task;
+            return Task.FromResult(new DirectorySelection(path, []));
+        }, path => path == root ? oldChildren.Task : lateChildren.Task, [root]);
+        using var session = new DirectorySession(browser);
+        var tree = new DirectoryTreeViewModel(browser, session);
+        await tree.InitializeAsync();
+
+        await session.SelectAsync(older);
+        var staleSync = tree.PendingSynchronization;
+        var superseded = session.SelectAsync(delayed);
+        var latest = session.SelectAsync(newer);
+        oldChildren.SetResult([older, newer, delayed]);
+        await staleSync;
+        Assert(session.IsLoading && tree.Roots[0].Children.All(node => !node.IsSelected),
+            "An old tree response cannot select a node while a newer scan is pending");
+        newScan.SetResult(new(newer, []));
+        await latest;
+        await tree.PendingSynchronization;
+        supersededScan.SetResult(new(delayed, []));
+        await superseded;
+        Assert(tree.Roots[0].Children.Single(node => node.IsSelected).FullPath == newer,
+            "An out-of-order navigation cannot replace the latest tree selection");
+
+        await session.SelectAsync(deepest);
+        var closing = tree.PendingSynchronization;
+        var closingNode = tree.Roots[0].Children.Single(node => node.FullPath == delayed);
+        tree.Dispose();
+        lateChildren.SetResult([deepest]);
+        await closing;
+        Assert(closingNode.Children.All(node => node.FullPath != deepest) && !closingNode.IsSelected,
+            "A closed tree ignores enumeration results returning after disposal");
+    }
+
+    /// <summary>Checks that a refresh finds added folders, removes deleted siblings, and preserves surviving nodes.</summary>
+    private static async Task RefreshTreeAsync()
+    {
+        string root = Path.GetPathRoot(Path.GetTempPath())!;
+        string series = Path.Combine(root, "series");
+        string deleted = Path.Combine(root, "deleted");
+        string added = Path.Combine(root, "added");
+        string oldChild = Path.Combine(series, "before");
+        string newChild = Path.Combine(series, "after");
+        bool refreshed = false;
+        var calls = new List<string>();
+        var browser = new BrowserStub((path, _) => Task.FromResult(new DirectorySelection(path, [])), path =>
+        {
+            calls.Add(path);
+            if (path == root) return Task.FromResult(refreshed ? new[] { added, series } : [deleted, series]);
+            return Task.FromResult(refreshed ? new[] { newChild } : [oldChild]);
+        }, [root]);
+        using var session = new DirectorySession(browser);
+        using var tree = new DirectoryTreeViewModel(browser, session);
+        await tree.InitializeAsync();
+        await session.SelectAsync(series);
+        await tree.PendingSynchronization;
+        var seriesNode = tree.Roots[0].Children.Single(node => node.FullPath == series);
+        seriesNode.IsExpanded = true;
+        await seriesNode.LoadAsync();
+        calls.Clear();
+        refreshed = true;
+        await session.RefreshAsync();
+        await tree.PendingSynchronization;
+        Assert(calls.SequenceEqual([root, series]), "Refresh reloads the series and its parent without traversing descendants");
+        Assert(tree.Roots[0].Children.Select(node => node.FullPath).SequenceEqual([added, series]) &&
+            seriesNode.Children.Select(node => node.FullPath).SequenceEqual([newChild]),
+            "Refresh adds new directories and removes absent directories");
+        Assert(ReferenceEquals(tree.Roots[0].Children[1], seriesNode) && seriesNode.IsExpanded && seriesNode.IsSelected,
+            "Refresh preserves a surviving node's identity, selection, and expansion");
+    }
+
+    /// <summary>Exercises command errors before and after awaiting, execution gating, and cancellation.</summary>
+    private static async Task CheckCommandErrorsAsync()
+    {
+        var errors = new RecordingErrors();
+        var sync = new Command((Action)(() => throw new InvalidOperationException("synchrone")), errors: errors);
+        await sync.ExecuteAsync();
+        var asyncFailure = new TaskCompletionSource();
+        var asynchronous = new Command(() => asyncFailure.Task, errors: errors);
+        var notifications = new List<bool>();
+        asynchronous.CanExecuteChanged += (_, _) => notifications.Add(asynchronous.CanExecute(null));
+        var pending = asynchronous.ExecuteAsync();
+        Assert(!asynchronous.CanExecute(null), "A running command is disabled");
+        await asynchronous.ExecuteAsync();
+        asyncFailure.SetException(new IOException("asynchrone"));
+        await pending;
+        Assert(errors.Messages.SequenceEqual(["synchrone", "asynchrone"]) &&
+            notifications.SequenceEqual([false, true]), "Both command failures are presented once and release the execution gate");
+
+        using var stop = new CancellationTokenSource();
+        var cancellable = new Command(token => Task.Delay(Timeout.Infinite, token), errors: errors);
+        var cancelled = cancellable.ExecuteAsync(stop.Token);
+        stop.Cancel();
+        await cancelled;
+        Assert(cancellable.CanExecute(null) && errors.Messages.Count == 2, "Requested cancellation restores availability without an error");
+    }
+
     /// <summary>Verifies LRU promotion, byte limits, replacement accounting and zoom commands.</summary>
     private static void CheckCacheAndZoom()
     {
@@ -193,6 +308,27 @@ internal static class Program
         }
         catch (ArgumentOutOfRangeException) { }
         Assert(await store.LoadAsync() == changed, "Invalid edits preserve the previous settings file");
+        var cancelled = new SettingsViewModel(store, new SettingsDialogStub(editor =>
+        {
+            editor.Model = "annulé";
+            return false;
+        }));
+        await cancelled.InitializeAsync();
+        await cancelled.Edit.ExecuteAsync();
+        Assert(cancelled.Current == changed, "Closing the dialog discards the edited draft");
+        // A synchronous store allows this fake to emulate the modal return after the save completes.
+        var memory = new ImmediatePreferencesStore(changed);
+        var accepted = new SettingsViewModel(memory, new SettingsDialogStub(editor =>
+        {
+            editor.Model = "modèle-test";
+            editor.Save.Execute(null);
+            return true;
+        }));
+        await accepted.InitializeAsync();
+        await accepted.Edit.ExecuteAsync();
+        Assert(accepted.Current.Model == "modèle-test" && (await memory.LoadAsync()) == accepted.Current,
+            "The ViewModel applies the persisted settings returned through the dialog contract");
+
     }
 
     /// <summary>Checks launch availability, immutable capture, and cooperative cancellation using a fake runner.</summary>
@@ -381,6 +517,36 @@ internal static class Program
     {
         /// <inheritdoc />
         public Task<string> LoadAsync(string path, CancellationToken token) => load(token);
+    }
+
+    /// <summary>Emulates a modal dialog returning a controlled outcome.</summary>
+    private sealed class SettingsDialogStub(Func<SettingsEditor, bool> edit) : ISettingsDialog
+    {
+        /// <inheritdoc />
+        public bool Edit(SettingsEditor editor) => edit(editor);
+    }
+
+    /// <summary>Persists editor preferences synchronously in memory for modal dialog tests.</summary>
+    private sealed class ImmediatePreferencesStore(CatalogPreferences current) : IPreferencesStore
+    {
+        /// <inheritdoc />
+        public Task<CatalogPreferences> LoadAsync() => Task.FromResult(current);
+
+        /// <inheritdoc />
+        public Task SaveAsync(CatalogPreferences preferences)
+        {
+            current = preferences;
+            return Task.CompletedTask;
+        }
+    }
+
+    /// <summary>Records errors delivered to the presentation boundary.</summary>
+    private sealed class RecordingErrors : IErrorPresenter
+    {
+        public List<string> Messages { get; } = [];
+
+        /// <inheritdoc />
+        public void Show(Exception error) => Messages.Add(error.Message);
     }
 
     /// <summary>Records the captured request and waits until cancellation.</summary>

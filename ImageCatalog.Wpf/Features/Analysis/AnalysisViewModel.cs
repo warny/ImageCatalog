@@ -22,15 +22,15 @@ public sealed class AnalysisViewModel : ViewModel, IDisposable
 
     /// <summary>Creates commands that capture their inputs at invocation time.</summary>
     public AnalysisViewModel(DirectorySession directory, Func<CatalogPreferences> preferences, Func<string> instruction,
-        IAnalysisRunner runner)
+        IAnalysisRunner runner, IErrorPresenter? errors = null)
     {
         this.directory = directory;
         this.preferences = preferences;
         this.instruction = instruction;
         this.runner = runner;
-        Analyze = new(() => Start(false), CanStart);
-        Reanalyze = new(() => Start(true), CanStart);
-        Cancel = new(RequestCancel, () => active is not null && !cancelling);
+        Analyze = new(() => Start(false), CanStart, errors);
+        Reanalyze = new(() => Start(true), CanStart, errors);
+        Cancel = new(RequestCancel, () => active is not null && !cancelling, errors);
         directory.Changed += OnDirectoryChanged;
     }
 

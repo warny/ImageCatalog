@@ -39,3 +39,15 @@ public partial class SettingsWindow : Window
         DialogResult = true;
     }
 }
+
+
+/// <summary>Adapts the WPF settings window to the dialog contract.</summary>
+public sealed class WindowsSettingsDialog : ISettingsDialog
+{
+    /// <inheritdoc />
+    public bool Edit(SettingsEditor editor)
+    {
+        var window = new SettingsWindow(editor) { Owner = Application.Current.MainWindow };
+        return window.ShowDialog() == true;
+    }
+}
