@@ -517,6 +517,15 @@ internal static class Program
         Assert(stateFile != interrupted && ai.Analyses == analysesBeforeResume + 2,
             "An incompatible configuration does not reuse the active generation");
 
+        const string legacyBase = "legacy-state.json";
+        var legacy = Path.Combine(root, $"legacy-state.reanalyse-20261203-090000-{Guid.NewGuid():N}.json");
+        await File.WriteAllTextAsync(legacy, previous);
+        int beforeLegacy = ai.Analyses;
+        await restarted.RunAsync(request with { Preferences = prefs with { StatePath = legacyBase } }, new ProgressLog(),
+            state => stateFile = state, _ => { }, default);
+        Assert(stateFile == legacy && ai.Analyses == beforeLegacy, "A compatible reanalysis from before the update is resumed");
+
+
     }
 
     /// <summary>Checks protected artifact paths, configuration validation, and lock release.</summary>

@@ -41,7 +41,10 @@ public sealed class DirectoryTreeViewModel : ViewModel, IDisposable
             foreach (var root in roots)
                 if (Find(Roots, root) is null) Roots.Add(CreateNode(root));
         }
-        catch (Exception ex) when (DirectorySession.IsFileError(ex)) { Error = ex.Message; }
+        catch (Exception ex) when (DirectorySession.IsFileError(ex))
+        {
+            if (!token.IsCancellationRequested) Error = ex.Message;
+        }
     }
 
     /// <summary>Starts synchronization for the completed navigation generation.</summary>

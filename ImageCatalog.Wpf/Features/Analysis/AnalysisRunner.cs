@@ -61,13 +61,16 @@ public sealed class AnalysisRunner(
         {
             if (Directory.Exists(folder))
             {
+                var legacyPrefix = $"{Path.GetFileNameWithoutExtension(configuredPath)}.reanalyse-";
                 var candidates = Directory.EnumerateFiles(folder)
-                    .Where(path => Path.GetFileName(path).StartsWith(prefix, StringComparison.Ordinal)
-                        && path.EndsWith(".json", StringComparison.Ordinal))
-                    .OrderDescending(StringComparer.Ordinal);
+                    .Select(path => (Path: path, Rank: GenerationRank(path, prefix, legacyPrefix)))
+                    .Where(candidate => candidate.Rank is not null)
+                    .OrderByDescending(candidate => candidate.Rank, StringComparer.Ordinal)
+                    .ThenByDescending(candidate => candidate.Path, StringComparer.Ordinal);
                 foreach (var candidate in candidates)
                 {
-                    try { return await StateSession.OpenAsync(candidate, key, factory, files, extensions, token); }
+                    token.ThrowIfCancellationRequested();
+                    try { return await StateSession.OpenAsync(candidate.Path, key, factory, files, extensions, token); }
                     catch (StateConfigurationMismatchException) { }
                 }
             }
@@ -79,7 +82,8 @@ public sealed class AnalysisRunner(
             }
         }
 
-        var path = Path.Combine(folder, $"{prefix}{DateTime.UtcNow:yyyyMMddHHmmssfffffff}-{Guid.NewGuid():N}.json");
+        var timestamp = DateTime.UtcNow.ToString("yyyyMMddHHmmssfffffff", System.Globalization.CultureInfo.InvariantCulture);
+        var path = Path.Combine(folder, $"{prefix}{timestamp}-{Guid.NewGuid():N}.json");
         var session = await StateSession.OpenAsync(path, key, factory, files, extensions, token);
         try
         {
@@ -92,5 +96,29 @@ public sealed class AnalysisRunner(
             session.Dispose();
             throw;
         }
+    }
+
+    /// <summary>Extracts a sortable timestamp from a current or legacy reanalysis filename.</summary>
+    private static string? GenerationRank(string path, string prefix, string legacyPrefix)
+    {
+        if (!path.EndsWith(".json", StringComparison.Ordinal)) return null;
+        var name = Path.GetFileNameWithoutExtension(path);
+        if (name.StartsWith(prefix, StringComparison.Ordinal) &&
+            name.Length == prefix.Length + 54 && name[prefix.Length + 21] == '-' &&
+            DateTime.TryParseExact(name.AsSpan(prefix.Length, 21), "yyyyMMddHHmmssfffffff",
+                System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out _) &&
+            Guid.TryParseExact(name[(prefix.Length + 22)..], "N", out _))
+            return name.Substring(prefix.Length, 21);
+
+        if (!name.StartsWith(legacyPrefix, StringComparison.Ordinal) || name.Length != legacyPrefix.Length + 48 ||
+            name[legacyPrefix.Length + 8] != '-' || name[legacyPrefix.Length + 15] != '-' ||
+            !Guid.TryParseExact(name[(legacyPrefix.Length + 16)..], "N", out _))
+            return null;
+
+        var time = name.Substring(legacyPrefix.Length, 15);
+        return DateTime.TryParseExact(time, "yyyyMMdd-HHmmss", System.Globalization.CultureInfo.InvariantCulture,
+            System.Globalization.DateTimeStyles.None, out var legacy)
+            ? legacy.ToString("yyyyMMddHHmmssfffffff", System.Globalization.CultureInfo.InvariantCulture)
+            : null;
     }
 }
