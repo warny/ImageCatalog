@@ -4,13 +4,13 @@
 
 ## 1. Finalité
 
-ImageCatalog est une application C# en ligne de commande qui analyse des **séries de photographies avec un modèle de vision utilisé via Ollama**. Elle extrait les métadonnées EXIF accessibles, produit un titre, une description et des mots-clés pour chaque image, synthétise un contexte commun à la série, puis révise les descriptions individuelles en tenant compte de ce contexte. Les métadonnées finales sont enregistrées dans des **fichiers XMP compagnons** (« sidecars »).
+ImageCatalog est une application C# disponible en ligne de commande et via une interface Windows, qui analyse des **séries de photographies avec un modèle de vision utilisé via Ollama**. Elle extrait les métadonnées EXIF accessibles, produit un titre, une description et des mots-clés pour chaque image, synthétise un contexte commun à la série, puis révise les descriptions individuelles en tenant compte de ce contexte. Les métadonnées finales sont enregistrées dans des **fichiers XMP compagnons** (« sidecars »).
 
-Les images originales sont **ouvertes en lecture uniquement** : pas de modification des EXIF intégrés ni de réencodage de l'original. Les résultats textuels de l'IA sont demandés en français. Ce programme ne constitue pas encore une base de recherche, un index vectoriel ou une interface graphique : il enrichit les images pour leur exploitation dans un catalogueur externe.
+Les images originales sont **ouvertes en lecture uniquement** : pas de modification des EXIF intégrés ni de réencodage de l'original. Les résultats textuels de l'IA sont demandés en français. Ce programme ne constitue pas encore une base de recherche ou un index vectoriel : il enrichit les images pour leur exploitation dans un catalogueur externe.
 
 **Formats admis :** JPEG (.jpg/.jpeg), PNG, GIF et BMP. Pour un GIF animé, seule la première trame est analysée.
 
-**Plateforme :** projets ciblant `net10.0` via `Directory.Build.props`, SDK 10.0.100 avec `rollForward: latestFeature` défini dans `global.json`. Dépendances principales : CommandLineParser 2.9.1 et Magick.NET-Q8-AnyCPU 15.1.0 ; Ollama accessible en HTTP(S).
+**Plateforme :** bibliothèques et CLI ciblant `net10.0` via `Directory.Build.props`, interface WPF ciblant `net10.0-windows`, SDK 10.0.100 avec `rollForward: latestFeature` défini dans `global.json`. Dépendances principales : CommandLineParser 2.9.1 et Magick.NET-Q8-AnyCPU 15.1.0 ; Ollama accessible en HTTP(S).
 
 ## 2. Architecture et responsabilités
 
@@ -21,8 +21,10 @@ Les images originales sont **ouvertes en lecture uniquement** : pas de modificat
 | `ImageCatalog.Formats` | Adaptateurs de formats, lecture EXIF JPEG native, extraction EXIF PNG, génération d'aperçus avec Magick.NET et écriture XMP |
 | `ImageCatalog.Ollama` | Client HTTP `/api/chat`, prompts d'analyse/synthèse/révision et désérialisation JSON |
 | `ImageCatalog.Tests` | Exécutable de tests sur les formats, les XMP, la reprise, le pipeline et les échanges HTTP simulés |
+| `ImageCatalog.Wpf` | Interface Windows, navigation, galerie, préférences et orchestration d’une analyse dans le processus |
+| `ImageCatalog.Wpf.Tests` | Exécutable de tests des composants portables de l’interface |
 
-Le pipeline dépend d'**interfaces** plutôt que des implémentations de formats et de l'IA ; le CLI assemble les implémentations concrètes.
+Le pipeline dépend d'**interfaces** plutôt que des implémentations de formats et de l'IA ; le CLI et l’application Windows assemblent les implémentations concrètes.
 
 ## 3. Traitement complet
 
@@ -62,7 +64,7 @@ Dossier -> filtrage et tri -> état JSON / verrou
 
 L'application examine le dossier demandé par `--directory`. La recherche est **non récursive** par défaut ; `--recursive` inclut les sous-dossiers, qui sont alors considérés comme appartenant à **une seule série**. Les extensions acceptées sont configurables dans la liste des formats gérés. Les motifs d'inclusion sont des *globs* portant sur le nom du fichier et séparés par des points-virgules ; l'exclusion de noms est une **expression régulière**. Les fichiers retenus sont triés par chemin.
 
-Le nom du fichier d'état ne doit pas entrer en collision avec une image ou son sidecar. Un verrou exclusif sur `<state>.lock` interdit deux exécutions concurrentes utilisant le même état.
+Le service partagé par le CLI et WPF vérifie que le chemin de l’état et celui de son verrou ne désignent ni une image ni un XMP. Il refuse les liens comme fichiers d’état ou de verrou. Un verrou exclusif sur `<state>.lock` interdit deux exécutions concurrentes utilisant le même état.
 
 ### 3.2 EXIF et préparation de l'image
 
@@ -177,3 +179,59 @@ Les éléments suivants nécessitent une validation en environnement réel : exa
 3. **Sécurité et robustesse :** aucune transaction multi-fichiers ; verrou exclusif uniquement sur l'état, pas sur les sidecars. Garder les sauvegardes XMP.
 4. **Ressources :** les gros décodages Magick.NET et les aperçus en mémoire peuvent augmenter l'usage RAM. La synthèse hiérarchique réduit les prompts mais ne garantit ni précision ni absence d'hallucinations.
 5. **Maintenance documentaire :** toute modification fonctionnelle, de contrat, de paramètres, de comportement XMP, de format, de flux IA, de tests ou de version .NET doit être reflétée **dans ce document au sein de la même modification**. Si un comportement décrit change, modifier aussi le README et les tests associés.
+
+Les tests XMP lisent les fichiers avant les comparaisons binaires afin de compiler avec le SDK .NET 10, avec les mêmes assertions.
+
+## Interface Windows
+
+Le projet `ImageCatalog.Wpf` cible `net10.0-windows` et assemble ses modules MVVM dans une fenêtre à panneaux redimensionnables. La navigation charge seulement les racines au démarrage et les enfants directs lors du développement d’un nœud. Un chemin UNC validé ajoute son serveur et son partage au groupe Réseau. Un échec conserve la dernière sélection valide. Les scans travaillent hors du thread d’interface et seule la dernière demande en cours peut publier son résultat.
+
+La sélection non récursive des images de la galerie passe par `ImageSelection` dans Formats. Le CLI utilise le même service avec ses filtres et son option de récursion.
+
+La galerie regroupe les miniatures en rangées selon la largeur et le zoom. Un `VirtualizingStackPanel` recycle les rangées, avec un défilement en pixels et une demande de miniature déclenchée par la réalisation des tuiles. Le zoom de 50 à 200 % agit uniquement sur les tuiles. Le service de miniatures ouvre les fichiers en lecture, limite à deux les décodages concurrents et demande un rendu proportionnel de 384 pixels au plus sur le côté long. Les images décodées et détachées du flux sont stockées dans un cache LRU de 64 Mio indexé par chemin et empreinte. Une demande annulée peut attendre la fin d’un appel synchrone au codec ou au NAS, mais son résultat ne sera pas affiché. Une erreur de décodage laisse une tuile de substitution avec un détail en infobulle.
+
+La consigne multiligne est conservée pendant la navigation. Les réglages de l’analyse sont édités dans une boîte de dialogue et enregistrés dans `%LocalAppData%\ImageCatalog\preferences.json` par remplacement d’un fichier temporaire. Le CLI et l’interface partagent les valeurs par défaut et la validation de l’URL, du nommage, des délais et des capacités via `AnalysisDefaults`.
+
+Au lancement, le module Analysis capture le dossier, la liste des fichiers, la consigne et les préférences. Il invoque directement `CatalogPipeline`, via les adaptateurs de formats et Ollama, avec le verrou et la clé d’état version 1 du CLI. Les chemins relatifs d’état sont résolus dans le dossier analysé. **Analyser** reprend automatiquement le dernier état actif de sa série et de sa configuration. **Réanalyser** réserve un fichier distinct à côté du chemin configuré, avec la clé et un horodatage UTC dans son nom. La commande vérifie la clé dans le JSON avant de reprendre. En l’absence de génération active, elle essaie l’état configuré puis crée un état distinct si la clé est incompatible. Les anciens noms d’état générés par WPF restent détectés et leur compatibilité est vérifiée dans le JSON. Les états précédents et les sauvegardes XMP sont conservés. Le mode simulation sauvegarde les points de reprise sans écrire de XMP.
+
+La progression structurée attribue une part égale aux étapes analyse (lecture et aperçu compris), synthèse, révision, vérification des empreintes et écriture. La simulation omet l’écriture. Les phases par image comptent les résultats réutilisés dès validation et les nouveaux résultats après traitement. La synthèse non réutilisée est indéterminée. La valeur globale reste monotone, plafonne à 99 % durant le traitement et passe à 100 % lorsque la dernière étape réussit.
+
+La barre d’outils expose les commandes des modules sans exécuter elle-même d’analyse. La barre de statut distingue le nombre d’images du dossier affiché de la progression du lot capturé au lancement. Le chemin de l’état d’analyse y est sélectionnable. La fermeture attend l’annulation coopérative avant de quitter. Une très petite largeur disponible borne la taille effective d’une tuile pour conserver sa visibilité.
+
+Les notifications visuelles de progression sont limitées à dix rafraîchissements par seconde au sein d’une même phase. Les changements de phase sont transmis immédiatement. La fermeture annule également les demandes d’énumération de l’arborescence. Un appel de système de fichiers déjà bloqué peut rester en cours jusqu’au retour du système.
+
+`ImageCatalog.Wpf.Tests` exécute des vérifications sur les composants portables de l’interface, sans WPF ni Ollama. Les scénarios contrôlent la navigation et ses erreurs, la sélection obsolète, l’arborescence paresseuse, les filtres partagés, l’annulation des demandes de miniatures recyclées, les images corrompues, le cache et le zoom, les préférences, la capture des paramètres, les commandes, l’annulation, la simulation, la reprise, la réanalyse et la progression. Le démarrage de l’interface, le comportement visuel de la virtualisation WPF, le décodage WIC et l’accès à un NAS restent à valider sous Windows.
+
+Les commandes exposent une tâche observable et désactivent la réentrée pendant une exécution, sauf pour la saisie de chemin qui permet de remplacer une navigation en cours. Les erreurs imprévues des opérations d’interface sont tracées et transmises à un service de présentation. Le modèle des paramètres passe par un contrat de dialogue et applique uniquement une copie effectivement enregistrée.
+
+Chaque navigation incrémente une génération avant le scan. L’arborescence la vérifie après ses attentes et avant de sélectionner un nœud. L’actualisation réénumère les enfants directs du dossier sélectionné et de son parent, sans parcourir le reste de l’arborescence. Les nœuds encore présents gardent leur instance et leur état d’expansion.
+
+Les miniatures JPEG et PNG utilisent l’orientation EXIF du premier répertoire TIFF. Les rotations et les miroirs sont appliqués sur la miniature déjà réduite, sans recadrage. Lors d’un changement de largeur ou de zoom, la galerie tente de restaurer la rangée de la première image visible et sa position relative. Un changement de dossier remet le défilement en haut. Une tuile libère ses pixels lorsque son dernier conteneur disparaît et une ancienne sélection ne peut plus redémarrer un décodage. Les 64 Mio bornent les pixels comptabilisés dans le cache LRU. Les miniatures visibles, les buffers de décodage, les ressources natives WPF et les modèles des fichiers s’ajoutent à ce budget.
+
+Lorsque le champ du chemin a le focus, son gestionnaire WPF consomme Entrée avant de demander la validation. Le champ n’appelle que les commandes de navigation. Seules les commandes explicites d’analyse et de réanalyse demandent l’exécution du moteur.
+
+L’autocomplétion sépare le texte saisi, la liste des suggestions, la suggestion sélectionnée et le dossier validé. Elle attend 300 ms, ouvre au plus deux recherches simultanées et affiche au plus 30 résultats. Les recherches périmées sont annulées et leur réponse est ignorée. Les flèches sélectionnent, Tab et le clic complètent, Entrée valide et Échap ou la perte de focus ferme la liste.
+
+L’arborescence organise les lecteurs sous **Ce PC** et les chemins UNC sous **Réseau → serveur → partage → dossier**. Les lecteurs montés restent sous **Ce PC**. Les serveurs connus et les partages visités restent en mémoire pendant la session. Le parseur UNC est indépendant du système hôte. L’arborescence et l’autocomplétion partagent les résultats de `NetShareEnum` (niveau 1, partages disque SMB), sans parcourir le contenu des partages lors de leur découverte. Les appels s’exécutent hors Dispatcher, avec deux appels simultanés au plus et libération de chaque page par `NetApiBufferFree`. Si l’énumération échoue, un chemin UNC autorisé reste utilisable et les partages déjà connus restent proposés.
+
+**Réseau** déclenche une découverte facultative à l’ouverture. Le bouton d’actualisation relance la découverte et conserve les nœuds déjà connus. Le repli du groupe et le bouton **Annuler** invalident immédiatement les résultats en attente. Les fournisseurs publient progressivement et un échec partiel ne bloque pas l’autre fournisseur. Les sources sont conservées et les noms sont dédupliqués sans tenir compte de la casse ni rapprocher des noms différents via DNS.
+
+Le premier fournisseur interroge le dossier virtuel Réseau via `Shell.Application.NameSpace` dans un thread STA dédié et ne conserve que les chemins de type ordinateur. Il délègue à Windows la collecte des résultats affichés par le Shell. Function Discovery a été étudié. L’intégration passe par le Shell pour reprendre les résultats de ses fournisseurs réseau et limiter la durée de vie des objets COM à chaque actualisation, sans abonnement direct permanent à Function Discovery. Le second fournisseur combine les connexions Windows et les conteneurs des fournisseurs WNet avec `WNetOpenEnumW`, `WNetEnumResourceW` et `WNetCloseEnum`. Il ne descend pas dans les ordinateurs. `NetServerEnum` dépend du service historique Computer Browser et n’est pas utilisé. Les partages sont demandés séparément lors de l’ouverture d’un ordinateur.
+
+Un fournisseur exécute au plus une découverte native à la fois, avec une file de 32 éléments. Un appel Windows synchrone déjà engagé peut retarder le redémarrage de ce fournisseur, même après annulation. Aucun balayage d’adresses ou de ports n’est effectué. Les résultats varient selon les services et protocoles disponibles sur Windows, les fournisseurs, les VLAN, les VPN, le pare-feu et les autorisations. L’absence de résultat ne prouve pas qu’un ordinateur est inaccessible. La saisie directe d’un chemin UNC reste disponible.
+
+La navigation, l’autocomplétion, les listes de partages par serveur et la découverte réseau ont des générations distinctes. Une liste de partages retournée tardivement ne remplace pas celle d’une actualisation plus récente. Chaque catégorie d’accès dispose de deux créneaux de scan et de quatre créneaux pour lister les sous-dossiers. L’autocomplétion utilise au plus deux créneaux. Continuer à taper pendant une navigation conserve le texte saisi même si cette navigation publie son dossier.
+
+`ImageCatalog.Wpf.WindowsTests` utilise une fenêtre WPF et un Dispatcher STA. Il vérifie le binding du champ, le focus, le Popup, les touches routées, la sélection dans le vrai `TreeView` et la libération du worker. L’option `--network` teste les fournisseurs natifs de la machine. Avec `IMAGECATALOG_TEST_UNC_SERVER`, le test interroge aussi les partages du serveur désigné. Les tests de données simulées se lancent séparément avec `ImageCatalog.Wpf.Tests`.
+
+Références Microsoft pour la [découverte Function Discovery](https://learn.microsoft.com/windows/win32/api/functiondiscoveryapi/nn-functiondiscoveryapi-ifunctiondiscovery), [Shell.NameSpace](https://learn.microsoft.com/windows/win32/shell/shell-namespace), [WNetOpenEnum](https://learn.microsoft.com/windows/win32/api/winnetwk/nf-winnetwk-wnetopenenumw), [WNetEnumResource](https://learn.microsoft.com/windows/win32/api/winnetwk/nf-winnetwk-wnetenumresourcew), [WNetCloseEnum](https://learn.microsoft.com/windows/win32/api/winnetwk/nf-winnetwk-wnetcloseenum), [NetShareEnum](https://learn.microsoft.com/windows/win32/api/lmshare/nf-lmshare-netshareenum), [NetApiBufferFree](https://learn.microsoft.com/windows/win32/api/lmapibuf/nf-lmapibuf-netapibufferfree) et [NetServerEnum](https://learn.microsoft.com/windows/win32/api/lmserver/nf-lmserver-netserverenum).
+
+Les sélections physiques et virtuelles passent par la même génération de navigation. Valider un nom de serveur seul développe Réseau, sélectionne l’ordinateur et charge ses partages tout en conservant la dernière galerie valide. Une expansion seule ne change pas cette génération. Tab et le clic relancent l’autocomplétion au niveau suivant. Entrée valide directement. Pendant la saisie d’un nom d’ordinateur, les résultats issus du catalogue en mémoire se mettent à jour sans lancer de recherche réseau supplémentaire. Une liste fermée par Échap ou perte de focus reste fermée.
+
+Les infobulles distinguent l’origine, la présence lors du dernier résultat réussi et l’échec du dernier accès observé. Les ressources déjà connues ou saisies restent utilisables. Une énumération échouée conserve la dernière preuve de présence et une omission ne constitue pas un échec d’accès. Une actualisation invalide la lecture du nœud concerné avant d’en relancer une. Détacher une branche invalide ses descendants. Les appels non interruptibles conservent leurs créneaux jusqu’à leur retour.
+
+Les créneaux locaux et réseau sont séparés pour les scans et les listes de sous-dossiers. Chaque fournisseur de découverte reste limité à un worker, y compris après annulation. L’interface indique l’annulation, l’attente d’un ancien appel, l’indisponibilité ou la découverte partielle. Les autres fournisseurs peuvent publier pendant cette attente.
+
+La virtualisation et le recyclage du TreeView avaient été retirés dans `03bece5` lors de l’ajout de `BringIntoView`, qui ne pouvait agir que sur un conteneur déjà réalisé. La sélection matérialise désormais les ancêtres et le nœud cible par index, avant de le faire défiler, sans déplacer le focus clavier. Le test Windows couvre un dossier situé hors du champ visible.
+
+Les sondes Windows facultatives distinguent une fenêtre d’observation de 15 secondes par API du retour effectif de l’appel. Un processus de test séparé applique une limite externe de 45 secondes et signale un échec si un appel ne retourne pas. La fermeture forcée du processus de test ne confirme pas une libération coopérative. `--network --shell-diagnostics` affiche le type, le nom, le chemin renvoyé par le Shell et l’acceptation ou le rejet de chaque entrée. Le Shell peut exposer des objets qui ne représentent pas un ordinateur UNC et que l’Explorateur affiche néanmoins. Les tests de contrôle Windows incluent des pressions et relâchements complets via `SendInput` dans une fenêtre de test au premier plan.

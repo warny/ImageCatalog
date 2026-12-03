@@ -158,7 +158,8 @@ try
     Assert((await File.ReadAllBytesAsync(keywordBackup)).SequenceEqual(previousXmp), "keyword update backup differs");
     await writer.WriteAsync(paths[0], revisedText, null, default);
     Assert(XNode.DeepEquals(merged, XDocument.Load(sidecar)), "keyword merge is not idempotent");
-    Assert(originalHash.SequenceEqual(SHA256.HashData(await File.ReadAllBytesAsync(paths[0]))),
+    var currentHash = SHA256.HashData(await File.ReadAllBytesAsync(paths[0]));
+    Assert(originalHash.SequenceEqual(currentHash),
         "keyword update changed original image");
 
     // A missing or empty subject must be populated on an existing sidecar.
@@ -200,7 +201,8 @@ try
         bool invalidRejected = false;
         try { await writer.WriteAsync(paths[0], text, null, default); }
         catch (InvalidDataException) { invalidRejected = true; }
-        Assert(invalidRejected && invalidBytes.SequenceEqual(await File.ReadAllBytesAsync(sidecar)),
+        var persistedInvalidBytes = await File.ReadAllBytesAsync(sidecar);
+        Assert(invalidRejected && invalidBytes.SequenceEqual(persistedInvalidBytes),
             "invalid subject overwritten");
         await File.WriteAllBytesAsync(sidecar, good);
     }
@@ -211,7 +213,8 @@ try
     bool duplicateRejected = false;
     try { await writer.WriteAsync(paths[0], text, null, default); }
     catch (InvalidDataException) { duplicateRejected = true; }
-    Assert(duplicateRejected && duplicateBytes.SequenceEqual(await File.ReadAllBytesAsync(sidecar)),
+    var persistedDuplicateBytes = await File.ReadAllBytesAsync(sidecar);
+    Assert(duplicateRejected && duplicateBytes.SequenceEqual(persistedDuplicateBytes),
         "duplicate subject overwritten");
     await File.WriteAllBytesAsync(sidecar, good);
 

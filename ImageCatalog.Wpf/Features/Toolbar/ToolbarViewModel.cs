@@ -1,0 +1,7 @@
+using ImageCatalog.Wpf.Infrastructure;
+
+namespace ImageCatalog.Wpf.Features.Toolbar;
+
+/// <summary>Exposes the owning modules' commands to the toolbar.</summary>
+public sealed record ToolbarViewModel(Command Browse, Command Reload, Command Analyze, Command Reanalyze,
+    Command Cancel, Command Settings);

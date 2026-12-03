@@ -22,13 +22,13 @@ public sealed class CatalogPipeline(IImageFileFactory factory, IPhotoIntelligenc
     /// <param name="state">Current run state containing previously cached photos</param>
     /// <param name="dryRun">If true, analyzes but does not write XMP files</param>
     /// <param name="cancellationToken">Token to cancel the operation</param>
+    /// <param name="progress">Optional structured reporting for pipeline clients.</param>
     /// <exception cref="ArgumentOutOfRangeException">When settings have invalid values</exception>
     /// <exception cref="InvalidOperationException">When multiple images share the same XMP file</exception>
     public async Task RunAsync(IReadOnlyList<string> files, RunSettings settings, StateStore store,
-        RunState state, bool dryRun, CancellationToken cancellationToken)
+        RunState state, bool dryRun, CancellationToken cancellationToken, IProgress<AnalysisProgress>? progress = null)
     {
-        if (settings.Readers < 1 || settings.AiWorkers < 1 || settings.QueueCapacity < 1 || settings.ContextBatchChars < 2000)
-            throw new ArgumentOutOfRangeException(nameof(settings));
+        AnalysisDefaults.ValidateWorkers(settings);
         if (files.Count == 0) return;
         if (files.Select(factory.SidecarPath).Distinct(StringComparer.OrdinalIgnoreCase).Count() != files.Count)
             throw new InvalidOperationException("Plusieurs images partagent le même XMP. Utiliser --sidecar-naming append.");
@@ -36,7 +36,29 @@ public sealed class CatalogPipeline(IImageFileFactory factory, IPhotoIntelligenc
         var ct = linked.Token;
         var queue = Channel.CreateBounded<(string Path, SourceStamp Stamp, byte[] Preview, ExifData Exif)>(settings.QueueCapacity);
         // State mutations and snapshots share a lock; only small text records are retained.
-        var stateGate = new SemaphoreSlim(1);
+        using var stateGate = new SemaphoreSlim(1);
+        var reportingGate = new object();
+        var completed = 0;
+        var lastPercent = 0;
+        var plannedStages = dryRun ? 4 : 5;
+
+        /// <summary>Publishes a serialized update and caps in-flight work below completion.</summary>
+        void Report(AnalysisPhase phase, int stage, int workItems, string? path = null,
+            bool advance = false, bool indeterminate = false)
+        {
+            if (progress is null) return;
+            lock (reportingGate)
+            {
+                if (advance) completed++;
+                var fraction = workItems == 0 ? 0 : (double)completed / workItems;
+                var percent = phase == AnalysisPhase.Complete ? 100 :
+                    int.Clamp((int)(100 * (stage + fraction) / plannedStages), lastPercent, 99);
+                lastPercent = percent;
+                progress.Report(new(phase, files.Count, completed, workItems, path, percent, indeterminate));
+            }
+        }
+
+        Report(AnalysisPhase.Analyze, 0, files.Count);
         
         /// <summary>
         /// Saves a photo's analysis results to the state, using a lock to ensure thread safety.
@@ -61,7 +83,11 @@ public sealed class CatalogPipeline(IImageFileFactory factory, IPhotoIntelligenc
                     bool cached;
                     try { cached = state.Photos.TryGetValue(path, out var value) && value.Stamp == stamp && value.Initial.ExifData is not null; }
                     finally { stateGate.Release(); }
-                    if (cached) return;
+                    if (cached)
+                    {
+                        Report(AnalysisPhase.Analyze, 0, files.Count, path, advance: true);
+                        return;
+                    }
                     log?.Invoke($"Lecture : {path}");
                     
                     // Read EXIF metadata before generating preview
@@ -110,6 +136,7 @@ public sealed class CatalogPipeline(IImageFileFactory factory, IPhotoIntelligenc
                     photoText.ExifData = item.Exif;
                     var cachedPhoto = new CachedPhoto(item.Stamp, photoText, null, string.Empty);
                     await Checkpoint(item.Path, cachedPhoto);
+                    Report(AnalysisPhase.Analyze, 0, files.Count, item.Path, advance: true);
                 }
             }
             catch(Exception ex) {
@@ -122,19 +149,27 @@ public sealed class CatalogPipeline(IImageFileFactory factory, IPhotoIntelligenc
         var observations = files.Select(f => JsonSerializer.Serialize(state.Photos[f].Initial)).ToList();
         var contextKey = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(string.Join("\n", observations))));
         log?.Invoke("Synthèse du contexte de la série");
-        var context = state.ContextInputKey == contextKey && state.Context is not null
-            ? state.Context : await SummarizeTree(observations, settings, ct);
+        completed = 0;
+        var cachedContext = state.ContextInputKey == contextKey && state.Context is not null;
+        Report(AnalysisPhase.Summarize, 1, 0, indeterminate: !cachedContext);
+        var context = cachedContext
+            ? state.Context! : await SummarizeTree(observations, settings, ct);
         state.ContextInputKey = contextKey;
         state.Context = context;
         await store.SaveAsync(state, ct);
         // Include actual synthesis output so cached revisions are reused only for the same context.
         contextKey += Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(context)));
+        Report(AnalysisPhase.Revise, 2, files.Count);
         await Parallel.ForEachAsync(files, new ParallelOptions { MaxDegreeOfParallelism = settings.AiWorkers, CancellationToken = ct }, async (path, token) =>
         {
             CachedPhoto item;
             await stateGate.WaitAsync(token);
             try { item = state.Photos[path]; } finally { stateGate.Release(); }
-            if (item.Revised is not null && item.ContextKey == contextKey) return;
+            if (item.Revised is not null && item.ContextKey == contextKey)
+            {
+                Report(AnalysisPhase.Revise, 2, files.Count, path, advance: true);
+                return;
+            }
             log?.Invoke($"Révision : {path}");
             PhotoText revised = new PhotoText();
             bool validated = false;
@@ -147,18 +182,36 @@ public sealed class CatalogPipeline(IImageFileFactory factory, IPhotoIntelligenc
             if(!validated) throw new InvalidDataException (errors);
 
             await Checkpoint(path, item with { Revised = revised, ContextKey = contextKey });
+            Report(AnalysisPhase.Revise, 2, files.Count, path, advance: true);
         });
         // Fail before any write if a source changed during inference.
-        foreach (var path in files)
-            if (SourceStamp.Read(path) != state.Photos[path].Stamp) throw new IOException($"Image modifiée : {path}");
-        if (dryRun) { log?.Invoke("Simulation terminée : aucun XMP écrit."); return; }
+        completed = 0;
+        Report(AnalysisPhase.Verify, 3, files.Count);
         foreach (var path in files)
         {
             ct.ThrowIfCancellationRequested();
-            log?.Invoke($"XMP : {factory.SidecarPath(path)}");
-            var exif = state.Photos[path].Initial.ExifData ?? default;
-            await factory.Open(path).WriteMetadataAsync(state.Photos[path].Revised!, exif, ct);
+            if (SourceStamp.Read(path) != state.Photos[path].Stamp) throw new IOException($"Image modifiée : {path}");
+            Report(AnalysisPhase.Verify, 3, files.Count, path, advance: true);
         }
+        if (dryRun)
+        {
+            log?.Invoke("Simulation terminée : aucun XMP écrit.");
+        }
+        else
+        {
+            completed = 0;
+            Report(AnalysisPhase.Write, 4, files.Count);
+            foreach (var path in files)
+            {
+                ct.ThrowIfCancellationRequested();
+                log?.Invoke($"XMP : {factory.SidecarPath(path)}");
+                var exif = state.Photos[path].Initial.ExifData;
+                await factory.Open(path).WriteMetadataAsync(state.Photos[path].Revised!, exif, ct);
+                Report(AnalysisPhase.Write, 4, files.Count, path, advance: true);
+            }
+        }
+        completed = files.Count;
+        Report(AnalysisPhase.Complete, plannedStages, files.Count);
     }
     /// <summary>
     /// Recursively summarizes image observations by grouping them into batches and generating AI summaries.

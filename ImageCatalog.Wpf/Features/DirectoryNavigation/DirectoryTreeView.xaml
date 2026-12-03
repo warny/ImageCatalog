@@ -1,0 +1,65 @@
+<UserControl x:Class="ImageCatalog.Wpf.Features.DirectoryNavigation.DirectoryTreeView"
+ xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+ xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <UserControl.Resources>
+        <ItemsPanelTemplate x:Key="VirtualizingTreeItems"><VirtualizingStackPanel/></ItemsPanelTemplate>
+    </UserControl.Resources>
+    <Border Style="{StaticResource Panel}">
+        <DockPanel>
+            <DockPanel DockPanel.Dock="Top" Margin="0,0,0,5">
+                <Button DockPanel.Dock="Right" Style="{StaticResource IconButton}" Content="&#xE72C;"
+                        Command="{Binding RefreshNetwork}" ToolTip="Actualiser le réseau"
+                        AutomationProperties.Name="Actualiser le réseau"/>
+                <TextBlock Text="Dossiers" VerticalAlignment="Center"/>
+            </DockPanel>
+            <DockPanel DockPanel.Dock="Top">
+                <Button DockPanel.Dock="Right" Content="Annuler" Command="{Binding CancelNetwork}">
+                    <Button.Style>
+                        <Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+                            <Setter Property="Visibility" Value="Collapsed"/>
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding Discovery.IsDiscovering}" Value="True">
+                                    <Setter Property="Visibility" Value="Visible"/>
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </Button.Style>
+                </Button>
+                <TextBlock Text="{Binding Discovery.Status}" TextWrapping="Wrap" Foreground="#595959"/>
+            </DockPanel>
+            <TextBlock DockPanel.Dock="Top" Text="{Binding Error}" Foreground="{StaticResource ErrorBrush}" TextWrapping="Wrap"/>
+            <TreeView x:Name="NavigationTree" ItemsSource="{Binding Roots}" BorderThickness="0"
+                      ItemsPanel="{StaticResource VirtualizingTreeItems}" ScrollViewer.CanContentScroll="True"
+                      VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling"
+                      AutomationProperties.Name="Dossiers" TreeViewItem.Selected="OnTreeItemSelected">
+                <TreeView.ItemContainerStyle>
+                    <Style TargetType="TreeViewItem">
+                        <Setter Property="VirtualizingPanel.IsVirtualizing" Value="True"/>
+                        <Setter Property="VirtualizingPanel.VirtualizationMode" Value="Recycling"/>
+                        <Setter Property="ItemsPanel" Value="{StaticResource VirtualizingTreeItems}"/>
+                        <Setter Property="IsExpanded" Value="{Binding IsExpanded, Mode=TwoWay}"/>
+                        <Setter Property="IsSelected" Value="{Binding IsSelected, Mode=TwoWay}"/>
+                        <Setter Property="Focusable" Value="{Binding IsContainer}"/>
+                    </Style>
+                </TreeView.ItemContainerStyle>
+                <TreeView.ItemTemplate>
+                    <HierarchicalDataTemplate ItemsSource="{Binding Children}">
+                        <StackPanel Orientation="Horizontal" Margin="0,3">
+                            <TextBlock FontFamily="Segoe MDL2 Assets" Text="&#xE8B7;" Margin="0,0,7,0"/>
+                            <TextBlock Text="{Binding Name}">
+                                <TextBlock.ToolTip>
+                                    <StackPanel>
+                                        <TextBlock Text="{Binding FullPath}"/>
+                                        <TextBlock Text="{Binding OriginLabel}"/>
+                                        <TextBlock Text="{Binding NetworkStatusLabel}"/>
+                                        <TextBlock Text="{Binding ChildrenError}"/>
+                                    </StackPanel>
+                                </TextBlock.ToolTip>
+                            </TextBlock>
+                        </StackPanel>
+                    </HierarchicalDataTemplate>
+                </TreeView.ItemTemplate>
+            </TreeView>
+        </DockPanel>
+    </Border>
+</UserControl>

@@ -1,0 +1,59 @@
+<Window x:Class="ImageCatalog.Wpf.Features.Settings.SettingsWindow"
+ xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+ xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+ Title="Paramètres d’analyse" Width="560" Height="590" MinWidth="420" MinHeight="360"
+ WindowStartupLocation="CenterOwner" FontFamily="Segoe UI" FontSize="14" Language="fr-FR">
+    <DockPanel Margin="16">
+        <StackPanel DockPanel.Dock="Bottom">
+            <TextBlock Text="{Binding Error}" Foreground="{StaticResource ErrorBrush}" TextWrapping="Wrap" Margin="0,8"/>
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                <Button Content="Annuler" IsCancel="True" IsEnabled="{Binding CanEdit}"/>
+                <Button Content="Enregistrer" Command="{Binding Save}" IsDefault="True"/>
+            </StackPanel>
+        </StackPanel>
+        <ScrollViewer VerticalScrollBarVisibility="Auto">
+            <Grid IsEnabled="{Binding CanEdit}">
+                <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                </Grid.RowDefinitions>
+                <Label Grid.Row="0" Content="Adresse du serveur Ollama" Target="{Binding ElementName=UrlBox}" Margin="0,3,8,3"/>
+                <TextBox Grid.Row="0" Grid.Column="1" x:Name="UrlBox" Text="{Binding Url, UpdateSourceTrigger=PropertyChanged}" Margin="0,3" Padding="4"/>
+                <Label Grid.Row="1" Content="Modèle IA" Target="{Binding ElementName=ModelBox}" Margin="0,3,8,3"/>
+                <TextBox Grid.Row="1" Grid.Column="1" x:Name="ModelBox" Text="{Binding Model, UpdateSourceTrigger=PropertyChanged}" Margin="0,3" Padding="4"/>
+                <Label Grid.Row="2" Content="Lecteurs parallèles" Target="{Binding ElementName=ReadersBox}" Margin="0,3,8,3"/>
+                <TextBox Grid.Row="2" Grid.Column="1" x:Name="ReadersBox" Text="{Binding Readers, UpdateSourceTrigger=PropertyChanged}" Margin="0,3" Padding="4"/>
+                <Label Grid.Row="3" Content="Traitements IA parallèles" Target="{Binding ElementName=AiWorkersBox}" Margin="0,3,8,3"/>
+                <TextBox Grid.Row="3" Grid.Column="1" x:Name="AiWorkersBox" Text="{Binding AiWorkers, UpdateSourceTrigger=PropertyChanged}" Margin="0,3" Padding="4"/>
+                <Label Grid.Row="4" Content="Capacité de la file" Target="{Binding ElementName=QueueCapacityBox}" Margin="0,3,8,3"/>
+                <TextBox Grid.Row="4" Grid.Column="1" x:Name="QueueCapacityBox" Text="{Binding QueueCapacity, UpdateSourceTrigger=PropertyChanged}" Margin="0,3" Padding="4"/>
+                <Label Grid.Row="5" Content="Fenêtre de contexte (tokens)" Target="{Binding ElementName=ContextWindowBox}" Margin="0,3,8,3"/>
+                <TextBox Grid.Row="5" Grid.Column="1" x:Name="ContextWindowBox" Text="{Binding ContextWindow, UpdateSourceTrigger=PropertyChanged}" Margin="0,3" Padding="4"/>
+                <Label Grid.Row="6" Content="Taille des lots (caractères)" Target="{Binding ElementName=ContextBatchCharsBox}" Margin="0,3,8,3"/>
+                <TextBox Grid.Row="6" Grid.Column="1" x:Name="ContextBatchCharsBox" Text="{Binding ContextBatchChars, UpdateSourceTrigger=PropertyChanged}" Margin="0,3" Padding="4"/>
+                <Label Grid.Row="7" Content="Délai HTTP (secondes)" Target="{Binding ElementName=TimeoutSecondsBox}" Margin="0,3,8,3"/>
+                <TextBox Grid.Row="7" Grid.Column="1" x:Name="TimeoutSecondsBox" Text="{Binding TimeoutSeconds, UpdateSourceTrigger=PropertyChanged}" Margin="0,3" Padding="4"/>
+                <Label Grid.Row="8" Content="Nommage XMP" Target="{Binding ElementName=NamingBox}" Margin="0,3,8,3"/>
+                <ComboBox Grid.Row="8" Grid.Column="1" x:Name="NamingBox" SelectedValuePath="Tag"
+                          SelectedValue="{Binding Naming}" Margin="0,3">
+                    <ComboBoxItem Tag="stem">photo.xmp</ComboBoxItem>
+                    <ComboBoxItem Tag="append">photo.jpg.xmp</ComboBoxItem>
+                </ComboBox>
+                <Label Grid.Row="9" Content="Fichier d’état (relatif au dossier ou absolu)" Target="{Binding ElementName=StatePathBox}" Margin="0,3,8,3"/>
+                <TextBox Grid.Row="9" Grid.Column="1" x:Name="StatePathBox" Text="{Binding StatePath, UpdateSourceTrigger=PropertyChanged}" Margin="0,3" Padding="4"/>
+                <CheckBox Grid.Row="10" Grid.ColumnSpan="2" Content="Simulation (aucune écriture XMP)"
+                          IsChecked="{Binding DryRun}" Margin="5,8,0,0"/>
+            </Grid>
+        </ScrollViewer>
+    </DockPanel>
+</Window>

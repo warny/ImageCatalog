@@ -1,0 +1,33 @@
+using System.IO;
+using ImageCatalog.Core;
+
+namespace ImageCatalog.Wpf.Features.Settings;
+
+/// <summary>Stores an immutable snapshot of the user's analysis preferences.</summary>
+public sealed record CatalogPreferences(
+    string Url = AnalysisDefaults.Url,
+    string Model = AnalysisDefaults.Model,
+    int Readers = AnalysisDefaults.Readers,
+    int AiWorkers = AnalysisDefaults.AiWorkers,
+    int QueueCapacity = AnalysisDefaults.QueueCapacity,
+    int ContextWindow = AnalysisDefaults.ContextWindow,
+    int ContextBatchChars = AnalysisDefaults.ContextBatchChars,
+    int TimeoutSeconds = AnalysisDefaults.TimeoutSeconds,
+    string Naming = AnalysisDefaults.Naming,
+    string StatePath = AnalysisDefaults.State,
+    bool DryRun = false)
+{
+    /// <summary>Builds the core pipeline settings with the supplied instruction snapshot.</summary>
+    public RunSettings PipelineSettings(string instruction) => new(Readers, AiWorkers, QueueCapacity, ContextBatchChars, instruction);
+
+    /// <summary>Validates preferences before they can be stored or used.</summary>
+    public Uri Validate()
+    {
+        if (string.IsNullOrWhiteSpace(Model)) throw new ArgumentException("Saisissez le nom du modèle Ollama.");
+        if (string.IsNullOrWhiteSpace(StatePath) || string.IsNullOrEmpty(Path.GetFileName(StatePath)))
+            throw new ArgumentException("Saisissez le chemin d’un fichier d’état.");
+        _ = Path.GetFullPath(StatePath);
+        AnalysisDefaults.ValidateWorkers(PipelineSettings(""));
+        return AnalysisDefaults.ValidateEndpoint(Url, Naming, TimeoutSeconds, ContextWindow);
+    }
+}

@@ -1,0 +1,183 @@
+using System.Diagnostics;
+using System.IO;
+using System.Net.Http;
+using System.Text.Json;
+using ImageCatalog.Core;
+using ImageCatalog.Wpf.Features.DirectoryNavigation;
+using ImageCatalog.Wpf.Features.Settings;
+using ImageCatalog.Wpf.Infrastructure;
+
+namespace ImageCatalog.Wpf.Features.Analysis;
+
+/// <summary>Manages commands, the active run lifetime, and the status reported by the pipeline.</summary>
+public sealed class AnalysisViewModel : ViewModel, IDisposable
+{
+    private readonly DirectorySession directory;
+    private readonly Func<CatalogPreferences> preferences;
+    private readonly Func<string> instruction;
+    private readonly IAnalysisRunner runner;
+    private CancellationTokenSource? active;
+    private Task? running;
+    private bool cancelling;
+
+    /// <summary>Creates commands that capture their inputs at invocation time.</summary>
+    public AnalysisViewModel(DirectorySession directory, Func<CatalogPreferences> preferences, Func<string> instruction,
+        IAnalysisRunner runner, IErrorPresenter? errors = null)
+    {
+        this.directory = directory;
+        this.preferences = preferences;
+        this.instruction = instruction;
+        this.runner = runner;
+        Analyze = new(() => Start(false), CanStart, errors);
+        Reanalyze = new(() => Start(true), CanStart, errors);
+        Cancel = new(RequestCancel, () => active is not null && !cancelling, errors);
+        directory.Changed += OnDirectoryChanged;
+    }
+
+    public Command Analyze { get; }
+    public Command Reanalyze { get; }
+    public Command Cancel { get; }
+    public bool IsRunning => active is not null;
+    public AnalysisProgress? Progress { get; private set; }
+    public string? StatePath { get; private set; }
+    public string? RunDirectory { get; private set; }
+    public string? Message { get; private set; }
+    public string? Error { get; private set; }
+
+    /// <summary>Cancels a run and waits for cooperative shutdown.</summary>
+    public async Task StopAsync()
+    {
+        RequestCancel();
+        if (running is { } task) await task;
+    }
+
+    /// <summary>Stops listening for navigation once the analysis controls are closed.</summary>
+    public void Dispose()
+    {
+        directory.Changed -= OnDirectoryChanged;
+        RequestCancel();
+    }
+
+    /// <summary>Checks that the current selection can start a new run.</summary>
+    private bool CanStart() => !IsRunning && !directory.IsLoading && directory.Current is { Files.Count: > 0 };
+
+    /// <summary>Captures settings, instruction and images before starting an asynchronous run.</summary>
+    private Task Start(bool force)
+    {
+        var current = directory.Current!;
+        var request = new AnalysisRequest(current.Path, Array.AsReadOnly(current.Files.ToArray()), instruction(), preferences(), force);
+        return running = RunAsync(request);
+    }
+
+    /// <summary>Executes the run and reports completion, cancellation or structured exception details.</summary>
+    private async Task RunAsync(AnalysisRequest request)
+    {
+        using var source = new CancellationTokenSource();
+        active = source;
+        cancelling = false;
+        Progress = null;
+        Error = null;
+        StatePath = null;
+        RunDirectory = request.Directory;
+        Message = request.Force ? "Préparation de la réanalyse…" : "Préparation de l’analyse…";
+        NotifyRun();
+        var progress = new Progress<AnalysisProgress>(update =>
+        {
+            if (!ReferenceEquals(active, source)) return;
+            Progress = update;
+            Notify(nameof(Progress));
+        });
+        var checkpoints = new Progress<string>(path =>
+        {
+            if (!ReferenceEquals(active, source)) return;
+            StatePath = path;
+            Notify(nameof(StatePath));
+        });
+        try
+        {
+            var displayProgress = new DisplayProgress(progress);
+            await runner.RunAsync(request, displayProgress, ((IProgress<string>)checkpoints).Report,
+                message => Trace.WriteLine(message), source.Token);
+            Progress = new(AnalysisPhase.Complete, request.Files.Count, request.Files.Count, request.Files.Count, null, 100);
+            Message = request.Preferences.DryRun ? "Simulation terminée" : "Analyse terminée";
+        }
+        catch (OperationCanceledException) when (source.IsCancellationRequested)
+        {
+            Message = "Analyse annulée. Les points de reprise sont conservés.";
+        }
+        catch (Exception ex)
+        {
+            Trace.TraceError(ex.ToString());
+            Error = Describe(ex);
+            Message = "Échec de l’analyse";
+        }
+        finally
+        {
+            active = null;
+            cancelling = false;
+            NotifyRun();
+        }
+    }
+
+    /// <summary>Limits dispatcher updates while retaining stage transitions and the latest terminal value.</summary>
+    private sealed class DisplayProgress(IProgress<AnalysisProgress> target) : IProgress<AnalysisProgress>
+    {
+        private AnalysisPhase? phase;
+        private long updatedAt;
+
+        /// <summary>Forwards stage changes immediately and limits within-stage refreshes to ten per second.</summary>
+        public void Report(AnalysisProgress update)
+        {
+            long now = Stopwatch.GetTimestamp();
+            if (phase == update.Phase && Stopwatch.GetElapsedTime(updatedAt, now) < TimeSpan.FromMilliseconds(100)) return;
+            phase = update.Phase;
+            updatedAt = now;
+            target.Report(update);
+        }
+    }
+
+    /// <summary>Translates exception categories while preserving actionable error details.</summary>
+    private static string Describe(Exception error) => error switch
+    {
+        HttpRequestException => $"Communication avec Ollama impossible. {error.Message}",
+        OperationCanceledException => "La requête Ollama a dépassé le délai configuré.",
+        JsonException => $"JSON invalide dans l’état de reprise ou la réponse Ollama. {error.Message}",
+        InvalidDataException => $"Données invalides. {error.Message}",
+        UnauthorizedAccessException or IOException => $"Erreur d’accès aux fichiers. {error.Message}",
+        _ => error.Message
+    };
+
+    /// <summary>Requests cancellation once while the pipeline is active.</summary>
+    private void RequestCancel()
+    {
+        if (active is not { IsCancellationRequested: false } source) return;
+        cancelling = true;
+        Message = "Annulation en cours…";
+        Notify(nameof(Message));
+        Cancel.Refresh();
+        source.Cancel();
+    }
+
+    /// <summary>Refreshes launch availability when navigation changes.</summary>
+    private void OnDirectoryChanged(object? sender, EventArgs e) => RefreshCommands();
+
+    /// <summary>Refreshes all analysis command states.</summary>
+    private void RefreshCommands()
+    {
+        Analyze.Refresh();
+        Reanalyze.Refresh();
+        Cancel.Refresh();
+    }
+
+    /// <summary>Publishes the current run's presentation state.</summary>
+    private void NotifyRun()
+    {
+        Notify(nameof(IsRunning));
+        Notify(nameof(Progress));
+        Notify(nameof(StatePath));
+        Notify(nameof(RunDirectory));
+        Notify(nameof(Message));
+        Notify(nameof(Error));
+        RefreshCommands();
+    }
+}

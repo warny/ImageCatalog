@@ -27,7 +27,7 @@ public sealed class StateStore(string path) : IDisposable
         var state = await JsonSerializer.DeserializeAsync<RunState>(input, cancellationToken: ct)
             ?? throw new InvalidDataException("État de reprise vide.");
         if (state.ConfigurationKey != key)
-            throw new InvalidOperationException("Configuration différente : choisir un nouveau --state ou supprimer l'ancien état.");
+            throw new StateConfigurationMismatchException();
         return state;
     }
     /// <summary>
