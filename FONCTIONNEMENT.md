@@ -111,7 +111,7 @@ Une collision entre sidecars de plusieurs images (ex. `photo.jpg` et `photo.png`
 
 **Nouveau XMP :** création d'un document RDF/XMP avec `dc:title` et `dc:description` en `rdf:Alt / x-default`, les mots-clés en `dc:subject / rdf:Bag` (sans doublons insensibles à la casse), et les informations EXIF disponibles dans les espaces de noms EXIF/TIFF/CIPA.
 
-**XMP existant :** modification de **`dc:title` et `dc:description` pour `x-default` uniquement**. Les autres langues et propriétés sont préservées. **Les mots-clés IA ne sont PAS fusionnés avec les mots-clés existants** et les EXIF ne sont pas actualisés : `AddInitialMetadata` n'est invoqué que pour la création d'un sidecar. Les structures XMP/XML invalides ou ambiguës sont rejetées.
+**XMP existant :** modification de `dc:title` et `dc:description` pour `x-default`, et fusion des mots-clés IA révisés dans `dc:subject/rdf:Bag`. Les mots-clés antérieurs (manuels ou générés) sont conservés, avec déduplication insensible à la casse ; la première graphie et l'ordre des entrées conservées sont préservés. Un sujet absent ou vide est créé ou complété. Les structures de sujet ambiguës ou non prises en charge sont rejetées avant écriture. Les autres langues et propriétés sont préservées et les EXIF ne sont pas actualisés : `AddInitialMetadata` n'est invoqué que pour la création d'un sidecar. Le pipeline fournit toujours 3 à 8 mots-clés validés ; un appel direct au writer avec une liste vide sur un XMP existant conserve ses mots-clés sans modification.
 
 Le writer prépare un fichier temporaire dans le même répertoire. Pour un sidecar existant, il vérifie qu'il n'a pas été modifié pendant la préparation, puis utilise `File.Replace` avec sauvegarde `*.bak` horodatée. Les remplacements s'effectuent **séquentiellement**, mais **sans transaction globale** : si une écriture échoue en fin de lot, des XMP précédents peuvent déjà avoir été remplacés. Aucune exclusion mutuelle n'est assurée avec un logiciel de catalogage externe.
 
@@ -172,7 +172,7 @@ Les éléments suivants nécessitent une validation en environnement réel : exa
 
 ## 7. Points d'attention et évolutions envisageables
 
-1. **Mots-clés d'un XMP existant :** l'implémentation actuelle les conserve, mais n'ajoute pas les nouveaux mots-clés IA. Vérifier la politique souhaitée avant toute évolution ; éviter une fusion implicite non documentée.
+1. **Mots-clés d'un XMP existant :** la fusion non destructive conserve aussi les anciens mots-clés IA, car le format actuel ne distingue pas leur provenance des mots-clés manuels. Les réanalyses peuvent donc enrichir progressivement la liste, sans retirer les mots-clés devenus obsolètes. Pour forcer une réanalyse plutôt que réutiliser les résultats du cache, choisir un nouveau fichier d'état.
 2. **EXIF dans les XMP :** ajout uniquement lors de la création du sidecar et uniquement pour certains champs ; les valeurs sont des chaînes sérialisées et ne sont pas garanties conformes à tous les consommateurs XMP.
 3. **Sécurité et robustesse :** aucune transaction multi-fichiers ; verrou exclusif uniquement sur l'état, pas sur les sidecars. Garder les sauvegardes XMP.
 4. **Ressources :** les gros décodages Magick.NET et les aperçus en mémoire peuvent augmenter l'usage RAM. La synthèse hiérarchique réduit les prompts mais ne garantit ni précision ni absence d'hallucinations.

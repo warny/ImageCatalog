@@ -30,7 +30,7 @@ public sealed class XmpSidecarWriter(bool appendExtension = false)
         Tiff = "http://ns.adobe.com/tiff/1.0/";
     
     /// <summary>
-    /// Creates a sidecar with available metadata or updates the title and description of an existing sidecar.
+    /// Creates a sidecar with available metadata or updates the title, description and keywords of an existing sidecar.
     /// </summary>
     /// <param name="imagePath">Path to the image file.</param>
     /// <param name="text">The photo text containing title, description, keywords.</param>
@@ -40,7 +40,7 @@ public sealed class XmpSidecarWriter(bool appendExtension = false)
     {
         var path = GetPath(imagePath);
         var exists = File.Exists(path);
-        if (!text.Validate(out string error, requireKeywords: !exists)) throw new InvalidDataException(error);
+        if (!text.Validate(out string error, requireKeywords: !exists || text.Keywords is { Length: > 0 })) throw new InvalidDataException(error);
         var before = exists ? await File.ReadAllBytesAsync(path, ct) : null;
         XDocument doc;
         // Load existing XMP file if it exists.
@@ -85,7 +85,8 @@ public sealed class XmpSidecarWriter(bool appendExtension = false)
             else alt.AddFirst(new XElement(Rdf + "li", new XAttribute(XNamespace.Xml + "lang", "x-default"), value));
         }
 
-        if (before is null) AddInitialMetadata(target, text.Keywords, exif);
+        if (text.Keywords is { Length: > 0 }) MergeKeywords(descriptions, target, text.Keywords);
+        if (before is null) AddInitialMetadata(target, exif);
 
         // Write the XMP file to disk atomically using a temporary file.
         var temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
@@ -120,13 +121,54 @@ public sealed class XmpSidecarWriter(bool appendExtension = false)
     }
 
     /// <summary>
-    /// Adds keywords and available camera metadata to a newly created sidecar.
+    /// Merges generated keywords into the single Dublin Core subject bag.
+    /// Preserves existing entries, their spelling and order, and rejects ambiguous
+    /// representations instead of silently discarding metadata.
     /// </summary>
-    private static void AddInitialMetadata(XElement target, string[] keywords, ExifData? exif)
+    private static void MergeKeywords(IReadOnlyList<XElement> descriptions, XElement target, string[] keywords)
     {
-        target.Add(new XElement(Dc + "subject", new XElement(Rdf + "Bag",
-            keywords.Distinct(StringComparer.OrdinalIgnoreCase).Select(keyword => new XElement(Rdf + "li", keyword)))));
+        var properties = descriptions.SelectMany(d => d.Elements(Dc + "subject")).ToList();
+        if (properties.Count > 1 || descriptions.Any(d => d.Attribute(Dc + "subject") is not null))
+            throw new InvalidDataException("Champ XMP subject ambigu.");
 
+        var subject = properties.FirstOrDefault();
+        if (subject is null)
+        {
+            subject = new XElement(Dc + "subject", new XElement(Rdf + "Bag"));
+            target.Add(subject);
+        } else if (!subject.Elements().Any() && string.IsNullOrWhiteSpace(subject.Value))
+        {
+            subject.Add(new XElement(Rdf + "Bag"));
+        }
+
+        var containers = subject.Elements().ToList();
+        if (containers.Count != 1 || containers[0].Name != Rdf + "Bag" ||
+            subject.Nodes().OfType<XText>().Any(t => !string.IsNullOrWhiteSpace(t.Value)))
+            throw new InvalidDataException("Structure XMP subject invalide.");
+
+        var bag = containers[0];
+        if (bag.Elements().Any(e => e.Name != Rdf + "li" || e.HasElements || e.Attribute(Rdf + "resource") is not null) ||
+            bag.Nodes().OfType<XText>().Any(t => !string.IsNullOrWhiteSpace(t.Value)))
+            throw new InvalidDataException("Structure XMP des mots-clés invalide.");
+
+        var known = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var item in bag.Elements(Rdf + "li").ToList())
+        {
+            if (!known.Add(item.Value))
+                item.Remove();
+        }
+        foreach (var keyword in keywords)
+        {
+            if (known.Add(keyword))
+                bag.Add(new XElement(Rdf + "li", keyword));
+        }
+    }
+
+    /// <summary>
+    /// Adds available camera metadata to a newly created sidecar.
+    /// </summary>
+    private static void AddInitialMetadata(XElement target, ExifData? exif)
+    {
         if (exif is null) return;
 
         (XName Name, string Value)[] fields =
