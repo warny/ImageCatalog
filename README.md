@@ -17,15 +17,15 @@ Ouvrez un dossier depuis la barre d’outils, l’arborescence ou le champ de ch
 
 Le champ affiche des suggestions pour les lecteurs, les dossiers et les chemins UNC. Utilisez les flèches pour parcourir la liste, Tab ou le clic pour compléter, Entrée pour ouvrir le dossier et Échap pour fermer la liste. La saisie et la navigation laissent le moteur de reconnaissance inactif. Les actions **Analyser** et **Forcer une réanalyse** lancent le moteur.
 
-Sous **Ce PC** se trouvent les lecteurs locaux ou montés. Développez **Réseau** pour découvrir les ordinateurs signalés par Windows. Développer un ordinateur charge ses partages SMB. Le bouton **Actualiser le réseau** relance la découverte et conserve les ordinateurs connus. La visibilité des ordinateurs dépend du réseau, du VPN, du pare-feu, des services et des autorisations Windows. Vous pouvez toujours saisir un chemin UNC autorisé, même si Windows ne liste pas le serveur ou ses autres partages.
+Sous **Ce PC** se trouvent les lecteurs locaux ou montés. Développez **Réseau** pour découvrir les ordinateurs signalés par Windows. Développer un ordinateur ou valider son nom UNC charge ses partages SMB tout en conservant la dernière galerie. Les infobulles distinguent la dernière découverte, les ressources historiques et les véritables échecs d’accès. Après une complétion par Tab ou clic, l’autocomplétion propose le niveau suivant. Le bouton **Actualiser le réseau** relance la découverte et conserve les ordinateurs connus. La visibilité des ordinateurs dépend du réseau, du VPN, du pare-feu, des services et des autorisations Windows. Vous pouvez toujours saisir un chemin UNC autorisé, même si Windows ne liste pas le serveur ou ses autres partages.
 
-Tests de navigation sous Windows, sur un bureau interactif :
+Tests de navigation sous Windows, sur un bureau interactif. Les tests clavier et souris utilisent une fenêtre de test au premier plan. La sonde native facultative s’exécute dans un processus isolé avec une limite externe de 45 secondes.
 
 ```powershell
 dotnet run --project ImageCatalog.Wpf.WindowsTests -c Release
 # Test facultatif des fournisseurs natifs et des partages d’un serveur autorisé
 $env:IMAGECATALOG_TEST_UNC_SERVER = 'NAS'
-dotnet run --project ImageCatalog.Wpf.WindowsTests -c Release -- --network
+dotnet run --project ImageCatalog.Wpf.WindowsTests -c Release -- --network --shell-diagnostics
 ```
 
 Dans **Paramètres**, renseignez l’adresse Ollama et un modèle vision utilisable sur le serveur. Le mode **Simulation** enregistre les analyses sans écrire de fichiers XMP. **Analyser** reprend automatiquement le dernier état compatible, y compris après un redémarrage. **Forcer une réanalyse** démarre avec un nouveau fichier d’état. La barre de statut indique le chemin effectivement utilisé. Le bouton **Annuler l’analyse** conserve les points de reprise écrits.

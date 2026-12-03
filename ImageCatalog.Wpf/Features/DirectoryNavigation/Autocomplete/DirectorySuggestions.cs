@@ -16,6 +16,10 @@ public interface IDirectorySuggestionProvider
 public sealed class DirectorySuggestionProvider(IDirectoryBrowser browser, NetworkLocations network, int limit = 30)
     : IDirectorySuggestionProvider
 {
+    /// <summary>Checks whether the text completes a server name without any share lookup.</summary>
+    public static bool IsServerPrefix(string text) => UncPath.TryParse(text, out var unc) &&
+        unc.Share is null && (text.LastIndexOfAny(['\\', '/']) < 2 || text.Length == 2);
+
     /// <inheritdoc />
     public async Task<IReadOnlyList<DirectorySuggestion>> SuggestAsync(string text, CancellationToken token)
     {
@@ -25,7 +29,7 @@ public sealed class DirectorySuggestionProvider(IDirectoryBrowser browser, Netwo
         IEnumerable<DirectorySuggestion> candidates;
         if (UncPath.TryParse(text, out var unc))
         {
-            if (unc.Share is null && (separator < 2 || text.Length == 2))
+            if (IsServerPrefix(text))
                 candidates = network.Computers().Select(computer => new DirectorySuggestion(
                     computer.Name, @"\\" + computer.Name, IsServer: true));
             else if (unc.Share is null || (unc.Directories.Count == 0 && separator < unc.ServerPath.Length + 1))

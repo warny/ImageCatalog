@@ -4,7 +4,7 @@ using System.Runtime.InteropServices;
 namespace ImageCatalog.Wpf.Features.DirectoryNavigation.Network.Interop;
 
 /// <summary>Reads the computer entries exposed by the Windows Shell Network namespace.</summary>
-public sealed class ShellNetworkDiscovery : NativeDiscoveryProvider
+public sealed class ShellNetworkDiscovery(Action<string>? diagnostic = null) : NativeDiscoveryProvider
 {
     private const int NetworkNamespace = 0x12;
     protected override bool RequiresSta => true;
@@ -31,11 +31,18 @@ public sealed class ShellNetworkDiscovery : NativeDiscoveryProvider
                 try
                 {
                     item = ((dynamic)items).Item(i);
-                    if (item is not null && ((dynamic)item).Path is string path &&
-                        UncPath.TryParse(path, out var unc) && unc is { Server.Length: > 0, Share: null })
-                        publish(new(unc.Server, ServerOrigin.Shell));
+                    if (item is null) continue;
+                    string? path = ((dynamic)item).Path as string;
+                    bool accepted = UncPath.TryParse(path ?? "", out var unc) &&
+                        unc is { Server.Length: > 0, Share: null };
+                    if (diagnostic is not null) Describe(diagnostic, item, i, path, accepted);
+                    if (accepted) publish(new(unc.Server, ServerOrigin.Shell));
                 }
-                catch (COMException ex) { System.Diagnostics.Trace.TraceInformation(ex.Message); }
+                catch (COMException ex)
+                {
+                    diagnostic?.Invoke($"Shell [{i}] illisible : {ex.Message}");
+                    System.Diagnostics.Trace.TraceInformation(ex.Message);
+                }
                 finally { Release(item); }
             }
         }
@@ -45,6 +52,16 @@ public sealed class ShellNetworkDiscovery : NativeDiscoveryProvider
             Release(folder);
             Release(shell);
         }
+    }
+
+    /// <summary>Reports optional metadata without changing whether the item is published.</summary>
+    private static void Describe(Action<string> log, object item, int index, string? path, bool accepted)
+    {
+        string metadata;
+        try { metadata = $"type={((dynamic)item).Type} nom={((dynamic)item).Name}"; }
+        catch (COMException ex) { metadata = $"nom ou type indisponible ({ex.ErrorCode:X8})"; }
+        log($"Shell [{index}] {metadata} chemin={path ?? "<null>"} " +
+            (accepted ? "accepté (ordinateur UNC)" : "ignoré (chemin différent d’un ordinateur UNC)"));
     }
 
     /// <summary>Releases one Shell automation interface on its owning STA thread.</summary>

@@ -192,10 +192,11 @@ internal static partial class Program
             try { await allowLate.Task; await publish(new("PÉRIMÉ", ServerOrigin.Shell)); }
             finally { cleanup.TrySetResult(); }
         });
-        var healthy = new DiscoveryStub(async (publish, _) =>
+        var healthy = new DiscoveryStub(async (publish, call) =>
         {
             await publish(new("nas", ServerOrigin.WNet));
             await publish(new("BUREAU", ServerOrigin.WNet));
+            if (call > 1) await publish(new("BUREAU-2", ServerOrigin.WNet));
         });
         var failed = new DiscoveryStub((_, _) => Task.FromException(new IOException("fournisseur indisponible")));
         using var discovery = new NetworkDiscoverySession(catalogue, slow, healthy, failed);
@@ -216,7 +217,15 @@ internal static partial class Program
             if (args.PropertyName == nameof(NetworkDiscoverySession.IsDiscovering) && !discovery.IsDiscovering &&
                 catalogue.Computers().Any(item => item.Name == "NOUVEAU")) settled.TrySetResult();
         };
+        tree.CancelNetwork.Execute(null);
+        Assert(!discovery.IsDiscovering && discovery.Status?.Contains("encore en cours", StringComparison.Ordinal) == true &&
+            !cleanup.Task.IsCompleted, "Cancellation is visible while the old provider still owns its slot");
+        var independent = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        catalogue.ComputerKnown += computer => { if (computer.Name == "BUREAU-2") independent.TrySetResult(); };
         tree.RefreshNetwork.Execute(null);
+        await independent.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert(discovery.Status?.Contains("ancien appel", StringComparison.Ordinal) == true && !cleanup.Task.IsCompleted,
+            "An independent source publishes during a refresh blocked by another provider");
         allowLate.SetResult();
         await cleanup.Task.WaitAsync(TimeSpan.FromSeconds(5));
         await settled.Task.WaitAsync(TimeSpan.FromSeconds(5));

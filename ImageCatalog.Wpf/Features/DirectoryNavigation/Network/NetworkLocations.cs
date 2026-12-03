@@ -10,6 +10,9 @@ public enum ServerOrigin { Known = 1, Visited = 2, Shell = 4, WNet = 8 }
 /// <summary>Represents a computer and the sources that have reported it.</summary>
 public sealed record NetworkComputer(string Name, ServerOrigin Origin);
 
+/// <summary>Describes listing evidence independently from the outcome of an actual access attempt.</summary>
+public sealed record NetworkResourceState(bool InLatestListing, bool LastAccessFailed);
+
 /// <summary>Enumerates disk shares on an explicitly requested server.</summary>
 public interface INetworkShareProvider
 {
@@ -21,11 +24,14 @@ public interface INetworkShareProvider
 public sealed class NetworkLocations(INetworkShareProvider provider)
 {
     private readonly Dictionary<string, NetworkComputer> computers = new(StringComparer.OrdinalIgnoreCase);
-    private readonly Dictionary<string, HashSet<string>> visitedShares = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, HashSet<string>> knownShares = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, long> listingGenerations = new(StringComparer.OrdinalIgnoreCase);
     private long listingGeneration;
     private readonly Dictionary<string, string[]> listedShares = new(StringComparer.OrdinalIgnoreCase);
     private readonly SemaphoreSlim slots = new(2);
+    private readonly Dictionary<object, HashSet<string>> lastDiscoveries = [];
+    private readonly HashSet<string> listingFailures = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> accessFailures = new(StringComparer.OrdinalIgnoreCase);
 
     public event Action<NetworkComputer>? ComputerKnown;
 
@@ -50,17 +56,55 @@ public sealed class NetworkLocations(INetworkShareProvider provider)
         return result;
     }
 
+    /// <summary>Records the most recent successful discovery for one provider and notifies changed computers.</summary>
+    public void CompleteDiscovery(object source, IEnumerable<string> names)
+    {
+        NetworkComputer[] changed;
+        lock (computers)
+        {
+            var next = names.ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var prior = lastDiscoveries.GetValueOrDefault(source) ?? new(StringComparer.OrdinalIgnoreCase);
+            lastDiscoveries[source] = next;
+            changed = prior.Concat(next).Distinct(StringComparer.OrdinalIgnoreCase)
+                .Where(name => prior.Contains(name) != next.Contains(name) && computers.ContainsKey(name))
+                .Select(name => computers[name]).ToArray();
+        }
+        foreach (var computer in changed) ComputerKnown?.Invoke(computer);
+    }
+
+    /// <summary>Returns the last confirmed listing and last access result for a known resource.</summary>
+    public NetworkResourceState State(string server, string? share = null)
+    {
+        lock (computers)
+        {
+            if (share is null)
+                return new(lastDiscoveries.Values.Any(names => names.Contains(server)), listingFailures.Contains(server));
+            return new(listedShares.TryGetValue(server, out var names) && names.Contains(share, StringComparer.OrdinalIgnoreCase),
+                accessFailures.Contains(server + "\\" + share));
+        }
+    }
+
+    /// <summary>Records the result of a real share access rather than probing the network.</summary>
+    public void ObserveAccess(UncPath path, bool failed)
+    {
+        if (path.Share is not { } share) return;
+        lock (computers)
+        {
+            string key = path.Server + "\\" + share;
+            if (!knownShares.TryGetValue(path.Server, out var names))
+                knownShares.Add(path.Server, names = new(StringComparer.OrdinalIgnoreCase));
+            names.Add(share);
+            if (failed) accessFailures.Add(key);
+            else accessFailures.Remove(key);
+        }
+    }
+
     /// <summary>Remembers a share successfully opened during this session.</summary>
     public void Visit(UncPath path)
     {
-        if (path.Share is not { } share) return;
+        if (path.Share is null) return;
         Remember(path.Server, ServerOrigin.Visited);
-        lock (computers)
-        {
-            if (!visitedShares.TryGetValue(path.Server, out var names))
-                visitedShares.Add(path.Server, names = new(StringComparer.OrdinalIgnoreCase));
-            names.Add(share);
-        }
+        ObserveAccess(path, failed: false);
     }
 
     /// <summary>Lists disk shares and retains known shares if a provider is unavailable.</summary>
@@ -83,20 +127,28 @@ public sealed class NetworkLocations(INetworkShareProvider provider)
                     token.ThrowIfCancellationRequested();
                     lock (computers)
                     {
-                        if (listingGenerations[server] == generation) listedShares[server] = found.ToArray();
+                        if (listingGenerations[server] == generation)
+                        {
+                            listedShares[server] = found.ToArray();
+                            listingFailures.Remove(server);
+                        }
                     }
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
                 {
                     Trace.TraceWarning(ex.ToString());
+                    token.ThrowIfCancellationRequested();
                     lock (computers)
-                        if (!visitedShares.ContainsKey(server) && !listedShares.ContainsKey(server)) throw;
+                    {
+                        if (listingGenerations[server] == generation) listingFailures.Add(server);
+                        if (!knownShares.ContainsKey(server) && !listedShares.ContainsKey(server)) throw;
+                    }
                 }
             }
 
             lock (computers)
                 return (listedShares.GetValueOrDefault(server) ?? []).Concat(
-                        (IEnumerable<string>?)visitedShares.GetValueOrDefault(server) ?? [])
+                        (IEnumerable<string>?)knownShares.GetValueOrDefault(server) ?? [])
                     .Distinct(StringComparer.OrdinalIgnoreCase)
                     .Order(StringComparer.OrdinalIgnoreCase).ToArray();
         }
