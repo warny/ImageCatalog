@@ -1,6 +1,3 @@
-using System.Security.Cryptography;
-using System.Text;
-using System.Text.Json;
 using CommandLine;
 using ImageCatalog.Cli;
 using ImageCatalog.Core;
@@ -50,12 +47,8 @@ static async Task<int> Run(Options o)
         // Acquire exclusive lock file for distributed access coordination
         await using var runLock = new FileStream(statePath + ".lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
 
-        // Serialize command-line options into a versioned key format
-        var keyData = JsonSerializer.Serialize(new { Version = 1, Directory = Path.GetFullPath(o.Directory), o.Model, Url = url.AbsoluteUri,
-            o.Instruction, o.ContextBatchChars, o.ContextWindow, o.Naming, o.IncludeExtensions, o.ExcludeExtensions, o.IncludePattern, o.ExcludePattern, o.Recursive });
-
-        // Generate SHA256 hash of serialized options to derive the lock key
-        var key = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(keyData)));
+        var key = RunConfigurationKey.Create(o.Directory, o.Model, url, o.Instruction, o.ContextBatchChars,
+            o.ContextWindow, o.Naming, o.IncludeExtensions, o.ExcludeExtensions, o.IncludePattern, o.ExcludePattern, o.Recursive);
 
         // Initialize state store and load existing run state from the key
         var store = new StateStore(statePath);
