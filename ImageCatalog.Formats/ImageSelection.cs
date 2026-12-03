@@ -13,7 +13,7 @@ public static class ImageSelection
     /// <summary>Validates filters and returns sorted paths from the requested directory.</summary>
     public static string[] Enumerate(string directory, CancellationToken token, bool recursive = false,
         string includeExtensions = SupportedExtensions, string excludeExtensions = "",
-        string includePattern = "*", string excludePattern = "")
+        string includePattern = "*", string excludePattern = "", ThumbnailProvidersConfiguration? thumbnailProviders = null)
     {
         var include = Extensions(includeExtensions);
         var exclude = Extensions(excludeExtensions);
@@ -25,13 +25,14 @@ public static class ImageSelection
         var paths = new List<string>();
         var root = Path.GetFullPath(directory);
         token.ThrowIfCancellationRequested();
-        if (ThumbnailCachePath.ContainsDirectory(root)) return [];
+        var cacheDirectories = thumbnailProviders ?? ThumbnailProvidersConfiguration.Current;
+        if (cacheDirectories.ContainsDirectory(root)) return [];
         var files = new FileSystemEnumerable<string>(root, (ref FileSystemEntry entry) => entry.ToFullPath(),
             new EnumerationOptions { RecurseSubdirectories = recursive, AttributesToSkip = 0, IgnoreInaccessible = false })
         {
             ShouldIncludePredicate = (ref FileSystemEntry entry) => !entry.IsDirectory,
             ShouldRecursePredicate = (ref FileSystemEntry entry) => !token.IsCancellationRequested &&
-                !ThumbnailCachePath.IsDirectory(entry.FileName) && (entry.Attributes & FileAttributes.ReparsePoint) == 0
+                !cacheDirectories.IsDirectory(entry.FileName) && (entry.Attributes & FileAttributes.ReparsePoint) == 0
         };
         foreach (var path in files)
         {

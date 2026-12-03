@@ -9,4 +9,8 @@
     <ProjectReference Include="../ImageCatalog.Formats/ImageCatalog.Formats.csproj" />
     <ProjectReference Include="../ImageCatalog.Ollama/ImageCatalog.Ollama.csproj" />
   </ItemGroup>
+    <ItemGroup>
+        <None Include="../thumbnail-providers.json" Link="thumbnail-providers.json"
+              CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    </ItemGroup>
 </Project>

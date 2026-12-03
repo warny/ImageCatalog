@@ -290,8 +290,8 @@ public sealed class StateSession : IDisposable
     /// <summary>Rejects image, XMP, device, and ambiguous Windows artifact names.</summary>
     private static string Validate(string path, IEnumerable<string> imageExtensions, bool isState = false)
     {
-        if (ThumbnailCachePath.ContainsDirectory(path))
-            throw new ArgumentException("Le cache de miniatures .thumb est en lecture seule.");
+        if (ThumbnailProvidersConfiguration.Current.ContainsDirectory(path))
+            throw new ArgumentException("Le répertoire configuré de miniatures est en lecture seule.");
         var name = System.IO.Path.GetFileName(path);
         if (name.Length == 0 || name != name.TrimEnd('.', ' ') ||
             (OperatingSystem.IsWindows() && (path.StartsWith(@"\\?\", StringComparison.Ordinal) ||
@@ -321,11 +321,14 @@ public sealed class StateSession : IDisposable
     private static void ValidateCollisions(string[] artifacts, IImageFileFactory factory,
         IReadOnlyList<string> files, CancellationToken token)
     {
+        var thumbnails = ThumbnailProvidersConfiguration.Current;
         foreach (var file in files)
         {
             token.ThrowIfCancellationRequested();
             var source = System.IO.Path.GetFullPath(file);
             var sidecar = System.IO.Path.GetFullPath(factory.SidecarPath(file));
+            if (thumbnails.ContainsDirectory(source) || thumbnails.ContainsDirectory(sidecar))
+                throw new ArgumentException("Le répertoire configuré de miniatures est en lecture seule.");
             if (artifacts.Any(artifact => Collides(artifact, source, sidecar)))
                 throw new ArgumentException("L’état et ses verrous doivent être distincts des images et des XMP.");
         }
