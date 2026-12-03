@@ -42,6 +42,10 @@ internal static partial class Program
             await CheckNetworkTreeAsync();
             await CheckDiscoveryAsync();
             await CheckConcurrentSharesAsync();
+            await CheckVirtualNavigationAsync();
+            await CheckNodeInvalidationAsync();
+            await CheckNetworkStateAsync();
+            await CheckDirectoryIoLanesAsync();
             Console.WriteLine($"PASS : {assertions} vérifications WPF sans interface graphique.");
         }
         finally { root.Delete(recursive: true); }

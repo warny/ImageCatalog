@@ -16,6 +16,7 @@ public sealed class DirectoryPathViewModel : ViewModel, IDisposable
 {
     private readonly DirectorySession session;
     private readonly NetworkLocations network;
+    private readonly IVirtualDirectoryNavigator virtualNavigation;
     private DirectorySelection? displayed;
     private string text = "";
     private long textRevision;
@@ -23,19 +24,21 @@ public sealed class DirectoryPathViewModel : ViewModel, IDisposable
 
     /// <summary>Connects typed paths, refresh, and the folder picker to the selection session.</summary>
     public DirectoryPathViewModel(DirectorySession session, IFolderPicker picker,
-        DirectoryAutocompleteViewModel autocomplete, NetworkLocations network, IErrorPresenter? errors = null)
+        DirectoryAutocompleteViewModel autocomplete, NetworkLocations network, IErrorPresenter? errors = null,
+        IVirtualDirectoryNavigator? virtualNavigation = null)
     {
         this.session = session;
         this.network = network;
+        this.virtualNavigation = virtualNavigation ?? session;
         Autocomplete = autocomplete;
         Validate = new(async () =>
         {
             var suggestion = Autocomplete.Selected;
-            if (suggestion is not null) Complete(suggestion);
-            else Autocomplete.Close();
+            Autocomplete.Close();
+            if (suggestion is not null) Insert(suggestion);
             if (UncPath.TryParse(Text, out var unc) && unc is { Server.Length: > 0, Share: null })
             {
-                network.Remember(unc.Server, ServerOrigin.Known);
+                this.virtualNavigation.SelectVirtual(new(DirectoryNodeKind.Server, unc.Server));
                 return;
             }
             await session.SelectAsync(Text);
@@ -51,6 +54,7 @@ public sealed class DirectoryPathViewModel : ViewModel, IDisposable
         }, errors: errors);
         Reload = new(session.RefreshAsync, () => session.Current is not null && !session.IsLoading, errors);
         session.Changed += OnSelectionChanged;
+        network.ComputerKnown += OnComputerKnown;
     }
 
     public Command Validate { get; }
@@ -73,6 +77,13 @@ public sealed class DirectoryPathViewModel : ViewModel, IDisposable
     public void Complete(DirectorySuggestion suggestion)
     {
         Autocomplete.Close();
+        Insert(suggestion);
+        Autocomplete.Search(Text);
+    }
+
+    /// <summary>Inserts a suggestion without implicitly starting another lookup.</summary>
+    private void Insert(DirectorySuggestion suggestion)
+    {
         char separator = suggestion.Path.Contains('\\') ? '\\' : System.IO.Path.DirectorySeparatorChar;
         SetText(suggestion.Path.TrimEnd('\\', '/') + separator);
         if (suggestion.IsServer && UncPath.TryParse(suggestion.Path, out var unc))
@@ -91,13 +102,26 @@ public sealed class DirectoryPathViewModel : ViewModel, IDisposable
     public void Dispose()
     {
         session.Changed -= OnSelectionChanged;
+        network.ComputerKnown -= OnComputerKnown;
         Autocomplete.Dispose();
+    }
+
+    /// <summary>Updates an active hostname search from in-memory discoveries only.</summary>
+    private void OnComputerKnown(NetworkComputer computer)
+    {
+        if (Autocomplete.AcceptsUpdates && DirectorySuggestionProvider.IsServerPrefix(Text))
+            Autocomplete.Refresh(Text);
     }
 
     /// <summary>Updates the field after a successful navigation and refreshes validation feedback.</summary>
     private void OnSelectionChanged(object? sender, EventArgs e)
     {
         if (session.IsLoading) revisionAtNavigation = textRevision;
+        else if (session.Virtual is { } location)
+        {
+            Autocomplete.Close();
+            if (location.Server is { } server) SetText(@"\\" + network.Remember(server, ServerOrigin.Known).Name);
+        }
         else if (session.Current is { } current && !ReferenceEquals(displayed, current))
         {
             displayed = current;

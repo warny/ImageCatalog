@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
@@ -22,6 +23,9 @@ internal static class Program
     [STAThread]
     private static int Main(string[] args)
     {
+        if (args.Contains("--network-worker", StringComparer.Ordinal))
+            return RunNetworkWorker(args.Contains("--shell-diagnostics", StringComparer.Ordinal));
+
         var application = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         application.Resources.MergedDictionaries.Add(new()
         {
@@ -33,7 +37,7 @@ internal static class Program
             {
                 await CheckControlsAsync();
                 await CheckWorkerLifetimeAsync();
-                if (args.Contains("--network", StringComparer.Ordinal)) await CheckWindowsNetworkAsync();
+                if (args.Contains("--network", StringComparer.Ordinal)) await RunNetworkProbeAsync(args.Contains("--shell-diagnostics", StringComparer.Ordinal));
                 else Console.WriteLine("Découverte réseau native ignorée par défaut. Utilisez --network sur le réseau de test.");
                 Console.WriteLine("PASS : intégration des contrôles WPF et arrêt du worker.");
                 application.Shutdown(0);
@@ -114,6 +118,47 @@ internal static class Program
                 await WaitAsync(() => !popup.IsOpen);
                 Check(runner.Calls == 0 && session.Current?.Path == photos.FullName,
                     "Moving focus to another control dismisses the popup without navigating or analyzing");
+
+                Focus(input);
+                input.SetCurrentValue(TextBox.TextProperty, Path.Combine(location.FullName, "Pho"));
+                await WaitAsync(() => popup.IsOpen);
+                NativeInput.Press(window, input, Key.Down);
+                await WaitAsync(() => suggestions.Selected is not null);
+                NativeInput.Press(window, input, Key.Tab);
+                await WaitAsync(() => input.Text == photos.FullName + Path.DirectorySeparatorChar);
+                NativeInput.Press(window, input, Key.Enter);
+                await WaitAsync(() => !session.IsLoading && input.Text == photos.FullName);
+                Check(input.IsKeyboardFocused && runner.Calls == 0, "Full native Tab and Enter never activate the Analyse default button");
+
+                input.SetCurrentValue(TextBox.TextProperty, Path.Combine(location.FullName, "Pho"));
+                await WaitAsync(() => popup.IsOpen);
+                var list = FindVisual<ListBox>(popup.Child)!;
+                await WaitAsync(() => list.ItemContainerGenerator.ContainerFromIndex(0) is ListBoxItem);
+                NativeInput.Click(window, (ListBoxItem)list.ItemContainerGenerator.ContainerFromIndex(0));
+                await WaitAsync(() => !popup.IsOpen && input.Text == photos.FullName + Path.DirectorySeparatorChar);
+                Check(input.IsKeyboardFocused && runner.Calls == 0, "A native click completes without navigating or triggering analysis");
+
+                var selectedFolder = directoryTree.SelectedNode!;
+                for (int i = 0; i < 160; i++) Directory.CreateDirectory(Path.Combine(photos.FullName, $"Folder {i:D3}"));
+                var last = Directory.CreateDirectory(Path.Combine(photos.FullName, "ZZZ outside viewport"));
+                selectedFolder.IsExpanded = true;
+                await selectedFolder.LoadAsync(refresh: true);
+                actualTree.UpdateLayout();
+                var lastNode = selectedFolder.Children.Single(child => child.FullPath == last.FullName);
+                Check(FindContainer(actualTree, lastNode) is null, "Far folder is not realized before navigation");
+                input.SetCurrentValue(TextBox.TextProperty, last.FullName);
+                NativeInput.Press(window, input, Key.Enter);
+                await WaitAsync(() => ReferenceEquals(actualTree.SelectedItem, lastNode));
+                Check(FindContainer(actualTree, lastNode) is not null && input.IsKeyboardFocused && runner.Calls == 0,
+                    "Navigation realizes a far node and preserves focus and idle analysis");
+
+                input.SetCurrentValue(TextBox.TextProperty, @"\\NAS");
+                NativeInput.Press(window, input, Key.Enter);
+                await WaitAsync(() => actualTree.SelectedItem is DirectoryNode { Name: "NAS", Kind: DirectoryNodeKind.Server } server &&
+                    server.Children.Any(child => child.Name == "Photos"));
+                Check(session.Current?.Path == last.FullName && runner.Calls == 0,
+                    "Native Enter on a server opens its shares without replacing the current physical folder");
+
             }
             finally { window.Close(); }
         }
@@ -129,19 +174,69 @@ internal static class Program
         Check(worker.Released && worker.OnSta, "Early disposal releases the worker on its own STA thread");
     }
 
+    /// <summary>Runs real native probes in an isolated process with an external deadline.</summary>
+    private static async Task RunNetworkProbeAsync(bool diagnostics)
+    {
+        var executable = Environment.ProcessPath ?? throw new InvalidOperationException("Test executable unavailable");
+        var start = new ProcessStartInfo(executable) { UseShellExecute = false };
+        if (Path.GetFileNameWithoutExtension(executable).Equals("dotnet", StringComparison.OrdinalIgnoreCase))
+            start.ArgumentList.Add(typeof(Program).Assembly.Location);
+        start.ArgumentList.Add("--network-worker");
+        if (diagnostics) start.ArgumentList.Add("--shell-diagnostics");
+
+        using var probe = Process.Start(start) ?? throw new InvalidOperationException("Native probe could not start");
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(45));
+        try { await probe.WaitForExitAsync(deadline.Token); }
+        catch (OperationCanceledException) when (deadline.IsCancellationRequested)
+        {
+            if (!probe.HasExited)
+            {
+                try { probe.Kill(entireProcessTree: false); }
+                catch (InvalidOperationException) when (probe.HasExited) { }
+                await probe.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(5));
+            }
+            throw new TimeoutException("Sonde réseau isolée arrêtée par le banc de tests. Libération coopérative non confirmée.");
+        }
+        Check(probe.ExitCode == 0, $"Native network probe exited with code {probe.ExitCode}");
+    }
+
+    /// <summary>Runs the isolated native worker and preserves failures in its process exit code.</summary>
+    private static int RunNetworkWorker(bool diagnostics)
+    {
+        try
+        {
+            CheckWindowsNetworkAsync(diagnostics).GetAwaiter().GetResult();
+            return 0;
+        }
+        catch (Exception ex)
+        {
+            Console.Error.WriteLine(ex);
+            return 1;
+        }
+    }
+
     /// <summary>Exercises both native discovery sources and optionally enumerates shares on a named test machine.</summary>
-    private static async Task CheckWindowsNetworkAsync()
+    private static async Task CheckWindowsNetworkAsync(bool diagnostics)
     {
         var locations = new NetworkLocations(new WindowsNetworkShares());
-        var providers = new INetworkDiscoveryProvider[] { new ShellNetworkDiscovery(), new WNetDiscovery() };
+        var providers = new INetworkDiscoveryProvider[] { new ShellNetworkDiscovery(diagnostics ? Console.WriteLine : null), new WNetDiscovery() };
         foreach (var provider in providers)
         {
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+            using var observation = timeout.Token.Register(() =>
+                Console.WriteLine($"{provider.GetType().Name} : observation terminée. Attente du retour du worker."));
             try
             {
                 await foreach (var found in provider.DiscoverAsync(timeout.Token))
+                {
                     locations.Remember(found.Name, found.Origin);
-                Console.WriteLine($"{provider.GetType().Name} a terminé sa découverte.");
+                    Console.WriteLine($"{provider.GetType().Name} : {found.Name}");
+                }
+                Console.WriteLine($"{provider.GetType().Name} a terminé et libéré ses ressources.");
+            }
+            catch (OperationCanceledException) when (timeout.IsCancellationRequested)
+            {
+                Console.WriteLine($"{provider.GetType().Name} : observation interrompue, worker terminé.");
             }
             catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or System.Runtime.InteropServices.COMException or IOException)
             {
@@ -151,9 +246,18 @@ internal static class Program
         if (Environment.GetEnvironmentVariable("IMAGECATALOG_TEST_UNC_SERVER") is { Length: > 0 } server)
         {
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
-            var shares = await locations.SharesAsync(server, refresh: true, timeout.Token);
-            Check(shares.All(name => !string.IsNullOrWhiteSpace(name)), "NetShareEnum returns valid disk-share names");
-            Console.WriteLine($"NetShareEnum : {shares.Length} partage(s) disque.");
+            using var observation = timeout.Token.Register(() =>
+                Console.WriteLine("NetShareEnum : observation terminée. Attente du retour de l’appel."));
+            try
+            {
+                var shares = await locations.SharesAsync(server, refresh: true, timeout.Token);
+                Check(shares.All(name => !string.IsNullOrWhiteSpace(name)), "NetShareEnum returns valid disk-share names");
+                Console.WriteLine($"NetShareEnum : {shares.Length} partage(s) disque. Appel terminé.");
+            }
+            catch (OperationCanceledException) when (timeout.IsCancellationRequested)
+            {
+                Console.WriteLine("NetShareEnum : observation interrompue, appel terminé.");
+            }
         }
     }
 
@@ -192,6 +296,17 @@ internal static class Program
         return null;
     }
 
+    /// <summary>Finds the visible container for a specific tree node, if virtualized layout has realized it.</summary>
+    private static TreeViewItem? FindContainer(DependencyObject root, DirectoryNode node)
+    {
+        if (root is TreeViewItem item && ReferenceEquals(item.DataContext, node)) return item;
+        for (int i = 0; i < VisualTreeHelper.GetChildrenCount(root); i++)
+        {
+            if (FindContainer(VisualTreeHelper.GetChild(root, i), node) is { } child) return child;
+        }
+        return null;
+    }
+
     /// <summary>Terminates the executable with a failed invariant.</summary>
     private static void Check(bool condition, string description)
     {
@@ -210,7 +325,7 @@ internal static class Program
     {
         /// <inheritdoc />
         public Task<IReadOnlyList<string>> ListAsync(string server, CancellationToken token) =>
-            Task.FromResult<IReadOnlyList<string>>([]);
+            Task.FromResult<IReadOnlyList<string>>(["Photos", "Archives"]);
     }
 
     /// <summary>Records any accidental analysis command invocation.</summary>
