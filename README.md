@@ -93,11 +93,11 @@ Un fichier temporaire est créé dans le même dossier que le XMP, puis déplac�
 
 ## Reprise et résultats
 
-`--state` désigne l’état JSON, de préférence sur un disque local. Un chemin relatif est résolu dans le dossier de photos. Le CLI et WPF reprennent automatiquement un état compatible. La simulation conserve l’état avec les résultats IA et peut être suivie d’un traitement réel sans refaire les analyses valides. Après réussite des écritures réelles, le JSON est supprimé sous verrou. Si le nettoyage échoue, un avertissement distinct indique le chemin à reprendre.
+`--state` désigne l’état JSON, de préférence sur un disque local. Un chemin relatif est résolu dans le dossier de photos. Le CLI et WPF reprennent automatiquement un état compatible. La simulation conserve l’état avec les résultats IA et peut être suivie d’un traitement réel sans refaire les analyses valides. Après les écritures réelles, une dernière vérification des empreintes précède la suppression du JSON sous verrou. Si le nettoyage échoue, un avertissement distinct indique le chemin à reprendre.
 
 Au redémarrage, la taille et la date UTC des sources sont vérifiées. Les écritures XMP sont réutilisées lorsque la révision et le contenu du compagnon correspondent. Les compagnons manquants ou modifiés passent par la fusion habituelle des métadonnées. Un XMP déjà conforme garde ses octets et ne crée aucune sauvegarde supplémentaire. Les sauvegardes existantes sont conservées.
 
-Pour repartir de zéro, utiliser **Forcer une réanalyse** dans WPF ou `--force` dans le CLI. Pour reprendre après interruption, utiliser **Analyser** ou relancer le CLI sans `--force`. Les états précédents et les états incompatibles restent disponibles.
+Pour repartir de zéro, utiliser **Forcer une réanalyse** dans WPF ou `--force` dans le CLI. Pour reprendre après interruption, utiliser **Analyser** ou relancer le CLI sans `--force`. La réanalyse forcée marque les anciens états compatibles comme remplacés. Leurs résultats restent sur disque et sont exclus de la reprise automatique. Les états d’autres séries ou configurations restent inchangés.
 
 Les fichiers `.lock` peuvent subsister après fermeture. Leur ouverture exclusive protège l’état et la sélection pour un même chemin configuré. Deux chemins d’état différents peuvent viser les mêmes XMP. Les garanties en cas de coupure électrique dépendent du système de fichiers. Voir [le fonctionnement de la reprise](FONCTIONNEMENT.md#4-cache-reprise-et-concurrence).
 

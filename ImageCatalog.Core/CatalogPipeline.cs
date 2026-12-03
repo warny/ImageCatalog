@@ -40,7 +40,7 @@ public sealed class CatalogPipeline(IImageFileFactory factory, IPhotoIntelligenc
         var reportingGate = new object();
         var completed = 0;
         var lastPercent = 0;
-        var plannedStages = dryRun ? 4 : 5;
+        var plannedStages = dryRun ? 4 : 6;
         var isResuming = state.Photos.Count > 0;
         var reusedWrites = 0;
 
@@ -74,6 +74,19 @@ public sealed class CatalogPipeline(IImageFileFactory factory, IPhotoIntelligenc
             finally { stateGate.Release(); }
         }
 
+        /// <summary>Persists the return to incomplete status before new work starts.</summary>
+        async Task BeginWorkAsync(CancellationToken token)
+        {
+            await stateGate.WaitAsync(token);
+            try
+            {
+                if (state.Lifecycle is not (RunLifecycle.Finalized or RunLifecycle.Interrupted)) return;
+                state.Lifecycle = RunLifecycle.Incomplete;
+                await store.SaveAsync(state, token);
+            }
+            finally { stateGate.Release(); }
+        }
+
         var producer = Task.Run(async () =>
         {
             try
@@ -90,6 +103,7 @@ public sealed class CatalogPipeline(IImageFileFactory factory, IPhotoIntelligenc
                         Report(AnalysisPhase.Analyze, 0, files.Count, path, advance: true);
                         return;
                     }
+                    await BeginWorkAsync(token);
                     log?.Invoke($"Lecture : {path}");
                     
                     // Read EXIF metadata before generating preview
@@ -154,7 +168,8 @@ public sealed class CatalogPipeline(IImageFileFactory factory, IPhotoIntelligenc
         completed = 0;
         var cachedContext = state.ContextInputKey == contextKey && state.Context is not null;
         Report(AnalysisPhase.Summarize, 1, 0, indeterminate: !cachedContext);
-        if (state.SummaryInputKey != contextKey)
+        if (!cachedContext) await BeginWorkAsync(ct);
+        if (!cachedContext && state.SummaryInputKey != contextKey)
         {
             state.SummaryInputKey = contextKey;
             state.SummaryBatches.Clear();
@@ -181,6 +196,7 @@ public sealed class CatalogPipeline(IImageFileFactory factory, IPhotoIntelligenc
                 Report(AnalysisPhase.Revise, 2, files.Count, path, advance: true);
                 return;
             }
+            await BeginWorkAsync(token);
             log?.Invoke($"Révision : {path}");
             PhotoText revised = new PhotoText();
             bool validated = false;
@@ -201,7 +217,7 @@ public sealed class CatalogPipeline(IImageFileFactory factory, IPhotoIntelligenc
         foreach (var path in files)
         {
             ct.ThrowIfCancellationRequested();
-            if (SourceStamp.Read(path) != state.Photos[path].Stamp) throw new IOException($"Image modifiée : {path}");
+            VerifySource(path, state.Photos[path].Stamp);
             Report(AnalysisPhase.Verify, 3, files.Count, path, advance: true);
         }
         if (dryRun)
@@ -229,6 +245,7 @@ public sealed class CatalogPipeline(IImageFileFactory factory, IPhotoIntelligenc
                     continue;
                 }
 
+                await BeginWorkAsync(ct);
                 log?.Invoke($"XMP : {sidecar}");
                 VerifySource(path, photo.Stamp);
                 var result = await factory.Open(path).EnsureMetadataAsync(photo.Revised!, photo.Initial.ExifData, ct);
@@ -240,6 +257,16 @@ public sealed class CatalogPipeline(IImageFileFactory factory, IPhotoIntelligenc
                     state.Photos[path] = photo with { Sidecar = new(sidecar, revisionHash, hash) };
                     await store.SaveAsync(state, ct);
                 }
+            }
+
+            // Recheck earlier sources after later sidecars have been published.
+            completed = 0;
+            Report(AnalysisPhase.VerifyFinal, 5, files.Count);
+            foreach (var path in files)
+            {
+                ct.ThrowIfCancellationRequested();
+                VerifySource(path, state.Photos[path].Stamp);
+                Report(AnalysisPhase.VerifyFinal, 5, files.Count, path, advance: true);
             }
         }
         ct.ThrowIfCancellationRequested();

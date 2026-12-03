@@ -13,7 +13,7 @@
                 <Border Width="1" Background="{StaticResource LineBrush}" Margin="5,2,10,2"/>
                 <Button Style="{StaticResource IconButton}" Content="&#xE768;" ToolTip="Analyser ou reprendre"
                         AutomationProperties.Name="Analyser ou reprendre" Command="{Binding Analyze}"/>
-                <Button Style="{StaticResource IconButton}" Content="&#xE777;" ToolTip="Forcer une réanalyse depuis le début. Utilisez Analyser pour reprendre le traitement précédent."
+                <Button Style="{StaticResource IconButton}" Content="&#xE777;" ToolTip="Repartir de zéro et écarter les états compatibles de la reprise automatique. Utilisez Analyser pour reprendre."
                         AutomationProperties.Name="Forcer une réanalyse" Command="{Binding Reanalyze}"/>
                 <Button Style="{StaticResource IconButton}" Content="&#xE71A;" ToolTip="Annuler l’analyse"
                         AutomationProperties.Name="Annuler l’analyse" Command="{Binding Cancel}"/>

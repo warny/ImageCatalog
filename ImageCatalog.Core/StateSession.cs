@@ -82,44 +82,54 @@ public sealed class StateSession : IDisposable
     {
         var folder = System.IO.Path.GetDirectoryName(configuredPath)!;
         var prefix = $"{System.IO.Path.GetFileName(configuredPath)}.reanalyse-{key}-";
+        var legacyPrefix = $"{System.IO.Path.GetFileNameWithoutExtension(configuredPath)}.reanalyse-";
+        var ranked = Directory.EnumerateFiles(folder)
+            .Select(path => (Path: path, Rank: GenerationRank(path, prefix, legacyPrefix)))
+            .Where(candidate => candidate.Rank is not null)
+            .OrderByDescending(candidate => candidate.Rank, StringComparer.Ordinal)
+            .ThenByDescending(candidate => candidate.Path, StringComparer.Ordinal)
+            .ToArray();
+        var candidates = ranked.Select(candidate => candidate.Path).Append(configuredPath).ToArray();
+
         if (!force)
         {
-            if (Directory.Exists(folder))
+            foreach (var candidate in candidates)
             {
-                var legacyPrefix = $"{System.IO.Path.GetFileNameWithoutExtension(configuredPath)}.reanalyse-";
-                var candidates = Directory.EnumerateFiles(folder)
-                    .Select(path => (Path: path, Rank: GenerationRank(path, prefix, legacyPrefix)))
-                    .Where(candidate => candidate.Rank is not null)
-                    .OrderByDescending(candidate => candidate.Rank, StringComparer.Ordinal)
-                    .ThenByDescending(candidate => candidate.Path, StringComparer.Ordinal);
-                foreach (var candidate in candidates)
+                var existing = await TryOpenCompatibleAsync(candidate, key, factory, files, extensions, token);
+                if (existing is null) continue;
+                try
                 {
-                    token.ThrowIfCancellationRequested();
-                    try { return await StateSession.OpenAsync(candidate.Path, key, factory, files, extensions, token); }
-                    catch (StateConfigurationMismatchException) { }
+                    if (existing.State.SupersessionPending)
+                        await SupersedeAsync(existing, candidates, key, factory, files, extensions, token);
+                    return existing;
                 }
-            }
-
-            try { return await OpenAndReserveAsync(configuredPath, key, factory, files, extensions, token); }
-            catch (StateConfigurationMismatchException)
-            {
-                // A shared absolute preference may already belong to another series or configuration.
+                catch
+                {
+                    existing.Dispose();
+                    throw;
+                }
             }
         }
 
-        var timestamp = DateTime.UtcNow.ToString("yyyyMMddHHmmssfffffff", System.Globalization.CultureInfo.InvariantCulture);
-        var path = System.IO.Path.Combine(folder, $"{prefix}{timestamp}-{Guid.NewGuid():N}.json");
-        return await OpenAndReserveAsync(path, key, factory, files, extensions, token);
-    }
+        // Keep forced reservations newer even after a clock adjustment.
+        var now = DateTime.UtcNow;
+        if (ranked.FirstOrDefault().Rank is { } latest)
+        {
+            var previous = DateTime.ParseExact(latest, "yyyyMMddHHmmssfffffff", System.Globalization.CultureInfo.InvariantCulture);
+            if (previous >= now) now = previous.AddTicks(1);
+        }
 
-    /// <summary>Persists a newly allocated generation before the first analysis starts.</summary>
-    private static async Task<StateSession> OpenAndReserveAsync(string path, string key, IImageFileFactory factory,
-        IReadOnlyList<string> files, IEnumerable<string> extensions, CancellationToken token)
-    {
+        var timestamp = now.ToString("yyyyMMddHHmmssfffffff", System.Globalization.CultureInfo.InvariantCulture);
+        var path = !force && !File.Exists(configuredPath)
+            ? configuredPath
+            : System.IO.Path.Combine(folder, $"{prefix}{timestamp}-{Guid.NewGuid():N}.json");
         var session = await OpenAsync(path, key, factory, files, extensions, token);
         try
         {
-            if (!File.Exists(path)) await session.Store.SaveAsync(session.State, token);
+            session.State.SupersessionPending = force;
+            // Publish the replacement before changing any previous checkpoint.
+            await session.Store.SaveAsync(session.State, token);
+            if (force) await SupersedeAsync(session, candidates, key, factory, files, extensions, token);
             return session;
         }
         catch
@@ -127,6 +137,42 @@ public sealed class StateSession : IDisposable
             session.Dispose();
             throw;
         }
+    }
+
+    /// <summary>Opens an existing compatible checkpoint that is eligible for automatic selection.</summary>
+    private static async Task<StateSession?> TryOpenCompatibleAsync(string path, string key, IImageFileFactory factory,
+        IReadOnlyList<string> files, IEnumerable<string> extensions, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        RejectLink(path);
+        if (!File.Exists(path)) return null;
+        try
+        {
+            var session = await OpenAsync(path, key, factory, files, extensions, token);
+            if (session.State.Lifecycle != RunLifecycle.Superseded && File.Exists(path)) return session;
+            session.Dispose();
+            return null;
+        }
+        catch (StateConfigurationMismatchException) { return null; }
+    }
+
+    /// <summary>Completes a reserved replacement under the selection lease, preserving older results.</summary>
+    private static async Task SupersedeAsync(StateSession replacement, IReadOnlyList<string> candidates, string key,
+        IImageFileFactory factory, IReadOnlyList<string> files, IEnumerable<string> extensions, CancellationToken token)
+    {
+        var pathComparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        foreach (var candidate in candidates)
+        {
+            if (string.Equals(candidate, replacement.Path, pathComparison)) continue;
+            using var previous = await TryOpenCompatibleAsync(candidate, key, factory, files, extensions, token);
+            if (previous is null) continue;
+            previous.State.Lifecycle = RunLifecycle.Superseded;
+            previous.State.SupersessionPending = false;
+            await previous.Store.SaveAsync(previous.State, token);
+        }
+
+        replacement.State.SupersessionPending = false;
+        await replacement.Store.SaveAsync(replacement.State, token);
     }
 
     /// <summary>Extracts a sortable timestamp from a current or legacy reanalysis filename.</summary>
@@ -154,10 +200,18 @@ public sealed class StateSession : IDisposable
     }
 
     /// <summary>Runs the pipeline and finalizes a successful real run while its lease is still held.</summary>
-    public async Task<RunCompletion> ExecuteAsync(CatalogPipeline pipeline, IReadOnlyList<string> files,
-        RunSettings settings, bool dryRun, CancellationToken token, IProgress<AnalysisProgress>? progress = null)
+    public Task<RunCompletion> ExecuteAsync(CatalogPipeline pipeline, IReadOnlyList<string> files,
+        RunSettings settings, bool dryRun, CancellationToken token, IProgress<AnalysisProgress>? progress = null) =>
+        ExecuteAsync(pipeline, files, settings, dryRun, token, progress, Store.SaveAsync, File.Delete);
+
+    /// <summary>Executes a selected run with the two targeted terminal persistence operations.</summary>
+    internal async Task<RunCompletion> ExecuteAsync(CatalogPipeline pipeline, IReadOnlyList<string> files,
+        RunSettings settings, bool dryRun, CancellationToken token, IProgress<AnalysisProgress>? progress,
+        Func<RunState, CancellationToken, Task> saveTerminal, Action<string> deleteCheckpoint)
     {
         if (files.Count == 0) return RunCompletion.NothingToDo;
+        if (State.Lifecycle == RunLifecycle.Superseded || State.SupersessionPending)
+            throw new InvalidOperationException("Cette génération ne peut pas être exécutée.");
 
         try
         {
@@ -166,41 +220,57 @@ public sealed class StateSession : IDisposable
         }
         catch
         {
-            if (State.Lifecycle != RunLifecycle.Finalized && File.Exists(Path))
-            {
-                try
-                {
-                    var saved = await Store.LoadAsync(State.ConfigurationKey, CancellationToken.None);
-                    if (saved.Lifecycle != RunLifecycle.Finalized)
-                    {
-                        saved.Lifecycle = RunLifecycle.Interrupted;
-                        await Store.SaveAsync(saved, CancellationToken.None);
-                    }
-                }
-                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or StateConfigurationMismatchException)
-                {
-                    System.Diagnostics.Trace.TraceWarning("Impossible de marquer l’interruption de {0} : {1}", Path, ex.Message);
-                }
-            }
+            await TryMarkInterruptedAsync();
             throw;
         }
 
         if (dryRun) return RunCompletion.Simulated;
+        return await FinalizeAsync(saveTerminal, deleteCheckpoint);
+    }
 
-        return await FinalizeAsync();
+    /// <summary>Records interruption using only the last durable checkpoint and preserves the primary failure.</summary>
+    private async Task TryMarkInterruptedAsync()
+    {
+        try
+        {
+            RejectLink(Path);
+            if (!File.Exists(Path)) return;
+            var saved = await Store.LoadAsync(State.ConfigurationKey, CancellationToken.None);
+            saved.Lifecycle = RunLifecycle.Interrupted;
+            await Store.SaveAsync(saved, CancellationToken.None);
+            State.Lifecycle = RunLifecycle.Interrupted;
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException and not StackOverflowException)
+        {
+            try
+            {
+                System.Diagnostics.Trace.TraceWarning("Impossible de marquer l’interruption de {0} : {1}", Path, ex.Message);
+            }
+            catch (Exception traceError) when (traceError is not OutOfMemoryException and not StackOverflowException)
+            {
+                // A custom trace listener must not replace the pipeline failure either.
+            }
+        }
     }
 
     /// <summary>Records terminal success and removes its checkpoint without releasing the lease.</summary>
-    private async Task<RunCompletion> FinalizeAsync()
+    private async Task<RunCompletion> FinalizeAsync(Func<RunState, CancellationToken, Task> saveTerminal,
+        Action<string> deleteCheckpoint)
     {
         // Finish the terminal transition even if cancellation arrives during the checkpoint or deletion.
+        var previousLifecycle = State.Lifecycle;
         try
         {
             RejectLink(Path);
             State.Lifecycle = RunLifecycle.Finalized;
-            await Store.SaveAsync(State, CancellationToken.None);
+            try { await saveTerminal(State, CancellationToken.None); }
+            catch
+            {
+                State.Lifecycle = previousLifecycle;
+                throw;
+            }
             RejectLink(Path);
-            File.Delete(Path);
+            deleteCheckpoint(Path);
             return RunCompletion.StateRemoved;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)

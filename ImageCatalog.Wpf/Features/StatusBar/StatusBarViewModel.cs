@@ -71,6 +71,7 @@ public sealed class StatusBarViewModel : ViewModel, IDisposable
         AnalysisPhase.Summarize => "Synthèse",
         AnalysisPhase.Revise => "Révision",
         AnalysisPhase.Verify => "Vérification des originaux",
+        AnalysisPhase.VerifyFinal => "Vérification finale des originaux",
         AnalysisPhase.Write => "Écriture XMP",
         _ => "Analyse terminée"
     };

@@ -223,6 +223,276 @@ internal static class RecoveryTests
         }
     }
 
+    /// <summary>Exercises supersession across configured, current and legacy paths and interruptions.</summary>
+    internal static async Task CheckSupersessionAsync(string root, string sample, Action<bool, string> assert)
+    {
+        var folder = Directory.CreateDirectory(Path.Combine(root, "generations")).FullName;
+        var files = CopyPhotos(folder, sample, 1);
+        var writer = new XmpSidecarWriter();
+        var factory = new ImageFileFactory(writer);
+        const string key = "generations";
+        var path = Path.Combine(folder, "state.json");
+        var settings = new RunSettings();
+        var old = new FixedIntelligence(titlePrefix: "A");
+        using (var session = await OpenAsync())
+        {
+            using var cancel = new CancellationTokenSource();
+            await ExpectCancellationAsync(() => session.ExecuteAsync(new CatalogPipeline(factory, old), files, settings,
+                true, cancel.Token, new Observer(update =>
+                {
+                    if (update is { Phase: AnalysisPhase.Analyze, Completed: 1 }) cancel.Cancel();
+                })), assert);
+        }
+        using (var session = await OpenAsync())
+        {
+            assert(session.Path == path && session.State.Lifecycle == RunLifecycle.Interrupted,
+                "The interrupted ordinary generation remains eligible before Force");
+            await session.ExecuteAsync(new CatalogPipeline(factory, old), files, settings, true, default);
+        }
+
+        var legacy = Path.Combine(folder, $"state.reanalyse-20260101-000000-{Guid.NewGuid():N}.json");
+        var ranked = Path.Combine(folder, $"state.json.reanalyse-{key}-202601010000000000000-{Guid.NewGuid():N}.json");
+        var foreign = Path.Combine(folder, $"state.reanalyse-20260102-000000-{Guid.NewGuid():N}.json");
+        File.Copy(path, legacy);
+        File.Copy(path, ranked);
+        using (var foreignStore = new StateStore(foreign))
+            await foreignStore.SaveAsync(new RunState { ConfigurationKey = "other" }, default);
+        var foreignBytes = await File.ReadAllBytesAsync(foreign);
+
+        // A separate lease interrupts supersession after the older named generations have been replaced.
+        using (var lease = await StateSession.OpenAsync(path, key, factory, files, ["jpg"], default))
+        {
+            try { using var blocked = await OpenAsync(force: true); assert(false, "Supersession must respect the prior lease"); }
+            catch (IOException) { }
+        }
+        using (var store = new StateStore(legacy))
+            assert((await store.LoadAsync(key, default)).Lifecycle == RunLifecycle.Superseded,
+                "Partial supersession was persisted before the configured checkpoint became available");
+
+        string replacementPath;
+        var replacement = new FixedIntelligence(titlePrefix: "B");
+        using (var session = await OpenAsync())
+        {
+            replacementPath = session.Path;
+            assert(replacementPath != path && replacementPath != ranked && session.State.Photos.Count == 0 &&
+                !session.State.SupersessionPending, "Ordinary reopen completes supersession and selects the empty replacement");
+            try { using var concurrent = await OpenAsync(); assert(false, "Concurrent selection must fail"); }
+            catch (IOException) { }
+            using var cancel = new CancellationTokenSource();
+            await ExpectCancellationAsync(() => session.ExecuteAsync(new CatalogPipeline(factory, replacement), files,
+                settings, false, cancel.Token, new Observer(update =>
+                {
+                    if (update is { Phase: AnalysisPhase.Analyze, Completed: 1 }) cancel.Cancel();
+                })), assert);
+        }
+        using (var session = await OpenAsync())
+        {
+            assert(session.Path == replacementPath && session.State.Photos[files[0]].Initial.Title.StartsWith("B "),
+                "The interrupted forced generation resumes with its own results");
+            var outcome = await session.ExecuteAsync(new CatalogPipeline(factory, replacement), files, settings, false, default);
+            assert(outcome.StateDeleted && !File.Exists(replacementPath) &&
+                (await File.ReadAllTextAsync(writer.GetPath(files[0]))).Contains("B "),
+                "Completing the replacement publishes B and removes its JSON");
+        }
+
+        foreach (var previous in (string[])[path, legacy, ranked])
+        {
+            using var store = new StateStore(previous);
+            var saved = await store.LoadAsync(key, default);
+            assert(saved.Lifecycle == RunLifecycle.Superseded && saved.Photos[files[0]].Initial.Title.StartsWith("A "),
+                "Superseded generations still contain their original data");
+        }
+        assert((await File.ReadAllBytesAsync(foreign)).SequenceEqual(foreignBytes), "Another configuration is unchanged");
+        using (var next = await OpenAsync())
+        {
+            assert(next.State.Photos.Count == 0, "The next ordinary analysis starts fresh");
+            await next.ExecuteAsync(new CatalogPipeline(factory, new FixedIntelligence(titlePrefix: "C")), files,
+                settings, false, default);
+            assert((await File.ReadAllTextAsync(writer.GetPath(files[0]))).Contains("C "), "Old results cannot overwrite the replacement");
+        }
+
+        /// <summary>Opens the generation family using the shared selection lease.</summary>
+        Task<StateSession> OpenAsync(bool force = false) =>
+            StateSession.OpenActiveAsync(path, key, force, factory, files, ["jpg"], default);
+    }
+
+    /// <summary>Checks the terminal branches with deterministic checkpoint and deletion failures.</summary>
+    internal static async Task CheckTerminalFailuresAsync(string root, string sample, Action<bool, string> assert)
+    {
+        var folder = Directory.CreateDirectory(Path.Combine(root, "terminal-failures")).FullName;
+        var files = CopyPhotos(folder, sample, 1);
+        var writer = new XmpSidecarWriter();
+        var factory = new ImageFileFactory(writer);
+        var path = Path.Combine(folder, "state.json");
+        var sidecar = writer.GetPath(files[0]);
+        await writer.WriteAsync(files[0], new PhotoText("Ancien titre", "Ancienne description", ["mer", "lac", "arbre"]), null, default);
+        var original = await File.ReadAllBytesAsync(files[0]);
+        var ai = new FixedIntelligence();
+        var pipeline = new CatalogPipeline(factory, ai);
+        var settings = new RunSettings();
+
+        using (var session = await OpenAsync())
+        {
+            var outcome = await session.ExecuteAsync(pipeline, files, settings, false, default, null,
+                (_, _) => throw new IOException("terminal save failed"),
+                _ => throw new InvalidOperationException("deletion must not follow a failed save"));
+            var saved = await session.Store.LoadAsync("terminal", default);
+            assert(!outcome.StateDeleted && outcome.CleanupWarning?.Contains("terminal save failed") == true &&
+                saved.Lifecycle == RunLifecycle.Incomplete && saved.Photos[files[0]].Sidecar is not null,
+                "Failed terminal save preserves the last AI and write checkpoint and returns a warning");
+        }
+
+        var afterWrites = ai.Requests;
+        var published = await File.ReadAllBytesAsync(sidecar);
+        var backup = Directory.GetFiles(folder, "*.bak").Single();
+        var backupBytes = await File.ReadAllBytesAsync(backup);
+        using (var session = await OpenAsync())
+        {
+            var outcome = await session.ExecuteAsync(pipeline, files, settings, false, default, null,
+                session.Store.SaveAsync, _ => throw new UnauthorizedAccessException("deletion refused"));
+            var saved = await session.Store.LoadAsync("terminal", default);
+            assert(!outcome.StateDeleted && outcome.CleanupWarning?.Contains("deletion refused") == true &&
+                saved.Lifecycle == RunLifecycle.Finalized && saved.Photos[files[0]].Sidecar is not null,
+                "Failed deletion leaves a durable terminal checkpoint and returns the specific warning");
+        }
+        using (var session = await OpenAsync())
+        {
+            await session.ExecuteAsync(pipeline, files, settings, true, default);
+            assert(session.State.Lifecycle == RunLifecycle.Finalized && File.Exists(path),
+                "A simulation that finds no new work retains the terminal checkpoint");
+            var outcome = await session.ExecuteAsync(pipeline, files, settings, false, default);
+            assert(outcome.StateDeleted && ai.Requests == afterWrites && !File.Exists(path),
+                "After both failures the locks can be reacquired and cleanup succeeds without new inference");
+        }
+        assert((await File.ReadAllBytesAsync(sidecar)).SequenceEqual(published) &&
+            (await File.ReadAllBytesAsync(files[0])).SequenceEqual(original) &&
+            Directory.GetFiles(folder, "*.bak").Single() == backup &&
+            (await File.ReadAllBytesAsync(backup)).SequenceEqual(backupBytes), "Retries preserve XMP, backups and originals");
+
+        /// <summary>Opens a fresh session to prove the previous locks were disposed.</summary>
+        Task<StateSession> OpenAsync() => StateSession.OpenActiveAsync(path, "terminal", false, factory, files,
+            ["jpg"], default);
+    }
+
+    /// <summary>Checks failures and final verification after resuming an existing checkpoint.</summary>
+    internal static async Task CheckRevalidationAsync(string root, string sample, Action<bool, string> assert)
+    {
+        var folder = Directory.CreateDirectory(Path.Combine(root, "revalidation")).FullName;
+        var files = CopyPhotos(folder, sample, 2);
+        var writer = new XmpSidecarWriter();
+        var factory = new ImageFileFactory(writer);
+        var path = Path.Combine(folder, "state.json");
+        var ai = new FixedIntelligence();
+        var pipeline = new CatalogPipeline(factory, ai);
+        var settings = new RunSettings();
+        using (var session = await OpenAsync())
+        {
+            try
+            {
+                await session.ExecuteAsync(pipeline, files, settings, false, default, new Observer(update =>
+                {
+                    if (update is { Phase: AnalysisPhase.Write, Completed: 2 })
+                        File.SetLastWriteTimeUtc(files[0], File.GetLastWriteTimeUtc(files[0]).AddMinutes(1));
+                }));
+                assert(false, "Final verification must catch changes to an earlier source");
+            }
+            catch (IOException ex)
+            {
+                assert(ex.Message.Contains(files[0]) && File.Exists(path),
+                    "A late source change identifies the file and prevents deletion");
+            }
+        }
+
+        using (var session = await OpenAsync())
+        {
+            using var cancel = new CancellationTokenSource();
+            await ExpectCancellationAsync(() => session.ExecuteAsync(pipeline, files, settings, false, cancel.Token,
+                new Observer(update => { if (update.Phase == AnalysisPhase.VerifyFinal) cancel.Cancel(); })), assert);
+            var saved = await session.Store.LoadAsync("revalidation", default);
+            assert(saved.Lifecycle == RunLifecycle.Interrupted && saved.Photos.Values.All(photo => photo.Sidecar is not null),
+                "Cancellation in final verification retains every write checkpoint");
+            var outcome = await session.ExecuteAsync(pipeline, files, settings, false, default, null,
+                session.Store.SaveAsync, _ => throw new IOException("retain terminal"));
+            assert(outcome.CleanupWarning is not null, "A terminal checkpoint is left for dependency revalidation");
+        }
+
+        File.SetLastWriteTimeUtc(files[0], File.GetLastWriteTimeUtc(files[0]).AddMinutes(1));
+        using (var session = await OpenAsync())
+        {
+            using var cancel = new CancellationTokenSource();
+            await ExpectCancellationAsync(() => session.ExecuteAsync(pipeline, files, settings, true, cancel.Token,
+                new Observer(update =>
+                {
+                    if (update is { Phase: AnalysisPhase.Analyze, File: { } file } && file == files[0])
+                    {
+                        using var store = new StateStore(path);
+                        assert(store.LoadAsync("revalidation", default).GetAwaiter().GetResult().Lifecycle == RunLifecycle.Incomplete,
+                            "A changed source causes a terminal checkpoint to become incomplete before new checkpoints");
+                        cancel.Cancel();
+                    }
+                })), assert);
+            assert((await session.Store.LoadAsync("revalidation", default)).Lifecycle == RunLifecycle.Interrupted,
+                "Interrupted new work on a terminal state is durably marked");
+            await session.ExecuteAsync(pipeline, files, settings, false, default, null, session.Store.SaveAsync,
+                _ => throw new IOException("retain terminal again"));
+        }
+
+        await File.WriteAllTextAsync(writer.GetPath(files[1]), "<malformed");
+        using (var session = await OpenAsync())
+        {
+            try { await session.ExecuteAsync(pipeline, files, settings, false, default); assert(false, "Malformed XMP must fail"); }
+            catch (System.Xml.XmlException) { }
+            assert((await session.Store.LoadAsync("revalidation", default)).Lifecycle == RunLifecycle.Interrupted,
+                "Sidecar failure after terminal revalidation marks the state interrupted");
+            File.Delete(writer.GetPath(files[1]));
+            assert((await session.ExecuteAsync(pipeline, files, settings, false, default)).StateDeleted,
+                "Repairing the sidecar permits finalization");
+        }
+
+        /// <summary>Reopens the checkpoint family under both locks.</summary>
+        Task<StateSession> OpenAsync() => StateSession.OpenActiveAsync(path, "revalidation", false, factory, files,
+            ["jpg"], default);
+    }
+
+    /// <summary>Forces a secondary marking failure while the primary failure or cancellation unwinds.</summary>
+    internal static async Task CheckPrimaryExceptionAsync(string root, string sample, Action<bool, string> assert)
+    {
+        var folder = Directory.CreateDirectory(Path.Combine(root, "primary-error")).FullName;
+        var files = CopyPhotos(folder, sample, 1);
+        var factory = new ImageFileFactory(new XmpSidecarWriter());
+        foreach (var cancel in (bool[])[false, true])
+        {
+            var path = Path.Combine(folder, $"state-{cancel}.json");
+            using var session = await StateSession.OpenActiveAsync(path, "primary", false, factory, files, ["jpg"], default);
+            using var token = new CancellationTokenSource();
+            Exception original = cancel ? new OperationCanceledException(token.Token) : new InvalidOperationException("original failure");
+            try
+            {
+                await session.ExecuteAsync(new CatalogPipeline(factory, new FixedIntelligence()), files, new RunSettings(),
+                    true, token.Token, new Observer(_ =>
+                    {
+                        File.WriteAllText(path, "{");
+                        if (cancel) token.Cancel();
+                        throw original;
+                    }));
+                assert(false, "Pipeline must propagate the primary exception");
+            }
+            catch (Exception ex) when (ReferenceEquals(ex, original))
+            {
+                assert(ex.StackTrace?.Contains(nameof(CheckPrimaryExceptionAsync)) == true &&
+                    (await File.ReadAllTextAsync(path)) == "{",
+                    "A malformed checkpoint during interruption marking preserves the original type, instance and stack");
+            }
+        }
+    }
+
+    /// <summary>Asserts that the operation terminates through cooperative cancellation.</summary>
+    private static async Task ExpectCancellationAsync(Func<Task> run, Action<bool, string> assert)
+    {
+        try { await run(); assert(false, "Cancellation should have interrupted the run"); }
+        catch (OperationCanceledException) { }
+    }
+
     /// <summary>Measures the JSON serializer, replacement and restart for a prepared photo series.</summary>
     internal static async Task BenchmarkAsync(string root, string sample, int count, Action<bool, string> assert)
     {
@@ -288,7 +558,7 @@ internal static class RecoveryTests
     }
 
     /// <summary>Produces realistic text lengths without contacting a model.</summary>
-    private sealed class FixedIntelligence(int failSummaryAt = 0, bool longObservations = false) : IPhotoIntelligence
+    private sealed class FixedIntelligence(int failSummaryAt = 0, bool longObservations = false, string titlePrefix = "Promenade dans la vallée") : IPhotoIntelligence
     {
         private int requests;
         private int summaries;
@@ -319,7 +589,7 @@ internal static class RecoveryTests
             var sequence = Interlocked.Increment(ref requests);
             const string description = "Un chemin longe une prairie bordée d’arbres. La lumière diffuse adoucit les reliefs et laisse deviner les contours des collines. Des herbes hautes au premier plan encadrent la vue et prolongent le chemin vers l’horizon.";
             var observations = longObservations ? string.Join(' ', Enumerable.Repeat(description, 4)) : description;
-            return Task.FromResult(new PhotoText($"Promenade dans la vallée {sequence:D4}", observations,
+            return Task.FromResult(new PhotoText($"{titlePrefix} {sequence:D4}", observations,
                 ["paysage", "prairie", "collines", "promenade", "lumière"]));
         }
     }

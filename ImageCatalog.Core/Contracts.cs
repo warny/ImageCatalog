@@ -322,7 +322,7 @@ public sealed record SidecarCheckpoint(string Path, string RevisionHash, string 
 public sealed record SidecarWriteResult(bool Changed, string? ContentHash);
 
 /// <summary>Distinguishes resumable work from a successful run awaiting cleanup.</summary>
-public enum RunLifecycle { Incomplete, Interrupted, Finalized }
+public enum RunLifecycle { Incomplete = 0, Interrupted = 1, Finalized = 2, Superseded = 3 }
 
 /// <summary>
 /// Represents the runtime state of the image analysis pipeline.
@@ -332,6 +332,10 @@ public sealed class RunState
 {
     /// <summary>Tracks the last persisted lifecycle transition.</summary>
     public RunLifecycle Lifecycle { get; set; }
+
+    /// <summary>Indicates that a reserved forced generation must finish superseding older checkpoints.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool SupersessionPending { get; set; }
 
     /// <summary>Stores ordered input hashes and responses for the current synthesis tree.</summary>
     public Dictionary<string, string> SummaryBatches { get; set; } = new(StringComparer.Ordinal);

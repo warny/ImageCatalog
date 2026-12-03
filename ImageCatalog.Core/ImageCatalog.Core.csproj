@@ -1,4 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
 	<PropertyGroup></PropertyGroup>
-	<ItemGroup></ItemGroup>
+	<ItemGroup>
+		<InternalsVisibleTo Include="ImageCatalog.Tests" />
+	</ItemGroup>
 </Project>

@@ -112,7 +112,7 @@ public sealed class Options
     public bool DryRun { get; set; }
 
     /// <summary>Starts a separate generation while preserving the previous checkpoint.</summary>
-    [Option("force", HelpText = "Start a new analysis generation and preserve previous checkpoints.")]
+    [Option("force", HelpText = "Start a new generation and retire previous compatible checkpoints.")]
     public bool Force { get; set; }
 
     /// <summary>

@@ -8,7 +8,8 @@ public enum AnalysisPhase
     Revise,
     Verify,
     Write,
-    Complete
+    Complete,
+    VerifyFinal
 }
 
 /// <summary>Reports completed work, counting cached operations after their reuse has been verified.</summary>
