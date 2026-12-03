@@ -22,7 +22,7 @@ public partial class App : Application
         var browser = new DirectoryBrowser();
         using var directory = new DirectorySession(browser);
         var path = new DirectoryPathViewModel(directory, new WindowsFolderPicker());
-        var tree = new DirectoryTreeViewModel(browser, directory);
+        using var tree = new DirectoryTreeViewModel(browser, directory);
         var prompt = new PromptEditorViewModel();
         using var gallery = new ImageGalleryViewModel(directory, new GalleryZoom(), new ThumbnailLoader());
         var dataPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ImageCatalog");

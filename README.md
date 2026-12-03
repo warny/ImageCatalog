@@ -27,6 +27,7 @@ Installer le SDK .NET 10 et Ollama, puis un modèle vision, par exemple :
 ollama pull qwen3.5:4b
 dotnet build ImageCatalog.sln -c Release
 dotnet run --project ImageCatalog.Tests -c Release
+dotnet run --project ImageCatalog.Wpf.Tests -c Release
 # Première passe : aucun XMP écrit, mais toutes les analyses sont conservées localement.
 dotnet run --project ImageCatalog.Cli -c Release -- --directory '\\nas\photos\Serie' --state 'C:\Temp\serie.json' --dry-run
 # Même commande sans --dry-run : réutilise les résultats et écrit les XMP.

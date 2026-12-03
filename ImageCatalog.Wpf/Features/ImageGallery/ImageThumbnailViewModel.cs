@@ -1,18 +1,18 @@
 using System.IO;
 using System.Runtime.InteropServices;
-using System.Windows.Media.Imaging;
 using ImageCatalog.Wpf.Features.DirectoryNavigation;
 using ImageCatalog.Wpf.Infrastructure;
 
 namespace ImageCatalog.Wpf.Features.ImageGallery;
 
 /// <summary>Owns the thumbnail request for one realized gallery tile.</summary>
-public sealed class ImageThumbnailViewModel(string path, IThumbnailLoader loader) : ViewModel
+public sealed class ImageThumbnailViewModel<TThumbnail>(string path, IThumbnailLoader<TThumbnail> loader) : ViewModel
+    where TThumbnail : class
 {
     private CancellationTokenSource? active;
     private readonly string fullPath = path;
     public string Name => Path.GetFileName(fullPath);
-    public BitmapSource? Preview { get; private set; }
+    public TThumbnail? Preview { get; private set; }
     public string Hint { get; private set; } = path;
 
     /// <summary>Requests a thumbnail and takes ownership of the result if the tile is still realized.</summary>
@@ -31,7 +31,7 @@ public sealed class ImageThumbnailViewModel(string path, IThumbnailLoader loader
             Notify(nameof(Hint));
         }
         catch (OperationCanceledException) when (request.IsCancellationRequested) { }
-        catch (Exception ex) when (DirectorySession.IsFileError(ex) || ex is FileFormatException or COMException or InvalidOperationException)
+        catch (Exception ex) when (DirectorySession.IsFileError(ex) || ex is COMException or InvalidOperationException)
         {
             if (request.IsCancellationRequested) return;
             Hint = $"Aperçu indisponible. {ex.Message}";

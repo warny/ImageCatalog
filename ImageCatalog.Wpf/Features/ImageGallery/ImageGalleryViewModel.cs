@@ -1,3 +1,4 @@
+using System.Windows.Media.Imaging;
 using ImageCatalog.Wpf.Features.DirectoryNavigation;
 using ImageCatalog.Wpf.Infrastructure;
 
@@ -7,14 +8,14 @@ namespace ImageCatalog.Wpf.Features.ImageGallery;
 public sealed class ImageGalleryViewModel : ViewModel, IDisposable
 {
     private readonly DirectorySession directory;
-    private readonly IThumbnailLoader loader;
+    private readonly IThumbnailLoader<BitmapSource> loader;
     private DirectorySelection? selection;
-    private ImageThumbnailViewModel[] images = [];
+    private ImageThumbnailViewModel<BitmapSource>[] images = [];
     private int columns;
     private double viewportWidth;
 
     /// <summary>Observes the selection and zoom independently of the gallery view.</summary>
-    public ImageGalleryViewModel(DirectorySession directory, GalleryZoom zoom, IThumbnailLoader loader)
+    public ImageGalleryViewModel(DirectorySession directory, GalleryZoom zoom, IThumbnailLoader<BitmapSource> loader)
     {
         this.directory = directory;
         this.loader = loader;
@@ -31,7 +32,7 @@ public sealed class ImageGalleryViewModel : ViewModel, IDisposable
     public string? EmptyMessage => ImageCount > 0 ? null : IsLoading ? "Chargement du dossier…" :
         selection is null ? "Sélectionnez un dossier pour afficher ses images." : "Aucune image compatible dans ce dossier.";
 
-    public IReadOnlyList<ImageThumbnailViewModel[]> Rows { get; private set; } = [];
+    public IReadOnlyList<ImageThumbnailViewModel<BitmapSource>[]> Rows { get; private set; } = [];
 
     /// <summary>Reflows rows when the viewport width changes.</summary>
     public void SetViewportWidth(double width)
@@ -66,7 +67,7 @@ public sealed class ImageGalleryViewModel : ViewModel, IDisposable
         {
             foreach (var image in images) image.Release();
             selection = directory.Current;
-            images = selection?.Files.Select(path => new ImageThumbnailViewModel(path, loader)).ToArray() ?? [];
+            images = selection?.Files.Select(path => new ImageThumbnailViewModel<BitmapSource>(path, loader)).ToArray() ?? [];
             Reflow(force: true);
             Notify(nameof(ImageCount));
         }

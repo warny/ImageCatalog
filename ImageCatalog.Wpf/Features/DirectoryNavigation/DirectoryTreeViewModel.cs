@@ -5,11 +5,14 @@ using ImageCatalog.Wpf.Infrastructure;
 namespace ImageCatalog.Wpf.Features.DirectoryNavigation;
 
 /// <summary>Maintains lazy roots and synchronizes completed navigation with the tree.</summary>
-public sealed class DirectoryTreeViewModel : ViewModel
+public sealed class DirectoryTreeViewModel : ViewModel, IDisposable
 {
     private readonly IDirectoryBrowser browser;
     private readonly DirectorySession session;
+    private readonly CancellationTokenSource lifetime = new();
+    private readonly CancellationToken token;
     private DirectoryNode? selected;
+    private DirectoryNode? requested;
     private DirectorySelection? synchronized;
     private string? error;
 
@@ -18,6 +21,7 @@ public sealed class DirectoryTreeViewModel : ViewModel
     {
         this.browser = browser;
         this.session = session;
+        token = lifetime.Token;
         session.Changed += OnChanged;
     }
 
@@ -29,7 +33,9 @@ public sealed class DirectoryTreeViewModel : ViewModel
     {
         try
         {
-            foreach (var root in await browser.RootsAsync())
+            var roots = await browser.RootsAsync();
+            if (token.IsCancellationRequested) return;
+            foreach (var root in roots)
                 if (Find(Roots, root) is null) Roots.Add(CreateNode(root));
         }
         catch (Exception ex) when (DirectorySession.IsFileError(ex)) { Error = ex.Message; }
@@ -38,7 +44,14 @@ public sealed class DirectoryTreeViewModel : ViewModel
     /// <summary>Expands the minimum ancestry needed to reveal the current directory.</summary>
     private async void OnChanged(object? sender, EventArgs e)
     {
-        if (session.IsLoading || session.Current is not { } current || ReferenceEquals(current, synchronized)) return;
+        if (session.IsLoading || token.IsCancellationRequested) return;
+        if (session.Error is not null)
+        {
+            requested?.MarkSelected(false);
+            requested = null;
+            selected?.MarkSelected(true);
+        }
+        if (session.Current is not { } current || ReferenceEquals(current, synchronized)) return;
         synchronized = current;
         var rootPath = Path.GetPathRoot(current.Path);
         if (string.IsNullOrEmpty(rootPath)) return;
@@ -57,7 +70,7 @@ public sealed class DirectoryTreeViewModel : ViewModel
             path = Path.Combine(path, part);
             node.IsExpanded = true;
             await node.LoadAsync();
-            if (!ReferenceEquals(current, session.Current)) return;
+            if (token.IsCancellationRequested || !ReferenceEquals(current, session.Current)) return;
             var child = Find(node.Children, path);
             if (child is null)
             {
@@ -70,11 +83,28 @@ public sealed class DirectoryTreeViewModel : ViewModel
         var previous = selected;
         selected = node;
         if (previous != node) previous?.MarkSelected(false);
+        if (requested != node) requested?.MarkSelected(false);
+        requested = null;
         node.MarkSelected(true);
     }
 
     /// <summary>Creates a node which delegates navigation and child loading to the owning module.</summary>
-    private DirectoryNode CreateNode(string path) => new(path, browser, session.SelectAsync);
+    private DirectoryNode CreateNode(string path) => new(path, browser, SelectNodeAsync, token);
+
+    /// <summary>Tracks the tentative tree selection while validating its directory.</summary>
+    private Task SelectNodeAsync(DirectoryNode node)
+    {
+        requested = node;
+        return session.SelectAsync(node.FullPath!);
+    }
+
+    /// <summary>Cancels pending tree enumeration and detaches from navigation notifications.</summary>
+    public void Dispose()
+    {
+        session.Changed -= OnChanged;
+        lifetime.Cancel();
+        lifetime.Dispose();
+    }
 
     /// <summary>Finds a node using Windows path comparison rules.</summary>
     private static DirectoryNode? Find(IEnumerable<DirectoryNode> nodes, string path) =>
@@ -85,20 +115,23 @@ public sealed class DirectoryTreeViewModel : ViewModel
 public sealed class DirectoryNode : ViewModel
 {
     private readonly IDirectoryBrowser browser;
-    private readonly Func<string, Task> select;
+    private readonly Func<DirectoryNode, Task> select;
+    private readonly CancellationToken token;
     private bool expanded;
     private bool selected;
     private bool loaded;
     private Task? loading;
 
     /// <summary>Creates a real directory node or a noninteractive placeholder.</summary>
-    public DirectoryNode(string? path, IDirectoryBrowser browser, Func<string, Task> select, string? placeholder = null)
+    public DirectoryNode(string? path, IDirectoryBrowser browser, Func<DirectoryNode, Task> select,
+        CancellationToken token, string? placeholder = null)
     {
         FullPath = path;
         this.browser = browser;
         this.select = select;
+        this.token = token;
         Name = path is null ? placeholder! : Path.GetFileName(path) is { Length: > 0 } name ? name : path;
-        if (path is not null) Children.Add(new(null, browser, select, "Chargement…"));
+        if (path is not null) Children.Add(new(null, browser, select, token, "Chargement…"));
     }
 
     public string? FullPath { get; }
@@ -125,7 +158,7 @@ public sealed class DirectoryNode : ViewModel
         {
             if (selected == value) return;
             MarkSelected(value);
-            if (value && FullPath is { } path) _ = select(path);
+            if (value && FullPath is not null) _ = select(this);
         }
     }
 
@@ -145,17 +178,20 @@ public sealed class DirectoryNode : ViewModel
     {
         try
         {
-            var paths = await browser.ChildrenAsync(path);
-            var old = Children.Where(child => child.IsDirectory).ToDictionary(child => child.FullPath!, StringComparer.OrdinalIgnoreCase);
+            var paths = await browser.ChildrenAsync(path, token);
+            if (token.IsCancellationRequested) return;
+            var old = Children.Where(child => child.IsDirectory).ToDictionary(child => child.FullPath!, StringComparer.Ordinal);
             Children.Clear();
             foreach (var child in paths)
-                Children.Add(old.GetValueOrDefault(child) ?? new(child, browser, select));
+                Children.Add(old.GetValueOrDefault(child) ?? new(child, browser, select, token));
             loaded = true;
         }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
         catch (Exception ex) when (DirectorySession.IsFileError(ex))
         {
+            if (token.IsCancellationRequested) return;
             Children.Clear();
-            Children.Add(new(null, browser, select, "Accès impossible. Réduisez puis développez pour réessayer."));
+            Children.Add(new(null, browser, select, token, "Accès impossible. Réduisez puis développez pour réessayer."));
         }
     }
 }

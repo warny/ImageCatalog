@@ -14,7 +14,7 @@ public interface IDirectoryBrowser
     /// <summary>Scans one directory for compatible images.</summary>
     Task<DirectorySelection> ScanAsync(string path, CancellationToken token);
     /// <summary>Lists immediate children of a directory.</summary>
-    Task<string[]> ChildrenAsync(string path);
+    Task<string[]> ChildrenAsync(string path, CancellationToken token);
     /// <summary>Lists the available roots without scanning their contents.</summary>
     Task<string[]> RootsAsync();
 }
@@ -31,8 +31,17 @@ public sealed class DirectoryBrowser : IDirectoryBrowser
     }, token);
 
     /// <inheritdoc />
-    public Task<string[]> ChildrenAsync(string path) => Task.Run(() =>
-        Directory.EnumerateDirectories(path).Order(StringComparer.OrdinalIgnoreCase).ToArray());
+    public Task<string[]> ChildrenAsync(string path, CancellationToken token) => Task.Run(() =>
+    {
+        var entries = new List<string>();
+        foreach (var child in Directory.EnumerateDirectories(path))
+        {
+            token.ThrowIfCancellationRequested();
+            entries.Add(child);
+        }
+        entries.Sort(StringComparer.OrdinalIgnoreCase);
+        return entries.ToArray();
+    }, token);
 
     /// <inheritdoc />
     public Task<string[]> RootsAsync() => Task.Run(() => DriveInfo.GetDrives().Select(drive => drive.Name).ToArray());
@@ -77,7 +86,7 @@ public sealed class DirectorySession(IDirectoryBrowser browser) : ViewModel, IDi
 
     /// <summary>Classifies recoverable navigation and file access errors.</summary>
     public static bool IsFileError(Exception ex) =>
-        ex is IOException or UnauthorizedAccessException or SecurityException or ArgumentException or NotSupportedException;
+        ex is IOException or InvalidDataException or UnauthorizedAccessException or SecurityException or ArgumentException or NotSupportedException;
 
     /// <summary>Cancels pending navigation when the window closes.</summary>
     public void Dispose()

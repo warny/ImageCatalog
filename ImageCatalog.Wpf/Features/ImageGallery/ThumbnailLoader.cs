@@ -4,15 +4,8 @@ using ImageCatalog.Core;
 
 namespace ImageCatalog.Wpf.Features.ImageGallery;
 
-/// <summary>Loads a thumbnail sized for the gallery.</summary>
-public interface IThumbnailLoader
-{
-    /// <summary>Returns a frozen thumbnail or propagates a file or decode error.</summary>
-    Task<BitmapSource> LoadAsync(string path, CancellationToken token);
-}
-
 /// <summary>Uses WPF's image codecs with a two-decode limit and a 64 MiB image cache.</summary>
-public sealed class ThumbnailLoader : IThumbnailLoader
+public sealed class ThumbnailLoader : IThumbnailLoader<BitmapSource>
 {
     private const int LongEdge = 384;
     private readonly SemaphoreSlim slots = new(2);
@@ -32,7 +25,9 @@ public sealed class ThumbnailLoader : IThumbnailLoader
         var key = (path, SourceStamp.Read(path));
         if (cache.TryGet(key, out var cached)) return cached!;
         using var stream = File.OpenRead(path);
-        var bitmap = Decode(stream, token);
+        BitmapImage bitmap;
+        try { bitmap = Decode(stream, token); }
+        catch (FileFormatException ex) { throw new InvalidDataException(ex.Message, ex); }
         if (key.Item2 != SourceStamp.Read(path)) throw new IOException("Image modifiée pendant la lecture.");
         long stride = ((long)bitmap.PixelWidth * bitmap.Format.BitsPerPixel + 31) / 32 * 4;
         cache.Add(key, bitmap, stride * bitmap.PixelHeight);

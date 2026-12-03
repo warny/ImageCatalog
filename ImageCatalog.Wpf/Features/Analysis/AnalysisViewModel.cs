@@ -95,7 +95,8 @@ public sealed class AnalysisViewModel : ViewModel, IDisposable
         });
         try
         {
-            await runner.RunAsync(request, progress, ((IProgress<string>)checkpoints).Report,
+            var displayProgress = new DisplayProgress(progress);
+            await runner.RunAsync(request, displayProgress, ((IProgress<string>)checkpoints).Report,
                 message => Trace.WriteLine(message), source.Token);
             Progress = new(AnalysisPhase.Complete, request.Files.Count, request.Files.Count, request.Files.Count, null, 100);
             Message = request.Preferences.DryRun ? "Simulation terminée" : "Analyse terminée";
@@ -115,6 +116,23 @@ public sealed class AnalysisViewModel : ViewModel, IDisposable
             active = null;
             cancelling = false;
             NotifyRun();
+        }
+    }
+
+    /// <summary>Limits dispatcher updates while retaining stage transitions and the latest terminal value.</summary>
+    private sealed class DisplayProgress(IProgress<AnalysisProgress> target) : IProgress<AnalysisProgress>
+    {
+        private AnalysisPhase? phase;
+        private long updatedAt;
+
+        /// <summary>Forwards stage changes immediately and limits within-stage refreshes to ten per second.</summary>
+        public void Report(AnalysisProgress update)
+        {
+            long now = Stopwatch.GetTimestamp();
+            if (phase == update.Phase && Stopwatch.GetElapsedTime(updatedAt, now) < TimeSpan.FromMilliseconds(100)) return;
+            phase = update.Phase;
+            updatedAt = now;
+            target.Report(update);
         }
     }
 

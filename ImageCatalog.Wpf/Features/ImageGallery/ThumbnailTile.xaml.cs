@@ -1,18 +1,19 @@
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Media.Imaging;
 
 namespace ImageCatalog.Wpf.Features.ImageGallery;
 
 /// <summary>Requests pixels only while a thumbnail tile is realized.</summary>
 public partial class ThumbnailTile : UserControl
 {
-    private ImageThumbnailViewModel? current;
+    private ImageThumbnailViewModel<BitmapSource>? current;
 
     /// <summary>Initializes the tile layout.</summary>
     public ThumbnailTile() => InitializeComponent();
 
     /// <summary>Loads the image for a newly realized tile.</summary>
-    private void OnLoaded(object sender, RoutedEventArgs e) => Attach(DataContext as ImageThumbnailViewModel);
+    private void OnLoaded(object sender, RoutedEventArgs e) => Attach(DataContext as ImageThumbnailViewModel<BitmapSource>);
 
     /// <summary>Releases the image when virtualization removes the tile.</summary>
     private void OnUnloaded(object sender, RoutedEventArgs e) => Attach(null);
@@ -20,11 +21,11 @@ public partial class ThumbnailTile : UserControl
     /// <summary>Updates the request when an existing tile is recycled.</summary>
     private void OnContextChanged(object sender, DependencyPropertyChangedEventArgs e)
     {
-        if (IsLoaded) Attach(e.NewValue as ImageThumbnailViewModel);
+        if (IsLoaded) Attach(e.NewValue as ImageThumbnailViewModel<BitmapSource>);
     }
 
     /// <summary>Transfers the tile from its previous model to the new one.</summary>
-    private void Attach(ImageThumbnailViewModel? next)
+    private void Attach(ImageThumbnailViewModel<BitmapSource>? next)
     {
         if (ReferenceEquals(current, next)) return;
         current?.Release();
