@@ -336,6 +336,7 @@ try
     await ImageCatalog.Tests.RecoveryTests.CheckTerminalFailuresAsync(root, exifPath, Assert);
     await ImageCatalog.Tests.RecoveryTests.CheckRevalidationAsync(root, exifPath, Assert);
     await ImageCatalog.Tests.RecoveryTests.CheckPrimaryExceptionAsync(root, exifPath, Assert);
+    await ImageCatalog.Tests.StateStoreRetryTests.RunAsync(root, Assert);
     if (args.Contains("--checkpoint-benchmark", StringComparer.Ordinal))
         foreach (var size in (int[])[50, 200, 500])
             await ImageCatalog.Tests.RecoveryTests.BenchmarkAsync(root, exifPath, size, Assert);

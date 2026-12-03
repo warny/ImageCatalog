@@ -5,10 +5,25 @@ namespace ImageCatalog.Core;
 /// Stores run state for persisting analysis results between pipeline executions.
 /// Handles JSON serialization and thread-safe access to cached photo data.
 /// </summary>
-public sealed class StateStore(string path) : IDisposable
+public sealed class StateStore : IDisposable
 {
     private static readonly JsonSerializerOptions WriteOptions = new() { WriteIndented = true };
     private readonly SemaphoreSlim gate = new(1);
+    private readonly string path;
+    private readonly Action<string, string, bool> move;
+    private readonly Func<TimeSpan, CancellationToken, Task> delay;
+
+    /// <summary>Creates a checkpoint store using the operating system's atomic move.</summary>
+    public StateStore(string path) : this(path, File.Move, Task.Delay) { }
+
+    /// <summary>Allows deterministic tests of the replacement and retry delay.</summary>
+    internal StateStore(string path, Action<string, string, bool> move, Func<TimeSpan, CancellationToken, Task> delay)
+    {
+        this.path = path;
+        this.move = move;
+        this.delay = delay;
+    }
+
     /// <inheritdoc />
     public void Dispose() => ((IDisposable)gate).Dispose();
 
@@ -68,8 +83,7 @@ public sealed class StateStore(string path) : IDisposable
             await using (var output = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
                 await JsonSerializer.SerializeAsync(output, state, WriteOptions, ct);
 
-            ct.ThrowIfCancellationRequested();
-            File.Move(temp, path, true);
+            await MoveWithRetryAsync(temp, ct);
         }
         finally
         {
@@ -79,6 +93,24 @@ public sealed class StateStore(string path) : IDisposable
                 System.Diagnostics.Trace.TraceWarning("Impossible de supprimer le checkpoint temporaire {0} : {1}", temp, ex.Message);
             }
             finally { gate.Release(); }
+        }
+    }
+
+    /// <summary>Retries only the atomic replacement, using the same serialized checkpoint on every attempt.</summary>
+    private async Task MoveWithRetryAsync(string temp, CancellationToken ct)
+    {
+        for (int attempt = 1; ; attempt++)
+        {
+            ct.ThrowIfCancellationRequested();
+            try
+            {
+                move(temp, path, true);
+                return;
+            }
+            catch (Exception ex) when (attempt < 4 && ex is (IOException or UnauthorizedAccessException))
+            {
+                await delay(TimeSpan.FromMilliseconds(100), ct);
+            }
         }
     }
 }
