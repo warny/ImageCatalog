@@ -16,6 +16,7 @@ public sealed class MetadataDirectory(
     private string? directory;
     private int notificationPosted;
     private bool disposed;
+    private bool repeat;
 
     /// <summary>Replaces directory membership without reading individual image or XMP metadata.</summary>
     public void Open(DirectorySelection? selection)
@@ -68,8 +69,16 @@ public sealed class MetadataDirectory(
     /// <summary>Starts a bounded, replaceable index pass.</summary>
     private void Schedule(bool immediate)
     {
+        if (disposed) return;
+        if (!immediate && pending is not null)
+        {
+            repeat = true;
+            return;
+        }
         pending?.Cancel();
-        if (disposed || directory is null) return;
+        pending = null;
+        repeat = false;
+        if (directory is null) return;
         var request = new CancellationTokenSource();
         pending = request;
         var snapshot = images;
@@ -124,7 +133,15 @@ public sealed class MetadataDirectory(
             finally
             {
                 created?.Dispose();
-                if (ReferenceEquals(pending, request)) pending = null;
+                if (ReferenceEquals(pending, request))
+                {
+                    pending = null;
+                    if (repeat)
+                    {
+                        repeat = false;
+                        Schedule(immediate: false);
+                    }
+                }
             }
         }
     }

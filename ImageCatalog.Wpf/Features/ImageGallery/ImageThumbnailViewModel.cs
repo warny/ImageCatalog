@@ -1,3 +1,4 @@
+using ImageCatalog.Wpf.Features.ImageMetadata;
 using System.IO;
 using System.Runtime.InteropServices;
 using ImageCatalog.Wpf.Features.DirectoryNavigation;
@@ -7,13 +8,14 @@ namespace ImageCatalog.Wpf.Features.ImageGallery;
 
 /// <summary>Owns the thumbnail request for one realized gallery tile.</summary>
 public sealed class ImageThumbnailViewModel<TThumbnail>(string path, IThumbnailLoader<TThumbnail> loader,
-    IErrorPresenter? errors = null) : ViewModel
+    IErrorPresenter? errors = null, ImageMetadataViewModel? metadata = null) : ViewModel
     where TThumbnail : class
 {
     private CancellationTokenSource? active;
     private int realizations;
     private bool retired;
     private readonly string fullPath = path;
+    public ImageMetadataViewModel? Metadata { get; } = metadata;
     public string Name => Path.GetFileName(fullPath);
     public TThumbnail? Preview { get; private set; }
     public string Hint { get; private set; } = path;
