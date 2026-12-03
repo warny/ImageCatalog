@@ -90,7 +90,7 @@ public sealed class ImageMetadataService(
                         if (!before.CanCache)
                             return KeepVerified(result, before.Image is not null, before.Xmp is not null,
                                 "Certaines empreintes de fichier n’ont pas pu être vérifiées.");
-                        if (result.Warnings.Count == 0) cache.Add(before, result, EstimateCost(path, result));
+                        if (result.Warnings.Count == 0 || result.WarningsAreStable) cache.Add(before, result, EstimateCost(path, result));
                         return result;
                     }
                     if (attempt > 0)
@@ -133,7 +133,9 @@ public sealed class ImageMetadataService(
     /// <summary>Estimates the retained cost of one result for the bounded cache.</summary>
     private static long EstimateCost(string path, ConsultedMetadata result) =>
         384L + path.Length * 2L + result.Fields.Sum(field =>
-            96L + 2L * (field.Key.Length + field.Value.Length + (field.XmpAlternative?.Length ?? 0)));
+            96L + 2L * (field.Key.Length + field.Value.Length + (field.XmpAlternative?.Length ?? 0) +
+                (field.Language?.Language.Length ?? 0) + (field.Language?.DefaultValue?.Length ?? 0))) +
+        result.Warnings.Sum(warning => 32L + 2L * warning.Length);
 
     /// <summary>Samples the two independent stamps, keeping access failures local to the affected source.</summary>
     private static MetadataCacheKey Key(string path, XmpCompanion companion) =>

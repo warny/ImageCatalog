@@ -7,10 +7,12 @@ namespace ImageCatalog.Formats.Metadata;
 public enum MetadataSource { EmbeddedExif, SidecarXmp, File }
 
 /// <summary>Retains the chosen value and the original conflicting value when present.</summary>
-public sealed record MetadataField(string Key, string Value, MetadataSource Source, string? XmpAlternative = null);
+public sealed record MetadataField(string Key, string Value, MetadataSource Source, string? XmpAlternative = null,
+    XmpLanguageVariant? Language = null);
 
 /// <summary>Contains read-only consultation results, including recoverable errors.</summary>
-public sealed record ConsultedMetadata(IReadOnlyList<MetadataField> Fields, IReadOnlyList<string> Warnings);
+public sealed record ConsultedMetadata(IReadOnlyList<MetadataField> Fields, IReadOnlyList<string> Warnings,
+    bool WarningsAreStable = false);
 
 /// <summary>Combines independent XMP, EXIF and measured file properties without writing to disk.</summary>
 public sealed class ImageMetadataReader
@@ -40,20 +42,28 @@ public sealed class ImageMetadataReader
         }
         catch (Exception ex) when (IsReadError(ex)) { warnings.Add($"Image ou EXIF illisibles. {ex.Message}"); }
         token.ThrowIfCancellationRequested();
+        bool warningsAreStable = warnings.Count == 0;
+        IReadOnlyDictionary<string, XmpLanguageVariant>? languages = null;
         if (companion.Selected is { } selected)
         {
             try
             {
                 var result = await new XmpSidecarReader().ReadAsync(selected, Path.GetFileName(path), token).ConfigureAwait(false);
                 xmp = result.Fields;
+                languages = result.Languages;
                 warnings.AddRange(result.Warnings);
             }
-            catch (Exception ex) when (IsReadError(ex) || ex is System.Xml.XmlException)
+            catch (Exception ex) when (ex is InvalidDataException or System.Xml.XmlException { InnerException: not IOException })
             {
                 warnings.Add($"XMP illisible. {ex.Message}");
             }
+            catch (Exception ex) when (IsReadError(ex) || ex is System.Xml.XmlException)
+            {
+                warningsAreStable = false;
+                warnings.Add($"XMP illisible. {ex.Message}");
+            }
         }
-        return new(Consolidate(embedded, xmp, measured), warnings);
+        return new(Consolidate(embedded, xmp, measured, languages), warnings, warningsAreStable);
     }
 
     /// <summary>Reads only headers and EXIF tags, never the full decoded raster.</summary>
@@ -127,7 +137,8 @@ public sealed class ImageMetadataReader
 
     /// <summary>Consolidates technical precedence and keeps conflicting sidecar values with their provenance.</summary>
     public static IReadOnlyList<MetadataField> Consolidate(IReadOnlyDictionary<string, string> embedded,
-        IReadOnlyDictionary<string, string> sidecar, IReadOnlyDictionary<string, string> measured)
+        IReadOnlyDictionary<string, string> sidecar, IReadOnlyDictionary<string, string> measured,
+        IReadOnlyDictionary<string, XmpLanguageVariant>? languages = null)
     {
         embedded = GpsMetadata.Normalize(embedded);
         sidecar = GpsMetadata.Normalize(sidecar);
@@ -155,7 +166,8 @@ public sealed class ImageMetadataReader
                 measured.GetValueOrDefault("Dimensions")?.Split('x') is [var width, var height] &&
                 Equivalent(key, preferred, key == "DeclaredWidth" ? width : height))
                 continue;
-            result.Add(new(key, preferred, source, conflict));
+            result.Add(new(key, preferred, source, conflict,
+                source == MetadataSource.SidecarXmp ? languages?.GetValueOrDefault(key) : null));
         }
         return result;
     }

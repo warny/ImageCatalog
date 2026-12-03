@@ -3,8 +3,12 @@ using System.Xml.Linq;
 
 namespace ImageCatalog.Formats.Metadata;
 
-/// <summary>Returns supported RDF properties with any recoverable structural warnings.</summary>
-public sealed record XmpMetadata(IReadOnlyDictionary<string, string> Fields, IReadOnlyList<string> Warnings);
+/// <summary>Preserves the selected language and the document's default text for a localized property.</summary>
+public sealed record XmpLanguageVariant(string Language, string? DefaultValue);
+
+/// <summary>Returns supported RDF properties with localized variants and recoverable structural warnings.</summary>
+public sealed record XmpMetadata(IReadOnlyDictionary<string, string> Fields, IReadOnlyList<string> Warnings,
+    IReadOnlyDictionary<string, XmpLanguageVariant>? Languages = null);
 
 /// <summary>Reads existing XMP in isolation from the writer and the analysis pipeline.</summary>
 public sealed class XmpSidecarReader
@@ -48,6 +52,8 @@ public sealed class XmpSidecarReader
             (resources.Length == 1 ? resources[0] : null);
         if (resource is null) return new(fields, ["Ressource RDF principale indéterminée."]);
         var localized = new Dictionary<string, int>(StringComparer.Ordinal);
+        var selectedLanguages = new Dictionary<string, string>(StringComparer.Ordinal);
+        var defaultTexts = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var description in resource)
         {
             foreach (var attribute in description.Attributes()) Add(attribute.Name, attribute.Value, attribute.Parent?.Attribute(XNamespace.Xml + "lang")?.Value);
@@ -70,7 +76,9 @@ public sealed class XmpSidecarReader
                 else warnings.Add($"Structure XMP non prise en charge pour {Labels.GetValueOrDefault(Names[property.Name], Names[property.Name])}.");
             }
         }
-        return new(fields, warnings.Distinct().ToArray());
+        var languages = selectedLanguages.ToDictionary(entry => entry.Key,
+            entry => new XmpLanguageVariant(entry.Value, defaultTexts.GetValueOrDefault(entry.Key)), StringComparer.Ordinal);
+        return new(fields, warnings.Distinct().ToArray(), languages);
 
         /// <summary>Retains the best localized scalar and reports conflicting duplicates.</summary>
         void Add(XName name, string raw, string? language = null)
@@ -78,6 +86,11 @@ public sealed class XmpSidecarReader
             if (!Names.TryGetValue(name, out var key)) return;
             var value = raw.Trim();
             if (value.Length == 0) return;
+            language = string.IsNullOrWhiteSpace(language) ? null : language.Trim();
+            bool retainLanguage = key is "Title" or "Description";
+            bool isDefault = language?.Equals("x-default", StringComparison.OrdinalIgnoreCase) == true;
+            if (retainLanguage && isDefault && !defaultTexts.TryAdd(key, value) && defaultTexts[key] != value)
+                warnings.Add($"Propriété XMP en double : {Labels.GetValueOrDefault(key, key)}.");
             int rank = language?.Equals("fr-FR", StringComparison.OrdinalIgnoreCase) == true ? 0 :
                 language?.Equals("fr", StringComparison.OrdinalIgnoreCase) == true ||
                 language?.StartsWith("fr-", StringComparison.OrdinalIgnoreCase) == true ? 1 :
@@ -86,6 +99,11 @@ public sealed class XmpSidecarReader
             {
                 fields[key] = value;
                 localized[key] = rank;
+                if (retainLanguage)
+                {
+                    if (language is not null) selectedLanguages[key] = isDefault ? "x-default" : language;
+                    else selectedLanguages.Remove(key);
+                }
             }
             else if (value != previous && rank == localized[key])
                 warnings.Add($"Propriété XMP en double : {Labels.GetValueOrDefault(key, key)}.");

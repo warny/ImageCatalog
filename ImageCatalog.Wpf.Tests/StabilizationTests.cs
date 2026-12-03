@@ -1,4 +1,6 @@
 using System.Collections.Concurrent;
+using ImageCatalog.Core;
+using ImageCatalog.Formats;
 using ImageCatalog.Formats.Metadata;
 using ImageCatalog.Wpf.Features.DirectoryNavigation;
 using ImageCatalog.Wpf.Features.ImageMetadata;
@@ -273,6 +275,61 @@ internal static partial class Program
         var valid = ImageMetadataReader.Consolidate(new Dictionary<string, string>(), xmp, new Dictionary<string, string>());
         Assert(valid.Single(field => field.Key == "GPSLongitude") is { Value: "12.5", Source: MetadataSource.SidecarXmp } &&
             valid.Single(field => field.Key == "GPSAltitude").Value == "-4.5", "Complete valid XMP GPS retains sidecar provenance and signed altitude");
+    }
+
+    /// <summary>Verifies writer compatibility, visible default text and cache policy for stable warnings.</summary>
+    private static async Task CheckLanguageVariantsAndWarningCacheAsync(string root)
+    {
+        string image = Path.Combine(root, "variantes.jpg");
+        using (var tiny = new ImageMagick.MagickImage(ImageMagick.MagickColors.White, 2, 2))
+            tiny.Write(image, ImageMagick.MagickFormat.Jpeg);
+        string xmp = Path.ChangeExtension(image, ".xmp");
+        await File.WriteAllTextAsync(xmp, """
+            <r:RDF xmlns:r="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:d="http://purl.org/dc/elements/1.1/">
+              <r:Description r:about="">
+                <d:description><r:Alt><r:li xml:lang="fr-FR">Description localisée</r:li>
+                  <r:li xml:lang="x-default">Ancienne description</r:li></r:Alt></d:description>
+              </r:Description>
+            </r:RDF>
+            """);
+        await new XmpSidecarWriter().WriteAsync(image, new PhotoText("Titre", "Dernière analyse",
+            ["photo", "lumière", "nature"]), null, default);
+        var recorded = await new ImageMetadataReader().ReadAsync(image, new(xmp), default);
+        var field = recorded.Fields.Single(item => item.Key == "Description");
+        Assert(field is { Value: "Description localisée", Language: { Language: "fr-FR", DefaultValue: "Dernière analyse" } },
+            "Reanalysis preserves the preferred French translation and exposes the new default value");
+        var lines = FrenchMetadataFormatter.Format(recorded).SelectMany(group => group.Lines).ToArray();
+        Assert(lines.Any(line => line is { Label: "Description (fr-FR)", Value: "Description localisée" }) &&
+            lines.Any(line => line is { Label: "Description (x-default)", Value: "Dernière analyse" }),
+            "The consultation view identifies each language variant without switching linguistic priority");
+
+        File.WriteAllText(xmp, "<bad");
+        int reads = 0;
+        var reader = new ImageMetadataReader();
+        var service = new ImageMetadataService((path, sidecar, token) =>
+        {
+            Interlocked.Increment(ref reads);
+            return reader.ReadAsync(path, sidecar, token);
+        });
+        var first = await service.LoadAsync(image, new(xmp), default);
+        var second = await service.LoadAsync(image, new(xmp), default);
+        Assert(reads == 1 && first.WarningsAreStable && second.Warnings.Any(warning => warning.Contains("XMP illisible", StringComparison.Ordinal)),
+            "A malformed unchanged XMP reuses its stable warning at the next hover");
+        RewriteWithSameStamp(xmp, "<z/>");
+        service.Invalidate([image]);
+        var repaired = await service.LoadAsync(image, new(xmp), default);
+        Assert(reads == 2 && repaired.Warnings.All(warning => !warning.Contains("XMP illisible", StringComparison.Ordinal)),
+            "Explicit invalidation rereads a repaired XMP even when the file stamp is unchanged");
+
+        int transientReads = 0;
+        var unavailable = new ImageMetadataService((_, _, _) =>
+        {
+            Interlocked.Increment(ref transientReads);
+            return Task.FromResult(new ConsultedMetadata([], ["XMP verrouillé"]));
+        });
+        await unavailable.LoadAsync(image, new(xmp), default);
+        await unavailable.LoadAsync(image, new(xmp), default);
+        Assert(transientReads == 2, "A transient access warning never becomes a persistent cache entry");
     }
 
     /// <summary>Creates a minimal consultation result with a sidecar title.</summary>
