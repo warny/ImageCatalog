@@ -1,10 +1,18 @@
 # AGENTS Guidelines
 
-This project targets **.NET 9**.
+This project targets **.NET 10**.
 
 ---
 
-## Documentation  
+## Documentation
+
+### Mandatory project reference
+- **Before any analysis, implementation, refactoring, bug fix or review**, read [FONCTIONNEMENT.md](FONCTIONNEMENT.md) to understand the current architecture, processing stages, interfaces, persistence, XMP semantics and operational constraints.
+- **After every modification to the project**, update **FONCTIONNEMENT.md in the same commit or pull request** so it accurately describes the resulting implementation, including changed features, behavior, interfaces, options, limitations, and tests. If the change has no observable effect, review the document and explicitly confirm that no content change is necessary in the change summary; do not make a misleading edit.
+- Keep [README.md](README.md) consistent with FONCTIONNEMENT.md and the actual code. The source code is authoritative when documentation disagrees.
+- This project targets **.NET 10**; keep the framework setting and version descriptions aligned.
+
+### Code documentation
 - All classes and methods **must be documented in English**, including private ones.  
 - Methods that handle **data streams** or **binary data transformations** must include clear comments.  
 
@@ -51,5 +59,6 @@ where yyyy-mm-dd is the current date and (x) is the file index if several files 
 
 Report:
 - list of modified files,
+- confirmation that FONCTIONNEMENT.md was reviewed and updated, or a justification when no content change was needed,
 - summary of improvements,
 - any manual follow-up required (e.g. updating GitHub “About” panel).
