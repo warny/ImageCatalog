@@ -25,6 +25,8 @@ public sealed class NetworkLocations(INetworkShareProvider provider)
     private readonly Dictionary<string, string[]> listedShares = new(StringComparer.OrdinalIgnoreCase);
     private readonly SemaphoreSlim slots = new(2);
 
+    public event Action<NetworkComputer>? ComputerKnown;
+
     /// <summary>Returns a thread-safe snapshot of known servers.</summary>
     public NetworkComputer[] Computers()
     {
@@ -34,20 +36,25 @@ public sealed class NetworkLocations(INetworkShareProvider provider)
     /// <summary>Adds provenance to a server, using the existing spelling when available.</summary>
     public NetworkComputer Remember(string server, ServerOrigin origin)
     {
+        NetworkComputer result;
         lock (computers)
         {
             var existing = computers.GetValueOrDefault(server);
-            return computers[server] = new(existing?.Name ?? server, (existing?.Origin ?? 0) | origin);
+            result = new(existing?.Name ?? server, (existing?.Origin ?? 0) | origin);
+            if (existing == result) return result;
+            computers[server] = result;
         }
+        ComputerKnown?.Invoke(result);
+        return result;
     }
 
     /// <summary>Remembers a share successfully opened during this session.</summary>
     public void Visit(UncPath path)
     {
         if (path.Share is not { } share) return;
+        Remember(path.Server, ServerOrigin.Visited);
         lock (computers)
         {
-            Remember(path.Server, ServerOrigin.Visited);
             if (!visitedShares.TryGetValue(path.Server, out var names))
                 visitedShares.Add(path.Server, names = new(StringComparer.OrdinalIgnoreCase));
             names.Add(share);

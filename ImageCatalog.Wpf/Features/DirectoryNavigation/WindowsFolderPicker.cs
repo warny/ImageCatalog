@@ -12,4 +12,3 @@ public sealed class WindowsFolderPicker : IFolderPicker
         return dialog.ShowDialog(System.Windows.Application.Current.MainWindow) == true ? dialog.FolderName : null;
     }
 }
-

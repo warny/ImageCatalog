@@ -6,12 +6,12 @@
             <TextBlock DockPanel.Dock="Top" Text="Dossiers" Margin="0,0,0,8"/>
             <TextBlock DockPanel.Dock="Top" Text="{Binding Error}" Foreground="{StaticResource ErrorBrush}" TextWrapping="Wrap"/>
             <TreeView ItemsSource="{Binding Roots}" BorderThickness="0" AutomationProperties.Name="Dossiers"
-                      VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling">
+                      TreeViewItem.Selected="OnTreeItemSelected">
                 <TreeView.ItemContainerStyle>
                     <Style TargetType="TreeViewItem">
                         <Setter Property="IsExpanded" Value="{Binding IsExpanded, Mode=TwoWay}"/>
                         <Setter Property="IsSelected" Value="{Binding IsSelected, Mode=TwoWay}"/>
-                        <Setter Property="Focusable" Value="{Binding IsDirectory}"/>
+                        <Setter Property="Focusable" Value="{Binding IsContainer}"/>
                     </Style>
                 </TreeView.ItemContainerStyle>
                 <TreeView.ItemTemplate>
