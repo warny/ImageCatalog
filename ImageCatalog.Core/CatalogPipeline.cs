@@ -8,7 +8,8 @@ namespace ImageCatalog.Core;
 /// Pipeline for processing image files with AI analysis.
 /// Reads images, analyzes them with an AI model, and writes metadata to XMP sidecar files.
 /// </summary>
-public sealed class CatalogPipeline(IImageFileFactory factory, IPhotoIntelligence ai, Action<string>? log = null)
+public sealed class CatalogPipeline(IImageFileFactory factory, IPhotoIntelligence ai, Action<string>? log = null,
+    FaceDetectionService? faceDetection = null, Action<IReadOnlyList<PhotoFaceDetection>>? facesDetected = null)
 {
     /// <summary>
     /// Runs the complete image analysis pipeline.
@@ -40,7 +41,26 @@ public sealed class CatalogPipeline(IImageFileFactory factory, IPhotoIntelligenc
         var reportingGate = new object();
         var completed = 0;
         var lastPercent = 0;
-        var plannedStages = dryRun ? 4 : 6;
+        int faceStages = faceDetection is null ? 0 : 1;
+        var plannedStages = (dryRun ? 4 : 6) + faceStages;
+        Dictionary<string, SourceStamp>? detectedSources = null;
+        if (faceDetection is not null)
+        {
+            progress?.Report(new(AnalysisPhase.DetectFaces, files.Count, 0, files.Count, null, 0));
+            var detections = await faceDetection.DetectAsync(files, ct, (path, count) =>
+                progress?.Report(new(AnalysisPhase.DetectFaces, files.Count, count, files.Count, path,
+                    (int)(100L * count / files.Count / plannedStages))));
+            var failure = detections.FirstOrDefault(item => item.Error is not null);
+            if (failure is not null) throw new InvalidDataException($"Détection impossible pour {failure.Path} : {failure.Error}");
+            var results = Array.AsReadOnly(detections.Select(item => item.Detection!).ToArray());
+            facesDetected?.Invoke(results);
+            detectedSources = results.ToDictionary(item => item.Path, item => item.Stamp, StringComparer.Ordinal);
+            foreach (var path in files)
+            {
+                ct.ThrowIfCancellationRequested();
+                VerifySource(path, detectedSources[path]);
+            }
+        }
         var isResuming = state.Photos.Count > 0;
         var reusedWrites = 0;
 
@@ -54,7 +74,7 @@ public sealed class CatalogPipeline(IImageFileFactory factory, IPhotoIntelligenc
                 if (advance) completed++;
                 var fraction = workItems == 0 ? 0 : (double)completed / workItems;
                 var percent = phase == AnalysisPhase.Complete ? 100 :
-                    int.Clamp((int)(100 * (stage + fraction) / plannedStages), lastPercent, 99);
+                    int.Clamp((int)(100 * (faceStages + stage + fraction) / plannedStages), lastPercent, 99);
                 lastPercent = percent;
                 progress.Report(new(phase, files.Count, completed, workItems, path, percent, indeterminate, fileChanged, reusedWrites, isResuming));
             }
@@ -94,6 +114,8 @@ public sealed class CatalogPipeline(IImageFileFactory factory, IPhotoIntelligenc
                 await Parallel.ForEachAsync(files, new ParallelOptions { MaxDegreeOfParallelism = settings.Readers, CancellationToken = ct }, async (path, token) =>
                 {
                     var stamp = SourceStamp.Read(path);
+                    if (detectedSources is not null && stamp != detectedSources[path])
+                        throw new IOException($"Image modifiée depuis la détection : {path}");
                     await stateGate.WaitAsync(token);
                     bool cached;
                     try { cached = state.Photos.TryGetValue(path, out var value) && value.Stamp == stamp && value.Initial?.ExifData is not null && IsUsable(value.Initial); }
