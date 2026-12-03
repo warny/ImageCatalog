@@ -75,6 +75,7 @@ public sealed class SettingsEditor : ViewModel
         Naming = preferences.Naming;
         StatePath = preferences.StatePath;
         DryRun = preferences.DryRun;
+        DetectFaces = preferences.DetectFaces;
         Save = new(SaveAsync, () => !saving, errors);
     }
 
@@ -88,6 +89,7 @@ public sealed class SettingsEditor : ViewModel
     public string TimeoutSeconds { get; set; }
     public string Naming { get; set; }
     public string StatePath { get; set; }
+    public bool DetectFaces { get; set; }
     public bool DryRun { get; set; }
     public bool CanEdit => !saving;
     public string? Error { get; private set; }
@@ -100,7 +102,7 @@ public sealed class SettingsEditor : ViewModel
         Parse(Readers, "Lecteurs parallèles"), Parse(AiWorkers, "Traitements IA parallèles"),
         Parse(QueueCapacity, "Capacité de la file"), Parse(ContextWindow, "Fenêtre de contexte"),
         Parse(ContextBatchChars, "Taille des lots"), Parse(TimeoutSeconds, "Délai HTTP"),
-        Naming, StatePath.Trim(), DryRun);
+        Naming, StatePath.Trim(), DryRun, DetectFaces);
 
     /// <summary>Converts an integer field or identifies the invalid field.</summary>
     private static int Parse(string value, string label) =>

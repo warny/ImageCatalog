@@ -26,6 +26,7 @@
                     <RowDefinition Height="Auto"/>
                     <RowDefinition Height="Auto"/>
                     <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
                 </Grid.RowDefinitions>
                 <Label Grid.Row="0" Content="Adresse du serveur Ollama" Target="{Binding ElementName=UrlBox}" Margin="0,3,8,3"/>
                 <TextBox Grid.Row="0" Grid.Column="1" x:Name="UrlBox" Text="{Binding Url, UpdateSourceTrigger=PropertyChanged}" Margin="0,3" Padding="4"/>
@@ -53,6 +54,8 @@
                 <TextBox Grid.Row="9" Grid.Column="1" x:Name="StatePathBox" Text="{Binding StatePath, UpdateSourceTrigger=PropertyChanged}" Margin="0,3" Padding="4"/>
                 <CheckBox Grid.Row="10" Grid.ColumnSpan="2" Content="Simulation (aucune écriture XMP)"
                           IsChecked="{Binding DryRun}" Margin="5,8,0,0"/>
+                <CheckBox Grid.Row="11" Grid.ColumnSpan="2" Content="Détecter les visages avant l’analyse"
+                          IsChecked="{Binding DetectFaces}" Margin="5,8,0,0"/>
             </Grid>
         </ScrollViewer>
     </DockPanel>

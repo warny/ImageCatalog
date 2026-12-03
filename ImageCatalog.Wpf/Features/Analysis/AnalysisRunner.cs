@@ -1,3 +1,4 @@
+using ImageCatalog.Faces;
 using System.IO;
 using System.Net.Http;
 using ImageCatalog.Core;
@@ -9,7 +10,7 @@ namespace ImageCatalog.Wpf.Features.Analysis;
 
 /// <summary>Captures a run's inputs before control is returned to the user.</summary>
 public sealed record AnalysisRequest(string Directory, IReadOnlyList<string> Files, string Instruction,
-    CatalogPreferences Preferences, bool Force);
+    CatalogPreferences Preferences, bool Force, bool FacesOnly = false);
 
 /// <summary>Executes an independent run with its own cancellation and reporting.</summary>
 public interface IAnalysisRunner
@@ -34,6 +35,23 @@ public sealed class AnalysisRunner(
         Action<string> diagnostic, CancellationToken token)
     {
         var preferences = request.Preferences;
+        using var detector = preferences.DetectFaces || request.FacesOnly ? new YuNetFaceDetector() : null;
+        var faces = detector is null ? null : new FaceDetectionService(detector);
+        if (request.FacesOnly)
+        {
+            progress.Report(new(AnalysisPhase.DetectFaces, request.Files.Count, 0, request.Files.Count, null, 0));
+            var results = await faces!.DetectAsync(request.Files, token, (path, count) =>
+                progress.Report(new(AnalysisPhase.DetectFaces, request.Files.Count, count, request.Files.Count, path,
+                    int.Min(99, (int)(100L * count / request.Files.Count)))));
+            var errors = results.Where(item => item.Error is not null).ToArray();
+            foreach (var item in errors)
+                diagnostic($"{item.Path} : {item.Error}");
+            progress.Report(new(AnalysisPhase.Complete, results.Count, results.Count, results.Count, null, 100,
+                Faces: results.Sum(item => item.Detection?.Faces.Count ?? 0), FaceErrors: errors.Length,
+                FirstFaceError: errors.FirstOrDefault() is { } first ? $"{first.Path} : {first.Error}" : null));
+            return;
+        }
+
         var url = preferences.Validate();
         IImageFileFactory factory = factoryProvider?.Invoke(preferences) ??
             new ImageFileFactory(new XmpSidecarWriter(preferences.Naming == "append"));
@@ -46,7 +64,7 @@ public sealed class AnalysisRunner(
         using var http = new HttpClient { BaseAddress = url, Timeout = TimeSpan.FromSeconds(preferences.TimeoutSeconds) };
         IPhotoIntelligence ai = intelligenceProvider?.Invoke(http, preferences) ??
             new OllamaClient(http, preferences.Model, preferences.ContextWindow);
-        var pipeline = new CatalogPipeline(factory, ai, diagnostic);
+        var pipeline = new CatalogPipeline(factory, ai, diagnostic, faces);
         var outcome = await session.ExecuteAsync(pipeline, request.Files, preferences.PipelineSettings(request.Instruction),
             preferences.DryRun, token, progress);
         progress.Report(new(AnalysisPhase.Complete, request.Files.Count, request.Files.Count, request.Files.Count,

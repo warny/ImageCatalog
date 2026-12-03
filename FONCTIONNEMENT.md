@@ -326,3 +326,82 @@ Les coordonnées et l’altitude GPS sont normalisées avec leurs références d
 Les titres et descriptions XMP indiquent la langue de la valeur affichée. La valeur `x-default` apparaît sur une ligne séparée lorsqu’elle diffère. L’ordre de lecture reste fr-FR, autres variantes françaises, x-default, puis première valeur disponible. Le writer continue à actualiser x-default sans supprimer les variantes existantes. Afficher x-default en priorité changerait le choix des textes localisés venant d’autres logiciels, même hors réanalyse.
 
 Les avertissements structurels XMP et les XML durablement invalides peuvent utiliser le cache si les deux empreintes restent vérifiables et stables. Les erreurs d’accès transitoires et les lectures instables restent hors cache. Une invalidation explicite rend les fichiers réparés relisibles même sans changement d’empreinte. Le budget de 4 Mio estime les données retenues dans le cache. Il ne couvre pas la mémoire globale du module, les fiches visibles ou les buffers de lecture.
+
+## Détection locale des visages
+
+`ImageCatalog.Faces` assemble Magick.NET et ONNX Runtime 1.23.2 (CPU).
+Le projet Core définit `IFaceDetector`, `IFacePreviewExtractor`, les résultats légers et
+`FaceDetectionService`, sans dépendance d’inférence. Le CLI et WPF composent les
+implémentations. Une session YuNet est réutilisée par traitement. Le service traite au
+plus deux photographies à la fois et le runtime utilise un thread par opération.
+Un appel natif engagé conserve son créneau jusqu’à son retour, y compris si une
+annulation est demandée.
+
+Le modèle YuNet 2023mar est distribué sous licence MIT avec ses poids de 232 589 octets
+dans `Models/face_detection_yunet_2023mar.onnx`, à côté des exécutables.
+SHA-256 `8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4`.
+Le chargement est explicite et vérifie l’empreinte avant d’ouvrir la session.
+Le modèle manquant, l’empreinte incorrecte, le modèle incompatible et le runtime natif
+indisponible produisent des diagnostics distincts. Les références à l’objet Git LFS
+officiel, à la licence et au post-traitement OpenCV figurent dans `Models/SOURCES.md`.
+
+Le décodeur ouvre l’original en lecture seule et force le codec correspondant à son
+extension JPEG, PNG, GIF ou BMP. Il contrôle l’en-tête avant le décodage et borne
+l’entrée à 96 Mio, 16 000 pixels par côté et 64 millions de pixels. Il lit la première
+trame et applique une fois l’orientation EXIF. L’image complète est redimensionnée
+proportionnellement et placée en haut à gauche d’un tenseur BGR brut NCHW
+`1 × 3 × 640 × 640` complété par des zéros. YuNet produit des cartes aux pas
+8, 16 et 32. Les têtes sont validées, le seuil de confiance est 0,75 et le filtrage
+des chevauchements utilise une IoU de 0,30 dans un ordre stable. Les boîtes sont
+tronquées aux bords utiles et normalisées sur l’image complète orientée. L’origine
+est en haut à gauche. Les coordonnées sont comprises entre 0 et 1.
+Le score exprime la confiance dans la détection. Le portrait PNG est extrait à la
+demande sans marge ajoutée, en préservant ses proportions, jusqu’à 256 pixels sur
+le côté long. Le service vérifie la taille et la date UTC avant et après le travail.
+Une modification qui préserve les deux attributs peut échapper à la vérification.
+
+`--faces-only` utilise les filtres et la récursion habituels, y compris l’exclusion
+des caches de miniatures. Il retourne un bilan et les résultats par photo en JSON
+sur stdout. Une photo en échec est distincte d’une photo sans visage et les autres
+photos restent traitées. Le code de sortie est 1 si une photo échoue et 130 après
+Ctrl+C. `--detect-faces`, `--dry-run` et `--force` sont incompatibles avec
+`--faces-only`. Le mode autonome fonctionne sans Ollama et sans ouverture de
+session sémantique. Dans WPF, **Détecter les visages** utilise la sélection capturée,
+affiche un bilan et réutilise la commande d’annulation.
+
+L’option CLI `--detect-faces` et le réglage WPF **Détecter les visages avant
+l’analyse** ajoutent une barrière avant la phase sémantique, y compris en simulation.
+Un échec de détection arrête le pipeline avant Ollama et avant les XMP. Après
+la détection, les empreintes des originaux sont vérifiées globalement, puis lors
+de leur prise en charge par le pipeline. Une analyse désactivée conserve le chemin
+historique de traitement. La clé de configuration sémantique est inchangée et
+une reprise activée recommence la détection. Aucun nom, portrait ou résultat de
+détection n’est écrit dans le checkpoint ou les XMP. La persistance des personnes
+et les associations confirmées sont réservées aux issues #10 à #13.
+
+Le benchmark exécute une inférence réelle et rapporte les temps par étape, un pic
+managé échantillonné et le pic du jeu de travail du processus. Exemple depuis le dépôt.
+
+```powershell
+dotnet run --project ImageCatalog.Tests -c Release -- --face-benchmark "D:\Photos" 640 2
+```
+
+Le test moteur utilise un portrait NASA du domaine public, une composition dérivée
+et des images synthétiques pour la géométrie, les orientations et les cas d’erreur.
+Les séries de débit locales de 100 et 500 fichiers répètent le même JPEG NASA de
+320 × 320. Elles renseignent sur le débit CPU, sans mesurer la précision, ni le
+coût sur de grands originaux ou sur SMB.
+
+| JPEG répétés | Contenu utile | Travailleurs | Durée | Photos/s | Médiane/photo | P95/photo |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 100 | 320 px | 1 | 1,88 s | 53,2 | 15,7 ms | 27,0 ms |
+| 100 | 640 px | 1 | 4,42 s | 22,6 | 34,9 ms | 83,0 ms |
+| 100 | 640 px | 2 | 3,33 s | 30,0 | 63,8 ms | 116,6 ms |
+| 500 | 640 px | 2 | 10,55 s | 47,4 | 34,7 ms | 76,1 ms |
+
+Sur le lot de 500, l’ouverture du modèle a pris 48,5 ms et une extraction de
+portrait 9,6 ms. Les temps cumulés des deux travailleurs sont de 47 ms pour
+l’ouverture des fichiers, 2,45 s pour le décodage, 18 ms pour l’orientation,
+11,70 s pour la préparation, 6,42 s pour l’inférence et 384 ms pour le
+post-traitement. Le pic managé échantillonné était de 56,6 Mio et le pic du jeu
+de travail de 199 Mio. Les 500 copies ont chacune produit une détection.

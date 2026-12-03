@@ -126,3 +126,21 @@ dotnet publish ImageCatalog.Cli -c Release -r win-x64 --self-contained true -o p
 ```
 
 Les binaires Windows ne sont pas inclus ; les sources et la solution permettent de les construire avec la commande ci-dessus.
+
+## Détection locale des visages
+
+La détection est facultative. Dans WPF, **Détecter les visages** travaille sur le
+dossier affiché. Le réglage **Détecter les visages avant l’analyse** ajoute cette
+phase avant le premier appel Ollama.
+
+```powershell
+ImageCatalog.Cli --directory "D:\Photos" --faces-only
+ImageCatalog.Cli --directory "D:\Photos" --detect-faces
+```
+
+`--faces-only` renvoie un bilan JSON sur stdout, avec rectangles, scores et
+échecs par photographie. Il fonctionne sans Ollama. YuNet tourne localement sur
+CPU, avec son modèle MIT fourni dans `Models/`. Les coordonnées se rapportent
+à l’original orienté. L’étape détecte des emplacements de visages et la détection
+est refaite lorsqu’une analyse activée reprend. Voir les détails et les commandes
+de benchmark dans [FONCTIONNEMENT.md](FONCTIONNEMENT.md#détection-locale-des-visages).

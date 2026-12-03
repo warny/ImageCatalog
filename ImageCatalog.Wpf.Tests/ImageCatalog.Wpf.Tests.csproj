@@ -27,4 +27,7 @@
     <Compile Include="../ImageCatalog.Wpf/Features/Settings/PreferencesStore.cs" Link="Desktop/PreferencesStore.cs" />
     <Compile Include="../ImageCatalog.Wpf/Features/Analysis/*.cs" Link="Desktop/%(Filename)%(Extension)" />
   </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\ImageCatalog.Faces\ImageCatalog.Faces.csproj" />
+  </ItemGroup>
 </Project>

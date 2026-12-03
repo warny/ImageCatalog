@@ -55,7 +55,7 @@ public partial class App : Application
         };
         using var analysis = new AnalysisViewModel(directory, () => settings.Current, () => prompt.Instruction, new AnalysisRunner(), errors);
         analysis.CompanionWritten += metadata.CompanionWritten;
-        var toolbar = new ToolbarViewModel(path.Browse, path.Reload, analysis.Analyze, analysis.Reanalyze, analysis.Cancel, settings.Edit);
+        var toolbar = new ToolbarViewModel(path.Browse, path.Reload, analysis.Analyze, analysis.Reanalyze, analysis.DetectFaces, analysis.Cancel, settings.Edit);
         using var status = new StatusBarViewModel(analysis, gallery, settings, directory);
         var window = new MainWindow { DataContext = new MainWindowViewModel(toolbar, path, tree, prompt, gallery, status) };
         MainWindow = window;

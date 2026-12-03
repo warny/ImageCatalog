@@ -15,6 +15,8 @@
                         AutomationProperties.Name="Analyser ou reprendre" Command="{Binding Analyze}"/>
                 <Button Style="{StaticResource IconButton}" Content="&#xE777;" ToolTip="Repartir de zéro et écarter les états compatibles de la reprise automatique. Utilisez Analyser pour reprendre."
                         AutomationProperties.Name="Forcer une réanalyse" Command="{Binding Reanalyze}"/>
+                <Button Style="{StaticResource IconButton}" Content="&#xE77B;" ToolTip="Détecter les visages"
+                        AutomationProperties.Name="Détecter les visages" Command="{Binding DetectFaces}"/>
                 <Button Style="{StaticResource IconButton}" Content="&#xE71A;" ToolTip="Annuler l’analyse"
                         AutomationProperties.Name="Annuler l’analyse" Command="{Binding Cancel}"/>
             </StackPanel>

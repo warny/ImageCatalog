@@ -13,6 +13,12 @@ using ImageCatalog.Formats;
 using ImageCatalog.Ollama;
 using ImageMagick;
 
+if (args is ["--face-benchmark", var sampleDirectory, var edge, var workers])
+{
+    await ImageCatalog.Tests.FaceTests.BenchmarkAsync(sampleDirectory, int.Parse(edge), int.Parse(workers));
+    return;
+}
+
 if (args is ["--exit-during-write", var folder])
 {
     await ImageCatalog.Tests.RecoveryTests.ExitDuringWriteAsync(folder);
@@ -337,6 +343,7 @@ try
     await ImageCatalog.Tests.RecoveryTests.CheckRevalidationAsync(root, exifPath, Assert);
     await ImageCatalog.Tests.RecoveryTests.CheckPrimaryExceptionAsync(root, exifPath, Assert);
     await ImageCatalog.Tests.StateStoreRetryTests.RunAsync(root, Assert);
+    await ImageCatalog.Tests.FaceTests.RunAsync(root, Assert);
     if (args.Contains("--checkpoint-benchmark", StringComparer.Ordinal))
         foreach (var size in (int[])[50, 200, 500])
             await ImageCatalog.Tests.RecoveryTests.BenchmarkAsync(root, exifPath, size, Assert);

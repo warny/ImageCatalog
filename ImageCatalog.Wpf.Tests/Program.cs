@@ -35,6 +35,7 @@ internal static partial class Program
             await CancelObsoleteThumbnailAsync();
             await CheckPreferencesAsync(root.FullName);
             await CheckCommandSnapshotAsync();
+            await CheckStandaloneFacesAsync(root.FullName);
             await CheckCleanupWarningAsync();
             await CheckAnalysisAsync(root.FullName);
             await CheckStatePathsAsync(root.FullName);
@@ -473,6 +474,22 @@ internal static partial class Program
         await model.StopAsync();
         Assert(runner.Token.IsCancellationRequested && model.Message?.Contains("annulée", StringComparison.Ordinal) == true &&
             !model.Cancel.CanExecute(null), "Propagate cancellation and release the run");
+    }
+
+    /// <summary>Runs standalone desktop detection with deliberately unusable semantic preferences.</summary>
+    private static async Task CheckStandaloneFacesAsync(string root)
+    {
+        var folder = Directory.CreateDirectory(Path.Combine(root, "standalone-faces")).FullName;
+        var path = Path.Combine(folder, "blank.png");
+        using (var image = new MagickImage(MagickColors.Gray, 128, 128))
+            await image.WriteAsync(path);
+        using var directory = new DirectorySession(new DirectoryBrowser());
+        await directory.SelectAsync(folder);
+        using var model = new AnalysisViewModel(directory,
+            () => new CatalogPreferences(Url: "invalide", Model: "", StatePath: ""), () => "", new AnalysisRunner());
+        await model.DetectFaces.ExecuteAsync();
+        Assert(model.Error is null && model.Progress is { Phase: AnalysisPhase.Complete, Faces: 0, FaceErrors: 0 } &&
+            Directory.GetFiles(folder).SequenceEqual([path]), "Desktop standalone detection bypasses Ollama and semantic artifacts");
     }
 
     /// <summary>Checks that a cleanup warning is presented after successful writes.</summary>

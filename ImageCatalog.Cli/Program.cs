@@ -1,3 +1,5 @@
+using System.Text.Json;
+using ImageCatalog.Faces;
 using CommandLine;
 using ImageCatalog.Cli;
 using ImageCatalog.Core;
@@ -24,10 +26,27 @@ static async Task<int> Run(Options o)
         // Ensure the source directory exists
         if (!Directory.Exists(o.Directory)) throw new DirectoryNotFoundException(o.Directory);
 
-        var url = AnalysisDefaults.ValidateEndpoint(o.Url, o.Naming, o.Timeout, o.ContextWindow);
+        if (o.FacesOnly && (o.DetectFaces || o.DryRun || o.Force))
+            throw new ArgumentException("--faces-only est incompatible avec --detect-faces, --dry-run et --force.");
 
+        var url = o.FacesOnly ? null : AnalysisDefaults.ValidateEndpoint(o.Url, o.Naming, o.Timeout, o.ContextWindow);
         var files = ImageSelection.Enumerate(o.Directory, stop.Token, o.Recursive,
             o.IncludeExtensions, o.ExcludeExtensions, o.IncludePattern, o.ExcludePattern, thumbnails);
+
+        if (o.FacesOnly)
+        {
+            using var standalone = files.Length == 0 ? null : new YuNetFaceDetector();
+            IReadOnlyList<FaceDetectionOutcome> results = standalone is null ? [] :
+                await new FaceDetectionService(standalone).DetectAsync(files, stop.Token);
+            var successful = results.Where(item => item.Detection is not null).ToArray();
+            Console.WriteLine(JsonSerializer.Serialize(new
+            {
+                Photos = results.Count, Successful = successful.Length, WithFaces = successful.Count(item => item.Detection!.Faces.Count != 0),
+                WithoutFaces = successful.Count(item => item.Detection!.Faces.Count == 0),
+                Failed = results.Count - successful.Length, Faces = successful.Sum(item => item.Detection!.Faces.Count), Results = results
+            }));
+            return successful.Length == results.Count ? 0 : 1;
+        }
 
         // Log count of retained images
         Console.WriteLine($"Images retenues : {files.Length}");
@@ -38,9 +57,10 @@ static async Task<int> Run(Options o)
         // Create ImageFileFactory with naming strategy for sidecar management
         var factory = new ImageFileFactory(new XmpSidecarWriter(o.Naming == "append"));
 
-        var key = RunConfigurationKey.Create(o.Directory, o.Model, url, o.Instruction, o.ContextBatchChars,
+        var key = RunConfigurationKey.Create(o.Directory, o.Model, url!, o.Instruction, o.ContextBatchChars,
             o.ContextWindow, o.Naming, o.IncludeExtensions, o.ExcludeExtensions, o.IncludePattern, o.ExcludePattern, o.Recursive);
 
+        using var detector = o.DetectFaces ? new YuNetFaceDetector() : null;
         var extensions = ImageSelection.ExtensionsForStateValidation;
         var statePath = StateSession.Resolve(o.State, o.Directory, extensions);
         using var session = await StateSession.OpenActiveAsync(statePath, key, o.Force, factory, files, extensions, stop.Token);
@@ -49,7 +69,9 @@ static async Task<int> Run(Options o)
         using var http = new HttpClient { BaseAddress = url, Timeout = TimeSpan.FromSeconds(o.Timeout) };
 
         // Initialize CatalogPipeline with factory, Ollama client, and console logger
-        var pipeline = new CatalogPipeline(factory, new OllamaClient(http, o.Model, o.ContextWindow), Console.WriteLine);
+        var pipeline = new CatalogPipeline(factory, new OllamaClient(http, o.Model, o.ContextWindow), Console.WriteLine,
+            detector is null ? null : new FaceDetectionService(detector),
+            results => Console.WriteLine($"Détection locale : {results.Count} photos, {results.Sum(item => item.Faces.Count)} visages."));
 
         // Execute the main catalog processing pipeline
         if (session.State.Photos.Count > 0) Console.WriteLine($"Reprise du traitement précédent : {session.Path}");
@@ -65,7 +87,7 @@ static async Task<int> Run(Options o)
 
     // Handle graceful cancellation while preserving state
     catch (OperationCanceledException) when (stop.IsCancellationRequested) { 
-        Console.Error.WriteLine("Interrompu ; état de reprise conservé."); 
+        Console.Error.WriteLine(o.FacesOnly ? "Détection annulée." : "Interrompu ; état de reprise conservé.");
         return 130; 
     }
 
