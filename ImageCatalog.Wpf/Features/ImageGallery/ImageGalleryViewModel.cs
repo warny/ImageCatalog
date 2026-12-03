@@ -25,7 +25,7 @@ public sealed class ImageGalleryViewModel : ViewModel, IDisposable
 
     public GalleryZoom Zoom { get; }
     public int ImageCount => images.Length;
-    public double TileWidth => 184 * Zoom.Percent / 100.0;
+    public double TileWidth => double.Min(184 * Zoom.Percent / 100.0, double.Max(1, viewportWidth - 8));
     public double TileHeight => TileWidth * 0.75;
     public bool IsLoading => directory.IsLoading;
     public string? EmptyMessage => ImageCount > 0 ? null : IsLoading ? "Chargement du dossier…" :
@@ -36,7 +36,10 @@ public sealed class ImageGalleryViewModel : ViewModel, IDisposable
     /// <summary>Reflows rows when the viewport width changes.</summary>
     public void SetViewportWidth(double width)
     {
+        if (viewportWidth == width) return;
         viewportWidth = width;
+        Notify(nameof(TileWidth));
+        Notify(nameof(TileHeight));
         Reflow();
     }
 
