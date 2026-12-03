@@ -27,8 +27,7 @@ public sealed class CatalogPipeline(IImageFileFactory factory, IPhotoIntelligenc
     public async Task RunAsync(IReadOnlyList<string> files, RunSettings settings, StateStore store,
         RunState state, bool dryRun, CancellationToken cancellationToken)
     {
-        if (settings.Readers < 1 || settings.AiWorkers < 1 || settings.QueueCapacity < 1 || settings.ContextBatchChars < 2000)
-            throw new ArgumentOutOfRangeException(nameof(settings));
+        AnalysisDefaults.ValidateWorkers(settings);
         if (files.Count == 0) return;
         if (files.Select(factory.SidecarPath).Distinct(StringComparer.OrdinalIgnoreCase).Count() != files.Count)
             throw new InvalidOperationException("Plusieurs images partagent le même XMP. Utiliser --sidecar-naming append.");
