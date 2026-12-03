@@ -147,6 +147,12 @@ public sealed class DirectorySession(IDirectoryBrowser browser) : ViewModel, IDi
     /// <summary>Refreshes the current directory and signals that its immediate tree neighbors should be refreshed.</summary>
     public Task RefreshAsync() => Current is { } current ? ScanAsync(current.Path, refresh: true) : Task.CompletedTask;
 
+    /// <summary>Refreshes a completed analysis folder only while it is still the active physical view.</summary>
+    internal Task RefreshAfterAnalysisAsync(string path, CancellationToken token) =>
+        !token.IsCancellationRequested && !IsLoading && Virtual is null &&
+        string.Equals(Current?.Path, path, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal)
+            ? ScanAsync(path, refresh: true, token) : Task.CompletedTask;
+
     /// <inheritdoc />
     public void SelectVirtual(VirtualLocation location)
     {
@@ -162,14 +168,14 @@ public sealed class DirectorySession(IDirectoryBrowser browser) : ViewModel, IDi
     }
 
     /// <summary>Starts a new generation and publishes only the result of the latest scan.</summary>
-    private async Task ScanAsync(string path, bool refresh)
+    private async Task ScanAsync(string path, bool refresh, CancellationToken token = default)
     {
         var previous = active;
         Generation++;
         IsRefresh = refresh;
         Virtual = null;
         AttemptedPath = path;
-        using var request = new CancellationTokenSource();
+        using var request = CancellationTokenSource.CreateLinkedTokenSource(token);
         active = request;
         previous?.Cancel();
         SetSelectionIssue(null);

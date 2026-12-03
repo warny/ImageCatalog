@@ -50,6 +50,7 @@ internal static partial class Program
             await CheckMetadataAsync(root.FullName);
             await CheckMetadataCacheAsync(root.FullName);
             await CheckCompanionNotificationsAsync(root.FullName);
+            await CheckAnalysisRefreshAsync(root.FullName);
             await CheckAccessFeedbackAsync();
             await CheckStableMetadataAsync(root.FullName);
             CheckMetadataInvalidationSources(root.FullName);
