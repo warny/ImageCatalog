@@ -144,3 +144,10 @@ CPU, avec son modèle MIT fourni dans `Models/`. Les coordonnées se rapportent
 à l’original orienté. L’étape détecte des emplacements de visages et la détection
 est refaite lorsqu’une analyse activée reprend. Voir les détails et les commandes
 de benchmark dans [FONCTIONNEMENT.md](FONCTIONNEMENT.md#détection-locale-des-visages).
+
+Le diagnostic facultatif `--faces-only --face-diagnostics "D:\Diagnostic"`
+crée des SVG contenant les rectangles sur des copies réduites. Les fichiers
+existants sont conservés. Les résultats incluent les cinq points YuNet lorsque
+leurs coordonnées sont valides. Les photos haute résolution restent soumises
+au champ utile de l’entrée de 640 pixels. Les mesures de résolution et de
+mémoire figurent dans [FONCTIONNEMENT.md](FONCTIONNEMENT.md#stabilisation-sur-les-originaux-haute-résolution).

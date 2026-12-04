@@ -29,6 +29,9 @@ static async Task<int> Run(Options o)
         if (o.FacesOnly && (o.DetectFaces || o.DryRun || o.Force))
             throw new ArgumentException("--faces-only est incompatible avec --detect-faces, --dry-run et --force.");
 
+        if (!o.FacesOnly && o.FaceDiagnostics is not null)
+            throw new ArgumentException("--face-diagnostics exige --faces-only.");
+
         var url = o.FacesOnly ? null : AnalysisDefaults.ValidateEndpoint(o.Url, o.Naming, o.Timeout, o.ContextWindow);
         var files = ImageSelection.Enumerate(o.Directory, stop.Token, o.Recursive,
             o.IncludeExtensions, o.ExcludeExtensions, o.IncludePattern, o.ExcludePattern, thumbnails);
@@ -39,6 +42,19 @@ static async Task<int> Run(Options o)
             IReadOnlyList<FaceDetectionOutcome> results = standalone is null ? [] :
                 await new FaceDetectionService(standalone).DetectAsync(files, stop.Token);
             var successful = results.Where(item => item.Detection is not null).ToArray();
+            if (o.FaceDiagnostics is { } output)
+            {
+                var destination = Path.GetFullPath(output);
+                if (thumbnails.ContainsDirectory(destination))
+                    throw new ArgumentException("Le répertoire configuré de miniatures est en lecture seule.");
+                for (var dir = new DirectoryInfo(destination); dir is not null; dir = dir.Parent)
+                    if (dir.Exists && dir.Attributes.HasFlag(FileAttributes.ReparsePoint))
+                        throw new IOException($"Lien interdit dans le répertoire de diagnostic : {dir.FullName}");
+                Directory.CreateDirectory(destination);
+                for (int i = 0; i < results.Count; i++)
+                    if (results[i].Detection is { } photo)
+                        await FaceDiagnosticWriter.WriteAsync(photo, Path.Combine(destination, $"face-{i + 1:D6}.svg"), stop.Token);
+            }
             Console.WriteLine(JsonSerializer.Serialize(new
             {
                 Photos = results.Count, Successful = successful.Length, WithFaces = successful.Count(item => item.Detection!.Faces.Count != 0),

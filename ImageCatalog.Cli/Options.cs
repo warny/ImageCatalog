@@ -17,6 +17,10 @@ public sealed class Options
     [Option("faces-only", HelpText = "Detect faces only and emit JSON results.")]
     public bool FacesOnly { get; set; }
 
+    /// <summary>Exports reduced SVG overlays to an explicit directory in standalone mode.</summary>
+    [Option("face-diagnostics", HelpText = "Export reduced SVG face overlays into the specified directory (faces-only).")]
+    public string? FaceDiagnostics { get; set; }
+
     /// <summary>
     /// Directory containing images to process. Scanning is not recursive by default.
     /// </summary>

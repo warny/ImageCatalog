@@ -13,6 +13,12 @@ using ImageCatalog.Formats;
 using ImageCatalog.Ollama;
 using ImageMagick;
 
+if (args is ["--face-resolution-study", var studyDirectory])
+{
+    await ImageCatalog.Tests.FaceTests.StudyResolutionAsync(studyDirectory);
+    return;
+}
+
 if (args is ["--face-benchmark", var sampleDirectory, var edge, var workers])
 {
     await ImageCatalog.Tests.FaceTests.BenchmarkAsync(sampleDirectory, int.Parse(edge), int.Parse(workers));

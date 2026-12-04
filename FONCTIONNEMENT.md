@@ -347,17 +347,28 @@ officiel, à la licence et au post-traitement OpenCV figurent dans `Models/SOURC
 
 Le décodeur ouvre l’original en lecture seule et force le codec correspondant à son
 extension JPEG, PNG, GIF ou BMP. Il contrôle l’en-tête avant le décodage et borne
-l’entrée à 96 Mio, 16 000 pixels par côté et 64 millions de pixels. Il lit la première
-trame et applique une fois l’orientation EXIF. L’image complète est redimensionnée
+l’entrée à 96 Mio, 16 000 pixels par côté et 64 millions de pixels. Il contrôle de nouveau le format et les dimensions après lecture.
+Pour les JPEG de plus de 1 280 pixels de côté, la détection et le diagnostic
+utilisent `jpeg:size` avec des dimensions proportionnelles. Le codec choisit
+son facteur de réduction et peut produire un raster plus grand que la cible
+indicative. L’empreinte et les dimensions de référence restent celles de
+l’original orienté. Aucun réglage global de Magick.NET n’est modifié.
+Le moteur lit la première trame et applique une fois l’orientation EXIF. L’image complète est redimensionnée
 proportionnellement et placée en haut à gauche d’un tenseur BGR brut NCHW
 `1 × 3 × 640 × 640` complété par des zéros. YuNet produit des cartes aux pas
 8, 16 et 32. Les têtes sont validées, le seuil de confiance est 0,75 et le filtrage
 des chevauchements utilise une IoU de 0,30 dans un ordre stable. Les boîtes sont
 tronquées aux bords utiles et normalisées sur l’image complète orientée. L’origine
 est en haut à gauche. Les coordonnées sont comprises entre 0 et 1.
-Le score exprime la confiance dans la détection. Le portrait PNG est extrait à la
+Les points facultatifs suivent l’ordre YuNet et le côté anatomique du sujet.
+Œil droit, œil gauche, nez, coin droit et coin gauche de la bouche. Une valeur
+non finie ou hors image omet le jeu de points de la détection. Le rectangle et
+le score sont conservés. L’identité de configuration inclut les poids, les
+versions du prétraitement et du post-traitement, les dimensions du tenseur,
+la résolution utile, les deux seuils et la limite de candidats. Le score exprime
+la confiance dans la détection. Le portrait PNG est extrait à la
 demande sans marge ajoutée, en préservant ses proportions, jusqu’à 256 pixels sur
-le côté long. Le service vérifie la taille et la date UTC avant et après le travail.
+le côté long. L’extracteur vérifie les dimensions de référence et conserve au moins un pixel par côté. Le service vérifie la taille et la date UTC avant et après le travail.
 Une modification qui préserve les deux attributs peut échapper à la vérification.
 
 `--faces-only` utilise les filtres et la récursion habituels, y compris l’exclusion
@@ -373,7 +384,7 @@ L’option CLI `--detect-faces` et le réglage WPF **Détecter les visages avant
 l’analyse** ajoutent une barrière avant la phase sémantique, y compris en simulation.
 Un échec de détection arrête le pipeline avant Ollama et avant les XMP. Après
 la détection, les empreintes des originaux sont vérifiées globalement, puis lors
-de leur prise en charge par le pipeline. Une analyse désactivée conserve le chemin
+de leur prise en charge par le pipeline. Les résultats sont publiés après la vérification globale et un contrôle d’annulation. Une analyse désactivée conserve le chemin
 historique de traitement. La clé de configuration sémantique est inchangée et
 une reprise activée recommence la détection. Aucun nom, portrait ou résultat de
 détection n’est écrit dans le checkpoint ou les XMP. La persistance des personnes
@@ -405,3 +416,57 @@ l’ouverture des fichiers, 2,45 s pour le décodage, 18 ms pour l’orientation
 11,70 s pour la préparation, 6,42 s pour l’inférence et 384 ms pour le
 post-traitement. Le pic managé échantillonné était de 56,6 Mio et le pic du jeu
 de travail de 199 Mio. Les 500 copies ont chacune produit une détection.
+
+
+### Stabilisation sur les originaux haute résolution
+
+`--faces-only --face-diagnostics <répertoire>` exporte un SVG par photo lue,
+nommé selon sa position dans le lot. Il contient une copie orientée de 1 024 pixels
+au plus sur son côté long et les rectangles détectés. Un fichier existant est
+conservé et une collision arrête l’export. Les SVG sont hors des formats
+catalogués, même si le répertoire est inclus dans une recherche récursive.
+
+Le modèle 2023mar conserve son entrée fixe de 640 × 640. La commande suivante
+construit une composition JPEG de 6 000 × 4 000 pixels contenant cinq tailles
+et positions, puis compare le champ utile sous le même tenseur. Les nombres
+de détections observés sont 0, 1, 1 et 2 pour 128, 320, 480 et 640 pixels utiles.
+
+```powershell
+dotnet run --project ImageCatalog.Tests -c Release -- --face-resolution-study "D:\Diagnostic"
+```
+
+La commande teste aussi une composition limitée aux trois plus petits visages.
+Sur ce cas, le passage global à 640 pixels n’a retourné aucun visage en 106 ms.
+Un prototype expérimental a alors traité six tuiles chevauchantes de 2 400 pixels
+et retrouvé un visage, pour 1,46 s supplémentaires. Ce coût inclut le décodage
+pleine résolution, les découpes et les JPEG temporaires du banc d’essai.
+La politique évaluée arrête le traitement dès que le passage global détecte un
+visage. Elle accepte de laisser de très petits visages non détectés dans ce cas.
+Le moteur livré conserve le passage global. Un seuil de déclenchement et le coût
+d’un accès régional doivent être établis sur une collection plus diverse avant
+d’activer ce rattrapage. Un éventuel rattrapage peut s’arrêter faute d’indice faible
+à examiner ou à l’épuisement d’un budget prédéfini. Une grande photo sans
+indice détecté ne prouve pas l’absence de visage. Cette décision doit être
+calibrée sur des photos annotées.
+
+Mesures Linux locales sur deux copies d’un dégradé JPEG par taille, à 640 pixels
+utiles. Chaque mesure utilise un processus neuf. Le pic managé est échantillonné
+et le pic du jeu de travail inclut toutes les allocations du processus.
+
+| Source | Raster décodé | Pic managé 1 / 2 travailleurs | Pic du processus 1 / 2 travailleurs |
+| --- | --- | --- | --- |
+| 12 Mpx | 1 500 × 1 125 | 0,7 / 12,4 Mio | 106,4 / 107,1 Mio |
+| 24 Mpx | 1 500 × 1 000 | 0,8 / 12,2 Mio | 110,9 / 106,7 Mio |
+| 48 Mpx | 1 000 × 750 | 0,8 / 12,4 Mio | 109,0 / 105,6 Mio |
+| 64 Mpx | 1 000 × 1 000 | 0,8 / 13,0 Mio | 111,1 / 109,6 Mio |
+
+À quatre octets par pixel, les rasters réduits ci-dessus représentent environ
+2,9 à 6,4 Mio chacun. C’est une estimation du raster brut, distincte de la mémoire
+native totale. Ces mesures n’établissent pas de plafond absolu et n’estiment
+pas le coût du décodage plein format pour les autres codecs ou l’extraction.
+Pour reproduire, générer deux dégradés JPEG par taille (4 000 × 3 000,
+6 000 × 4 000, 8 000 × 6 000 et 8 000 × 8 000) et lancer
+`--face-benchmark <dossier> 640 1` puis `--face-benchmark <dossier> 640 2` pour chaque taille.
+
+Le benchmark de 500 répétitions du portrait NASA a été rejoué en 10,43 s,
+soit 47,9 photos/s, avec deux travailleurs et 640 pixels utiles.
