@@ -62,7 +62,9 @@ public sealed class XmpFaceCache(bool appendExtension = false)
             var occurrences = entries.Select(entry => new FaceOccurrence(Id(entry), ReadFace(entry))).ToArray();
             var detection = new PhotoFaceDetection(image, stamp, width, height, detector, occurrences)
             {
-                Origin = FaceDetectionOrigin.Xmp
+                Origin = FaceDetectionOrigin.Xmp,
+                InferenceVersion = cache.Attribute("inferenceVersion") is { } version
+                    ? Guid.ParseExact(version.Value, "N") : null
             };
             var regions = GetProperty(resources, Mwg + "Regions");
             if (entries.Length > 0) ValidateProjection(detection, orientation, entries, regions);
@@ -217,6 +219,7 @@ public sealed class XmpFaceCache(bool appendExtension = false)
             new XAttribute("length", photo.Stamp.Length), new XAttribute("modifiedUtcTicks", photo.Stamp.ModifiedTicks),
             new XAttribute("width", photo.Width), new XAttribute("height", photo.Height), new XAttribute("orientation", orientation),
             new XAttribute("detector", photo.Detector), new XAttribute("count", entries.Length), entries);
+        if (photo.InferenceVersion is { } version) next.SetAttributeValue("inferenceVersion", version.ToString("N"));
         var regions = GetProperty(resources, Mwg + "Regions");
         if (previous is not null && XNode.DeepEquals(previous, next))
         {

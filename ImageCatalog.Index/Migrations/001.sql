@@ -52,6 +52,7 @@ CREATE TABLE Detection (
     DetectionId INTEGER PRIMARY KEY,
     PhotographId BLOB NOT NULL REFERENCES Photograph(PhotographId) ON DELETE RESTRICT,
     VersionKey BLOB NOT NULL CHECK(length(VersionKey)=32),
+    InferenceVersion BLOB CHECK(length(InferenceVersion)=16),
     DetectorIdentity TEXT NOT NULL,
     SourceLength INTEGER NOT NULL CHECK(SourceLength>=0),
     SourceLastWriteUtc INTEGER NOT NULL,

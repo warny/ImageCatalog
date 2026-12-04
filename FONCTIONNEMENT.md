@@ -753,7 +753,10 @@ Une détection dépendante d’un XMP devenant invalide cesse d’être courante
 sans être supprimée. Une édition sémantique du compagnon conserve une
 détection dont la géométrie et les identifiants n’ont pas changé.
 La version SQL repose sur un SHA-256 du détecteur, de l’empreinte, des
-dimensions et des occurrences canoniquement triées. Une réussite vide
+dimensions, de l’identifiant d’inférence et des occurrences canoniquement triées.
+L’identifiant d’inférence est aussi conservé dans les nouveaux XMP pour distinguer
+deux exécutions réussies sans visage. Les anciens XMP restent lisibles avec une
+version dérivée de leur contenu. Une réussite vide
 reste une détection valide. Une nouvelle inférence n’hérite d’aucune
 association. L’indexation autonome et les résultats restaurés de SQLite
 ou d’un XMP ne produisent aucune écriture XMP.

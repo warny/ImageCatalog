@@ -71,7 +71,8 @@ public sealed record PhotoFaceDetection
     public static PhotoFaceDetection FromInference(string path, SourceStamp stamp, uint width, uint height,
         string detector, IReadOnlyList<DetectedFace> faces) =>
         new(path, stamp, width, height, detector,
-            faces.Select(face => new FaceOccurrence(Guid.NewGuid().ToString("N"), face)).ToArray());
+            faces.Select(face => new FaceOccurrence(Guid.NewGuid().ToString("N"), face)).ToArray())
+        { InferenceVersion = Guid.NewGuid() };
 
     public string Path { get; init; }
     public SourceStamp Stamp { get; init; }
@@ -79,6 +80,7 @@ public sealed record PhotoFaceDetection
     public uint Height { get; init; }
     public string Detector { get; init; }
     public FaceDetectionOrigin Origin { get; init; }
+    public Guid? InferenceVersion { get; init; }
     public IReadOnlyList<FaceOccurrence> Occurrences
     {
         get => occurrences;

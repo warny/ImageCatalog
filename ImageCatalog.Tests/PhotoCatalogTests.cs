@@ -137,6 +137,15 @@ internal static class PhotoCatalogTests
         catalog.ImportDetection(result.PhotographId, local);
         assert(catalog.FindLocalDetection(result, first, stamp, "new-model") is { Occurrences.Count: 0 } &&
             (await catalog.ReadAsync(result.PhotographId, default)).Count == 2, "Empty detection is valid and historical associations survive a new version");
+        long firstEmpty = catalog.Search(new(Text: "montagne")).Single().CurrentDetectionId!.Value;
+        var secondEmpty = PhotoFaceDetection.FromInference(first, stamp, 320, 320, "new-model", []);
+        catalog.ImportDetection(result.PhotographId, secondEmpty);
+        var nextId = catalog.Search(new(Text: "montagne")).Single().CurrentDetectionId;
+        assert(nextId != firstEmpty && catalog.FindLocalDetection(result, first, stamp, "new-model")?.InferenceVersion ==
+            secondEmpty.InferenceVersion, "Two empty inferences are distinct and reuse retains the version identity");
+        catalog.ImportDetection(result.PhotographId, secondEmpty);
+        assert(catalog.Search(new(Text: "montagne")).Single().CurrentDetectionId == nextId,
+            "Importing the same empty detection version is idempotent");
         await new CatalogIndexer(catalog, root, detectorIdentity: "new-model", detector: detector).RunAsync([first], default);
         assert(detector.Count == 0, "An independent local detection can be reused without initializing inference");
 

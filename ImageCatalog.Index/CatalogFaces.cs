@@ -44,10 +44,10 @@ public sealed partial class CatalogStore
             else
             {
                 detectionId = Long(db, tx, """
-                    INSERT INTO Detection(PhotographId,VersionKey,DetectorIdentity,SourceLength,SourceLastWriteUtc,Width,Height,
+                    INSERT INTO Detection(PhotographId,VersionKey,InferenceVersion,DetectorIdentity,SourceLength,SourceLastWriteUtc,Width,Height,
                         CreatedUtc,Origin,OccurrenceCount)
-                    VALUES($id,$key,$detector,$length,$stamp,$width,$height,$now,$origin,$count) RETURNING DetectionId
-                    """, ("$id", photo), ("$key", key), ("$detector", detection.Detector), ("$length", detection.Stamp.Length),
+                    VALUES($id,$key,$inference,$detector,$length,$stamp,$width,$height,$now,$origin,$count) RETURNING DetectionId
+                    """, ("$id", photo), ("$key", key), ("$inference", detection.InferenceVersion is { } version ? Bytes(version) : null), ("$detector", detection.Detector), ("$length", detection.Stamp.Length),
                     ("$stamp", detection.Stamp.ModifiedTicks), ("$width", (long)detection.Width), ("$height", (long)detection.Height),
                     ("$now", Now()), ("$origin", detection.Origin == FaceDetectionOrigin.Xmp ? 1 : 0), ("$count", detection.Occurrences.Count));
                 for (int i = 0; i < detection.Occurrences.Count; i++)
@@ -75,7 +75,7 @@ public sealed partial class CatalogStore
     internal static byte[] DetectionKey(PhotoFaceDetection detection) =>
         SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new
         {
-            detection.Detector, detection.Stamp, detection.Width, detection.Height,
+            detection.Detector, detection.Stamp, detection.Width, detection.Height, detection.InferenceVersion,
             Occurrences = detection.Occurrences.OrderBy(face => face.Id, StringComparer.Ordinal)
         }));
     /// <summary>Retires an incompatible companion-backed result while keeping the detection and its associations.</summary>
@@ -100,15 +100,17 @@ public sealed partial class CatalogStore
         using var db = Connect(readOnly: true);
         using var tx = db.BeginTransaction(deferred: true);
         using var cmd = Command(db, tx, """
-            SELECT DetectionId,Width,Height FROM Detection WHERE PhotographId=$id AND DetectorIdentity=$name
+            SELECT DetectionId,Width,Height,InferenceVersion FROM Detection WHERE PhotographId=$id AND DetectorIdentity=$name
                 AND SourceLength=$length AND SourceLastWriteUtc=$stamp AND Origin=0 ORDER BY DetectionId DESC LIMIT 1
             """, [("$id", Bytes(photographId)), ("$name", identity), ("$length", stamp.Length), ("$stamp", stamp.ModifiedTicks)]);
         long id;
         uint width, height;
+        Guid? version;
         using (var row = cmd.ExecuteReader())
         {
             if (!row.Read()) return null;
             id = row.GetInt64(0); width = (uint)row.GetInt64(1); height = (uint)row.GetInt64(2);
+            version = row.IsDBNull(3) ? null : Id((byte[])row[3]);
         }
         using var faces = Command(db, tx, """
             SELECT XmpOccurrenceId,X,Y,Width,Height,Confidence,RightEyeX,RightEyeY,LeftEyeX,LeftEyeY,NoseX,NoseY,
@@ -123,7 +125,7 @@ public sealed partial class CatalogStore
             result.Add(new(rows.GetString(0), new(new(rows.GetFloat(1), rows.GetFloat(2), rows.GetFloat(3), rows.GetFloat(4)),
                 rows.GetFloat(5), points)));
         }
-        return new(imagePath, stamp, width, height, identity, result) { Origin = FaceDetectionOrigin.Catalog };
+        return new(imagePath, stamp, width, height, identity, result) { Origin = FaceDetectionOrigin.Catalog, InferenceVersion = version };
     }
 
     /// <summary>Lists paginated portrait identifiers without reading PNG data.</summary>
