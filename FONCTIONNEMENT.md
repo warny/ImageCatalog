@@ -402,9 +402,19 @@ rectangles, scores et points éventuels, sans chemin absolu ni raster. Une
 occurrence reçoit un identifiant opaque à chaque nouvelle inférence, même
 lorsque sa géométrie coïncide avec une ancienne détection. La lecture restaure
 les identifiants existants, y compris ceux produits par les premières versions
-du cache. Réenregistrer un résultat inchangé conserve ses octets et ne crée
-aucune sauvegarde. Déplacer l’original avec son XMP conserve ces identifiants si
-la taille et la date UTC de l’original sont préservées.
+du cache. Les occurrences constituent la collection de référence du contrat.
+`Faces` est une projection en lecture seule. La reconstruction ou le
+réordonnancement conserve les identifiants portés par les occurrences. Le
+contrat rejette les identifiants invalides ou dupliqués avant la sauvegarde.
+Déplacer l’original avec son XMP conserve ces identifiants si la taille et la
+date UTC de l’original sont préservées.
+
+La sauvegarde d’un résultat restauré ne fait aucune opération de persistance,
+même avec l’option d’écriture active. Une région déplacée ou supprimée, un
+compagnon effacé, un cache remplacé ou un candidat concurrent ne sont donc pas
+réécrits à partir d’un ancien résultat. Pour renouveler les détections, lancer
+une nouvelle inférence. Les contrôles de publication du writer s’appliquent
+aux résultats de cette nouvelle inférence.
 
 Les contrats Core séparent le résultat de détection, l’occurrence, la photographie,
 la personne et l’association confirmée manuellement. Deux personnes peuvent avoir
@@ -489,7 +499,10 @@ n’émettent aucune notification. Ce signal n’exige ni inférence ni redécod
 Pour extraire plusieurs portraits d’une photo, l’extracteur groupé ouvre et
 décode l’original une fois, dans son orientation visuelle. Il clone chaque
 zone sans modifier le raster partagé, encode des PNG d’au plus 256 pixels sur
-le côté long et associe chaque PNG à l’identifiant de son occurrence. Il
+le côté long et associe chaque PNG à l’identifiant de son occurrence. Un appel
+accepte au plus 64 portraits issus de la même version de détection. Les
+doublons et les occurrences étrangères sont rejetés avant l’ouverture de
+l’original. Il
 contrôle les dimensions, l’empreinte et l’annulation, et libère l’original
 avant de revenir à l’appelant. Le mode individuel reste disponible.
 
@@ -613,6 +626,19 @@ octets XMP publiés ou PNG encodés. Les volumes d’entrée sont des tailles de
 fichier, sans mesure des octets lus sur le support. Les pics mémoire sont
 cumulés dans le processus du lot et incluent les étapes précédentes.
 
+La seconde exécution avec sauvegarde activée a été mesurée séparément. Elle
+correspond à un second `--faces-only --save-face-cache` sur des compagnons
+complets. Le compteur de sauvegardes est vérifié après le chronométrage.
+
+| Lot | Temps | Parcours complets / ciblés | Lectures XMP | Écritures / sauvegardes | Inférences / chargements ONNX | Ouvertures / décodages |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 100 | 26 ms | 1 / 0 | 100 | 0 / 0 | 0 / 0 | 0 / 0 |
+| 500 | 63 ms | 1 / 0 | 500 | 0 / 0 | 0 / 0 | 0 / 0 |
+
+Pour reproduire uniquement cette comparaison, ajouter
+`--reuse-with-save-only` après la taille du lot. Ces mesures ont été réalisées
+sur des fichiers locaux Linux.
+
 ### Régions de visage dans WPF
 
 **Afficher les visages détectés** est une bascule de la barre d’outils, désactivée
@@ -636,5 +662,9 @@ pixels, même si sa taille et sa date sont identiques. Une actualisation
 manuelle invalide toutes les détections du dossier. Les notifications XMP
 restent distinctes et invalident les régions relues dans le compagnon. Les
 tuiles visibles relisent leur XMP en arrière-plan lorsque la surcouche est
-active et que la miniature finale est disponible. L’empreinte persistante reste
+active et que la miniature finale est disponible. La notification XMP
+invalide les résultats concernés dès son arrivée sur le Dispatcher, avant
+la réindexation différée. Elle écarte aussi une publication XMP déjà en attente
+pour ce compagnon, tout en conservant les inférences locales indépendantes.
+L’empreinte persistante reste
 sensible aux modifications qui conservent la taille et la date UTC.

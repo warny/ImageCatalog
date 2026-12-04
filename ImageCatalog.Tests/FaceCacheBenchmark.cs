@@ -11,7 +11,7 @@ namespace ImageCatalog.Tests;
 internal static class FaceCacheBenchmark
 {
     /// <summary>Runs each workload with a cold application cache in a temporary local directory.</summary>
-    internal static async Task RunAsync(int count)
+    internal static async Task RunAsync(int count, bool reuseOnly = false)
     {
         if (count is not (100 or 500)) throw new ArgumentOutOfRangeException(nameof(count));
         var folder = Directory.CreateTempSubdirectory("imagecatalog-face-cache-measure-");
@@ -31,8 +31,10 @@ internal static class FaceCacheBenchmark
             foreach (var path in paths) File.Copy(template, path);
             long sourceBytes = new FileInfo(template).Length;
             File.Delete(template);
-            await DetectAsync("detect", paths, sourceBytes, false);
+            if (!reuseOnly) await DetectAsync("detect", paths, sourceBytes, false);
             await DetectAsync("save", paths, sourceBytes, true);
+            await DetectAsync("reuse-save", paths, sourceBytes, true);
+            if (reuseOnly) return;
             var results = await DetectAsync("reuse", paths, sourceBytes, false);
             foreach (var path in paths.Where((_, i) => i % 2 == 0)) File.Delete(Path.ChangeExtension(path, ".xmp"));
             await DetectAsync("partial", paths, sourceBytes, false);
@@ -65,8 +67,10 @@ internal static class FaceCacheBenchmark
                 outputBytes += new FileInfo(Path.ChangeExtension(photo.Path, ".xmp")).Length;
             }
         }
+        stopwatch.Stop();
+        int backups = operation == "reuse-save" ? Directory.EnumerateFiles(Path.GetDirectoryName(paths[0])!, "*.bak").Count() : 0;
         Report(operation, paths.Length, stopwatch, cache.DirectoryScans, cache.TargetedScans, cache.Reads, writes,
-            detector.Inferred, models, decodes, faces, sourceBytes, outputBytes);
+            detector.Inferred, models, decodes, faces, sourceBytes, outputBytes, decodes + cache.OriginalOpensForSave, backups);
         return photos;
     }
 
@@ -91,18 +95,18 @@ internal static class FaceCacheBenchmark
         }
         if (faces == 0) throw new InvalidDataException("Le JPEG de mesure n’a produit aucun portrait.");
         Report(batch ? "batch" : "individual", photos.Length, stopwatch, 0, 0, 0, 0, 0, 0, decodes, faces,
-            sourceBytes, bytes);
+            sourceBytes, bytes, decodes, 0);
     }
 
     /// <summary>Writes reproducible local counters and process memory in machine-readable form.</summary>
     private static void Report(string operation, int count, Stopwatch watch, int scans, int targetedScans, int reads,
-        int writes, int inferences, int models, int decodes, int faces, long sourceBytes, long outputBytes)
+        int writes, int inferences, int models, int decodes, int faces, long sourceBytes, long outputBytes, int originalOpens, int backups)
     {
         using var process = Process.GetCurrentProcess();
         Console.WriteLine(JsonSerializer.Serialize(new
         {
             operation, count, milliseconds = watch.ElapsedMilliseconds, scans, targetedScans, reads, writes,
-            inferences, models, decodes, faces, sourceBytes, outputBytes, workingSetBytes = process.WorkingSet64,
+            inferences, models, originalOpens, decodes, backups, faces, sourceBytes, outputBytes, workingSetBytes = process.WorkingSet64,
             peakProcessBytes = process.PeakWorkingSet64
         }));
     }

@@ -55,18 +55,68 @@ public sealed record DetectedFace
 }
 
 /// <summary>One successful detection, including an empty face list when applicable.</summary>
-public sealed record PhotoFaceDetection(string Path, SourceStamp Stamp, uint Width, uint Height,
-    string Detector, IReadOnlyList<DetectedFace> Faces)
+public sealed record PhotoFaceDetection
 {
-    public IReadOnlyList<FaceOccurrence> Occurrences { get; init; } = [];
+    private IReadOnlyList<FaceOccurrence> occurrences = Array.Empty<FaceOccurrence>();
+
+    /// <summary>Creates a result from the authoritative occurrence list.</summary>
+    public PhotoFaceDetection(string path, SourceStamp stamp, uint width, uint height, string detector,
+        IReadOnlyList<FaceOccurrence> occurrences)
+    {
+        (Path, Stamp, Width, Height, Detector) = (path, stamp, width, height, detector);
+        Occurrences = occurrences;
+    }
+
+    /// <summary>Assigns new occurrence identities at the detection boundary.</summary>
+    public static PhotoFaceDetection FromInference(string path, SourceStamp stamp, uint width, uint height,
+        string detector, IReadOnlyList<DetectedFace> faces) =>
+        new(path, stamp, width, height, detector,
+            faces.Select(face => new FaceOccurrence(Guid.NewGuid().ToString("N"), face)).ToArray());
+
+    public string Path { get; init; }
+    public SourceStamp Stamp { get; init; }
+    public uint Width { get; init; }
+    public uint Height { get; init; }
+    public string Detector { get; init; }
     public FaceDetectionOrigin Origin { get; init; }
+    public IReadOnlyList<FaceOccurrence> Occurrences
+    {
+        get => occurrences;
+        init
+        {
+            ArgumentNullException.ThrowIfNull(value);
+            var snapshot = value.ToArray();
+            if (snapshot.Any(item => item is null) ||
+                snapshot.Select(item => item.Id).Distinct(StringComparer.Ordinal).Count() != snapshot.Length)
+                throw new ArgumentException("Occurrences nulles ou identifiants dupliqués.", nameof(value));
+            occurrences = Array.AsReadOnly(snapshot);
+            Faces = Array.AsReadOnly(snapshot.Select(item => item.Face).ToArray());
+        }
+    }
+
+    /// <summary>Read-only geometry projection for existing rendering and diagnostic consumers.</summary>
+    public IReadOnlyList<DetectedFace> Faces { get; private init; } = Array.Empty<DetectedFace>();
 }
 
 /// <summary>Indicates whether the result depends on the current companion XMP.</summary>
 public enum FaceDetectionOrigin { Inference, Xmp }
 
 /// <summary>Associates an opaque persistent identifier with one anonymous detection.</summary>
-public sealed record FaceOccurrence(string Id, DetectedFace Face);
+public sealed record FaceOccurrence
+{
+    /// <summary>Validates an opaque identity, including identifiers written by legacy caches.</summary>
+    public FaceOccurrence(string id, DetectedFace face)
+    {
+        ArgumentNullException.ThrowIfNull(face);
+        if (id is not { Length: > 0 and <= 128 } || id.Any(ch =>
+            !char.IsAsciiLetterOrDigit(ch) && ch is not ('-' or '+' or '.' or '_')))
+            throw new ArgumentException("Identifiant de visage invalide.", nameof(id));
+        (Id, Face) = (id, face);
+    }
+
+    public string Id { get; }
+    public DetectedFace Face { get; }
+}
 
 /// <summary>Identifies a photo independently of its mutable path.</summary>
 public sealed record CatalogPhotograph(Guid Id, string Path);

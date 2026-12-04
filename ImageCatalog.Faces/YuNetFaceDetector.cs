@@ -109,10 +109,8 @@ public sealed class YuNetFaceDetector : IFaceDetector, IDisposable
         if (SourceStamp.Read(path) != stamp) throw new IOException($"Image modifiée pendant la détection : {path}");
         observe?.Invoke(new(timings!, Stopwatch.GetElapsedTime(decoded, prepared),
             Stopwatch.GetElapsedTime(prepared, inferred), Stopwatch.GetElapsedTime(inferred)));
-        return new(path, stamp, timings!.ReferenceWidth, timings.ReferenceHeight, detectorIdentity, faces)
-        {
-            Occurrences = Array.AsReadOnly(faces.Select(face => new FaceOccurrence(Guid.NewGuid().ToString("N"), face)).ToArray())
-        };
+        return PhotoFaceDetection.FromInference(path, stamp, timings!.ReferenceWidth,
+            timings.ReferenceHeight, detectorIdentity, faces);
     }
 
     /// <summary>Decodes the pinned stride heads and suppresses overlapping detections in stable score order.</summary>

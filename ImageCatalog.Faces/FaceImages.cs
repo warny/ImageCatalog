@@ -90,6 +90,8 @@ public sealed record FaceImageTimings(TimeSpan Open, TimeSpan Decode, TimeSpan O
 public sealed class FacePreviewExtractor(Action<FaceImageTimings>? observe = null)
     : IFacePreviewExtractor, IFacePortraitBatchExtractor
 {
+    public const int MaximumBatchPortraits = 64;
+
     /// <inheritdoc />
     public async Task<byte[]> ExtractAsync(PhotoFaceDetection photo, DetectedFace face, CancellationToken token)
     {
@@ -107,14 +109,21 @@ public sealed class FacePreviewExtractor(Action<FaceImageTimings>? observe = nul
         IReadOnlyList<FaceOccurrence> occurrences, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
-        if (occurrences.Count == 0) return [];
+        var requested = occurrences.Take(MaximumBatchPortraits + 1).ToArray();
+        if (requested.Length > MaximumBatchPortraits) throw new ArgumentOutOfRangeException(nameof(occurrences));
+        if (requested.Length == 0) return [];
+        var known = photo.Occurrences.ToDictionary(item => item.Id, StringComparer.Ordinal);
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var item in requested)
+            if (item is null || !seen.Add(item.Id) || !known.TryGetValue(item.Id, out var occurrence) || occurrence != item)
+                throw new ArgumentException("Occurrences dupliquées ou incompatibles avec la détection.", nameof(occurrences));
         Verify(photo);
         using var image = await FaceImages.OpenAsync(photo.Path, token, observe);
         CheckDimensions(photo, image);
-        var portraits = new FacePortrait[occurrences.Count];
-        for (int i = 0; i < occurrences.Count; i++)
+        var portraits = new FacePortrait[requested.Length];
+        for (int i = 0; i < requested.Length; i++)
         {
-            var occurrence = occurrences[i];
+            var occurrence = requested[i];
             portraits[i] = new(occurrence.Id, Encode(image, occurrence.Face, token));
         }
         Verify(photo);

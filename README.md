@@ -153,10 +153,11 @@ cache et conserve les XMP intacts. En analyse complète, le cache demandé est
 Voir les commandes de benchmark dans [FONCTIONNEMENT.md](FONCTIONNEMENT.md#détection-locale-des-visages).
 
 Chaque résultat expose sa provenance et les identifiants de ses occurrences.
-Relire puis sauvegarder un cache inchangé conserve les identifiants et le fichier.
-Une nouvelle inférence attribue de nouveaux identifiants sans déplacer les
-annotations nominatives existantes. L’API permet aussi d’extraire plusieurs
-portraits d’un original à l’aide d’un seul décodage. Voir les [mesures du cache
+La réutilisation d’un résultat XMP conserve ses identifiants et ne réécrit pas le
+compagnon, même avec la sauvegarde activée. Une nouvelle inférence attribue de
+nouveaux identifiants sans déplacer les annotations nominatives existantes.
+L’API permet d’extraire jusqu’à 64 portraits d’une même détection avec un seul
+décodage de l’original. Voir les [mesures du cache
 et des portraits](FONCTIONNEMENT.md#mesures-locales-du-cache-xmp-et-des-portraits).
 
 Le diagnostic facultatif `--faces-only --face-diagnostics "D:\Diagnostic"`

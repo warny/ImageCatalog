@@ -1,5 +1,4 @@
 using System.Collections.Concurrent;
-using System.Runtime.CompilerServices;
 using System.Xml;
 using System.Xml.Linq;
 using ImageCatalog.Core;
@@ -16,14 +15,14 @@ public sealed class XmpFaceCache(bool appendExtension = false)
     private static readonly XNamespace Area = "http://ns.adobe.com/xmp/sType/Area#";
     private static readonly XNamespace Dimensions = "http://ns.adobe.com/xap/1.0/sType/Dimensions#";
     private static readonly string[] PointNames = ["rightEye", "leftEye", "nose", "rightMouth", "leftMouth"];
-    private static readonly ConditionalWeakTable<PhotoFaceDetection, string[]> NewIds = new();
     private const int MaximumFaces = 512;
     private readonly ConcurrentDictionary<string, Lazy<IReadOnlyDictionary<string, XmpCompanion>>> folders = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, XmpCompanion> modified = new(StringComparer.Ordinal);
-    private int directoryScans, targetedScans, reads;
+    private int directoryScans, targetedScans, reads, originalOpensForSave;
     public int DirectoryScans => Volatile.Read(ref directoryScans);
     public int TargetedScans => Volatile.Read(ref targetedScans);
     public int Reads => Volatile.Read(ref reads);
+    public int OriginalOpensForSave => Volatile.Read(ref originalOpensForSave);
 
 
     /// <summary>Reads only a successful cache with the expected source and detector, including empty results.</summary>
@@ -60,11 +59,10 @@ public sealed class XmpFaceCache(bool appendExtension = false)
                 (int?)cache.Attribute("count") != entries.Length ||
                 entries.Select(Id).Distinct(StringComparer.Ordinal).Count() != entries.Length)
                 throw new InvalidDataException("Cache de visages XMP invalide.");
-            var faces = entries.Select(ReadFace).ToArray();
-            var detection = new PhotoFaceDetection(image, stamp, width, height, detector, Array.AsReadOnly(faces))
+            var occurrences = entries.Select(entry => new FaceOccurrence(Id(entry), ReadFace(entry))).ToArray();
+            var detection = new PhotoFaceDetection(image, stamp, width, height, detector, occurrences)
             {
-                Origin = FaceDetectionOrigin.Xmp,
-                Occurrences = Array.AsReadOnly(entries.Zip(faces, (entry, face) => new FaceOccurrence(Id(entry), face)).ToArray())
+                Origin = FaceDetectionOrigin.Xmp
             };
             var regions = GetProperty(resources, Mwg + "Regions");
             if (entries.Length > 0) ValidateProjection(detection, orientation, entries, regions);
@@ -80,8 +78,10 @@ public sealed class XmpFaceCache(bool appendExtension = false)
     /// <summary>Writes successful detections and their MWG projection with the shared atomic XMP writer.</summary>
     public async Task<SidecarWriteResult> SaveAsync(PhotoFaceDetection detection, CancellationToken token)
     {
-        var image = Path.GetFullPath(detection.Path);
         token.ThrowIfCancellationRequested();
+        // A restored result is a snapshot for display, never a request to recreate a companion.
+        if (detection.Origin == FaceDetectionOrigin.Xmp) return new(false, null);
+        var image = Path.GetFullPath(detection.Path);
         var path = ResolveForWrite(image);
         if (detection.Width == 0 || detection.Height == 0 || string.IsNullOrWhiteSpace(detection.Detector) ||
             detection.Detector.Length > 1024 || detection.Faces.Count > MaximumFaces)
@@ -89,10 +89,17 @@ public sealed class XmpFaceCache(bool appendExtension = false)
         VerifySource(detection);
         int orientation;
         using (var original = File.OpenRead(image))
+        {
+            Interlocked.Increment(ref originalOpensForSave);
             orientation = PhotoOrientation.Read(original, Path.GetExtension(image));
-        var exif = !File.Exists(path)
-            ? await new ImageFileFactory(new XmpSidecarWriter(appendExtension)).Open(image).ReadExifAsync(token)
-            : null;
+        }
+        ExifData? exif = null;
+        if (!File.Exists(path))
+        {
+            var extension = Path.GetExtension(image).ToLowerInvariant();
+            if (extension is ".jpg" or ".jpeg" or ".png") Interlocked.Increment(ref originalOpensForSave);
+            exif = await new ImageFileFactory(new XmpSidecarWriter(appendExtension)).Open(image).ReadExifAsync(token);
+        }
         var result = await XmpSidecarWriter.UpdateAsync(path, (resources, target, exists) =>
         {
             try { Merge(resources, target, detection, orientation); }
@@ -205,12 +212,7 @@ public sealed class XmpFaceCache(bool appendExtension = false)
         var previous = ReadPayload(property);
         if (previous is not null && (string?)previous.Attribute("version") != "1")
             throw new InvalidDataException("Version du cache de visages XMP inconnue.");
-        var fresh = NewIds.GetValue(photo, CreateIds);
-        var previousOccurrences = photo.Occurrences.ToLookup(occurrence => occurrence.Face, ReferenceEqualityComparer.Instance);
-        var entries = photo.Faces.Select((face, index) =>
-            WriteFace(face, previousOccurrences[face].FirstOrDefault()?.Id ?? fresh[index])).ToArray();
-        if (entries.Select(Id).Distinct(StringComparer.Ordinal).Count() != entries.Length)
-            throw new InvalidDataException("Identifiants de visage dupliqués.");
+        var entries = photo.Occurrences.Select(WriteFace).ToArray();
         var next = new XElement("detection", new XAttribute("version", 1), new XAttribute("status", "success"),
             new XAttribute("length", photo.Stamp.Length), new XAttribute("modifiedUtcTicks", photo.Stamp.ModifiedTicks),
             new XAttribute("width", photo.Width), new XAttribute("height", photo.Height), new XAttribute("orientation", orientation),
@@ -291,13 +293,11 @@ public sealed class XmpFaceCache(bool appendExtension = false)
         return result;
     }
 
-    /// <summary>Allocates independent occurrence identities for one new inference result.</summary>
-    private static string[] CreateIds(PhotoFaceDetection photo) =>
-        photo.Faces.Select(_ => Guid.NewGuid().ToString("N")).ToArray();
-
     /// <summary>Serializes one occurrence, preserving its previously assigned identifier.</summary>
-    private static XElement WriteFace(DetectedFace face, string id)
+    private static XElement WriteFace(FaceOccurrence occurrence)
     {
+        var face = occurrence.Face;
+        var id = occurrence.Id;
         var rect = face.Rectangle;
         var entry = new XElement("face", new XAttribute("id", id), new XAttribute("x", rect.X),
             new XAttribute("y", rect.Y), new XAttribute("w", rect.Width), new XAttribute("h", rect.Height),

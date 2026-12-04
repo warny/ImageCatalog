@@ -31,6 +31,12 @@ if (args is ["--face-cache-benchmark", var sampleSize])
     return;
 }
 
+if (args is ["--face-cache-benchmark", var reuseSample, "--reuse-with-save-only"])
+{
+    await ImageCatalog.Tests.FaceCacheBenchmark.RunAsync(int.Parse(reuseSample), reuseOnly: true);
+    return;
+}
+
 if (args is ["--exit-during-write", var folder])
 {
     await ImageCatalog.Tests.RecoveryTests.ExitDuringWriteAsync(folder);

@@ -164,11 +164,12 @@ public sealed class ImageThumbnailViewModel<TThumbnail>(string path, IThumbnailL
         triedFaceRead = true;
         var request = new CancellationTokenSource();
         faceRead = request;
-        UiTasks.Start(() => RestoreFacesAsync(path, stamp, request), errors);
+        long version = faceCache.CompanionVersion;
+        UiTasks.Start(() => RestoreFacesAsync(path, stamp, request, version), errors);
     }
 
     /// <summary>Reads the companion off the dispatcher and restores only the matching realization.</summary>
-    private async Task RestoreFacesAsync(string path, SourceStamp stamp, CancellationTokenSource request)
+    private async Task RestoreFacesAsync(string path, SourceStamp stamp, CancellationTokenSource request, long version)
     {
         using (request)
         {
@@ -180,7 +181,7 @@ public sealed class ImageThumbnailViewModel<TThumbnail>(string path, IThumbnailL
                     try { return await XmpFaceCache.ReadResolvedAsync(fullPath, path, stamp, YuNetFaceDetector.Identity(), request.Token); }
                     finally { FaceReadLane.Release(); }
                 }, request.Token);
-                if (ReferenceEquals(faceRead, request) && photo is not null)
+                if (ReferenceEquals(faceRead, request) && photo is not null && faceCache?.CompanionVersion == version)
                 {
                     faceCache?.Restore(photo);
                     Notify(nameof(FaceRegions));
@@ -193,7 +194,15 @@ public sealed class ImageThumbnailViewModel<TThumbnail>(string path, IThumbnailL
             }
             finally
             {
-                if (ReferenceEquals(faceRead, request)) faceRead = null;
+                if (ReferenceEquals(faceRead, request))
+                {
+                    faceRead = null;
+                    if (faceCache?.CompanionVersion != version)
+                    {
+                        triedFaceRead = false;
+                        OnFacesChanged();
+                    }
+                }
             }
         }
     }
