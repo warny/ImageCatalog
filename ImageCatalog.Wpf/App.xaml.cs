@@ -1,3 +1,4 @@
+using ImageCatalog.Wpf.Features.FaceRegions;
 using ImageCatalog.Core;
 using System.ComponentModel;
 using System.IO;
@@ -46,16 +47,17 @@ public partial class App : Application
         var dataPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ImageCatalog");
         var settings = new SettingsViewModel(new PreferencesStore(Path.Combine(dataPath, "preferences.json")), new WindowsSettingsDialog(), errors);
         var mode = new ImageViewModeViewModel(Path.Combine(dataPath, "gallery-view.txt"), errors);
+        var faces = new FaceDetectionCache();
         using var metadata = new MetadataDirectory(new ImageMetadataService(), () => settings.Current.Naming == "append",
-            new DispatcherSynchronizationContext(Dispatcher), errors);
-        using var gallery = new ImageGalleryViewModel(directory, new GalleryZoom(), new ThumbnailLoader(thumbnails), errors, metadata, mode);
+            new DispatcherSynchronizationContext(Dispatcher), errors, originalChanges: faces.InvalidateSources);
+        using var gallery = new ImageGalleryViewModel(directory, new GalleryZoom(), new ThumbnailLoader(thumbnails), errors, metadata, mode, faces);
         settings.PropertyChanged += (_, args) =>
         {
             if (args.PropertyName == nameof(SettingsViewModel.Current)) metadata.PreferencesChanged();
         };
-        using var analysis = new AnalysisViewModel(directory, () => settings.Current, () => prompt.Instruction, new AnalysisRunner(), errors);
+        using var analysis = new AnalysisViewModel(directory, () => settings.Current, () => prompt.Instruction, new AnalysisRunner(), errors, faces);
         analysis.CompanionWritten += metadata.CompanionWritten;
-        var toolbar = new ToolbarViewModel(path.Browse, path.Reload, analysis.Analyze, analysis.Reanalyze, analysis.Cancel, settings.Edit);
+        var toolbar = new ToolbarViewModel(path.Browse, path.Reload, analysis.Analyze, analysis.Reanalyze, analysis.DetectFaces, analysis.Cancel, settings.Edit, faces);
         using var status = new StatusBarViewModel(analysis, gallery, settings, directory);
         var window = new MainWindow { DataContext = new MainWindowViewModel(toolbar, path, tree, prompt, gallery, status) };
         MainWindow = window;

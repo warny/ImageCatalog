@@ -38,6 +38,7 @@ internal static partial class Program
                 await CheckControlsAsync();
                 await CheckMetadataControlsAsync();
                 await CheckThumbnailProvidersAsync();
+                CheckFaceOverlayRendering();
                 await CheckWorkerLifetimeAsync();
                 if (args.Contains("--network", StringComparer.Ordinal)) await RunNetworkProbeAsync(args.Contains("--shell-diagnostics", StringComparer.Ordinal));
                 else Console.WriteLine("Découverte réseau native ignorée par défaut. Utilisez --network sur le réseau de test.");

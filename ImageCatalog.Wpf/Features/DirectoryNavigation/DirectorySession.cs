@@ -137,6 +137,7 @@ public sealed class DirectorySession(IDirectoryBrowser browser) : ViewModel, IDi
     public bool IsLoading => active is not null;
     public long Generation { get; private set; }
     public bool IsRefresh { get; private set; }
+    public bool IsAnalysisRefresh { get; private set; }
     public VirtualLocation? Virtual { get; private set; }
     public string? AttemptedPath { get; private set; }
     public event EventHandler? Changed;
@@ -151,7 +152,7 @@ public sealed class DirectorySession(IDirectoryBrowser browser) : ViewModel, IDi
     internal Task RefreshAfterAnalysisAsync(string path, CancellationToken token) =>
         !token.IsCancellationRequested && !IsLoading && Virtual is null &&
         string.Equals(Current?.Path, path, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal)
-            ? ScanAsync(path, refresh: true, token) : Task.CompletedTask;
+            ? ScanAsync(path, refresh: true, token, analysisRefresh: true) : Task.CompletedTask;
 
     /// <inheritdoc />
     public void SelectVirtual(VirtualLocation location)
@@ -162,17 +163,19 @@ public sealed class DirectorySession(IDirectoryBrowser browser) : ViewModel, IDi
         Virtual = location;
         AttemptedPath = null;
         IsRefresh = false;
+        IsAnalysisRefresh = false;
         SetSelectionIssue(null);
         previous?.Cancel();
         Changed?.Invoke(this, EventArgs.Empty);
     }
 
     /// <summary>Starts a new generation and publishes only the result of the latest scan.</summary>
-    private async Task ScanAsync(string path, bool refresh, CancellationToken token = default)
+    private async Task ScanAsync(string path, bool refresh, CancellationToken token = default, bool analysisRefresh = false)
     {
         var previous = active;
         Generation++;
         IsRefresh = refresh;
+        IsAnalysisRefresh = analysisRefresh;
         Virtual = null;
         AttemptedPath = path;
         using var request = CancellationTokenSource.CreateLinkedTokenSource(token);

@@ -8,7 +8,7 @@ namespace ImageCatalog.Wpf.Features.ImageMetadata;
 /// <summary>Tracks a directory's companion index and batches invalidations for realized photographs.</summary>
 public sealed class MetadataDirectory(
     IImageMetadataService service, Func<bool> preferAppend, SynchronizationContext ui, IErrorPresenter? errors = null,
-    Func<string, CancellationToken, IEnumerable<string>>? listFiles = null, bool watchChanges = true) : IDisposable
+    Func<string, CancellationToken, IEnumerable<string>>? listFiles = null, bool watchChanges = true, Action<string, IReadOnlySet<string>?>? originalChanges = null) : IDisposable
 {
     private readonly SemaphoreSlim indexLane = new(1);
     private Dictionary<string, ImageMetadataViewModel> images = new(StringComparer.Ordinal);
@@ -29,6 +29,7 @@ public sealed class MetadataDirectory(
             if (folder is { } previous)
             {
                 var outstanding = previous.Stop();
+                ReportOriginalChanges(previous);
                 service.Invalidate(images.Keys.Where(path => Affected(path, outstanding)));
             }
             watcher?.Dispose();
@@ -83,8 +84,17 @@ public sealed class MetadataDirectory(
         ui.Post(_ =>
         {
             Interlocked.Exchange(ref source.NotificationPosted, 0);
-            if (ReferenceEquals(source, folder)) Schedule(immediate: false);
+            if (disposed || !ReferenceEquals(source, folder)) return;
+            ReportOriginalChanges(source);
+            Schedule(immediate: false);
         }, null);
+    }
+
+    /// <summary>Dispatches only actual source changes, independently of explicit XMP refreshes.</summary>
+    private void ReportOriginalChanges(FolderChanges source)
+    {
+        var changed = source.TakeOriginals();
+        if (changed.Count > 0) originalChanges?.Invoke(source.Path, changed.Contains("") ? null : changed);
     }
 
     /// <summary>Starts a bounded, replaceable index pass.</summary>
@@ -197,7 +207,7 @@ public sealed class MetadataDirectory(
             created.Renamed += (_, args) => OnFileChanged(source, args);
             created.Error += (_, _) =>
             {
-                if (source.Record("")) PostUpdate(source);
+                if (source.Record("", original: true)) PostUpdate(source);
             };
             created.EnableRaisingEvents = true;
             return created;
@@ -213,9 +223,9 @@ public sealed class MetadataDirectory(
     /// <summary>Records image and companion changes but ignores unrelated state files.</summary>
     private void OnFileChanged(FolderChanges source, FileSystemEventArgs args)
     {
-        bool relevant = IsRelevant(args.FullPath) && source.Record(args.FullPath);
+        bool relevant = IsRelevant(args.FullPath) && source.Record(args.FullPath, IsOriginal(args.FullPath));
         if (args is RenamedEventArgs renamed && IsRelevant(renamed.OldFullPath))
-            relevant = source.Record(renamed.OldFullPath) || relevant;
+            relevant = source.Record(renamed.OldFullPath, IsOriginal(renamed.OldFullPath)) || relevant;
         if (relevant) PostUpdate(source);
     }
 
@@ -223,9 +233,12 @@ public sealed class MetadataDirectory(
     private static bool IsRelevant(string path)
     {
         var extension = Path.GetExtension(path);
-        return extension.Equals(".xmp", StringComparison.OrdinalIgnoreCase) ||
-            ImageCatalog.Formats.ImageSelection.ExtensionsForStateValidation.Contains(extension.TrimStart('.'), StringComparer.OrdinalIgnoreCase);
+        return extension.Equals(".xmp", StringComparison.OrdinalIgnoreCase) || IsOriginal(path);
     }
+
+    /// <summary>Identifies image extensions separately from sidecars.</summary>
+    private static bool IsOriginal(string path) => ImageCatalog.Formats.ImageSelection.ExtensionsForStateValidation
+        .Contains(Path.GetExtension(path).TrimStart('.'), StringComparer.OrdinalIgnoreCase);
 
     /// <summary>Identifies the changes observed before an index pass began.</summary>
     private sealed record ChangeBatch(long Revision, HashSet<string> Paths);
@@ -234,17 +247,27 @@ public sealed class MetadataDirectory(
     private sealed class FolderChanges(string path)
     {
         private readonly Dictionary<string, long> changes = new(StringComparer.OrdinalIgnoreCase);
+        private HashSet<string> originals = new(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
         private long revision;
         private bool stopped;
         public string Path { get; } = path;
         public int NotificationPosted;
 
         /// <summary>Records a notification unless the watcher has been retired.</summary>
-        public bool Record(string file)
+        public bool Record(string file, bool original = false)
         {
             lock (changes)
             {
                 if (stopped) return false;
+                if (original)
+                {
+                    if (file.Length == 0 || originals.Contains("") || originals.Count >= 1024)
+                    {
+                        originals.Clear();
+                        originals.Add("");
+                    }
+                    else originals.Add(file);
+                }
                 if (file.Length == 0 || changes.ContainsKey("") || changes.Count >= 1024)
                 {
                     changes.Clear();
@@ -252,6 +275,17 @@ public sealed class MetadataDirectory(
                 }
                 changes[file] = ++revision;
                 return true;
+            }
+        }
+
+        /// <summary>Transfers the source notifications since the last UI dispatch.</summary>
+        public HashSet<string> TakeOriginals()
+        {
+            lock (changes)
+            {
+                var result = originals;
+                originals = new(result.Comparer);
+                return result;
             }
         }
 

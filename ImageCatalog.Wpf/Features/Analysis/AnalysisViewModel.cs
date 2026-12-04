@@ -1,3 +1,4 @@
+using ImageCatalog.Wpf.Features.FaceRegions;
 using System.Diagnostics;
 using System.IO;
 using System.Net.Http;
@@ -16,26 +17,30 @@ public sealed class AnalysisViewModel : ViewModel, IDisposable
     private readonly Func<CatalogPreferences> preferences;
     private readonly Func<string> instruction;
     private readonly IAnalysisRunner runner;
+    private readonly FaceDetectionCache? faceCache;
     private CancellationTokenSource? active;
     private Task? running;
     private bool cancelling;
 
     /// <summary>Creates commands that capture their inputs at invocation time.</summary>
     public AnalysisViewModel(DirectorySession directory, Func<CatalogPreferences> preferences, Func<string> instruction,
-        IAnalysisRunner runner, IErrorPresenter? errors = null)
+        IAnalysisRunner runner, IErrorPresenter? errors = null, FaceDetectionCache? faceCache = null)
     {
         this.directory = directory;
         this.preferences = preferences;
         this.instruction = instruction;
         this.runner = runner;
+        this.faceCache = faceCache;
         Analyze = new(() => Start(false), CanStart, errors);
         Reanalyze = new(() => Start(true), CanStart, errors);
+        DetectFaces = new(() => Start(false, facesOnly: true), CanStart, errors);
         Cancel = new(RequestCancel, () => active is not null && !cancelling, errors);
         directory.Changed += OnDirectoryChanged;
     }
 
     public Command Analyze { get; }
     public Command Reanalyze { get; }
+    public Command DetectFaces { get; }
     public Command Cancel { get; }
     public bool IsRunning => active is not null;
     public event Action<string>? CompanionWritten;
@@ -63,10 +68,10 @@ public sealed class AnalysisViewModel : ViewModel, IDisposable
     private bool CanStart() => !IsRunning && !directory.IsLoading && directory.Current is { Files.Count: > 0 };
 
     /// <summary>Captures settings, instruction and images before starting an asynchronous run.</summary>
-    private Task Start(bool force)
+    private Task Start(bool force, bool facesOnly = false)
     {
         var current = directory.Current!;
-        var request = new AnalysisRequest(current.Path, Array.AsReadOnly(current.Files.ToArray()), instruction(), preferences(), force);
+        var request = new AnalysisRequest(current.Path, Array.AsReadOnly(current.Files.ToArray()), instruction(), preferences(), force, facesOnly);
         return running = RunAsync(request);
     }
 
@@ -80,7 +85,7 @@ public sealed class AnalysisViewModel : ViewModel, IDisposable
         Error = null;
         StatePath = null;
         RunDirectory = request.Directory;
-        Message = request.Force ? "Préparation de la réanalyse…" : "Préparation de l’analyse…";
+        Message = request.FacesOnly ? "Préparation de la détection des visages…" : request.Force ? "Préparation de la réanalyse…" : "Préparation de l’analyse…";
         NotifyRun();
         var progress = new Progress<AnalysisProgress>(update =>
         {
@@ -94,15 +99,24 @@ public sealed class AnalysisViewModel : ViewModel, IDisposable
             StatePath = path;
             Notify(nameof(StatePath));
         });
+        long? faceTicket = request.FacesOnly || request.Preferences.DetectFaces ? faceCache?.Begin(request.Directory) : null;
+        IReadOnlyList<FaceDetectionOutcome>? faceResults = null;
         try
         {
-            IProgress<string>? written = request.Preferences.DryRun ? null :
+            IProgress<string>? written = request.Preferences.DryRun || request.FacesOnly ? null :
                 new Progress<string>(path => CompanionWritten?.Invoke(path));
             var displayProgress = new DisplayProgress(progress, written);
-            await runner.RunAsync(request, displayProgress, ((IProgress<string>)checkpoints).Report,
-                message => Trace.WriteLine(message), source.Token);
+            await runner.RunWithFacesAsync(request, displayProgress, ((IProgress<string>)checkpoints).Report,
+                message => Trace.WriteLine(message), batch => faceResults = batch, source.Token);
             var outcome = displayProgress.Outcome;
-            if (!request.Preferences.DryRun)
+            if (request.FacesOnly && displayProgress.FaceSummary is { } summary)
+            {
+                Progress = summary;
+                Error = summary.FirstFaceError;
+                Message = $"Détection terminée · {summary.Completed - summary.FaceErrors}/{summary.ImageCount} photos · {summary.Faces} visages · {summary.FaceErrors} échecs";
+                return;
+            }
+            if (!request.Preferences.DryRun && !request.FacesOnly)
                 await directory.RefreshAfterAnalysisAsync(request.Directory, source.Token);
             Progress = new(AnalysisPhase.Complete, request.Files.Count, request.Files.Count, request.Files.Count, null, 100);
             Message = outcome?.CleanupWarning ??
@@ -111,17 +125,20 @@ public sealed class AnalysisViewModel : ViewModel, IDisposable
         }
         catch (OperationCanceledException) when (source.IsCancellationRequested)
         {
-            Message = "Analyse annulée. Les points de reprise sont conservés.";
+            Message = request.FacesOnly ? "Détection annulée." : "Analyse annulée. Les points de reprise sont conservés.";
         }
         catch (Exception ex)
         {
             Trace.TraceError(ex.ToString());
             Error = Describe(ex);
-            Message = StatePath is not null
+            Message = request.FacesOnly ? "Échec de la détection." : StatePath is not null
                 ? "Échec de l’analyse. État de reprise conservé." : "Échec de l’analyse";
         }
         finally
         {
+            if (!source.IsCancellationRequested && ReferenceEquals(active, source) &&
+                faceTicket is { } ticket && faceResults is { } batch)
+                faceCache?.Publish(ticket, batch);
             active = null;
             cancelling = false;
             NotifyRun();
@@ -133,11 +150,13 @@ public sealed class AnalysisViewModel : ViewModel, IDisposable
     {
         private AnalysisPhase? phase;
         private long updatedAt;
+        public AnalysisProgress? FaceSummary { get; private set; }
         public RunCompletion? Outcome { get; private set; }
 
         /// <summary>Forwards stage changes immediately and limits within-stage refreshes to ten per second.</summary>
         public void Report(AnalysisProgress update)
         {
+            if (update.Phase == AnalysisPhase.Complete) FaceSummary = update;
             if (update.Outcome is { } outcome) Outcome = outcome;
             if (update is { Phase: AnalysisPhase.Write, File: { } path, FileChanged: true } && update.Completed > 0)
                 written?.Report(path);
@@ -179,6 +198,7 @@ public sealed class AnalysisViewModel : ViewModel, IDisposable
     {
         Analyze.Refresh();
         Reanalyze.Refresh();
+        DetectFaces.Refresh();
         Cancel.Refresh();
     }
 

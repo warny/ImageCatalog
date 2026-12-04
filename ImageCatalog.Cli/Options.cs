@@ -9,6 +9,18 @@ namespace ImageCatalog.Cli;
 /// </summary>
 public sealed class Options
 {
+    /// <summary>Enables local face detection before semantic analysis.</summary>
+    [Option("detect-faces", HelpText = "Detect faces locally before semantic analysis.")]
+    public bool DetectFaces { get; set; }
+
+    /// <summary>Runs standalone face detection and emits JSON on standard output.</summary>
+    [Option("faces-only", HelpText = "Detect faces only and emit JSON results.")]
+    public bool FacesOnly { get; set; }
+
+    /// <summary>Exports reduced SVG overlays to an explicit directory in standalone mode.</summary>
+    [Option("face-diagnostics", HelpText = "Export reduced SVG face overlays into the specified directory (faces-only).")]
+    public string? FaceDiagnostics { get; set; }
+
     /// <summary>
     /// Directory containing images to process. Scanning is not recursive by default.
     /// </summary>

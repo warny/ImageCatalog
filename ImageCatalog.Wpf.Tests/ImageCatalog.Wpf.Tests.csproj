@@ -5,6 +5,8 @@
   <ItemGroup>
     <ProjectReference Include="../ImageCatalog.Formats/ImageCatalog.Formats.csproj" />
     <ProjectReference Include="../ImageCatalog.Ollama/ImageCatalog.Ollama.csproj" />
+    <Compile Include="../ImageCatalog.Wpf/Features/FaceRegions/FaceDetectionCache.cs" Link="Desktop/FaceDetectionCache.cs" />
+    <Compile Include="../ImageCatalog.Wpf/Features/FaceRegions/FaceOverlayLayout.cs" Link="Desktop/FaceOverlayLayout.cs" />
     <Compile Include="../ImageCatalog.Wpf/Infrastructure/Presentation.cs" Link="Desktop/Presentation.cs" />
     <Compile Include="../ImageCatalog.Wpf/Features/DirectoryNavigation/DirectoryPathViewModel.cs" Link="Desktop/DirectoryPathViewModel.cs" />
     <Compile Include="../ImageCatalog.Wpf/Features/DirectoryNavigation/Autocomplete/*.cs" Exclude="../ImageCatalog.Wpf/Features/DirectoryNavigation/Autocomplete/*.xaml.cs" Link="Desktop/%(Filename)%(Extension)" />
@@ -26,5 +28,8 @@
     <Compile Include="../ImageCatalog.Wpf/Features/Settings/SettingsViewModel.cs" Link="Desktop/SettingsViewModel.cs" />
     <Compile Include="../ImageCatalog.Wpf/Features/Settings/PreferencesStore.cs" Link="Desktop/PreferencesStore.cs" />
     <Compile Include="../ImageCatalog.Wpf/Features/Analysis/*.cs" Link="Desktop/%(Filename)%(Extension)" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\ImageCatalog.Faces\ImageCatalog.Faces.csproj" />
   </ItemGroup>
 </Project>

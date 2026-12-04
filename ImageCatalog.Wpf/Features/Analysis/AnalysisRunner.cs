@@ -1,3 +1,4 @@
+using ImageCatalog.Faces;
 using System.IO;
 using System.Net.Http;
 using ImageCatalog.Core;
@@ -9,7 +10,7 @@ namespace ImageCatalog.Wpf.Features.Analysis;
 
 /// <summary>Captures a run's inputs before control is returned to the user.</summary>
 public sealed record AnalysisRequest(string Directory, IReadOnlyList<string> Files, string Instruction,
-    CatalogPreferences Preferences, bool Force);
+    CatalogPreferences Preferences, bool Force, bool FacesOnly = false);
 
 /// <summary>Executes an independent run with its own cancellation and reporting.</summary>
 public interface IAnalysisRunner
@@ -17,6 +18,11 @@ public interface IAnalysisRunner
     /// <summary>Executes the request and returns after the final checkpoint or write.</summary>
     Task RunAsync(AnalysisRequest request, IProgress<AnalysisProgress> progress, Action<string> stateOpened,
         Action<string> diagnostic, CancellationToken token);
+
+    /// <summary>Reports validated face outcomes separately from display progress.</summary>
+    Task RunWithFacesAsync(AnalysisRequest request, IProgress<AnalysisProgress> progress, Action<string> stateOpened,
+        Action<string> diagnostic, Action<IReadOnlyList<FaceDetectionOutcome>> publishFaces, CancellationToken token) =>
+        RunAsync(request, progress, stateOpened, diagnostic, token);
 }
 
 /// <summary>Adapts the desktop session to the existing catalog pipeline.</summary>
@@ -27,13 +33,38 @@ public sealed class AnalysisRunner(
     /// <inheritdoc />
     public Task RunAsync(AnalysisRequest request, IProgress<AnalysisProgress> progress, Action<string> stateOpened,
         Action<string> diagnostic, CancellationToken token) =>
-        Task.Run(() => ExecuteAsync(request, progress, stateOpened, diagnostic, token), token);
+        RunWithFacesAsync(request, progress, stateOpened, diagnostic, _ => { }, token);
+
+    /// <inheritdoc />
+    public Task RunWithFacesAsync(AnalysisRequest request, IProgress<AnalysisProgress> progress, Action<string> stateOpened,
+        Action<string> diagnostic, Action<IReadOnlyList<FaceDetectionOutcome>> publishFaces, CancellationToken token) =>
+        Task.Run(() => ExecuteAsync(request, progress, stateOpened, diagnostic, publishFaces, token), token);
 
     /// <summary>Acquires the checkpoint lock and executes the captured pipeline configuration.</summary>
     private async Task ExecuteAsync(AnalysisRequest request, IProgress<AnalysisProgress> progress, Action<string> stateOpened,
-        Action<string> diagnostic, CancellationToken token)
+        Action<string> diagnostic, Action<IReadOnlyList<FaceDetectionOutcome>> publishFaces, CancellationToken token)
     {
         var preferences = request.Preferences;
+        using var detector = preferences.DetectFaces || request.FacesOnly ? new YuNetFaceDetector() : null;
+        var faces = detector is null ? null : new FaceDetectionService(detector);
+        if (request.FacesOnly)
+        {
+            progress.Report(new(AnalysisPhase.DetectFaces, request.Files.Count, 0, request.Files.Count, null, 0));
+            var results = await faces!.DetectAsync(request.Files, token, (path, count) =>
+                progress.Report(new(AnalysisPhase.DetectFaces, request.Files.Count, count, request.Files.Count, path,
+                    int.Min(99, (int)(100L * count / request.Files.Count)))));
+            var verified = results.Select(VerifyDetection).ToArray();
+            token.ThrowIfCancellationRequested();
+            publishFaces(verified);
+            var errors = verified.Where(item => item.Error is not null).ToArray();
+            foreach (var item in errors)
+                diagnostic($"{item.Path} : {item.Error}");
+            progress.Report(new(AnalysisPhase.Complete, results.Count, results.Count, results.Count, null, 100,
+                Faces: verified.Sum(item => item.Detection?.Faces.Count ?? 0), FaceErrors: errors.Length,
+                FirstFaceError: errors.FirstOrDefault() is { } first ? $"{first.Path} : {first.Error}" : null));
+            return;
+        }
+
         var url = preferences.Validate();
         IImageFileFactory factory = factoryProvider?.Invoke(preferences) ??
             new ImageFileFactory(new XmpSidecarWriter(preferences.Naming == "append"));
@@ -46,11 +77,31 @@ public sealed class AnalysisRunner(
         using var http = new HttpClient { BaseAddress = url, Timeout = TimeSpan.FromSeconds(preferences.TimeoutSeconds) };
         IPhotoIntelligence ai = intelligenceProvider?.Invoke(http, preferences) ??
             new OllamaClient(http, preferences.Model, preferences.ContextWindow);
-        var pipeline = new CatalogPipeline(factory, ai, diagnostic);
+        IReadOnlyList<PhotoFaceDetection>? detected = null;
+        var pipeline = new CatalogPipeline(factory, ai, diagnostic, faces, results => detected = results);
         var outcome = await session.ExecuteAsync(pipeline, request.Files, preferences.PipelineSettings(request.Instruction),
             preferences.DryRun, token, progress);
+        if (detected is not null && !token.IsCancellationRequested)
+        {
+            var verified = detected.Select(photo => VerifyDetection(new(photo.Path, photo, null))).ToArray();
+            if (!token.IsCancellationRequested) publishFaces(verified);
+        }
         progress.Report(new(AnalysisPhase.Complete, request.Files.Count, request.Files.Count, request.Files.Count,
             null, 100, Outcome: outcome));
     }
 
+    /// <summary>Rejects results invalidated between an individual detection and the end of the batch.</summary>
+    private static FaceDetectionOutcome VerifyDetection(FaceDetectionOutcome item)
+    {
+        if (item.Detection is not { } photo) return item;
+        try
+        {
+            return SourceStamp.Read(photo.Path) == photo.Stamp ? item :
+                new(item.Path, null, "Image modifiée depuis la détection.");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return new(item.Path, null, ex.Message);
+        }
+    }
 }

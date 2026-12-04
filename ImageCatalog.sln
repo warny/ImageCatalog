@@ -19,6 +19,8 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "ImageCatalog.Wpf.Tests", "I
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "ImageCatalog.Wpf.WindowsTests", "ImageCatalog.Wpf.WindowsTests\ImageCatalog.Wpf.WindowsTests.csproj", "{A9CDC272-AA0D-4443-A6BD-2155757F1E8E}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "ImageCatalog.Faces", "ImageCatalog.Faces\ImageCatalog.Faces.csproj", "{213A9547-6BF9-4EAC-ADB6-FDB162F23CFE}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -125,6 +127,18 @@ Global
 		{A9CDC272-AA0D-4443-A6BD-2155757F1E8E}.Release|x64.Build.0 = Release|Any CPU
 		{A9CDC272-AA0D-4443-A6BD-2155757F1E8E}.Release|x86.ActiveCfg = Release|Any CPU
 		{A9CDC272-AA0D-4443-A6BD-2155757F1E8E}.Release|x86.Build.0 = Release|Any CPU
+		{213A9547-6BF9-4EAC-ADB6-FDB162F23CFE}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{213A9547-6BF9-4EAC-ADB6-FDB162F23CFE}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{213A9547-6BF9-4EAC-ADB6-FDB162F23CFE}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{213A9547-6BF9-4EAC-ADB6-FDB162F23CFE}.Debug|x64.Build.0 = Debug|Any CPU
+		{213A9547-6BF9-4EAC-ADB6-FDB162F23CFE}.Debug|x86.ActiveCfg = Debug|Any CPU
+		{213A9547-6BF9-4EAC-ADB6-FDB162F23CFE}.Debug|x86.Build.0 = Debug|Any CPU
+		{213A9547-6BF9-4EAC-ADB6-FDB162F23CFE}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{213A9547-6BF9-4EAC-ADB6-FDB162F23CFE}.Release|Any CPU.Build.0 = Release|Any CPU
+		{213A9547-6BF9-4EAC-ADB6-FDB162F23CFE}.Release|x64.ActiveCfg = Release|Any CPU
+		{213A9547-6BF9-4EAC-ADB6-FDB162F23CFE}.Release|x64.Build.0 = Release|Any CPU
+		{213A9547-6BF9-4EAC-ADB6-FDB162F23CFE}.Release|x86.ActiveCfg = Release|Any CPU
+		{213A9547-6BF9-4EAC-ADB6-FDB162F23CFE}.Release|x86.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE

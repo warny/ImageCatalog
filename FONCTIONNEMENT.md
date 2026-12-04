@@ -326,3 +326,172 @@ Les coordonnées et l’altitude GPS sont normalisées avec leurs références d
 Les titres et descriptions XMP indiquent la langue de la valeur affichée. La valeur `x-default` apparaît sur une ligne séparée lorsqu’elle diffère. L’ordre de lecture reste fr-FR, autres variantes françaises, x-default, puis première valeur disponible. Le writer continue à actualiser x-default sans supprimer les variantes existantes. Afficher x-default en priorité changerait le choix des textes localisés venant d’autres logiciels, même hors réanalyse.
 
 Les avertissements structurels XMP et les XML durablement invalides peuvent utiliser le cache si les deux empreintes restent vérifiables et stables. Les erreurs d’accès transitoires et les lectures instables restent hors cache. Une invalidation explicite rend les fichiers réparés relisibles même sans changement d’empreinte. Le budget de 4 Mio estime les données retenues dans le cache. Il ne couvre pas la mémoire globale du module, les fiches visibles ou les buffers de lecture.
+
+## Détection locale des visages
+
+`ImageCatalog.Faces` assemble Magick.NET et ONNX Runtime 1.23.2 (CPU).
+Le projet Core définit `IFaceDetector`, `IFacePreviewExtractor`, les résultats légers et
+`FaceDetectionService`, sans dépendance d’inférence. Le CLI et WPF composent les
+implémentations. Une session YuNet est réutilisée par traitement. Le service traite au
+plus deux photographies à la fois et le runtime utilise un thread par opération.
+Un appel natif engagé conserve son créneau jusqu’à son retour, y compris si une
+annulation est demandée.
+
+Le modèle YuNet 2023mar est distribué sous licence MIT avec ses poids de 232 589 octets
+dans `Models/face_detection_yunet_2023mar.onnx`, à côté des exécutables.
+SHA-256 `8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4`.
+Le chargement est explicite et vérifie l’empreinte avant d’ouvrir la session.
+Le modèle manquant, l’empreinte incorrecte, le modèle incompatible et le runtime natif
+indisponible produisent des diagnostics distincts. Les références à l’objet Git LFS
+officiel, à la licence et au post-traitement OpenCV figurent dans `Models/SOURCES.md`.
+
+Le décodeur ouvre l’original en lecture seule et force le codec correspondant à son
+extension JPEG, PNG, GIF ou BMP. Il contrôle l’en-tête avant le décodage et borne
+l’entrée à 96 Mio, 16 000 pixels par côté et 64 millions de pixels. Il contrôle de nouveau le format et les dimensions après lecture.
+Pour les JPEG de plus de 1 280 pixels de côté, la détection et le diagnostic
+utilisent `jpeg:size` avec des dimensions proportionnelles. Le codec choisit
+son facteur de réduction et peut produire un raster plus grand que la cible
+indicative. L’empreinte et les dimensions de référence restent celles de
+l’original orienté. Aucun réglage global de Magick.NET n’est modifié.
+Le moteur lit la première trame et applique une fois l’orientation EXIF. L’image complète est redimensionnée
+proportionnellement et placée en haut à gauche d’un tenseur BGR brut NCHW
+`1 × 3 × 640 × 640` complété par des zéros. YuNet produit des cartes aux pas
+8, 16 et 32. Les têtes sont validées, le seuil de confiance est 0,75 et le filtrage
+des chevauchements utilise une IoU de 0,30 dans un ordre stable. Les boîtes sont
+tronquées aux bords utiles et normalisées sur l’image complète orientée. L’origine
+est en haut à gauche. Les coordonnées sont comprises entre 0 et 1.
+Les points facultatifs suivent l’ordre YuNet et le côté anatomique du sujet.
+Œil droit, œil gauche, nez, coin droit et coin gauche de la bouche. Une valeur
+non finie ou hors image omet le jeu de points de la détection. Le rectangle et
+le score sont conservés. L’identité de configuration inclut les poids, les
+versions du prétraitement et du post-traitement, les dimensions du tenseur,
+la résolution utile, les deux seuils et la limite de candidats. Le score exprime
+la confiance dans la détection. Le portrait PNG est extrait à la
+demande sans marge ajoutée, en préservant ses proportions, jusqu’à 256 pixels sur
+le côté long. L’extracteur vérifie les dimensions de référence et conserve au moins un pixel par côté. Le service vérifie la taille et la date UTC avant et après le travail.
+Une modification qui préserve les deux attributs peut échapper à la vérification.
+
+`--faces-only` utilise les filtres et la récursion habituels, y compris l’exclusion
+des caches de miniatures. Il retourne un bilan et les résultats par photo en JSON
+sur stdout. Une photo en échec est distincte d’une photo sans visage et les autres
+photos restent traitées. Le code de sortie est 1 si une photo échoue et 130 après
+Ctrl+C. `--detect-faces`, `--dry-run` et `--force` sont incompatibles avec
+`--faces-only`. Le mode autonome fonctionne sans Ollama et sans ouverture de
+session sémantique. Dans WPF, **Détecter les visages** utilise la sélection capturée,
+affiche un bilan et réutilise la commande d’annulation.
+
+L’option CLI `--detect-faces` et le réglage WPF **Détecter les visages avant
+l’analyse** ajoutent une barrière avant la phase sémantique, y compris en simulation.
+Un échec de détection arrête le pipeline avant Ollama et avant les XMP. Après
+la détection, les empreintes des originaux sont vérifiées globalement, puis lors
+de leur prise en charge par le pipeline. Les résultats sont publiés après la vérification globale et un contrôle d’annulation. Une analyse désactivée conserve le chemin
+historique de traitement. La clé de configuration sémantique est inchangée et
+une reprise activée recommence la détection. Aucun nom, portrait ou résultat de
+détection n’est écrit dans le checkpoint ou les XMP. La persistance des personnes
+et les associations confirmées sont réservées aux issues #10 à #13.
+
+Le benchmark exécute une inférence réelle et rapporte les temps par étape, un pic
+managé échantillonné et le pic du jeu de travail du processus. Exemple depuis le dépôt.
+
+```powershell
+dotnet run --project ImageCatalog.Tests -c Release -- --face-benchmark "D:\Photos" 640 2
+```
+
+Le test moteur utilise un portrait NASA du domaine public, une composition dérivée
+et des images synthétiques pour la géométrie, les orientations et les cas d’erreur.
+Les séries de débit locales de 100 et 500 fichiers répètent le même JPEG NASA de
+320 × 320. Elles renseignent sur le débit CPU, sans mesurer la précision, ni le
+coût sur de grands originaux ou sur SMB.
+
+| JPEG répétés | Contenu utile | Travailleurs | Durée | Photos/s | Médiane/photo | P95/photo |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 100 | 320 px | 1 | 1,88 s | 53,2 | 15,7 ms | 27,0 ms |
+| 100 | 640 px | 1 | 4,42 s | 22,6 | 34,9 ms | 83,0 ms |
+| 100 | 640 px | 2 | 3,33 s | 30,0 | 63,8 ms | 116,6 ms |
+| 500 | 640 px | 2 | 10,55 s | 47,4 | 34,7 ms | 76,1 ms |
+
+Sur le lot de 500, l’ouverture du modèle a pris 48,5 ms et une extraction de
+portrait 9,6 ms. Les temps cumulés des deux travailleurs sont de 47 ms pour
+l’ouverture des fichiers, 2,45 s pour le décodage, 18 ms pour l’orientation,
+11,70 s pour la préparation, 6,42 s pour l’inférence et 384 ms pour le
+post-traitement. Le pic managé échantillonné était de 56,6 Mio et le pic du jeu
+de travail de 199 Mio. Les 500 copies ont chacune produit une détection.
+
+
+### Stabilisation sur les originaux haute résolution
+
+`--faces-only --face-diagnostics <répertoire>` exporte un SVG par photo lue,
+nommé selon sa position dans le lot. Il contient une copie orientée de 1 024 pixels
+au plus sur son côté long et les rectangles détectés. Un fichier existant est
+conservé et une collision arrête l’export. Les SVG sont hors des formats
+catalogués, même si le répertoire est inclus dans une recherche récursive.
+
+Le modèle 2023mar conserve son entrée fixe de 640 × 640. La commande suivante
+construit une composition JPEG de 6 000 × 4 000 pixels contenant cinq tailles
+et positions, puis compare le champ utile sous le même tenseur. Les nombres
+de détections observés sont 0, 1, 1 et 2 pour 128, 320, 480 et 640 pixels utiles.
+
+```powershell
+dotnet run --project ImageCatalog.Tests -c Release -- --face-resolution-study "D:\Diagnostic"
+```
+
+La commande teste aussi une composition limitée aux trois plus petits visages.
+Sur ce cas, le passage global à 640 pixels n’a retourné aucun visage en 106 ms.
+Un prototype expérimental a alors traité six tuiles chevauchantes de 2 400 pixels
+et retrouvé un visage, pour 1,46 s supplémentaires. Ce coût inclut le décodage
+pleine résolution, les découpes et les JPEG temporaires du banc d’essai.
+La politique évaluée arrête le traitement dès que le passage global détecte un
+visage. Elle accepte de laisser de très petits visages non détectés dans ce cas.
+Le moteur livré conserve le passage global. Un seuil de déclenchement et le coût
+d’un accès régional doivent être établis sur une collection plus diverse avant
+d’activer ce rattrapage. Un éventuel rattrapage peut s’arrêter faute d’indice faible
+à examiner ou à l’épuisement d’un budget prédéfini. Une grande photo sans
+indice détecté ne prouve pas l’absence de visage. Cette décision doit être
+calibrée sur des photos annotées.
+
+Mesures Linux locales sur deux copies d’un dégradé JPEG par taille, à 640 pixels
+utiles. Chaque mesure utilise un processus neuf. Le pic managé est échantillonné
+et le pic du jeu de travail inclut toutes les allocations du processus.
+
+| Source | Raster décodé | Pic managé 1 / 2 travailleurs | Pic du processus 1 / 2 travailleurs |
+| --- | --- | --- | --- |
+| 12 Mpx | 1 500 × 1 125 | 0,7 / 12,4 Mio | 106,4 / 107,1 Mio |
+| 24 Mpx | 1 500 × 1 000 | 0,8 / 12,2 Mio | 110,9 / 106,7 Mio |
+| 48 Mpx | 1 000 × 750 | 0,8 / 12,4 Mio | 109,0 / 105,6 Mio |
+| 64 Mpx | 1 000 × 1 000 | 0,8 / 13,0 Mio | 111,1 / 109,6 Mio |
+
+À quatre octets par pixel, les rasters réduits ci-dessus représentent environ
+2,9 à 6,4 Mio chacun. C’est une estimation du raster brut, distincte de la mémoire
+native totale. Ces mesures n’établissent pas de plafond absolu et n’estiment
+pas le coût du décodage plein format pour les autres codecs ou l’extraction.
+Pour reproduire, générer deux dégradés JPEG par taille (4 000 × 3 000,
+6 000 × 4 000, 8 000 × 6 000 et 8 000 × 8 000) et lancer
+`--face-benchmark <dossier> 640 1` puis `--face-benchmark <dossier> 640 2` pour chaque taille.
+
+Le benchmark de 500 répétitions du portrait NASA a été rejoué en 10,43 s,
+soit 47,9 photos/s, avec deux travailleurs et 640 pixels utiles.
+
+### Régions de visage dans WPF
+
+**Afficher les visages détectés** est une bascule de la barre d’outils, désactivée
+au démarrage et conservée pendant la session. La galerie et la vue détaillée
+utilisent la même tuile. Elle dessine une bordure orange de deux unités WPF
+sur le rectangle occupé par l’image en mode Uniform. La surcouche est
+transparente à la souris. Son activation réutilise les pixels déjà affichés.
+
+Les deux modes de détection transmettent un lot de résultats structurés
+au Dispatcher à la fin du traitement. Une réussite sans visage reste un
+résultat valide. Une erreur autonome reste distincte et les résultats des
+autres photos sont conservés. Un lot annulé ou remplacé est ignoré. Le
+cache LRU transitoire conserve la dernière identité de détecteur et la
+dernière empreinte par chemin, avec un budget estimé de 4 Mio. Seules les
+miniatures définitives issues de l’original et de même empreinte affichent
+les régions. Le cache survit au recyclage, à la navigation et à l’actualisation
+automatique de fin d’analyse.
+
+Les notifications concernant un original invalident ses régions et ses
+pixels, même si sa taille et sa date sont identiques. Une actualisation
+manuelle invalide toutes les détections du dossier. Les notifications XMP
+restent distinctes. Sur un partage sans surveillance fiable, une modification
+à empreinte identique peut nécessiter une actualisation manuelle. Les résultats
+de visage ne sont écrits ni dans les fichiers d’état ni dans les XMP.

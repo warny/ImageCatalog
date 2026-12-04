@@ -15,7 +15,7 @@ public sealed record CatalogPreferences(
     int TimeoutSeconds = AnalysisDefaults.TimeoutSeconds,
     string Naming = AnalysisDefaults.Naming,
     string StatePath = AnalysisDefaults.State,
-    bool DryRun = false)
+    bool DryRun = false, bool DetectFaces = false)
 {
     /// <summary>Builds the core pipeline settings with the supplied instruction snapshot.</summary>
     public RunSettings PipelineSettings(string instruction) => new(Readers, AiWorkers, QueueCapacity, ContextBatchChars, instruction);

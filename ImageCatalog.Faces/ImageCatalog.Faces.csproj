@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk">
+    <ItemGroup>
+        <ProjectReference Include="../ImageCatalog.Core/ImageCatalog.Core.csproj" />
+        <InternalsVisibleTo Include="ImageCatalog.Tests" />
+        <PackageReference Include="Microsoft.ML.OnnxRuntime" Version="1.23.2" />
+        <PackageReference Include="Magick.NET-Q8-AnyCPU" Version="15.1.0" />
+        <None Update="Models/*" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    </ItemGroup>
+</Project>
