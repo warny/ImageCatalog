@@ -9,6 +9,25 @@ namespace ImageCatalog.Cli;
 /// </summary>
 public sealed class Options
 {
+    [Option("catalog", HelpText = "Explicit path to a local SQLite catalog.")]
+    public string? Catalog { get; set; }
+    [Option("create-catalog", HelpText = "Create a new catalog at the explicit path.")]
+    public bool CreateCatalog { get; set; }
+    [Option("index-only", HelpText = "Index selected originals and their XMP without Ollama.")]
+    public bool IndexOnly { get; set; }
+    [Option("search", HelpText = "Search the catalog for literal text terms.")]
+    public string? Search { get; set; }
+    [Option("backup-catalog", HelpText = "Back up the active catalog to a new file.")]
+    public string? BackupCatalog { get; set; }
+    [Option("restore-catalog", HelpText = "Restore this backup to a new --catalog path.")]
+    public string? RestoreCatalog { get; set; }
+    [Option("rebuild-catalog-search", HelpText = "Rebuild the derived FTS5 index.")]
+    public bool RebuildCatalogSearch { get; set; }
+    [Option("import-face-cache", HelpText = "Import XMP face caches in index-only mode without inference.")]
+    public bool ImportFaceCache { get; set; }
+    [Option("refresh-index", HelpText = "Reread XMP in index-only mode even if timestamps and sizes match.")]
+    public bool RefreshIndex { get; set; }
+
     /// <summary>Enables local face detection before semantic analysis.</summary>
     [Option("detect-faces", HelpText = "Detect faces locally before semantic analysis.")]
     public bool DetectFaces { get; set; }
@@ -32,7 +51,7 @@ public sealed class Options
     /// <summary>
     /// Directory containing images to process. Scanning is not recursive by default.
     /// </summary>
-    [Option('d', "directory", Required = true, HelpText = "Directory of images (non-recursive by default).")]
+    [Option('d', "directory", HelpText = "Directory of images (non-recursive by default).")]
     public string Directory { get; set; } = "";
 
     /// <summary>

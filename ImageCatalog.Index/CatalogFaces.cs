@@ -1,0 +1,230 @@
+using System.Buffers.Binary;
+using System.Security.Cryptography;
+using System.Text.Json;
+using ImageCatalog.Core;
+using Microsoft.Data.Sqlite;
+
+namespace ImageCatalog.Index;
+
+/// <summary>Identifies one occurrence within a uniquely imported detection.</summary>
+public sealed record IndexedOccurrence(Guid FaceOccurrenceId, string XmpOccurrenceId, bool HasPortrait);
+
+/// <summary>Represents a stored portrait without needing access to the original.</summary>
+public sealed record IndexedPortrait(Guid FaceOccurrenceId, byte[] Png, int Width, int Height, string ExtractorVersion);
+
+public sealed partial class CatalogStore
+{
+    internal const string PortraitVersion = "png-256-v1";
+
+    /// <summary>Imports an order-independent detection version and retains earlier associated occurrences.</summary>
+    public IReadOnlyList<IndexedOccurrence> ImportDetection(Guid photographId, PhotoFaceDetection detection)
+    {
+        if (detection.Width == 0 || detection.Height == 0 || detection.Occurrences.Count > 512 ||
+            string.IsNullOrWhiteSpace(detection.Detector))
+            throw new InvalidDataException("Détection hors des limites du catalogue.");
+        var key = DetectionKey(detection);
+        var photo = Bytes(photographId);
+        using (var db = Connect(readOnly: true))
+            if (Scalar(db, null, """
+                SELECT d.DetectionId FROM Photograph p JOIN Detection d ON d.DetectionId=p.CurrentDetectionId
+                WHERE p.PhotographId=$photo AND d.VersionKey=$key AND p.FileLength=$length AND p.LastWriteUtc=$stamp
+                """, ("$photo", photo), ("$key", key), ("$length", detection.Stamp.Length),
+                ("$stamp", detection.Stamp.ModifiedTicks)) is long existing)
+                return ReadOccurrences(db, null, existing);
+
+        return Write((db, tx) =>
+        {
+            if (Scalar(db, tx, "SELECT 1 FROM Photograph WHERE PhotographId=$id AND FileLength=$length AND LastWriteUtc=$stamp",
+                ("$id", photo), ("$length", detection.Stamp.Length), ("$stamp", detection.Stamp.ModifiedTicks)) is null)
+                throw new IOException("Détection périmée pour la photographie indexée.");
+            long detectionId;
+            if (Scalar(db, tx, "SELECT DetectionId FROM Detection WHERE PhotographId=$photo AND VersionKey=$key",
+                ("$photo", photo), ("$key", key)) is long known)
+                detectionId = known;
+            else
+            {
+                detectionId = Long(db, tx, """
+                    INSERT INTO Detection(PhotographId,VersionKey,DetectorIdentity,SourceLength,SourceLastWriteUtc,Width,Height,
+                        CreatedUtc,Origin,OccurrenceCount)
+                    VALUES($id,$key,$detector,$length,$stamp,$width,$height,$now,$origin,$count) RETURNING DetectionId
+                    """, ("$id", photo), ("$key", key), ("$detector", detection.Detector), ("$length", detection.Stamp.Length),
+                    ("$stamp", detection.Stamp.ModifiedTicks), ("$width", (long)detection.Width), ("$height", (long)detection.Height),
+                    ("$now", Now()), ("$origin", detection.Origin == FaceDetectionOrigin.Xmp ? 1 : 0), ("$count", detection.Occurrences.Count));
+                for (int i = 0; i < detection.Occurrences.Count; i++)
+                    InsertOccurrence(db, tx, detectionId, photo, i, detection.Occurrences[i]);
+            }
+            Execute(db, tx, "UPDATE Photograph SET CurrentDetectionId=$d,Width=$w,Height=$h WHERE PhotographId=$id",
+                ("$d", detectionId), ("$w", (long)detection.Width), ("$h", (long)detection.Height), ("$id", photo));
+            return ReadOccurrences(db, tx, detectionId);
+        });
+    }
+
+    /// <summary>Finds the dependency of a photograph's current imported XMP result.</summary>
+    internal (string Identity, byte[] Version)? CurrentXmpVersion(Guid photographId)
+    {
+        using var db = Connect(readOnly: true);
+        using var cmd = Command(db, null, """
+            SELECT d.DetectorIdentity,d.VersionKey FROM Photograph p JOIN Detection d ON p.CurrentDetectionId=d.DetectionId
+            WHERE p.PhotographId=$id AND d.Origin=1
+            """, [("$id", Bytes(photographId))]);
+        using var row = cmd.ExecuteReader();
+        return row.Read() ? (row.GetString(0), (byte[])row[1]) : null;
+    }
+
+    /// <summary>Hashes the exact version, independent of the order of its portable occurrences.</summary>
+    internal static byte[] DetectionKey(PhotoFaceDetection detection) =>
+        SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new
+        {
+            detection.Detector, detection.Stamp, detection.Width, detection.Height,
+            Occurrences = detection.Occurrences.OrderBy(face => face.Id, StringComparer.Ordinal)
+        }));
+    /// <summary>Retires an incompatible companion-backed result while keeping the detection and its associations.</summary>
+    internal void ClearDependentDetection(Guid photographId)
+    {
+        var key = Bytes(photographId);
+        const string predicate = """
+            WHERE PhotographId=$id AND CurrentDetectionId IN (SELECT DetectionId FROM Detection WHERE Origin=1)
+            """;
+        using (var db = Connect(readOnly: true))
+            if (Scalar(db, null, "SELECT 1 FROM Photograph " + predicate, ("$id", key)) is null) return;
+        Write((db, tx) => Execute(db, tx, "UPDATE Photograph SET CurrentDetectionId=NULL " + predicate, ("$id", key)));
+    }
+
+    /// <summary>Reconstructs an independent local inference only for the current source and detector.</summary>
+    public PhotoFaceDetection? FindLocalDetection(IndexedPhotograph photograph, string imagePath, SourceStamp stamp, string identity) =>
+        FindLocalDetection(photograph.PhotographId, imagePath, stamp, identity);
+
+    /// <summary>Reads a compatible independent inference without accessing the original or its XMP.</summary>
+    internal PhotoFaceDetection? FindLocalDetection(Guid photographId, string imagePath, SourceStamp stamp, string identity)
+    {
+        using var db = Connect(readOnly: true);
+        using var tx = db.BeginTransaction(deferred: true);
+        using var cmd = Command(db, tx, """
+            SELECT DetectionId,Width,Height FROM Detection WHERE PhotographId=$id AND DetectorIdentity=$name
+                AND SourceLength=$length AND SourceLastWriteUtc=$stamp AND Origin=0 ORDER BY DetectionId DESC LIMIT 1
+            """, [("$id", Bytes(photographId)), ("$name", identity), ("$length", stamp.Length), ("$stamp", stamp.ModifiedTicks)]);
+        long id;
+        uint width, height;
+        using (var row = cmd.ExecuteReader())
+        {
+            if (!row.Read()) return null;
+            id = row.GetInt64(0); width = (uint)row.GetInt64(1); height = (uint)row.GetInt64(2);
+        }
+        using var faces = Command(db, tx, """
+            SELECT XmpOccurrenceId,X,Y,Width,Height,Confidence,RightEyeX,RightEyeY,LeftEyeX,LeftEyeY,NoseX,NoseY,
+                RightMouthX,RightMouthY,LeftMouthX,LeftMouthY
+            FROM FaceOccurrence WHERE DetectionId=$id ORDER BY SortOrder
+            """, [("$id", id)]);
+        using var rows = faces.ExecuteReader();
+        var result = new List<FaceOccurrence>();
+        while (rows.Read())
+        {
+            FaceLandmarks? points = rows.IsDBNull(6) ? null : new(Point(rows, 6), Point(rows, 8), Point(rows, 10), Point(rows, 12), Point(rows, 14));
+            result.Add(new(rows.GetString(0), new(new(rows.GetFloat(1), rows.GetFloat(2), rows.GetFloat(3), rows.GetFloat(4)),
+                rows.GetFloat(5), points)));
+        }
+        return new(imagePath, stamp, width, height, identity, result) { Origin = FaceDetectionOrigin.Catalog };
+    }
+
+    /// <summary>Lists paginated portrait identifiers without reading PNG data.</summary>
+    public IReadOnlyList<Guid> ListPortraits(Guid photographId, int offset = 0, int limit = 100)
+    {
+        if (offset < 0 || limit is < 1 or > 1000) throw new ArgumentOutOfRangeException(nameof(limit));
+        using var db = Connect(readOnly: true);
+        using var cmd = Command(db, null, """
+            SELECT o.FaceOccurrenceId FROM FaceOccurrence o JOIN FacePortrait p USING(FaceOccurrenceId)
+            WHERE o.PhotographId=$id ORDER BY o.DetectionId,o.SortOrder LIMIT $limit OFFSET $offset
+            """, [("$id", Bytes(photographId)), ("$offset", offset), ("$limit", limit)]);
+        using var rows = cmd.ExecuteReader();
+        var result = new List<Guid>();
+        while (rows.Read()) result.Add(Id((byte[])rows[0]));
+        return result;
+    }
+
+    /// <summary>Inspects whether the crop is stored or needs access to a currently unavailable original.</summary>
+    public PortraitAvailability? GetPortraitAvailability(Guid faceOccurrenceId)
+    {
+        using var db = Connect(readOnly: true);
+        return Scalar(db, null, """
+            SELECT CASE WHEN b.FaceOccurrenceId IS NOT NULL THEN 0 WHEN p.Availability=0 THEN 1 ELSE 2 END
+            FROM FaceOccurrence o JOIN Photograph p USING(PhotographId)
+            LEFT JOIN FacePortrait b ON b.FaceOccurrenceId=o.FaceOccurrenceId AND b.ExtractorVersion=$version
+            WHERE o.FaceOccurrenceId=$id
+            """, ("$version", PortraitVersion), ("$id", Bytes(faceOccurrenceId))) is long value
+            ? (PortraitAvailability)value : null;
+    }
+
+    /// <summary>Fetches a single PNG explicitly, without resolving any source path.</summary>
+    public IndexedPortrait? GetPortrait(Guid faceOccurrenceId)
+    {
+        using var db = Connect(readOnly: true);
+        using var cmd = Command(db, null, "SELECT Image,Width,Height,ExtractorVersion FROM FacePortrait WHERE FaceOccurrenceId=$id",
+            [("$id", Bytes(faceOccurrenceId))]);
+        using var row = cmd.ExecuteReader();
+        return row.Read() ? new(faceOccurrenceId, (byte[])row[0], row.GetInt32(1), row.GetInt32(2), row.GetString(3)) : null;
+    }
+
+    /// <summary>Validates PNG headers and stores prepared bounded portraits as one short transaction.</summary>
+    internal void SavePortraits(IReadOnlyList<(Guid FaceOccurrenceId, byte[] Png)> images)
+    {
+        var prepared = images.Select(item => (item.FaceOccurrenceId, item.Png, Size: PngSize(item.Png))).ToArray();
+        Write((db, tx) =>
+        {
+            foreach (var item in prepared)
+                Execute(db, tx, """
+                    INSERT INTO FacePortrait VALUES($id,$image,$w,$h,'PNG',$now,$version)
+                    ON CONFLICT(FaceOccurrenceId) DO UPDATE SET Image=excluded.Image,Width=excluded.Width,
+                        Height=excluded.Height,CreatedUtc=excluded.CreatedUtc,ExtractorVersion=excluded.ExtractorVersion
+                    WHERE FacePortrait.ExtractorVersion<>excluded.ExtractorVersion
+                    """, ("$id", Bytes(item.FaceOccurrenceId)), ("$image", item.Png), ("$w", item.Size.Width),
+                    ("$h", item.Size.Height), ("$now", Now()), ("$version", PortraitVersion));
+            return true;
+        });
+    }
+
+    /// <summary>Reads the dimensions in the PNG IHDR chunk without decoding the crop.</summary>
+    private static (int Width, int Height) PngSize(byte[] png)
+    {
+        ReadOnlySpan<byte> signature = [137, 80, 78, 71, 13, 10, 26, 10];
+        if (png.Length is < 33 or > 1048576 || !png.AsSpan(0, 8).SequenceEqual(signature) ||
+            !png.AsSpan(12, 4).SequenceEqual("IHDR"u8))
+            throw new InvalidDataException("Portrait PNG invalide.");
+        var w = BinaryPrimitives.ReadInt32BigEndian(png.AsSpan(16));
+        var h = BinaryPrimitives.ReadInt32BigEndian(png.AsSpan(20));
+        if (w is < 1 or > 256 || h is < 1 or > 256) throw new InvalidDataException("Dimensions de portrait invalides.");
+        return (w, h);
+    }
+
+    /// <summary>Maps persisted coordinates back to a normalized landmark.</summary>
+    private static FacePoint Point(SqliteDataReader row, int field) => new(row.GetFloat(field), row.GetFloat(field + 1));
+
+    /// <summary>Reads portable-to-internal mappings and current portrait availability.</summary>
+    private static IReadOnlyList<IndexedOccurrence> ReadOccurrences(SqliteConnection db, SqliteTransaction? tx, long id)
+    {
+        using var cmd = Command(db, tx, """
+            SELECT o.FaceOccurrenceId,o.XmpOccurrenceId,(p.FaceOccurrenceId IS NOT NULL)
+            FROM FaceOccurrence o LEFT JOIN FacePortrait p ON o.FaceOccurrenceId=p.FaceOccurrenceId AND p.ExtractorVersion=$version
+            WHERE o.DetectionId=$id ORDER BY o.SortOrder
+            """, [("$id", id), ("$version", PortraitVersion)]);
+        using var rows = cmd.ExecuteReader();
+        var result = new List<IndexedOccurrence>();
+        while (rows.Read()) result.Add(new(Id((byte[])rows[0]), rows.GetString(1), rows.GetBoolean(2)));
+        return result;
+    }
+
+    /// <summary>Stores all normalized coordinates of one occurrence without serializing image bytes.</summary>
+    private static void InsertOccurrence(SqliteConnection db, SqliteTransaction tx, long id, byte[] photo, int position, FaceOccurrence occurrence)
+    {
+        var face = occurrence.Face;
+        var points = face.Landmarks;
+        Execute(db, tx, """
+            INSERT INTO FaceOccurrence VALUES($face,$d,$photo,$portable,$position,$x,$y,$w,$h,$score,
+                $rex,$rey,$lex,$ley,$nx,$ny,$rmx,$rmy,$lmx,$lmy,0)
+            """, ("$face", Bytes(Guid.NewGuid())), ("$d", id), ("$photo", photo), ("$portable", occurrence.Id), ("$position", position),
+            ("$x", face.Rectangle.X), ("$y", face.Rectangle.Y), ("$w", face.Rectangle.Width), ("$h", face.Rectangle.Height),
+            ("$score", face.Confidence), ("$rex", points?.RightEye.X), ("$rey", points?.RightEye.Y),
+            ("$lex", points?.LeftEye.X), ("$ley", points?.LeftEye.Y), ("$nx", points?.Nose.X), ("$ny", points?.Nose.Y),
+            ("$rmx", points?.RightMouthCorner.X), ("$rmy", points?.RightMouthCorner.Y),
+            ("$lmx", points?.LeftMouthCorner.X), ("$lmy", points?.LeftMouthCorner.Y));
+    }
+}

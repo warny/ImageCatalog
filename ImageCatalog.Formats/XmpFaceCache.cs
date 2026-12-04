@@ -80,7 +80,7 @@ public sealed class XmpFaceCache(bool appendExtension = false)
     {
         token.ThrowIfCancellationRequested();
         // A restored result is a snapshot for display, never a request to recreate a companion.
-        if (detection.Origin == FaceDetectionOrigin.Xmp) return new(false, null);
+        if (detection.Origin != FaceDetectionOrigin.Inference) return new(false, null);
         var image = Path.GetFullPath(detection.Path);
         var path = ResolveForWrite(image);
         if (detection.Width == 0 || detection.Height == 0 || string.IsNullOrWhiteSpace(detection.Detector) ||

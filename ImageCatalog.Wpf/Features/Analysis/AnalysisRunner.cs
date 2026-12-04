@@ -3,6 +3,7 @@ using System.IO;
 using System.Net.Http;
 using ImageCatalog.Core;
 using ImageCatalog.Formats;
+using ImageCatalog.Index;
 using ImageCatalog.Ollama;
 using ImageCatalog.Wpf.Features.Settings;
 
@@ -50,12 +51,16 @@ public sealed class AnalysisRunner(
             ? new CachedFaceDetector<YuNetFaceDetector>(cache, YuNetFaceDetector.Identity(), () => new(),
                 preferences.ForceFaceDetection, diagnostic) : null;
         var faces = detector is null ? null : new FaceDetectionService(detector);
+        CatalogIndexer? indexing = null;
         /// <summary>Notifies metadata consumers only when new companion bytes were published.</summary>
         async Task SaveFaceAsync(PhotoFaceDetection photo, CancellationToken ct)
         {
             if ((await cache.SaveAsync(photo, ct)).Changed)
+            {
                 progress.Report(new(AnalysisPhase.WriteFaceCache, request.Files.Count, 0, request.Files.Count,
                     photo.Path, 0, FileChanged: true));
+                if (indexing is not null) await indexing.SynchronizeAsync(photo.Path, ct);
+            }
         }
 
         if (request.FacesOnly)
@@ -93,6 +98,24 @@ public sealed class AnalysisRunner(
             return;
         }
 
+        using var lazyModel = new LazyCatalogDetector<YuNetFaceDetector>(() => new());
+        if (preferences.ActiveCatalogPath is { } catalogPath)
+        {
+            var catalog = CatalogStore.Open(catalogPath);
+            var root = preferences.DryRun ? catalog.FindRoot(request.Directory) : catalog.GetOrAddRoot(request.Directory);
+            if (root is not null)
+            {
+                if (!preferences.DryRun)
+                    await new CatalogIndexer(catalog, root, preferences.Naming == "append")
+                        .RunAsync(request.Files, token, diagnostic);
+                indexing = new CatalogIndexer(catalog, root, preferences.Naming == "append",
+                    preferences.DetectFaces ? YuNetFaceDetector.Identity() : null,
+                    preferences.DetectFaces ? lazyModel : null, new FacePreviewExtractor());
+                if (preferences.DetectFaces && !preferences.ForceFaceDetection && !preferences.DryRun)
+                    faces = new FaceDetectionService(indexing.ForAnalysis(diagnostic));
+            }
+        }
+
         var url = preferences.Validate();
         IImageFileFactory factory = factoryProvider?.Invoke(preferences) ??
             new ImageFileFactory(new XmpSidecarWriter(preferences.Naming == "append"));
@@ -107,7 +130,13 @@ public sealed class AnalysisRunner(
             new OllamaClient(http, preferences.Model, preferences.ContextWindow);
         var pipeline = new CatalogPipeline(factory, ai, diagnostic, faces,
             results => publishFaces(results.Select(photo => new FaceDetectionOutcome(photo.Path, photo, null)).ToArray()),
-            preferences.SaveFaceCache ? SaveFaceAsync : null);
+            preferences.SaveFaceCache || indexing is not null ? async (photo, ct) =>
+            {
+                if (indexing is not null) await indexing.PersistAnalysisDetectionAsync(photo, ct);
+                if (preferences.SaveFaceCache) await SaveFaceAsync(photo, ct);
+            } : null,
+            indexing is null ? null : indexing.ConfirmedNames,
+            indexing is null ? null : async (path, ct) => { await indexing.SynchronizeAsync(path, ct); });
         var outcome = await session.ExecuteAsync(pipeline, request.Files, preferences.PipelineSettings(request.Instruction),
             preferences.DryRun, token, progress);
         progress.Report(new(AnalysisPhase.Complete, request.Files.Count, request.Files.Count, request.Files.Count,

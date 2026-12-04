@@ -1,5 +1,6 @@
 using ImageCatalog.Wpf.Features.FaceRegions;
 using ImageCatalog.Core;
+using ImageCatalog.Wpf.Features.PhotoCatalog;
 using System.ComponentModel;
 using System.IO;
 using System.Windows;
@@ -55,9 +56,15 @@ public partial class App : Application
         {
             if (args.PropertyName == nameof(SettingsViewModel.Current)) metadata.PreferencesChanged();
         };
-        using var analysis = new AnalysisViewModel(directory, () => settings.Current, () => prompt.Instruction, new AnalysisRunner(), errors, faces);
+        using var catalog = new CatalogWorkspaceViewModel(new RegistryCatalogLocation(), directory, () => settings.Current, errors);
+        using var analysis = new AnalysisViewModel(directory, () => settings.Current with
+        {
+            ActiveCatalogPath = catalog.UseInAnalysis
+                ? catalog.ActivePath ?? throw new InvalidOperationException("Choisissez ou créez un catalogue dans le menu Catalogue.")
+                : null
+        }, () => prompt.Instruction, new AnalysisRunner(), errors, faces);
         analysis.CompanionWritten += metadata.CompanionWritten;
-        var toolbar = new ToolbarViewModel(path.Browse, path.Reload, analysis.Analyze, analysis.Reanalyze, analysis.DetectFaces, analysis.Cancel, settings.Edit, faces);
+        var toolbar = new ToolbarViewModel(path.Browse, path.Reload, analysis.Analyze, analysis.Reanalyze, analysis.DetectFaces, analysis.Cancel, settings.Edit, faces, catalog);
         using var status = new StatusBarViewModel(analysis, gallery, settings, directory);
         var window = new MainWindow { DataContext = new MainWindowViewModel(toolbar, path, tree, prompt, gallery, status) };
         MainWindow = window;
@@ -79,7 +86,7 @@ public partial class App : Application
         /// <summary>Waits for the pipeline to release files and preserve completed checkpoints before closing.</summary>
         void CloseAfterAnalysis(object? sender, CancelEventArgs args)
         {
-            if (allowClose || !analysis.IsRunning) return;
+            if (allowClose || (!analysis.IsRunning && !catalog.IsIndexing)) return;
             args.Cancel = true;
             if (closing) return;
             closing = true;
@@ -93,7 +100,7 @@ public partial class App : Application
             try
             {
                 await Task.Yield();
-                await analysis.StopAsync();
+                await Task.WhenAll(analysis.StopAsync(), catalog.StopAsync());
                 allowClose = true;
                 window.Close();
             }

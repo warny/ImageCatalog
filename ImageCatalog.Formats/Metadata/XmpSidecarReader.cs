@@ -8,7 +8,7 @@ public sealed record XmpLanguageVariant(string Language, string? DefaultValue);
 
 /// <summary>Returns supported RDF properties with localized variants and recoverable structural warnings.</summary>
 public sealed record XmpMetadata(IReadOnlyDictionary<string, string> Fields, IReadOnlyList<string> Warnings,
-    IReadOnlyDictionary<string, XmpLanguageVariant>? Languages = null);
+    IReadOnlyDictionary<string, XmpLanguageVariant>? Languages = null, IReadOnlyList<string>? Keywords = null);
 
 /// <summary>Reads existing XMP in isolation from the writer and the analysis pipeline.</summary>
 public sealed class XmpSidecarReader
@@ -26,6 +26,14 @@ public sealed class XmpSidecarReader
         return await ParseAsync(stream, imageName, token).ConfigureAwait(false);
     }
 
+    /// <summary>Parses the bounded byte snapshot used to compute an index fingerprint.</summary>
+    public async Task<XmpMetadata> ReadSnapshotAsync(byte[] bytes, string imageName, CancellationToken token)
+    {
+        if (bytes.Length > 4 * MaximumCharacters) throw new InvalidDataException("Le fichier XMP dépasse la taille maximale.");
+        using var stream = new MemoryStream(bytes, writable: false);
+        return await ParseAsync(stream, imageName, token).ConfigureAwait(false);
+    }
+
     /// <summary>Parses XML with external resolution disabled and merges descriptions of only one RDF resource.</summary>
     private static async Task<XmpMetadata> ParseAsync(Stream stream, string? imageName, CancellationToken token)
     {
@@ -37,6 +45,7 @@ public sealed class XmpSidecarReader
         var document = await XDocument.LoadAsync(reader, LoadOptions.None, token).ConfigureAwait(false);
         var fields = new Dictionary<string, string>(StringComparer.Ordinal);
         var warnings = new List<string>();
+        IReadOnlyList<string>? keywords = null;
         var graph = document.Root?.Name == Rdf + "RDF" ? document.Root :
             document.Root?.Elements(Rdf + "RDF").FirstOrDefault();
         if (graph is null) return new(fields, ["Structure RDF XMP non prise en charge."]);
@@ -68,9 +77,16 @@ public sealed class XmpSidecarReader
                 }
                 else if (container?.Name == Rdf + "Bag" || container?.Name == Rdf + "Seq")
                 {
-                    Add(property.Name, string.Join("\n", container.Elements(Rdf + "li")
-                        .Where(item => !item.HasElements).Select(item => item.Value.Trim())
-                        .Where(value => value.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase)));
+                    var values = container.Elements(Rdf + "li").Where(item => !item.HasElements)
+                        .Select(item => item.Value.Trim()).Where(value => value.Length > 0)
+                        .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+                    Add(property.Name, string.Join("\n", values));
+                    if (Names[property.Name] == "Keywords")
+                    {
+                        if (keywords is not null && !keywords.SequenceEqual(values, StringComparer.Ordinal))
+                            warnings.Add("Propriété XMP en double : mots-clés.");
+                        keywords ??= Array.AsReadOnly(values);
+                    }
                 }
                 else if (container is null) Add(property.Name, property.Value, (string?)property.Attribute(XNamespace.Xml + "lang"));
                 else warnings.Add($"Structure XMP non prise en charge pour {Labels.GetValueOrDefault(Names[property.Name], Names[property.Name])}.");
@@ -78,7 +94,7 @@ public sealed class XmpSidecarReader
         }
         var languages = selectedLanguages.ToDictionary(entry => entry.Key,
             entry => new XmpLanguageVariant(entry.Value, defaultTexts.GetValueOrDefault(entry.Key)), StringComparer.Ordinal);
-        return new(fields, warnings.Distinct().ToArray(), languages);
+        return new(fields, warnings.Distinct().ToArray(), languages, keywords ?? []);
 
         /// <summary>Retains the best localized scalar and reports conflicting duplicates.</summary>
         void Add(XName name, string raw, string? language = null)

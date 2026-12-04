@@ -13,5 +13,6 @@
     </ItemGroup>
     <ItemGroup>
       <ProjectReference Include="..\ImageCatalog.Faces\ImageCatalog.Faces.csproj" />
+      <ProjectReference Include="..\ImageCatalog.Index\ImageCatalog.Index.csproj" />
     </ItemGroup>
 </Project>
