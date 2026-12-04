@@ -45,13 +45,13 @@ public sealed class FaceDetectionCache(long capacity = 4L * 1024 * 1024) : ViewM
     {
         if (ticket != generation || runningDirectory is null) return;
         var eligible = batch.Where(item => !changedDuringRun.Contains(item.Path) &&
-            (item.Detection?.Origin != FaceDetectionOrigin.Xmp || (!allCompanionsChanged && !Affected(item.Path, changedCompanions))))
+            (item.Detection is not { Origin: FaceDetectionOrigin.Xmp } and not { XmpDependent: true } || (!allCompanionsChanged && !Affected(item.Path, changedCompanions))))
             .ToArray();
         var updated = eligible.Select(item => item.Path).ToHashSet(StringComparer.Ordinal);
         entries.RemoveWhere(updated.Contains);
         foreach (var item in eligible)
             if (item.Detection is { } photo && string.Equals(photo.Path, item.Path, StringComparison.Ordinal))
-                Add(photo, persisted: photo.Origin == FaceDetectionOrigin.Xmp);
+                Add(photo, persisted: photo.Origin == FaceDetectionOrigin.Xmp || photo.XmpDependent);
         runningDirectory = null;
         changedDuringRun.Clear();
         changedCompanions.Clear();

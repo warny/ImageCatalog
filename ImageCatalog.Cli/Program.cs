@@ -5,6 +5,7 @@ using ImageCatalog.Cli;
 using ImageCatalog.Core;
 using ImageCatalog.Formats;
 using ImageCatalog.Ollama;
+using ImageCatalog.Index;
 
 return await Parser.Default.ParseArguments<Options>(args).MapResult(
     Run,
@@ -21,6 +22,18 @@ static async Task<int> Run(Options o)
     Console.CancelKeyPress += cancel;
     try
     {
+        var catalogCommand = RunCatalogCommand(o);
+        if (catalogCommand is not null) return catalogCommand.Value;
+        if (o.IndexOnly && (o.Catalog is null || o.FacesOnly || o.SaveFaceCache || o.Force || o.DryRun || o.ForceFaceDetection))
+            throw new ArgumentException("--index-only exige --catalog et fonctionne sans écriture XMP, sans --force ni simulation.");
+        if ((o.ImportFaceCache || o.RefreshIndex) && !o.IndexOnly)
+            throw new ArgumentException("--import-face-cache et --refresh-index exigent --index-only.");
+        if (o.Catalog is not null && o.FacesOnly)
+            throw new ArgumentException("Utiliser --index-only --detect-faces pour indexer les détections dans le catalogue.");
+        if (o.StorageRoot is not null && o.Catalog is null)
+            throw new ArgumentException("--storage-root exige --catalog.");
+        CatalogStore? catalog = o.Catalog is null ? null : CatalogStore.Open(o.Catalog, migrate: !o.DryRun);
+
         var thumbnails = ThumbnailProvidersConfiguration.Current;
 
         // Ensure the source directory exists
@@ -39,9 +52,34 @@ static async Task<int> Run(Options o)
         if (o.Naming is not ("stem" or "append"))
             throw new ArgumentException("--sidecar-naming doit être stem ou append.");
 
-        var url = o.FacesOnly ? null : AnalysisDefaults.ValidateEndpoint(o.Url, o.Naming, o.Timeout, o.ContextWindow);
+        var url = o.FacesOnly || o.IndexOnly ? null : AnalysisDefaults.ValidateEndpoint(o.Url, o.Naming, o.Timeout, o.ContextWindow);
         var files = ImageSelection.Enumerate(o.Directory, stop.Token, o.Recursive,
             o.IncludeExtensions, o.ExcludeExtensions, o.IncludePattern, o.ExcludePattern, thumbnails);
+
+        using var lazyModel = new LazyCatalogDetector<YuNetFaceDetector>(() => new());
+        CatalogIndexer? indexing = null;
+        if (catalog is not null)
+        {
+            var root = catalog.ResolveRoot(o.Directory, create: !o.DryRun, o.StorageRoot);
+            if (root is not null)
+            {
+                indexing = new CatalogIndexer(catalog, root, o.Naming == "append",
+                    o.DetectFaces || o.ImportFaceCache ? YuNetFaceDetector.Identity() : null,
+                    o.DetectFaces ? lazyModel : null, o.DryRun ? null : new FacePreviewExtractor());
+                if (o.IndexOnly)
+                {
+                    var indexed = await indexing.RunAsync(files, stop.Token, Console.Error.WriteLine, refreshMetadata: o.RefreshIndex);
+                    Console.WriteLine(JsonSerializer.Serialize(indexed));
+                    return indexed.Errors == 0 ? 0 : 1;
+                }
+                if (!o.DryRun)
+                {
+                    var prepared = await new CatalogIndexer(catalog, root, o.Naming == "append")
+                        .RunAsync(files, stop.Token, Console.Error.WriteLine);
+                    Console.Error.WriteLine($"Catalogue : {prepared.Created} créations, {prepared.Updated} actualisations, {prepared.Errors} erreurs.");
+                }
+            }
+        }
 
         var cache = new XmpFaceCache(o.Naming == "append");
         using var detector = o.DetectFaces || o.FacesOnly
@@ -114,9 +152,16 @@ static async Task<int> Run(Options o)
 
         // Initialize CatalogPipeline with factory, Ollama client, and console logger
         var pipeline = new CatalogPipeline(factory, new OllamaClient(http, o.Model, o.ContextWindow), Console.WriteLine,
-            detector is null ? null : new FaceDetectionService(detector),
+            detector is null ? null : new FaceDetectionService(indexing is null || o.DryRun ? detector : indexing.ForAnalysis(Console.Error.WriteLine, o.ForceFaceDetection ? detector : null)),
             results => Console.WriteLine($"Détection locale : {results.Count} photos, {results.Sum(item => item.Faces.Count)} visages."),
-            o.SaveFaceCache ? async (photo, ct) => { await cache.SaveAsync(photo, ct); } : null);
+            o.SaveFaceCache || indexing is not null ? async (photo, ct) =>
+            {
+                if (indexing is not null) await indexing.PersistAnalysisDetectionAsync(photo, ct);
+                if (o.SaveFaceCache && (await cache.SaveAsync(photo, ct)).Changed && indexing is not null)
+                    await indexing.SynchronizeAsync(photo.Path, ct);
+            } : null,
+            indexing is null ? null : indexing.ConfirmedContext,
+            indexing is null ? null : async (path, ct) => { await indexing.SynchronizeAsync(path, ct); });
 
         // Execute the main catalog processing pipeline
         if (session.State.Photos.Count > 0) Console.WriteLine($"Reprise du traitement précédent : {session.Path}");
@@ -146,4 +191,31 @@ static async Task<int> Run(Options o)
     finally { 
         Console.CancelKeyPress -= cancel; 
     }
+}
+
+
+/// <summary>Executes a catalog-only command before resolving source or Ollama settings.</summary>
+static int? RunCatalogCommand(Options options)
+{
+    bool[] commands = [options.CreateCatalog, options.Search is not null, options.BackupCatalog is not null,
+        options.RestoreCatalog is not null, options.RebuildCatalogSearch, options.EstimateDetectionCleanup, options.PruneDetections];
+    int count = commands.Count(enabled => enabled);
+    if (count == 0) return null;
+    if (count != 1 || options.Catalog is null || options.IndexOnly || options.FacesOnly || options.DetectFaces ||
+        options.SaveFaceCache || options.DryRun || options.ImportFaceCache || options.RefreshIndex || options.StorageRoot is not null || !string.IsNullOrEmpty(options.Directory))
+        throw new ArgumentException("Choisir une seule commande d’administration ou de recherche avec --catalog.");
+    var catalog = options.CreateCatalog ? CatalogStore.Create(options.Catalog) :
+        options.RestoreCatalog is { } backup ? CatalogStore.Restore(backup, options.Catalog) :
+        CatalogStore.Open(options.Catalog);
+    if (options.Search is { } text)
+        Console.WriteLine(JsonSerializer.Serialize(catalog.Search(new(Text: text))));
+    else if (options.EstimateDetectionCleanup || options.PruneDetections)
+        Console.WriteLine(JsonSerializer.Serialize(options.PruneDetections ? catalog.PruneDetections() : catalog.EstimateDetectionCleanup()));
+    else
+    {
+        if (options.BackupCatalog is { } destination) catalog.BackupTo(destination);
+        if (options.RebuildCatalogSearch) catalog.RebuildSearch();
+        Console.WriteLine(JsonSerializer.Serialize(new { catalog.CatalogId, catalog.Path, CatalogStore.SchemaVersion }));
+    }
+    return 0;
 }

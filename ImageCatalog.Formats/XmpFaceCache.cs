@@ -42,14 +42,26 @@ public sealed class XmpFaceCache(bool appendExtension = false)
         string detector, CancellationToken token)
     {
         EnsureNoLinks(image, path);
+        var bytes = await XmpSidecarWriter.ReadBytesAsync(path, token);
+        var detection = ReadSnapshot(image, path, stamp, detector, bytes);
+        if (detection is not null) VerifySource(detection);
+        return detection;
+    }
+
+    /// <summary>Reads face geometry from the same bounded byte snapshot used for metadata and hashing.</summary>
+    public static PhotoFaceDetection? ReadSnapshot(string image, string path, SourceStamp stamp, string? detector, byte[] bytes)
+    {
         try
         {
-            var doc = XmpSidecarWriter.Parse(await XmpSidecarWriter.ReadBytesAsync(path, token), path);
+            if (bytes.Length > 4 * Metadata.XmpSidecarReader.MaximumCharacters)
+                throw new InvalidDataException("Le fichier XMP dépasse la taille maximale.");
+            var doc = XmpSidecarWriter.Parse(bytes, path);
             var resources = doc.Descendants(Rdf + "RDF").Single().Elements(Rdf + "Description")
                 .Where(e => (string?)e.Attribute(Rdf + "about") is null or "").ToArray();
             var cache = ReadPayload(GetProperty(resources, Ic + "Detection"));
-            if (cache is null || (string?)cache.Attribute("version") != "1" ||
-                (string?)cache.Attribute("detector") != detector || (long?)cache.Attribute("length") != stamp.Length ||
+            var identity = (string?)cache?.Attribute("detector");
+            if (cache is null || string.IsNullOrWhiteSpace(identity) || (string?)cache.Attribute("version") != "1" ||
+                (detector is not null && identity != detector) || (long?)cache.Attribute("length") != stamp.Length ||
                 (long?)cache.Attribute("modifiedUtcTicks") != stamp.ModifiedTicks) return null;
             var entries = cache.Elements().ToArray();
             uint width = (uint?)cache.Attribute("width") ?? 0, height = (uint?)cache.Attribute("height") ?? 0;
@@ -60,13 +72,14 @@ public sealed class XmpFaceCache(bool appendExtension = false)
                 entries.Select(Id).Distinct(StringComparer.Ordinal).Count() != entries.Length)
                 throw new InvalidDataException("Cache de visages XMP invalide.");
             var occurrences = entries.Select(entry => new FaceOccurrence(Id(entry), ReadFace(entry))).ToArray();
-            var detection = new PhotoFaceDetection(image, stamp, width, height, detector, occurrences)
+            var detection = new PhotoFaceDetection(image, stamp, width, height, identity, occurrences)
             {
-                Origin = FaceDetectionOrigin.Xmp
+                Origin = FaceDetectionOrigin.Xmp,
+                InferenceVersion = cache.Attribute("inferenceVersion") is { } version
+                    ? Guid.ParseExact(version.Value, "N") : null
             };
             var regions = GetProperty(resources, Mwg + "Regions");
             if (entries.Length > 0) ValidateProjection(detection, orientation, entries, regions);
-            VerifySource(detection);
             return detection;
         }
         catch (Exception ex) when (ex is XmlException or FormatException or ArgumentException or OverflowException)
@@ -80,7 +93,7 @@ public sealed class XmpFaceCache(bool appendExtension = false)
     {
         token.ThrowIfCancellationRequested();
         // A restored result is a snapshot for display, never a request to recreate a companion.
-        if (detection.Origin == FaceDetectionOrigin.Xmp) return new(false, null);
+        if (detection.Origin != FaceDetectionOrigin.Inference) return new(false, null);
         var image = Path.GetFullPath(detection.Path);
         var path = ResolveForWrite(image);
         if (detection.Width == 0 || detection.Height == 0 || string.IsNullOrWhiteSpace(detection.Detector) ||
@@ -217,6 +230,7 @@ public sealed class XmpFaceCache(bool appendExtension = false)
             new XAttribute("length", photo.Stamp.Length), new XAttribute("modifiedUtcTicks", photo.Stamp.ModifiedTicks),
             new XAttribute("width", photo.Width), new XAttribute("height", photo.Height), new XAttribute("orientation", orientation),
             new XAttribute("detector", photo.Detector), new XAttribute("count", entries.Length), entries);
+        if (photo.InferenceVersion is { } version) next.SetAttributeValue("inferenceVersion", version.ToString("N"));
         var regions = GetProperty(resources, Mwg + "Regions");
         if (previous is not null && XNode.DeepEquals(previous, next))
         {

@@ -1,0 +1,98 @@
+namespace ImageCatalog.Core;
+
+/// <summary>Locates a user-selected catalog independently of the persistence and desktop implementations.</summary>
+public interface ICatalogLocation
+{
+    /// <summary>Gets the previously validated catalog path, if configured.</summary>
+    string? GetPath();
+
+    /// <summary>Saves a path after successful validation.</summary>
+    void SetPath(string path);
+}
+
+/// <summary>Describes the status of an original independently of its indexed contents.</summary>
+public enum PhotographAvailability { Available, Missing, Unavailable }
+
+/// <summary>Distinguishes a stored portrait from a pending or currently unavailable extraction.</summary>
+public enum PortraitAvailability { Stored, Missing, Unavailable }
+
+/// <summary>Describes the last observation of a photographic companion.</summary>
+public enum CatalogMetadataState { Absent, Valid, Invalid, Ambiguous, Inaccessible, Changed }
+
+/// <summary>Contains indexed information without loading original images or portrait BLOBs.</summary>
+public sealed record IndexedPhotograph(Guid PhotographId, long PhotographRowId, long StorageRootId,
+    string RelativePath, string? Title, string? Description, string? CaptureDate, PhotographAvailability Availability,
+    CatalogMetadataState MetadataState, long? CurrentDetectionId);
+
+/// <summary>Combines independent text queries and exact relational search filters.</summary>
+public sealed record PhotographQuery(string? Text = null, string? Title = null, string? Description = null,
+    IReadOnlyList<string>? Keywords = null, IReadOnlyList<Guid>? PersonIds = null, string? FromDate = null,
+    string? ToDate = null, long? StorageRootId = null, bool? HasDetection = null,
+    PhotographAvailability? Availability = null, long AfterRowId = 0, int Limit = 100);
+
+/// <summary>Searches photographs using the permanent index.</summary>
+public interface IPhotographCatalog
+{
+    /// <summary>Returns a page of photographs in stable row order.</summary>
+    IReadOnlyList<IndexedPhotograph> Search(PhotographQuery query);
+}
+
+/// <summary>Distinguishes principal names from retained and alternative name variants.</summary>
+public enum PersonNameType { Preferred, Former, Alias, Nickname, SpellingVariant }
+
+/// <summary>Contains one name of a person whose identity is independent of spelling.</summary>
+public sealed record CatalogPersonName(Guid PersonNameId, Guid PersonId, string DisplayName, string? FirstName,
+    string? LastName, bool IsPrimary, PersonNameType NameType, string? ValidFrom = null, string? ValidTo = null);
+
+/// <summary>Describes the origin of a supplied external label without asserting a person's identity.</summary>
+public sealed record ExternalPersonAnnotation(string Name, string Source, Guid? ExplicitPersonId = null);
+
+/// <summary>Represents a suggestion for user confirmation, including competing matches.</summary>
+public sealed record PersonNameSuggestion(Guid PersonId, string DisplayName, PersonNameType NameType, bool ExplicitMatch);
+
+/// <summary>Binds scoped, confirmed naming data and its dependency fingerprint to one original version.</summary>
+public sealed record ConfirmedPhotographContext(SourceStamp SourceStamp, IReadOnlyList<string> Names, string? DependencyKey,
+    Guid? PhotographId = null, long? StorageRootId = null, string? RelativePath = null, long? Revision = null,
+    long? CurrentDetectionId = null);
+
+/// <summary>Summarizes a person without loading the representative image bytes.</summary>
+public sealed record CatalogPersonSummary(Guid PersonId, string? PrimaryName, Guid? RepresentativeFaceOccurrenceId,
+    long PhotographCount);
+
+/// <summary>Projects a face record with typed internal IDs and its separate portable XMP identifier.</summary>
+public sealed record CatalogOccurrenceSummary(Guid FaceOccurrenceId, Guid PhotographId, long DetectionId,
+    string? XmpOccurrenceId, bool IsCurrent, bool IsIgnored, Guid? PersonId, bool HasPortrait,
+    FaceRectangle Rectangle, float Confidence, PortraitAvailability PortraitAvailability);
+
+/// <summary>Filters face consultation independently by lifecycle and confirmed annotations.</summary>
+public sealed record CatalogOccurrenceQuery(Guid? PhotographId = null, Guid? PersonId = null,
+    bool? Current = null, bool? Anonymous = null, bool? Ignored = null, int Offset = 0, int Limit = 100);
+
+/// <summary>Describes a storage root without probing the original filesystem.</summary>
+public sealed record CatalogStorageRoot(long StorageRootId, string RootPath, long? LastAvailableUtc);
+
+/// <summary>Resolves the indexed location and visual dimensions without accessing the original.</summary>
+public sealed record CatalogPhotographLocation(Guid PhotographId, long StorageRootId, string RelativePath,
+    string AbsolutePath, uint? Width, uint? Height, PhotographAvailability Availability);
+
+/// <summary>Provides bounded read models for person and face interfaces without image data.</summary>
+public interface ICatalogPeopleReader
+{
+    /// <summary>Lists a bounded page of registered roots without checking their availability.</summary>
+    IReadOnlyList<CatalogStorageRoot> ListStorageRoots(int offset = 0, int limit = 100);
+
+    /// <summary>Looks up the recorded full path and oriented dimensions of one photograph.</summary>
+    CatalogPhotographLocation? PhotographLocation(Guid photographId);
+
+    /// <summary>Pages persons, with primary name and separate portrait identifier.</summary>
+    IReadOnlyList<CatalogPersonSummary> ListPeople(int offset = 0, int limit = 100);
+
+    /// <summary>Lists all names of one person.</summary>
+    IReadOnlyList<CatalogPersonName> PersonNames(Guid personId);
+
+    /// <summary>Pages current or historical relational occurrences without loading BLOBs.</summary>
+    IReadOnlyList<CatalogOccurrenceSummary> ListOccurrences(CatalogOccurrenceQuery query);
+
+    /// <summary>Pages distinct photos associated with a person, including historical associations.</summary>
+    IReadOnlyList<IndexedPhotograph> PersonPhotographs(Guid personId, long afterRowId = 0, int limit = 100);
+}
