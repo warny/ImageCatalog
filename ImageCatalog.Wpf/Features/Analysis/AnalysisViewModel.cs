@@ -109,7 +109,7 @@ public sealed class AnalysisViewModel : ViewModel, IDisposable
         IReadOnlyList<FaceDetectionOutcome>? faceResults = null;
         try
         {
-            IProgress<string>? written = request.Preferences.DryRun || request.FacesOnly ? null :
+            IProgress<string>? written = request.Preferences.DryRun ? null :
                 new Progress<string>(path => CompanionWritten?.Invoke(path));
             var displayProgress = new DisplayProgress(progress, written);
             await runner.RunWithFacesAsync(request, displayProgress, ((IProgress<string>)checkpoints).Report,
@@ -122,8 +122,8 @@ public sealed class AnalysisViewModel : ViewModel, IDisposable
             if (request.FacesOnly && displayProgress.FaceSummary is { } summary)
             {
                 Progress = summary;
-                Error = summary.FirstFaceError;
-                Message = $"Détection terminée · {summary.Completed - summary.FaceErrors}/{summary.ImageCount} photos · {summary.Faces} visages · {summary.FaceErrors} échecs";
+                Error = summary.FirstFaceError ?? summary.FirstFaceSaveError;
+                Message = $"Détection terminée · {summary.Completed - summary.FaceErrors}/{summary.ImageCount} photos · {summary.Faces} visages · {summary.FaceErrors} échecs de détection · {summary.FaceSaveErrors} échecs de sauvegarde";
                 return;
             }
             if (!request.Preferences.DryRun && !request.FacesOnly)
@@ -166,6 +166,11 @@ public sealed class AnalysisViewModel : ViewModel, IDisposable
         /// <summary>Forwards stage changes immediately and limits within-stage refreshes to ten per second.</summary>
         public void Report(AnalysisProgress update)
         {
+            if (update is { Phase: AnalysisPhase.WriteFaceCache, File: { } faceFile, FileChanged: true })
+            {
+                written?.Report(faceFile);
+                return;
+            }
             if (update.Phase == AnalysisPhase.Complete) FaceSummary = update;
             if (update.Outcome is { } outcome) Outcome = outcome;
             if (update is { Phase: AnalysisPhase.Write, File: { } path, FileChanged: true } && update.Completed > 0)

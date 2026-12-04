@@ -56,7 +56,54 @@ public sealed record DetectedFace
 
 /// <summary>One successful detection, including an empty face list when applicable.</summary>
 public sealed record PhotoFaceDetection(string Path, SourceStamp Stamp, uint Width, uint Height,
-    string Detector, IReadOnlyList<DetectedFace> Faces);
+    string Detector, IReadOnlyList<DetectedFace> Faces)
+{
+    public IReadOnlyList<FaceOccurrence> Occurrences { get; init; } = [];
+    public FaceDetectionOrigin Origin { get; init; }
+}
+
+/// <summary>Indicates whether the result depends on the current companion XMP.</summary>
+public enum FaceDetectionOrigin { Inference, Xmp }
+
+/// <summary>Associates an opaque persistent identifier with one anonymous detection.</summary>
+public sealed record FaceOccurrence(string Id, DetectedFace Face);
+
+/// <summary>Identifies a photo independently of its mutable path.</summary>
+public sealed record CatalogPhotograph(Guid Id, string Path);
+
+/// <summary>Identifies a person independently of their mutable, potentially shared name.</summary>
+public sealed record CatalogPerson(Guid Id, string DisplayName);
+
+/// <summary>A confirmed photo annotation, optionally attached to a particular persistent occurrence.</summary>
+public sealed record ConfirmedPersonAssociation(Guid Id, Guid PhotographId, Guid PersonId, string? OccurrenceId);
+
+/// <summary>Reads confirmed annotations for a photo independently of the persistence technology.</summary>
+public interface IPersonAssociationReader
+{
+    /// <summary>Returns manually confirmed associations for a photograph.</summary>
+    Task<IReadOnlyList<ConfirmedPersonAssociation>> ReadAsync(Guid photographId, CancellationToken token);
+}
+
+/// <summary>Applies explicit user edits to reversible person associations.</summary>
+public interface IPersonAssociationEditor
+{
+    /// <summary>Records a user-confirmed association without using appearance.</summary>
+    Task ConfirmAsync(ConfirmedPersonAssociation association, CancellationToken token);
+
+    /// <summary>Moves exactly the named associations between people for a manual merge or split.</summary>
+    Task ReassignAsync(Guid from, Guid to, IReadOnlyList<Guid> associationIds, CancellationToken token);
+}
+
+/// <summary>An encoded portrait paired with its persistent occurrence identifier.</summary>
+public sealed record FacePortrait(string OccurrenceId, byte[] Png);
+
+/// <summary>Extracts multiple portraits using a single decoded original.</summary>
+public interface IFacePortraitBatchExtractor
+{
+    /// <summary>Produces one bounded portrait per supplied occurrence in order.</summary>
+    Task<IReadOnlyList<FacePortrait>> ExtractBatchAsync(PhotoFaceDetection photo, IReadOnlyList<FaceOccurrence> occurrences,
+        CancellationToken token);
+}
 
 /// <summary>The outcome of processing one source.</summary>
 public sealed record FaceDetectionOutcome(string Path, PhotoFaceDetection? Detection, string? Error);

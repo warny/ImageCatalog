@@ -152,6 +152,13 @@ cache et conserve les XMP intacts. En analyse complète, le cache demandé est
 écrit avant le premier appel Ollama et reste disponible si Ollama échoue.
 Voir les commandes de benchmark dans [FONCTIONNEMENT.md](FONCTIONNEMENT.md#détection-locale-des-visages).
 
+Chaque résultat expose sa provenance et les identifiants de ses occurrences.
+Relire puis sauvegarder un cache inchangé conserve les identifiants et le fichier.
+Une nouvelle inférence attribue de nouveaux identifiants sans déplacer les
+annotations nominatives existantes. L’API permet aussi d’extraire plusieurs
+portraits d’un original à l’aide d’un seul décodage. Voir les [mesures du cache
+et des portraits](FONCTIONNEMENT.md#mesures-locales-du-cache-xmp-et-des-portraits).
+
 Le diagnostic facultatif `--faces-only --face-diagnostics "D:\Diagnostic"`
 crée des SVG contenant les rectangles sur des copies réduites. Les fichiers
 existants sont conservés. Les résultats incluent les cinq points YuNet lorsque

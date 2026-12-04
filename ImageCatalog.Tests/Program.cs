@@ -25,6 +25,12 @@ if (args is ["--face-benchmark", var sampleDirectory, var edge, var workers])
     return;
 }
 
+if (args is ["--face-cache-benchmark", var sampleSize])
+{
+    await ImageCatalog.Tests.FaceCacheBenchmark.RunAsync(int.Parse(sampleSize));
+    return;
+}
+
 if (args is ["--exit-during-write", var folder])
 {
     await ImageCatalog.Tests.RecoveryTests.ExitDuringWriteAsync(folder);

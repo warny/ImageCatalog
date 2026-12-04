@@ -44,7 +44,7 @@ public sealed class FaceDetectionCache(long capacity = 4L * 1024 * 1024) : ViewM
         {
             if (item.Detection is not { } photo || !string.Equals(photo.Path, item.Path, StringComparison.Ordinal) ||
                 changedDuringRun.Contains(photo.Path)) continue;
-            Add(photo, persisted: false);
+            Add(photo, persisted: photo.Origin == FaceDetectionOrigin.Xmp);
         }
         runningDirectory = null;
         changedDuringRun.Clear();

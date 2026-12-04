@@ -65,6 +65,55 @@ internal static class FaceCacheTests
             ownedRegion.Parent!.Add(new XElement(rdf + "li", new XAttribute(rdf + "parseType", "Resource"),
                 new XElement(mwg + "Type", "Pet")));
             xmp.Save(sidecar);
+            XNamespace third = "urn:fixture:annotations";
+            XNamespace iptc = "http://iptc.org/std/Iptc4xmpExt/2008-02-29/";
+            var named = new XElement(ownedRegion);
+            xmp.Descendants(rdf + "Description").First().Add(new XElement(iptc + "ImageRegion",
+                new XElement(rdf + "Bag", new XElement(rdf + "li", new XElement(third + "annotation", "à préserver")))));
+            var dimensionNode = xmp.Descendants(mwg + "AppliedToDimensions").Single();
+            var compact = new XElement(rdf + "Description", dimensionNode.Elements()
+                .Select(element => new XAttribute(element.Name, element.Value)));
+            dimensionNode.RemoveAttributes();
+            dimensionNode.ReplaceNodes(compact);
+            xmp.Save(sidecar);
+            var priorIds = restored!.Occurrences.Select(item => item.Id).ToHashSet(StringComparer.Ordinal);
+            for (int repeat = 0; repeat < 3; repeat++)
+            {
+                var fresh = new PhotoFaceDetection(photo, detection.Stamp, 80, 40, "test-model", [face]);
+                await cache.SaveAsync(fresh, default);
+                var fromDisk = await cache.ReadAsync(photo, "test-model", default);
+                var occurrence = fromDisk!.Occurrences.Single();
+                assert(priorIds.Add(occurrence.Id) && fromDisk.Origin == FaceDetectionOrigin.Xmp,
+                    "A fresh inference receives a new identity even at the same geometry");
+                var current = XDocument.Load(sidecar);
+                var bag = current.Descendants(mwg + "RegionList").Single().Element(rdf + "Bag")!;
+                assert(bag.Elements().Count() == 3 && XNode.DeepEquals(named, bag.Elements().First()) &&
+                    current.Descendants(iptc + "ImageRegion").Single().Value == "à préserver",
+                    "Named, IPTC and foreign regions survive without accumulating anonymous regions");
+                if (repeat == 0)
+                {
+                    var areaElement = bag.Elements().Last().Element(mwg + "Area")!;
+                    var packedArea = new XElement(rdf + "Description", areaElement.Elements()
+                        .Select(e => new XAttribute(e.Name, e.Value)));
+                    areaElement.RemoveAttributes();
+                    areaElement.ReplaceNodes(packedArea);
+                    current.Save(sidecar);
+                    fromDisk = await cache.ReadAsync(photo, "test-model", default);
+                    assert(fromDisk?.Occurrences.Single().Id == occurrence.Id, "Compact expanded RDF keeps the same occurrence");
+                }
+                int backups = Directory.GetFiles(folder, Path.GetFileName(sidecar) + ".*.bak").Length;
+                assert(!(await cache.SaveAsync(fromDisk!, default)).Changed &&
+                    Directory.GetFiles(folder, Path.GetFileName(sidecar) + ".*.bak").Length == backups,
+                    "Restored saves are byte-stable and emit no backup");
+            }
+            var movedFolder = Directory.CreateDirectory(Path.Combine(folder, "moved")).FullName;
+            var moved = Path.Combine(movedFolder, "renamed.jpg");
+            File.Copy(photo, moved);
+            File.SetLastWriteTimeUtc(moved, File.GetLastWriteTimeUtc(photo));
+            File.Copy(sidecar, Path.ChangeExtension(moved, ".xmp"));
+            assert((await cache.ReadAsync(moved, "test-model", default))?.Occurrences.Single().Id ==
+                (await cache.ReadAsync(photo, "test-model", default))?.Occurrences.Single().Id,
+                "Moving the original and companion together preserves the occurrence");
             await cache.SaveAsync(detection with { Faces = [] }, default);
             xmp = XDocument.Load(sidecar);
             assert(xmp.Descendants(mwg + "Name").Single().Value == "Annotation manuelle" &&
@@ -98,6 +147,9 @@ internal static class FaceCacheTests
                     "Unknown cache schema is preserved");
             }
         }
+        await CheckDirectoryResolutionAsync(folder, assert);
+        await CheckPortraitsAsync(folder, face, assert);
+
         var concurrent = Path.Combine(folder, "concurrent.jpg");
         File.Copy(Path.Combine(folder, "orientation-2.jpg"), concurrent);
         var concurrentDetection = new PhotoFaceDetection(concurrent, SourceStamp.Read(concurrent), 80, 40, "test-model", [face]);
@@ -133,6 +185,72 @@ internal static class FaceCacheTests
         {
             assert(!File.Exists(writer.GetPath(original)), "A competing original blocks writing even outside the selection");
         }
+    }
+
+    /// <summary>Verifies scale and revalidation when the directory changes after a read snapshot.</summary>
+    private static async Task CheckDirectoryResolutionAsync(string folder, Action<bool, string> assert)
+    {
+        foreach (int count in (int[])[100, 500])
+        {
+            var directory = Directory.CreateDirectory(Path.Combine(folder, $"scale-{count}")).FullName;
+            var paths = Enumerable.Range(0, count).Select(i => Path.Combine(directory, $"p{i}.jpg")).ToArray();
+            foreach (var path in paths) File.WriteAllText(path, "fixture");
+            var cache = new XmpFaceCache();
+            await Task.WhenAll(paths.Select(path => cache.ReadAsync(path, "test-model", default)));
+            assert(cache.DirectoryScans == 1 && cache.TargetedScans == 0, $"Only one initial scan for {count} photographs");
+            string photo = paths[0];
+            string sidecar = Path.ChangeExtension(photo, ".xmp");
+            File.Copy(Path.Combine(folder, "orientation-2.jpg"), photo, overwrite: true);
+            var detection = new PhotoFaceDetection(photo, SourceStamp.Read(photo), 80, 40, "test-model", []);
+            var otherNaming = new XmpFaceCache(appendExtension: true);
+            await otherNaming.SaveAsync(detection, default);
+            try
+            {
+                await cache.SaveAsync(detection, default);
+                assert(false, "An append companion created after initial indexing must block stem writes");
+            }
+            catch (InvalidDataException) { assert(!File.Exists(sidecar), "Companion naming is revalidated before writing"); }
+            File.Delete(photo + ".xmp");
+            File.Copy(photo, Path.ChangeExtension(photo, ".png"));
+            try
+            {
+                await cache.SaveAsync(detection, default);
+                assert(false, "A new competing original must block the write");
+            }
+            catch (InvalidDataException) { assert(!File.Exists(sidecar), "New originals are checked after indexing"); }
+            var child = Directory.CreateDirectory(Path.Combine(directory, "child")).FullName;
+            string childPhoto = Path.Combine(child, "child.jpg");
+            File.Copy(photo, childPhoto);
+            await cache.ReadAsync(childPhoto, "test-model", default);
+            assert(cache.DirectoryScans == 2, "A recursive run indexes each physical directory once");
+            using var cancel = new CancellationTokenSource();
+            cancel.Cancel();
+            try { await cache.ReadAsync(childPhoto, "test-model", cancel.Token); assert(false, "Cancelled cache read should stop"); }
+            catch (OperationCanceledException) { assert(cache.DirectoryScans == 2, "Cancellation avoids directory work"); }
+        }
+    }
+
+    /// <summary>Checks exact crops and a single source decode for a group of identified portraits.</summary>
+    private static async Task CheckPortraitsAsync(string folder, DetectedFace first, Action<bool, string> assert)
+    {
+        var path = Path.Combine(folder, "orientation-6.jpg");
+        var second = new DetectedFace(new(.55f, .55f, .4f, .4f), .75f);
+        var photo = new PhotoFaceDetection(path, SourceStamp.Read(path), 40, 80, "test-model", [first, second]);
+        FaceOccurrence[] group = [new("first", first), new("second", second)];
+        int decodes = 0;
+        var extractor = new ImageCatalog.Faces.FacePreviewExtractor(_ => decodes++);
+        var batch = await extractor.ExtractBatchAsync(photo, group, default);
+        assert(decodes == 1 && batch.Select(item => item.OccurrenceId).SequenceEqual(group.Select(item => item.Id)),
+            "A portrait batch opens one original and preserves occurrence identifiers and order");
+        for (int i = 0; i < group.Length; i++)
+        {
+            var individual = await extractor.ExtractAsync(photo, group[i].Face, default);
+            assert(batch[i].Png.SequenceEqual(individual), "Batch and individual crops use identical pixels and orientation");
+        }
+        using var cancel = new CancellationTokenSource();
+        cancel.Cancel();
+        try { await extractor.ExtractBatchAsync(photo, group, cancel.Token); assert(false, "Cancelled crop should stop"); }
+        catch (OperationCanceledException) { assert(decodes == 3, "Cancelled crop does not reopen the original"); }
     }
 
     /// <summary>Represents a detector that must never be reached on a cache hit.</summary>

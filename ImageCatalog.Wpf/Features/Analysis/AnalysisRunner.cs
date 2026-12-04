@@ -50,6 +50,14 @@ public sealed class AnalysisRunner(
             ? new CachedFaceDetector<YuNetFaceDetector>(cache, YuNetFaceDetector.Identity(), () => new(),
                 preferences.ForceFaceDetection, diagnostic) : null;
         var faces = detector is null ? null : new FaceDetectionService(detector);
+        /// <summary>Notifies metadata consumers only when new companion bytes were published.</summary>
+        async Task SaveFaceAsync(PhotoFaceDetection photo, CancellationToken ct)
+        {
+            if ((await cache.SaveAsync(photo, ct)).Changed)
+                progress.Report(new(AnalysisPhase.WriteFaceCache, request.Files.Count, 0, request.Files.Count,
+                    photo.Path, 0, FileChanged: true));
+        }
+
         if (request.FacesOnly)
         {
             progress.Report(new(AnalysisPhase.DetectFaces, request.Files.Count, 0, request.Files.Count, null, 0));
@@ -57,24 +65,31 @@ public sealed class AnalysisRunner(
                 progress.Report(new(AnalysisPhase.DetectFaces, request.Files.Count, count, request.Files.Count, path,
                     int.Min(99, (int)(100L * count / request.Files.Count)))));
             var verified = results.Select(VerifyDetection).ToArray();
+            token.ThrowIfCancellationRequested();
+            publishFaces(verified);
+            int saveErrors = 0;
+            string? firstSaveError = null;
             if (preferences.SaveFaceCache && !preferences.DryRun)
                 for (int i = 0; i < verified.Length; i++)
                 {
                     if (verified[i].Detection is not { } photo) continue;
-                    try { await cache.SaveAsync(photo, token); }
+                    try { await SaveFaceAsync(photo, token); }
                     catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or System.Xml.XmlException)
                     {
-                        verified[i] = new(photo.Path, null, $"Sauvegarde du cache XMP : {ex.Message}");
+                        saveErrors++;
+                        var message = $"{photo.Path} : sauvegarde du cache XMP : {ex.Message}";
+                        firstSaveError ??= message;
+                        diagnostic(message);
                     }
                 }
             token.ThrowIfCancellationRequested();
-            publishFaces(verified);
             var errors = verified.Where(item => item.Error is not null).ToArray();
             foreach (var item in errors)
                 diagnostic($"{item.Path} : {item.Error}");
             progress.Report(new(AnalysisPhase.Complete, results.Count, results.Count, results.Count, null, 100,
                 Faces: verified.Sum(item => item.Detection?.Faces.Count ?? 0), FaceErrors: errors.Length,
-                FirstFaceError: errors.FirstOrDefault() is { } first ? $"{first.Path} : {first.Error}" : null));
+                FirstFaceError: errors.FirstOrDefault() is { } first ? $"{first.Path} : {first.Error}" : null,
+                FaceSaveErrors: saveErrors, FirstFaceSaveError: firstSaveError));
             return;
         }
 
@@ -92,7 +107,7 @@ public sealed class AnalysisRunner(
             new OllamaClient(http, preferences.Model, preferences.ContextWindow);
         var pipeline = new CatalogPipeline(factory, ai, diagnostic, faces,
             results => publishFaces(results.Select(photo => new FaceDetectionOutcome(photo.Path, photo, null)).ToArray()),
-            preferences.SaveFaceCache ? async (photo, ct) => { await cache.SaveAsync(photo, ct); } : null);
+            preferences.SaveFaceCache ? SaveFaceAsync : null);
         var outcome = await session.ExecuteAsync(pipeline, request.Files, preferences.PipelineSettings(request.Instruction),
             preferences.DryRun, token, progress);
         progress.Report(new(AnalysisPhase.Complete, request.Files.Count, request.Files.Count, request.Files.Count,
