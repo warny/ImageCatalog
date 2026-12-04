@@ -87,7 +87,7 @@ Les originaux peuvent être volumineux, notamment sur NAS ; le parallélisme des
 Le client appelle `POST /api/chat` d'Ollama avec `stream=false`, `format=json`, `think=false`, `temperature=0`, une fenêtre `num_ctx` paramétrable et `num_predict=2048`. L'aperçu est envoyé sous forme Base64, avec les EXIF sérialisés séparément de la consigne.
 
 Les réponses sont structurées en `PhotoText` :
-- **Title** : non vide, 80 caractères maximum ;
+- **Title** : obligatoire et non blanc. Le prompt demande un titre factuel et concis sans fixer de longueur. La longueur seule ne déclenche aucun réessai. Le titre complet est conservé dans les checkpoints JSON et le XMP, et la fiche WPF l’affiche avec retour à la ligne. Les checkpoints déjà compatibles restent réutilisables ;
 - **Description** : non vide, destinée notamment à la recherche et à l'identification du type d'image ;
 - **Keywords** : entre 3 et 8 chaînes non vides ;
 - **ExifData** : données extraites, associées à l'analyse initiale sauvegardée.

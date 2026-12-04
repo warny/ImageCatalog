@@ -27,7 +27,7 @@ public sealed class OllamaClient(HttpClient http, string model, int contextWindo
     /// <summary>
     /// Required JSON format for structured Ollama responses.
     /// </summary>
-    private const string Shape = "Répond avec un objet JSON : {\"title\":\"titre factuel et concis, 80 caractères maximum\",\"description\":\"description permettant une recherche facilitée. Indique ici le type d'image (paysage, portrait, sport...)\",\"keywords\":[\"3 à 8 mots clefs\"]}. ";
+    private const string Shape = "Répond avec un objet JSON : {\"title\":\"titre factuel et concis\",\"description\":\"description permettant une recherche facilitée. Indique ici le type d'image (paysage, portrait, sport...)\",\"keywords\":[\"3 à 8 mots clefs\"]}. ";
 
     /// <summary>
     /// Analyzes an image according to user instructions.

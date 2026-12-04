@@ -19,6 +19,8 @@ Les boutons **Galerie** et **Vue détaillée** changent la présentation et mém
 
 **Actualiser** force la relecture des métadonnées affichées, même si les fichiers ont conservé leur taille et leur date de modification. Si un fichier change pendant sa lecture, la fiche retente une fois et signale une modification persistante. Les références GPS restent liées à leur source, y compris pour les altitudes sous le niveau de la mer.
 
+Le titre doit être renseigné. Ollama reçoit une consigne de concision sans limite de caractères. Le titre complet est conservé dans le JSON de reprise et le XMP, et consultable dans la fiche de métadonnées.
+
 Les titres et descriptions XMP indiquent la variante linguistique choisie. Une valeur `x-default` différente apparaît aussi dans la fiche. La priorité des variantes françaises reste identique. Un XML invalide et inchangé peut être mis en cache avec son avertissement. **Actualiser** permet de vérifier un fichier corrigé, même si sa taille et sa date sont identiques.
 
 Un échec d’accès ordinaire apparaît dans la barre de statut et dans l’infobulle du nœud marqué en rouge. Le dernier dossier ouvert et ses miniatures restent disponibles pendant que vous réessayez.

@@ -92,7 +92,7 @@ internal static class ExifTagName
 public sealed record PhotoText
 {
     /// <summary>
-    /// The short factual title of the image (1-80 characters).
+    /// The required factual title of the image.
     /// </summary>
     public string Title { get; set; }
 
@@ -153,10 +153,8 @@ public sealed record PhotoText
     public bool Validate(out string message, bool requireKeywords)
     {
         var messageBuilder = new StringBuilder();
-        if (string.IsNullOrWhiteSpace(Title) || Title.Length > 80)
-            messageBuilder.AppendLine($"Titre (1–80 caractères), Un titre est attendu");
-        if (Title.Length > 80)
-            messageBuilder.AppendLine($"Titre (1–80 caractères), Le titre \"{Title}\" fait {Title.Length} caractères et est donc trop long");
+        if (string.IsNullOrWhiteSpace(Title))
+            messageBuilder.AppendLine("Un titre est attendu");
         if (string.IsNullOrWhiteSpace(Description))
             messageBuilder.AppendLine("Description requise");
         if (!requireKeywords)
