@@ -25,11 +25,15 @@ public sealed class CatalogWorkspaceViewModel : ViewModel, IDisposable
     public string Caption => ActivePath is null ? "Catalogue" : "Catalogue · " + Path.GetFileName(ActivePath);
     public string Hint => ActivePath is null ? "Choisir ou créer un catalogue" : ActivePath;
     public bool UseInAnalysis { get; set; }
+    public string? PermanentRoot { get; private set; }
+    public string RootHint => PermanentRoot ?? "Racine résolue automatiquement";
     public bool Recursive { get; set; }
     public bool IndexFaces { get; set; }
     public Command Open { get; }
     public Command Create { get; }
     public Command Index { get; }
+    public Command ChooseRoot { get; }
+    public Command ResetRoot { get; }
     public Command Cancel { get; }
 
     /// <summary>Connects catalog commands to the current directory and validated path location.</summary>
@@ -46,6 +50,8 @@ public sealed class CatalogWorkspaceViewModel : ViewModel, IDisposable
         Create = new(() => ChooseAsync(create: true), () => active is null && !choosing, errors);
         Index = new(IndexAsync, () => active is null && !choosing && directory.Current is not null, errors);
         Cancel = new(() => active?.Cancel(), () => active is { IsCancellationRequested: false });
+        ChooseRoot = new(ChoosePermanentRoot, () => active is null, errors);
+        ResetRoot = new(() => SetPermanentRoot(null), () => active is null && PermanentRoot is not null);
         directory.Changed += OnDirectoryChanged;
     }
 
@@ -75,6 +81,22 @@ public sealed class CatalogWorkspaceViewModel : ViewModel, IDisposable
         }
     }
 
+    /// <summary>Lets the user choose a storage root independently of the current selection.</summary>
+    private void ChoosePermanentRoot()
+    {
+        var dialog = new OpenFolderDialog { Title = "Racine permanente du catalogue",
+            InitialDirectory = PermanentRoot ?? directory.Current?.Path ?? "" };
+        if (dialog.ShowDialog() == true) SetPermanentRoot(dialog.FolderName);
+    }
+
+    /// <summary>Updates the explicit root for subsequent tasks in this session.</summary>
+    private void SetPermanentRoot(string? path)
+    {
+        PermanentRoot = path;
+        Notify(nameof(RootHint));
+        ResetRoot.Refresh();
+    }
+
     /// <summary>Captures the selected directory and indexes off the dispatcher.</summary>
     private async Task IndexAsync()
     {
@@ -90,6 +112,7 @@ public sealed class CatalogWorkspaceViewModel : ViewModel, IDisposable
         }
         var path = ActivePath;
         var recurse = Recursive;
+        var permanentRoot = PermanentRoot;
         var detect = IndexFaces;
         bool append = preferences().Naming == "append";
         using var request = new CancellationTokenSource();
@@ -109,7 +132,7 @@ public sealed class CatalogWorkspaceViewModel : ViewModel, IDisposable
                 var store = CatalogStore.Open(path);
                 var files = recurse ? ImageSelection.Enumerate(current.Path, request.Token, recursive: true) : current.Files;
                 using var model = new LazyCatalogDetector<YuNetFaceDetector>(() => new());
-                var indexer = new CatalogIndexer(store, store.GetOrAddRoot(current.Path), append,
+                var indexer = new CatalogIndexer(store, store.ResolveRoot(current.Path, create: true, permanentRoot)!, append,
                     detect ? YuNetFaceDetector.Identity() : null, detect ? model : null,
                     detect ? new FacePreviewExtractor() : null);
                 return await indexer.RunAsync(files, request.Token, message => System.Diagnostics.Trace.TraceWarning(message),
@@ -152,6 +175,8 @@ public sealed class CatalogWorkspaceViewModel : ViewModel, IDisposable
         Create.Refresh();
         Index.Refresh();
         Cancel.Refresh();
+        ChooseRoot.Refresh();
+        ResetRoot.Refresh();
     }
 
     /// <summary>Cancels indexing and allows the host to wait for the last committed photo.</summary>

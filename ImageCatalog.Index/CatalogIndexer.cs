@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Security.Cryptography;
 using System.Xml;
 using ImageCatalog.Core;
@@ -8,7 +9,7 @@ namespace ImageCatalog.Index;
 
 /// <summary>Counts per-file work and independent errors in an indexing run.</summary>
 public sealed record CatalogIndexResult(int Created, int Updated, int Reused, int Errors, int XmpReads,
-    int DirectoryScans, int Inferences, int Portraits, long PortraitBytes);
+    int DirectoryScans, int Inferences, int Portraits, long PortraitBytes, int HeaderOpens);
 
 /// <summary>Indexes companions and detections without holding SQL transactions across filesystem or image processing.</summary>
 public sealed class CatalogIndexer(CatalogStore store, StorageRoot root, bool append = false,
@@ -18,29 +19,44 @@ public sealed class CatalogIndexer(CatalogStore store, StorageRoot root, bool ap
     private readonly StorageRoot storageRoot = root;
     private readonly Dictionary<string, IReadOnlyDictionary<string, XmpCompanion>> folders = new(StringComparer.Ordinal);
     private readonly XmpSidecarReader reader = new();
-    private int xmpReads, directoryScans, inferences, portraits;
+    private IReadOnlyList<StorageRoot>? roots;
+    private readonly ConcurrentDictionary<string, long> detectionObservations = new(StringComparer.Ordinal);
+    private int xmpReads, directoryScans, inferences, portraits, headerOpens;
     private long portraitBytes;
 
     /// <summary>Processes the supplied selection independently and reports progress without inferring absence from filters.</summary>
     public async Task<CatalogIndexResult> RunAsync(IReadOnlyList<string> paths, CancellationToken token,
         Action<string>? diagnostic = null, Action<int, int>? progress = null, bool refreshMetadata = false)
     {
+        lock (folders) folders.Clear();
+        roots = catalog.Roots();
+        xmpReads = directoryScans = inferences = portraits = headerOpens = 0;
+        portraitBytes = 0;
+        var available = new HashSet<StorageRoot>();
         int created = 0, updated = 0, reused = 0, errors = 0, done = 0;
         foreach (var path in paths)
         {
             token.ThrowIfCancellationRequested();
             try
             {
-                var old = catalog.Find(storageRoot, CatalogStore.RelativePath(storageRoot, path));
-                var (id, changed, stamp, companion) = await IndexPhotoAsync(path, token, reread: refreshMetadata).ConfigureAwait(false);
+                var (root, old) = FindSource(path);
+                var (id, changed, stamp, companion) = await IndexPhotoAsync(path, root, old, token, reread: refreshMetadata).ConfigureAwait(false);
+                available.Add(root);
                 if (old is null) created++;
                 else if (changed) updated++;
                 else reused++;
                 if (detectorIdentity is not null)
                 {
-                    var face = await ResolveDetectionAsync(path, id, stamp, companion, token, diagnostic).ConfigureAwait(false);
+                    string relative = CatalogStore.RelativePath(root, path);
+                    var current = changed ? catalog.Find(root, relative) : old;
+                    if (current is null || current.PhotographId != id || current.Stamp != stamp)
+                        throw new IOException("Photographie modifiée avant la détection.");
+                    var face = await ResolveDetectionAsync(path, current, stamp, companion, token, diagnostic,
+                        useIndexedXmp: !refreshMetadata && !changed).ConfigureAwait(false);
                     if (face is not null)
-                        await PersistDetectionAsync(id, face, token).ConfigureAwait(false);
+                        await PersistDetectionAsync(id, face, token, current.Revision).ConfigureAwait(false);
+                    else if (current.CurrentDetectionId is not null)
+                        catalog.ClearDependentDetection(id, current.Revision, includeIndependent: true);
                 }
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or XmlException or Microsoft.Data.Sqlite.SqliteException)
@@ -50,40 +66,59 @@ public sealed class CatalogIndexer(CatalogStore store, StorageRoot root, bool ap
             }
             progress?.Invoke(++done, paths.Count);
         }
-        return new(created, updated, reused, errors, xmpReads, directoryScans, inferences, portraits, portraitBytes);
+        foreach (var root in available) catalog.RecordRootAccess(root);
+        return new(created, updated, reused, errors, xmpReads, directoryScans, inferences, portraits, portraitBytes, headerOpens);
     }
 
     /// <summary>Imports the actual sidecar after publication, discarding the earlier filename snapshot.</summary>
     public async Task<Guid> SynchronizeAsync(string path, CancellationToken token)
     {
-        return (await IndexPhotoAsync(path, token, reread: true, afterPublication: true).ConfigureAwait(false)).Id;
+        var (root, previous) = FindSource(path);
+        try { return (await IndexPhotoAsync(path, root, previous, token, reread: true, afterPublication: true).ConfigureAwait(false)).Id; }
+        finally { lock (folders) folders.Remove(Path.GetDirectoryName(Path.GetFullPath(path))!); }
     }
 
-    /// <summary>Returns the sorted confirmed names for an indexed original at its current source version.</summary>
-    public IReadOnlyList<string> ConfirmedNames(string path)
+    /// <summary>Captures confirmed names and their stable dependencies for the indexed source version.</summary>
+    public ConfirmedPhotographContext? ConfirmedContext(string path)
     {
-        var current = catalog.Find(storageRoot, CatalogStore.RelativePath(storageRoot, path));
-        return current is not null && current.Stamp == SourceStamp.Read(path)
-            ? catalog.ConfirmedNames(current.PhotographId) : [];
+        var (_, current) = FindSource(path);
+        if (current is null) return null;
+        var stamp = SourceStamp.Read(path);
+        if (current.Stamp != stamp) throw new IOException($"Original modifié depuis l’indexation : {path}");
+        var references = catalog.ConfirmedNameDependencies(current.PhotographId);
+        if (SourceStamp.Read(path) != stamp) throw new IOException($"Original modifié pendant la capture des noms : {path}");
+        var names = references.Select(item => item.Name).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
+        string? key = names.Length == 0 ? null : Convert.ToHexString(SHA256.HashData(
+            System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(references.Select(item => new
+            { item.PersonAssociationId, item.PersonNameId, item.Name }))));
+        return new(stamp, names, key);
     }
 
     /// <summary>Records a validated pipeline detection against the previously indexed source.</summary>
     public async Task PersistAnalysisDetectionAsync(PhotoFaceDetection detection, CancellationToken token)
     {
-        var current = catalog.Find(storageRoot, CatalogStore.RelativePath(storageRoot, detection.Path));
+        var (_, current) = FindSource(detection.Path);
         if (current is not null)
-            await PersistDetectionAsync(current.PhotographId, detection, token).ConfigureAwait(false);
+        {
+            long expected = detectionObservations.TryRemove(detection.Path, out var observed) ? observed : current.Revision;
+            await PersistDetectionAsync(current.PhotographId, detection, token, expected).ConfigureAwait(false);
+        }
     }
 
     /// <summary>Returns a cache-first detector for use by the analysis pipeline.</summary>
-    public IFaceDetector ForAnalysis(Action<string>? diagnostic = null) => new AnalysisDetector(this, diagnostic);
+    public IFaceDetector ForAnalysis(Action<string>? diagnostic = null, IFaceDetector? force = null) =>
+        new AnalysisDetector(this, diagnostic, force);
 
     /// <summary>Persists occurrences first, then batches only the missing portraits outside SQL transactions.</summary>
-    public async Task PersistDetectionAsync(Guid photographId, PhotoFaceDetection detection, CancellationToken token)
+    public Task PersistDetectionAsync(Guid photographId, PhotoFaceDetection detection, CancellationToken token) =>
+        PersistDetectionAsync(photographId, detection, token, catalog.ReadRevision(photographId));
+
+    /// <summary>Persists occurrences only if the observation still targets the same photograph revision.</summary>
+    private async Task PersistDetectionAsync(Guid photographId, PhotoFaceDetection detection, CancellationToken token, long revision)
     {
         token.ThrowIfCancellationRequested();
         if (SourceStamp.Read(detection.Path) != detection.Stamp) throw new IOException("Original modifié avant l’import de la détection.");
-        var ids = catalog.ImportDetection(photographId, detection);
+        var ids = catalog.ImportDetection(photographId, detection, revision);
         if (extractor is null) return;
         var missing = ids.Where(item => !item.HasPortrait).ToDictionary(item => item.XmpOccurrenceId, StringComparer.Ordinal);
         foreach (var chunk in detection.Occurrences.Where(face => missing.ContainsKey(face.Id)).Chunk(64))
@@ -100,8 +135,8 @@ public sealed class CatalogIndexer(CatalogStore store, StorageRoot root, bool ap
     public PhotographAvailability ProbeAvailability(string path)
     {
         path = Path.GetFullPath(path);
-        var relative = CatalogStore.RelativePath(storageRoot, path);
-        var previous = catalog.Find(storageRoot, relative) ?? throw new InvalidOperationException("Photographie non indexée.");
+        var (_, found) = FindSource(path);
+        var previous = found ?? throw new InvalidOperationException("Photographie non indexée.");
         PhotographAvailability availability;
         try
         {
@@ -118,23 +153,22 @@ public sealed class CatalogIndexer(CatalogStore store, StorageRoot root, bool ap
         {
             availability = PhotographAvailability.Unavailable;
         }
-        if (availability != previous.Availability) catalog.SetAvailability(previous.PhotographId, availability);
+        if (availability != previous.Availability) catalog.SetAvailability(previous.PhotographId, availability, previous.Revision);
         return availability;
     }
 
     /// <summary>Updates independent original and XMP observations only when necessary.</summary>
     private async Task<(Guid Id, bool Changed, SourceStamp Stamp, XmpCompanion Companion)> IndexPhotoAsync(
-        string path, CancellationToken token, bool reread = false, bool afterPublication = false)
+        string path, StorageRoot root, IndexedSource? previous, CancellationToken token, bool reread = false, bool afterPublication = false)
     {
         path = Path.GetFullPath(path);
-        string relative = CatalogStore.RelativePath(storageRoot, path);
-        var previous = catalog.Find(storageRoot, relative);
+        string relative = CatalogStore.RelativePath(root, path);
         SourceStamp stamp;
         try { stamp = SourceStamp.Read(path); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             if (previous is { Availability: not PhotographAvailability.Unavailable })
-                catalog.SetAvailability(previous.PhotographId, PhotographAvailability.Unavailable);
+                catalog.SetAvailability(previous.PhotographId, PhotographAvailability.Unavailable, previous.Revision);
             throw;
         }
 
@@ -151,12 +185,14 @@ public sealed class CatalogIndexer(CatalogStore store, StorageRoot root, bool ap
                 companion.Selected is null ? CatalogMetadataState.Absent : CatalogMetadataState.Valid;
             if (state == CatalogMetadataState.Valid)
             {
-                companionPath = CatalogStore.RelativePath(storageRoot, companion.Selected!);
+                companionPath = CatalogStore.RelativePath(root, companion.Selected!);
+                if (File.GetAttributes(companion.Selected!).HasFlag(FileAttributes.ReparsePoint))
+                    throw new IOException("Lien interdit pour le compagnon XMP.");
                 companionStamp = SourceStamp.Read(companion.Selected!);
             }
             if (!reread && previous is { Availability: PhotographAvailability.Available } && previous.Stamp == stamp &&
                 previous.MetadataState == state && previous.XmpPath == companionPath && previous.XmpStamp == companionStamp &&
-                state is CatalogMetadataState.Valid or CatalogMetadataState.Absent)
+                previous.TechnicalState == 1 && state is CatalogMetadataState.Valid or CatalogMetadataState.Absent)
                 return (previous.PhotographId, false, stamp, companion);
             if (state == CatalogMetadataState.Valid)
             {
@@ -174,19 +210,13 @@ public sealed class CatalogIndexer(CatalogStore store, StorageRoot root, bool ap
             state = ex is XmlException or InvalidDataException ? CatalogMetadataState.Invalid : CatalogMetadataState.Inaccessible;
         }
 
-        string? capture = null;
-        int? orientation = null;
-        if (previous?.Stamp != stamp)
+        PhotoTechnicalMetadata? technical = null;
+        int technicalState = 0;
+        if (previous?.Stamp != stamp || previous.TechnicalState != 1)
         {
-            try
-            {
-                using (var stream = File.OpenRead(path)) orientation = PhotoOrientation.Read(stream, Path.GetExtension(path));
-                var exif = await new ImageFileFactory(new XmpSidecarWriter()).Open(path).ReadExifAsync(token).ConfigureAwait(false);
-                if (DateTime.TryParseExact(exif.DateTimeOriginal, "yyyy:MM:dd HH:mm:ss", System.Globalization.CultureInfo.InvariantCulture,
-                    System.Globalization.DateTimeStyles.None, out var date))
-                    capture = date.ToString("yyyy-MM-dd'T'HH:mm:ss", System.Globalization.CultureInfo.InvariantCulture);
-            }
-            catch (Exception ex) when (ex is EndOfStreamException or InvalidDataException or ImageMagick.MagickException) { }
+            try { headerOpens++; technical = PhotoTechnicalMetadata.Read(path); technicalState = 1; }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or ImageMagick.MagickException)
+            { technicalState = 2; }
         }
         token.ThrowIfCancellationRequested();
         if (SourceStamp.Read(path) != stamp) throw new IOException("Original modifié pendant son indexation.");
@@ -218,11 +248,24 @@ public sealed class CatalogIndexer(CatalogStore store, StorageRoot root, bool ap
         var update = new PhotographUpdate(stamp, state, companionPath, companionStamp, hash,
             metadata?.Fields.GetValueOrDefault("Title"), metadata?.Fields.GetValueOrDefault("Description"),
             title?.DefaultValue, description?.DefaultValue, title?.Language, description?.Language,
-            metadata?.Keywords ?? [], capture, orientation, preservedDetection);
-        var id = catalog.SavePhotograph(storageRoot, relative, update);
+            metadata?.Keywords ?? [], technical?.CaptureDate, technical?.Orientation, preservedDetection,
+            technical?.Width, technical?.Height, technicalState);
+        var id = catalog.SavePhotograph(root, relative, previous, update);
         if (state is CatalogMetadataState.Invalid or CatalogMetadataState.Changed or CatalogMetadataState.Inaccessible or CatalogMetadataState.Ambiguous)
             throw new InvalidDataException($"Compagnon XMP : {state}. Dernières métadonnées valides conservées.");
         return (id, true, stamp, companion);
+    }
+
+    /// <summary>Uses the deepest registered candidate for new paths and keeps existing ownership in overlaps.</summary>
+    private (StorageRoot Root, IndexedSource? Existing) FindSource(string path)
+    {
+        path = Path.GetFullPath(path);
+        var candidates = (roots ??= catalog.Roots()).Where(item => CatalogStore.ContainsPath(item.RootPath, path)).ToArray();
+        foreach (var candidate in candidates)
+            if (catalog.Find(candidate, CatalogStore.RelativePath(candidate, path)) is { } existing)
+                return (candidate, existing);
+        var chosen = candidates.FirstOrDefault() ?? storageRoot;
+        return (chosen, null);
     }
 
     /// <summary>Resolves all companions and filename claims in a directory once per indexing pass.</summary>
@@ -249,7 +292,7 @@ public sealed class CatalogIndexer(CatalogStore store, StorageRoot root, bool ap
     }
 
     /// <summary>Revalidates only filesystem names that can claim the companion just published.</summary>
-    private static XmpCompanion ResolvePublished(string path, CancellationToken token)
+    private XmpCompanion ResolvePublished(string path, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
         string stem = Path.GetFileNameWithoutExtension(path);
@@ -258,7 +301,7 @@ public sealed class CatalogIndexer(CatalogStore store, StorageRoot root, bool ap
             new EnumerationOptions { MatchCasing = MatchCasing.CaseInsensitive, IgnoreInaccessible = false, AttributesToSkip = 0 });
         var originals = files.Where(file => ImageSelection.ExtensionsForStateValidation
             .Contains(Path.GetExtension(file).TrimStart('.'), StringComparer.OrdinalIgnoreCase)).Append(path).Distinct(StringComparer.Ordinal);
-        return XmpSidecarResolver.Index(originals, files, preferAppend: false)[path];
+        return XmpSidecarResolver.Index(originals, files, preferAppend: append)[path];
     }
 
     /// <summary>Reads one bounded XMP snapshot for both parsing and hashing.</summary>
@@ -276,13 +319,16 @@ public sealed class CatalogIndexer(CatalogStore store, StorageRoot root, bool ap
     }
 
     /// <summary>Revalidates the XMP before reusing a dependent detection and falls back to local history or inference.</summary>
-    private async Task<PhotoFaceDetection?> ResolveDetectionAsync(string path, Guid photographId, SourceStamp stamp,
-        XmpCompanion companion, CancellationToken token, Action<string>? diagnostic)
+    private async Task<PhotoFaceDetection?> ResolveDetectionAsync(string path, IndexedSource current, SourceStamp stamp,
+        XmpCompanion companion, CancellationToken token, Action<string>? diagnostic, bool useIndexedXmp = false)
     {
         if (companion is { Selected: { } selected, Ambiguous: null, Alternative: null })
         {
             try
             {
+                if (useIndexedXmp && current.DependsOnXmp && current.XmpStamp == SourceStamp.Read(selected) &&
+                    catalog.FindLocalDetection(current.PhotographId, path, stamp, detectorIdentity!, permitDependent: true) is { } cached)
+                    return cached with { Origin = FaceDetectionOrigin.Xmp };
                 Interlocked.Increment(ref xmpReads);
                 var fromXmp = await XmpFaceCache.ReadResolvedAsync(path, selected, stamp, detectorIdentity!, token).ConfigureAwait(false);
                 if (fromXmp is not null) return fromXmp;
@@ -292,8 +338,7 @@ public sealed class CatalogIndexer(CatalogStore store, StorageRoot root, bool ap
                 diagnostic?.Invoke($"{path} : {ex.Message}");
             }
         }
-        catalog.ClearDependentDetection(photographId);
-        var local = catalog.FindLocalDetection(photographId, path, stamp, detectorIdentity!);
+        var local = catalog.FindLocalDetection(current.PhotographId, path, stamp, detectorIdentity!);
         if (local is not null) return local;
         if (detector is null) return null;
         Interlocked.Increment(ref inferences);
@@ -301,15 +346,17 @@ public sealed class CatalogIndexer(CatalogStore store, StorageRoot root, bool ap
     }
 
     /// <summary>Adapts catalog reconciliation to the existing face pipeline.</summary>
-    private sealed class AnalysisDetector(CatalogIndexer owner, Action<string>? diagnostic) : IFaceDetector
+    private sealed class AnalysisDetector(CatalogIndexer owner, Action<string>? diagnostic, IFaceDetector? force) : IFaceDetector
     {
         /// <inheritdoc />
         public async Task<PhotoFaceDetection> DetectAsync(string path, CancellationToken token)
         {
             var stamp = SourceStamp.Read(path);
-            var id = owner.catalog.Find(owner.storageRoot, CatalogStore.RelativePath(owner.storageRoot, path))?.PhotographId
-                ?? throw new InvalidDataException("Photographie non indexée avant détection.");
-            return await owner.ResolveDetectionAsync(path, id, stamp, owner.Resolve(path, token), token, diagnostic).ConfigureAwait(false)
+            var (_, current) = owner.FindSource(path);
+            if (current is null || current.Stamp != stamp) throw new InvalidDataException("Photographie non indexée ou modifiée avant détection.");
+            owner.detectionObservations[path] = current.Revision;
+            if (force is not null) return await force.DetectAsync(path, token).ConfigureAwait(false);
+            return await owner.ResolveDetectionAsync(path, current, stamp, owner.Resolve(path, token), token, diagnostic).ConfigureAwait(false)
                 ?? throw new InvalidDataException("Détection compatible absente.");
         }
     }

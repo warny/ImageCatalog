@@ -1,7 +1,8 @@
 # Modèle du catalogue SQLite
 
-Le [script de création 001](../ImageCatalog.Index/Migrations/001.sql) est la référence
-exécutable. Les identifiants métier (`BLOB` de 16 octets) sont encodés en ordre réseau
+Le [script initial](../ImageCatalog.Index/Migrations/001.sql) et la
+[migration 002](../ImageCatalog.Index/Migrations/002.sql) constituent la référence
+exécutable du schéma v2. Les identifiants métier (`BLOB` de 16 octets) sont encodés en ordre réseau
 RFC 9562. Les identifiants techniques entiers sont propres à la base. Les chemins
 relatifs suivent la casse native de l’OS. Les ticks de l’original et du XMP sont
 stockés indépendamment. Les dates de prise de vue EXIF n’acquièrent pas de fuseau.
@@ -25,6 +26,9 @@ erDiagram
         integer CurrentDetectionId FK
         text RelativePath
         integer Availability
+        integer Revision
+        integer TechnicalState
+        integer CurrentDetectionDependsOnXmp
     }
     Detection {
         integer DetectionId PK
@@ -104,3 +108,11 @@ FTS5 reste dérivé. Les mises à jour éditoriales et relationnelles rafraîchi
 les lignes concernées dans la transaction qui écrit les données métier. La
 reconstruction recrée les lignes FTS5 depuis les relations et les graphies
 originales, indépendamment des originaux et des portraits.
+
+
+La révision locale protège la publication des observations préparées hors
+transaction. Le statut technique distingue le défaut de lecture d’une valeur
+EXIF effectivement absente. La dépendance XMP décrit le résultat courant,
+indépendamment de la provenance d’origine stockée dans `Detection`.
+La migration déduit l’état initial de dépendance de la provenance de la
+détection courante et laisse les anciennes lignes techniques à revalider.

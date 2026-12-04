@@ -229,7 +229,7 @@ internal static class PhotoCatalogTests
         var checkpoint = new StateStore(statePath);
         var ai = new RecordingIntelligence();
         var settings = new RunSettings(Readers: 1, AiWorkers: 1);
-        var pipeline = new CatalogPipeline(factory, ai, confirmedNames: indexer.ConfirmedNames);
+        var pipeline = new CatalogPipeline(factory, ai, confirmedContext: indexer.ConfirmedContext);
         await pipeline.RunAsync([a, b], settings, checkpoint, await checkpoint.LoadAsync("catalog", default), true, default);
         assert(ai.Inputs.Count == 2 && ai.Inputs.Count(text => text.Contains("Alice", StringComparison.Ordinal)) == 1 &&
             ai.Observations.Count(text => text.Contains("confirmed_names", StringComparison.Ordinal)) == 1,
@@ -244,7 +244,79 @@ internal static class PhotoCatalogTests
         assert(ai.Inputs.Count == 3 && ai.Inputs.Last().Contains("Alicia", StringComparison.Ordinal),
             "Changing a confirmed name repeats only the dependent initial analysis");
 
-        var interrupted = new CatalogPipeline(factory, ai, confirmedNames: indexer.ConfirmedNames,
+        foreach (bool dissociate in (bool[])[false, true])
+        {
+            var conflictStore = new StateStore(Path.Combine(temp, $"context-{dissociate}.json"));
+            var changing = new RecordingIntelligence(() =>
+            {
+                if (dissociate)
+                    catalog.Dissociate((catalog.ReadAsync(first, default).GetAwaiter().GetResult()).Single().PersonAssociationId);
+                else catalog.AddPersonName(person, "Alice 2", primary: true);
+            });
+            var conflict = new CatalogPipeline(factory, changing, confirmedContext: indexer.ConfirmedContext);
+            try
+            {
+                await conflict.RunAsync([a, b], settings, conflictStore, await conflictStore.LoadAsync("conflict", default),
+                    false, default);
+                assert(false, "Nominative conflict must fail before XMP publication");
+            }
+            catch (IOException ex) when (ex.Message.Contains("Contexte nominatif", StringComparison.Ordinal))
+            {
+                assert(!File.Exists(writer.GetPath(a)) && !File.Exists(writer.GetPath(b)) &&
+                    (await conflictStore.LoadAsync("conflict", default)).Photos.Count == 2,
+                    "Renaming or dissociating during Ollama preserves checkpoints and blocks obsolete publication");
+            }
+        }
+
+        var secondPhoto = catalog.Search(new(Text: "beta")).Single().PhotographId;
+        await catalog.ConfirmAsync(new(Guid.NewGuid(), secondPhoto, person, null), default);
+        var sequential = new StateStore(Path.Combine(temp, "sequential-context.json"));
+        var sequentialPipeline = new CatalogPipeline(factory, new RecordingIntelligence(), confirmedContext: indexer.ConfirmedContext,
+            sidecarPublished: (path, _) =>
+            {
+                if (path == a) catalog.AddPersonName(person, "Alice 3", primary: true);
+                return Task.CompletedTask;
+            });
+        try
+        {
+            await sequentialPipeline.RunAsync([a, b], settings, sequential,
+                await sequential.LoadAsync("sequential", default), false, default);
+            assert(false, "Sequential publication must check the context of the next photograph");
+        }
+        catch (IOException ex) when (ex.Message.Contains("Contexte nominatif", StringComparison.Ordinal))
+        {
+            assert(File.Exists(writer.GetPath(a)) && !File.Exists(writer.GetPath(b)),
+                "A later naming change fences the affected unwritten photo and preserves earlier writes");
+        }
+        File.Delete(writer.GetPath(a));
+
+        bool replaced = false;
+        var sourceChange = new RecordingIntelligence();
+        var replacedSource = new CatalogPipeline(factory, sourceChange, confirmedContext: path =>
+        {
+            var context = indexer.ConfirmedContext(path);
+            if (path == a && !replaced)
+            {
+                replaced = true;
+                using var output = File.Open(path, FileMode.Append);
+                output.WriteByte(0);
+            }
+            return context;
+        });
+        var replaceStore = new StateStore(Path.Combine(temp, "replaced-source.json"));
+        try
+        {
+            await replacedSource.RunAsync([a], settings, replaceStore, await replaceStore.LoadAsync("replace", default),
+                false, default);
+            assert(false, "Original replacement must be detected before preview preparation");
+        }
+        catch (IOException ex) when (ex.Message.Contains("capture du contexte nominatif", StringComparison.Ordinal))
+        {
+            assert(sourceChange.Inputs.Count == 0, "A new original cannot receive context captured for its earlier source");
+        }
+        await indexer.RunAsync([a, b], default);
+
+        var interrupted = new CatalogPipeline(factory, ai, confirmedContext: indexer.ConfirmedContext,
             sidecarPublished: (_, _) => throw new IOException("Catalogue indisponible après publication"));
         try
         {
@@ -261,7 +333,7 @@ internal static class PhotoCatalogTests
     }
 
     /// <summary>Records scoped Ollama inputs without a network dependency.</summary>
-    private sealed class RecordingIntelligence : IPhotoIntelligence
+    private sealed class RecordingIntelligence(Action? duringFirstAnalysis = null) : IPhotoIntelligence
     {
         public List<string> Inputs { get; } = [];
         public IReadOnlyList<string> Observations { get; private set; } = [];
@@ -270,6 +342,7 @@ internal static class PhotoCatalogTests
         public Task<PhotoText> AnalyzeAsync(byte[] preview, string instruction, CancellationToken ct)
         {
             Inputs.Add(instruction);
+            if (Inputs.Count == 1) duringFirstAnalysis?.Invoke();
             return Task.FromResult(new PhotoText("Montagne", "Neige près du refuge", ["ski", "neige", "hiver"]));
         }
 

@@ -30,7 +30,9 @@ static async Task<int> Run(Options o)
             throw new ArgumentException("--import-face-cache et --refresh-index exigent --index-only.");
         if (o.Catalog is not null && o.FacesOnly)
             throw new ArgumentException("Utiliser --index-only --detect-faces pour indexer les détections dans le catalogue.");
-        CatalogStore? catalog = o.Catalog is null ? null : CatalogStore.Open(o.Catalog);
+        if (o.StorageRoot is not null && o.Catalog is null)
+            throw new ArgumentException("--storage-root exige --catalog.");
+        CatalogStore? catalog = o.Catalog is null ? null : CatalogStore.Open(o.Catalog, migrate: !o.DryRun);
 
         var thumbnails = ThumbnailProvidersConfiguration.Current;
 
@@ -58,7 +60,7 @@ static async Task<int> Run(Options o)
         CatalogIndexer? indexing = null;
         if (catalog is not null)
         {
-            var root = o.DryRun ? catalog.FindRoot(o.Directory) : catalog.GetOrAddRoot(o.Directory);
+            var root = catalog.ResolveRoot(o.Directory, create: !o.DryRun, o.StorageRoot);
             if (root is not null)
             {
                 indexing = new CatalogIndexer(catalog, root, o.Naming == "append",
@@ -150,7 +152,7 @@ static async Task<int> Run(Options o)
 
         // Initialize CatalogPipeline with factory, Ollama client, and console logger
         var pipeline = new CatalogPipeline(factory, new OllamaClient(http, o.Model, o.ContextWindow), Console.WriteLine,
-            detector is null ? null : new FaceDetectionService(indexing is null || o.ForceFaceDetection || o.DryRun ? detector : indexing.ForAnalysis(Console.Error.WriteLine)),
+            detector is null ? null : new FaceDetectionService(indexing is null || o.DryRun ? detector : indexing.ForAnalysis(Console.Error.WriteLine, o.ForceFaceDetection ? detector : null)),
             results => Console.WriteLine($"Détection locale : {results.Count} photos, {results.Sum(item => item.Faces.Count)} visages."),
             o.SaveFaceCache || indexing is not null ? async (photo, ct) =>
             {
@@ -158,7 +160,7 @@ static async Task<int> Run(Options o)
                 if (o.SaveFaceCache && (await cache.SaveAsync(photo, ct)).Changed && indexing is not null)
                     await indexing.SynchronizeAsync(photo.Path, ct);
             } : null,
-            indexing is null ? null : indexing.ConfirmedNames,
+            indexing is null ? null : indexing.ConfirmedContext,
             indexing is null ? null : async (path, ct) => { await indexing.SynchronizeAsync(path, ct); });
 
         // Execute the main catalog processing pipeline
@@ -196,17 +198,19 @@ static async Task<int> Run(Options o)
 static int? RunCatalogCommand(Options options)
 {
     bool[] commands = [options.CreateCatalog, options.Search is not null, options.BackupCatalog is not null,
-        options.RestoreCatalog is not null, options.RebuildCatalogSearch];
+        options.RestoreCatalog is not null, options.RebuildCatalogSearch, options.EstimateDetectionCleanup, options.PruneDetections];
     int count = commands.Count(enabled => enabled);
     if (count == 0) return null;
     if (count != 1 || options.Catalog is null || options.IndexOnly || options.FacesOnly || options.DetectFaces ||
-        options.SaveFaceCache || options.DryRun || options.ImportFaceCache || options.RefreshIndex || !string.IsNullOrEmpty(options.Directory))
+        options.SaveFaceCache || options.DryRun || options.ImportFaceCache || options.RefreshIndex || options.StorageRoot is not null || !string.IsNullOrEmpty(options.Directory))
         throw new ArgumentException("Choisir une seule commande d’administration ou de recherche avec --catalog.");
     var catalog = options.CreateCatalog ? CatalogStore.Create(options.Catalog) :
         options.RestoreCatalog is { } backup ? CatalogStore.Restore(backup, options.Catalog) :
         CatalogStore.Open(options.Catalog);
     if (options.Search is { } text)
         Console.WriteLine(JsonSerializer.Serialize(catalog.Search(new(Text: text))));
+    else if (options.EstimateDetectionCleanup || options.PruneDetections)
+        Console.WriteLine(JsonSerializer.Serialize(options.PruneDetections ? catalog.PruneDetections() : catalog.EstimateDetectionCleanup()));
     else
     {
         if (options.BackupCatalog is { } destination) catalog.BackupTo(destination);

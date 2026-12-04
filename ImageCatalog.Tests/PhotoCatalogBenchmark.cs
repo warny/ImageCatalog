@@ -52,9 +52,11 @@ internal static class PhotoCatalogBenchmark
             {
                 var watch = Stopwatch.StartNew();
                 double prior = catalog.WriteTime.TotalMilliseconds;
+                var beforeWrites = catalog.WriteCount;
                 var stats = await new CatalogIndexer(catalog, root).RunAsync(paths, default, Console.Error.WriteLine);
                 if (stats.Errors != 0) throw new InvalidDataException("L’indexation de mesure a échoué.");
-                Report(stage, count, watch, catalog, stats, catalog.WriteTime.TotalMilliseconds - prior);
+                Report(stage, count, watch, catalog, stats, catalog.WriteTime.TotalMilliseconds - prior,
+                    transactions: catalog.WriteCount - beforeWrites);
             }
             if (measureFaces)
             {
@@ -67,16 +69,43 @@ internal static class PhotoCatalogBenchmark
                 }
                 var watch = Stopwatch.StartNew();
                 var prior = catalog.WriteTime.TotalMilliseconds;
+                var beforeWrites = catalog.WriteCount;
                 var imported = await new CatalogIndexer(catalog, root, detectorIdentity: "fixture").RunAsync(paths, default);
                 if (imported.Errors != 0) throw new InvalidDataException("L’import de caches de mesure a échoué.");
-                Report("import", count, watch, catalog, imported, catalog.WriteTime.TotalMilliseconds - prior);
+                Report("import", count, watch, catalog, imported, catalog.WriteTime.TotalMilliseconds - prior,
+                    transactions: catalog.WriteCount - beforeWrites);
                 watch.Restart();
                 prior = catalog.WriteTime.TotalMilliseconds;
+                beforeWrites = catalog.WriteCount;
                 int decodes = 0;
                 var portraits = await new CatalogIndexer(catalog, root, detectorIdentity: "fixture",
                     extractor: new FacePreviewExtractor(_ => decodes++)).RunAsync(paths, default, Console.Error.WriteLine);
                 if (portraits.Errors != 0 || portraits.Portraits != count) throw new InvalidDataException("Portraits de mesure incomplets.");
-                Report("portraits", count, watch, catalog, portraits, catalog.WriteTime.TotalMilliseconds - prior, decodes);
+                Report("portraits", count, watch, catalog, portraits, catalog.WriteTime.TotalMilliseconds - prior, decodes,
+                    catalog.WriteCount - beforeWrites);
+                var perf = new CatalogIndexer(catalog, root, detectorIdentity: "fixture",
+                    extractor: new FacePreviewExtractor(_ => decodes++));
+                foreach (var stage in (string[])["all-unchanged", "missing-portraits", "changed-companion"])
+                {
+                    if (stage == "missing-portraits")
+                    {
+                        using var db = new SqliteConnection("Data Source=" + catalog.Path + ";Pooling=False");
+                        db.Open();
+                        using var cmd = db.CreateCommand();
+                        cmd.CommandText = "DELETE FROM FacePortrait WHERE FaceOccurrenceId IN (SELECT FaceOccurrenceId FROM FacePortrait LIMIT 10)";
+                        cmd.ExecuteNonQuery();
+                    }
+                    if (stage == "changed-companion")
+                        await new XmpSidecarWriter().WriteAsync(paths[0], new("Montagne modifiée", "Description", ["hiver", "neige", "montagne"]), null, default);
+                    watch.Restart();
+                    prior = catalog.WriteTime.TotalMilliseconds;
+                    long transactions = catalog.WriteCount;
+                    decodes = 0;
+                    var stats = await perf.RunAsync(paths, default, Console.Error.WriteLine);
+                    if (stats.Errors != 0) throw new InvalidDataException("Mesure incrémentale interrompue.");
+                    Report(stage, count, watch, catalog, stats, catalog.WriteTime.TotalMilliseconds - prior, decodes,
+                        catalog.WriteCount - transactions);
+                }
             }
             MeasureQueries(catalog, count);
         }
@@ -111,7 +140,8 @@ internal static class PhotoCatalogBenchmark
             }
             var watch = Stopwatch.StartNew();
             catalog.RebuildSearch();
-            Report("rebuild", count, watch, catalog);
+            Report("rebuild", count, watch, catalog, transactionMs: catalog.WriteTime.TotalMilliseconds,
+                transactions: 1);
             MeasureQueries(catalog, count);
         }
         finally { temp.Delete(recursive: true); }
@@ -129,13 +159,13 @@ internal static class PhotoCatalogBenchmark
 
     /// <summary>Produces one JSON line distinguishing measured time, disk space and processing counts.</summary>
     private static void Report(string stage, int count, Stopwatch watch, CatalogStore store,
-        CatalogIndexResult? stats = null, double transactionMs = 0, int decodes = 0)
+        CatalogIndexResult? stats = null, double transactionMs = 0, int decodes = 0, long transactions = 0)
     {
         using var process = Process.GetCurrentProcess();
         string wal = store.Path + "-wal";
         Console.WriteLine(JsonSerializer.Serialize(new
         {
-            stage, count, ms = watch.Elapsed.TotalMilliseconds, transactionMs, stats, decodes,
+            stage, count, ms = watch.Elapsed.TotalMilliseconds, transactionMs, transactions, stats, decodes,
             bytes = new FileInfo(store.Path).Length, walBytes = File.Exists(wal) ? new FileInfo(wal).Length : 0,
             workingSet = process.WorkingSet64, peak = process.PeakWorkingSet64
         }));

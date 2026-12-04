@@ -182,7 +182,7 @@ indexés restent consultables quand le dossier d’origine est indisponible.
 
 ```powershell
 ImageCatalog.Cli --catalog photos.sqlite --create-catalog
-ImageCatalog.Cli --catalog photos.sqlite --directory "P:\2026" --index-only --recursive
+ImageCatalog.Cli --catalog photos.sqlite --storage-root "P:\Photos" --directory "P:\Photos\2026" --index-only --recursive
 ImageCatalog.Cli --catalog photos.sqlite --directory "P:\2026" --index-only --import-face-cache
 ImageCatalog.Cli --catalog photos.sqlite --directory "P:\2026" --index-only --detect-faces
 ImageCatalog.Cli --catalog photos.sqlite --search "montagne neige"
@@ -194,5 +194,9 @@ L’indexation autonome fonctionne sans Ollama et n’écrit pas de XMP.
 `--import-face-cache` réutilise les détections sans lancer YuNet.
 `--refresh-index` relit les métadonnées même si la taille et la date du XMP
 n’ont pas changé. Utilisez `--rebuild-catalog-search` pour reconstruire FTS5.
+Les dossiers imbriqués réutilisent les identifiants déjà enregistrés.
+La commande `--estimate-detection-cleanup` estime l’historique supprimable
+avant l’action explicite `--prune-detections`. Une ouverture normale migre
+le brouillon SQLite v1 vers le schéma v2 en conservant ses données.
 Le [schéma](docs/catalogue-sqlite.md) et les
 [mesures](FONCTIONNEMENT.md#mesures-locales) détaillent le stockage et la reprise.

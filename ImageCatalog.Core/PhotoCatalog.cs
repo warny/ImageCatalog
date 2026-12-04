@@ -49,3 +49,34 @@ public sealed record ExternalPersonAnnotation(string Name, string Source, Guid? 
 
 /// <summary>Represents a suggestion for user confirmation, including competing matches.</summary>
 public sealed record PersonNameSuggestion(Guid PersonId, string DisplayName, PersonNameType NameType, bool ExplicitMatch);
+
+/// <summary>Binds scoped, confirmed naming data and its dependency fingerprint to one original version.</summary>
+public sealed record ConfirmedPhotographContext(SourceStamp SourceStamp, IReadOnlyList<string> Names, string? DependencyKey);
+
+/// <summary>Summarizes a person without loading the representative image bytes.</summary>
+public sealed record CatalogPersonSummary(Guid PersonId, string? PrimaryName, Guid? RepresentativeFaceOccurrenceId,
+    long PhotographCount);
+
+/// <summary>Projects a face record with typed internal IDs and its separate portable XMP identifier.</summary>
+public sealed record CatalogOccurrenceSummary(Guid FaceOccurrenceId, Guid PhotographId, long DetectionId,
+    string? XmpOccurrenceId, bool IsCurrent, bool IsIgnored, Guid? PersonId, bool HasPortrait);
+
+/// <summary>Filters face consultation independently by lifecycle and confirmed annotations.</summary>
+public sealed record CatalogOccurrenceQuery(Guid? PhotographId = null, Guid? PersonId = null,
+    bool? Current = null, bool? Anonymous = null, bool? Ignored = null, int Offset = 0, int Limit = 100);
+
+/// <summary>Provides bounded read models for person and face interfaces without image data.</summary>
+public interface ICatalogPeopleReader
+{
+    /// <summary>Pages persons, with primary name and separate portrait identifier.</summary>
+    IReadOnlyList<CatalogPersonSummary> ListPeople(int offset = 0, int limit = 100);
+
+    /// <summary>Lists all names of one person.</summary>
+    IReadOnlyList<CatalogPersonName> PersonNames(Guid personId);
+
+    /// <summary>Pages current or historical relational occurrences without loading BLOBs.</summary>
+    IReadOnlyList<CatalogOccurrenceSummary> ListOccurrences(CatalogOccurrenceQuery query);
+
+    /// <summary>Pages distinct photos associated with a person via the stable photo cursor.</summary>
+    IReadOnlyList<IndexedPhotograph> PersonPhotographs(Guid personId, long afterRowId = 0, int limit = 100);
+}

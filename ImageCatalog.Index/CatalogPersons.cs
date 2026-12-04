@@ -24,8 +24,23 @@ public sealed partial class CatalogStore : IPersonAssociationReader, IPersonAsso
         {
             var id = Guid.NewGuid();
             if (primary)
+            {
+                var known = Scalar(db, tx, """
+                    SELECT PersonNameId FROM PersonName WHERE PersonId=$person AND DisplayName=$name
+                    AND FirstName IS $first AND LastName IS $last AND ValidFrom IS $from AND ValidTo IS $to
+                    ORDER BY IsPrimary DESC,CreatedUtc,PersonNameId LIMIT 1
+                    """, ("$person", Bytes(personId)), ("$name", name.Trim()), ("$first", firstName),
+                    ("$last", lastName), ("$from", validFrom), ("$to", validTo));
                 Execute(db, tx, "UPDATE PersonName SET IsPrimary=0,NameType=1 WHERE PersonId=$person AND IsPrimary=1",
                     ("$person", Bytes(personId)));
+                if (known is byte[] key)
+                {
+                    Execute(db, tx, "UPDATE PersonName SET IsPrimary=1,NameType=0 WHERE PersonNameId=$id", ("$id", key));
+                    TouchPerson(db, tx, personId);
+                    RefreshPersonSearch(db, tx, personId);
+                    return Id(key);
+                }
+            }
             Execute(db, tx, "INSERT INTO PersonName VALUES($id,$person,$first,$last,$display,$key,$primary,$type,$now,$from,$to)",
                 ("$id", Bytes(id)), ("$person", Bytes(personId)), ("$display", name.Trim()), ("$key", PersonKey(name)),
                 ("$first", firstName), ("$last", lastName), ("$from", validFrom), ("$to", validTo),
@@ -52,20 +67,20 @@ public sealed partial class CatalogStore : IPersonAssociationReader, IPersonAsso
         return names;
     }
 
-    /// <summary>Reads only confirmed, primary names for one photograph.</summary>
-    public IReadOnlyList<string> ConfirmedNames(Guid photographId)
+    /// <summary>Returns primary names and the IDs of their confirmed, currently applicable associations.</summary>
+    internal IReadOnlyList<(Guid PersonAssociationId, Guid PersonNameId, string Name)> ConfirmedNameDependencies(Guid photographId)
     {
         using var db = Connect(readOnly: true);
         using var cmd = Command(db, null, """
-            SELECT DISTINCT n.DisplayName FROM PersonName n JOIN PersonAssociation a USING(PersonId)
+            SELECT a.PersonAssociationId,n.PersonNameId,n.DisplayName FROM PersonName n JOIN PersonAssociation a USING(PersonId)
             WHERE a.PhotographId=$id AND n.IsPrimary=1 AND (a.FaceOccurrenceId IS NULL OR EXISTS(
                 SELECT 1 FROM FaceOccurrence o JOIN Photograph p ON p.CurrentDetectionId=o.DetectionId
                 WHERE o.FaceOccurrenceId=a.FaceOccurrenceId AND p.PhotographId=a.PhotographId))
-            ORDER BY n.DisplayName COLLATE BINARY
+            ORDER BY a.PersonAssociationId,n.PersonNameId
             """, [("$id", Bytes(photographId))]);
         using var rows = cmd.ExecuteReader();
-        var result = new List<string>();
-        while (rows.Read()) result.Add(rows.GetString(0));
+        var result = new List<(Guid, Guid, string)>();
+        while (rows.Read()) result.Add((Id((byte[])rows[0]), Id((byte[])rows[1]), rows.GetString(2)));
         return result;
     }
 

@@ -7,11 +7,13 @@ namespace ImageCatalog.Index;
 /// <summary>Opens short-lived, independently configured SQLite connections for a validated catalog.</summary>
 public sealed partial class CatalogStore : IPhotographCatalog
 {
-    public const int SchemaVersion = 1;
+    public const int SchemaVersion = 2;
     public const int ApplicationId = 0x494D4341;
     public string Path { get; }
     public Guid CatalogId { get; private set; }
     private long writeTicks;
+    private long writes;
+    public long WriteCount => Interlocked.Read(ref writes);
     public TimeSpan WriteTime => Stopwatch.GetElapsedTime(0, Interlocked.Read(ref writeTicks));
 
     /// <summary>Holds the canonical path of a catalog.</summary>
@@ -31,9 +33,8 @@ public sealed partial class CatalogStore : IPhotographCatalog
             if ((string?)Scalar(db, null, "PRAGMA journal_mode=WAL") != "wal")
                 throw new InvalidDataException("Le journal WAL du catalogue n’a pas pu être activé.");
             using var tx = db.BeginTransaction();
-            using var script = typeof(CatalogStore).Assembly.GetManifestResourceStream("ImageCatalog.Index.Migrations.001.sql")!;
-            using var reader = new StreamReader(script);
-            Execute(db, tx, reader.ReadToEnd());
+            ApplyScript(db, tx, 1);
+            ApplyScript(db, tx, 2);
             Execute(db, tx, $"PRAGMA application_id={ApplicationId}; PRAGMA user_version={SchemaVersion};");
             Execute(db, tx, "INSERT INTO CatalogInfo VALUES($id,1,$name,$version,$utc,$utc)",
                 ("$id", Bytes(store.CatalogId)), ("$name", name), ("$version", SchemaVersion), ("$utc", Now()));
@@ -48,14 +49,14 @@ public sealed partial class CatalogStore : IPhotographCatalog
     }
 
     /// <summary>Validates an existing catalog without creating or replacing a file.</summary>
-    public static CatalogStore Open(string path, bool integrityCheck = true)
+    public static CatalogStore Open(string path, bool integrityCheck = true, bool migrate = true)
     {
         var store = new CatalogStore(ValidatePath(path));
         using var db = store.Connect(readOnly: true);
         if (Long(db, null, "PRAGMA application_id") != ApplicationId)
             throw new InvalidDataException("Ce fichier SQLite n’est pas un catalogue ImageCatalog.");
         var version = Long(db, null, "PRAGMA user_version");
-        if (version != SchemaVersion)
+        if (version is < 1 or > SchemaVersion)
             throw new InvalidDataException($"Version du catalogue non prise en charge : {version}.");
         if (Long(db, null, """
             SELECT count(*) FROM sqlite_schema WHERE name IN ('CatalogInfo','StorageRoot','Photograph','Detection',
@@ -64,12 +65,51 @@ public sealed partial class CatalogStore : IPhotographCatalog
             """) != 12)
             throw new InvalidDataException("Tables du catalogue incomplètes.");
         if (Scalar(db, null, "SELECT CatalogId FROM CatalogInfo WHERE Singleton=1 AND SchemaVersion=$version",
-            ("$version", SchemaVersion)) is not byte[] { Length: 16 } id)
+            ("$version", version)) is not byte[] { Length: 16 } id)
             throw new InvalidDataException("Informations de catalogue incohérentes.");
-        store.CatalogId = Id(id);
         _ = Long(db, null, "SELECT count(*) FROM PhotographSearch WHERE PhotographSearch MATCH 'validation'");
-        if (integrityCheck) ValidateIntegrity(db);
+        if (integrityCheck || version < SchemaVersion) ValidateIntegrity(db);
+        if (version < SchemaVersion)
+        {
+            if (!migrate) throw new InvalidDataException("Le catalogue doit être ouvert hors simulation pour être migré.");
+            db.Close();
+            store.Upgrade(Id(id));
+        }
+        store.CatalogId = Id(id);
         return store;
+    }
+
+    /// <summary>Applies an additive migration atomically, retaining data from the draft schema.</summary>
+    private void Upgrade(Guid expectedId)
+    {
+        using var db = Connect();
+        using var tx = db.BeginTransaction();
+        if (Long(db, tx, "PRAGMA application_id") != ApplicationId ||
+            Scalar(db, tx, "SELECT CatalogId FROM CatalogInfo WHERE Singleton=1") is not byte[] id || Id(id) != expectedId)
+            throw new InvalidDataException("Le catalogue a changé avant sa migration.");
+        var version = Long(db, tx, "PRAGMA user_version");
+        if (version == SchemaVersion) return;
+        if (version != 1 || Long(db, tx, "SELECT SchemaVersion FROM CatalogInfo") != version)
+            throw new InvalidDataException("Version de migration inattendue.");
+        ApplyScript(db, tx, 2);
+        Execute(db, tx, "UPDATE CatalogInfo SET SchemaVersion=$version,ModifiedUtc=$utc",
+            ("$version", SchemaVersion), ("$utc", Now()));
+        Execute(db, tx, $"PRAGMA user_version={SchemaVersion}");
+        tx.Commit();
+    }
+
+    /// <summary>Executes an embedded, versioned schema script inside the caller’s transaction.</summary>
+    private static void ApplyScript(SqliteConnection db, SqliteTransaction tx, int version)
+    {
+        using var script = typeof(CatalogStore).Assembly.GetManifestResourceStream($"ImageCatalog.Index.Migrations.{version:D3}.sql")!;
+        using var reader = new StreamReader(script);
+        string sql = reader.ReadToEnd();
+        if (version == 1) Execute(db, tx, sql);
+        else
+            // Additive migration scripts contain simple statements. Execute each one separately
+            // so provider batch iteration cannot leave an error undetected during a transaction.
+            foreach (var statement in sql.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+                Execute(db, tx, statement);
     }
 
     /// <summary>Creates and validates a coherent online backup without overwriting a destination.</summary>
@@ -160,6 +200,7 @@ public sealed partial class CatalogStore : IPhotographCatalog
         Execute(db, tx, "UPDATE CatalogInfo SET ModifiedUtc=$utc", ("$utc", Now()));
         tx.Commit();
         Interlocked.Add(ref writeTicks, Stopwatch.GetTimestamp() - started);
+        Interlocked.Increment(ref writes);
         return result;
     }
 

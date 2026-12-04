@@ -101,8 +101,8 @@ public sealed class AnalysisRunner(
         using var lazyModel = new LazyCatalogDetector<YuNetFaceDetector>(() => new());
         if (preferences.ActiveCatalogPath is { } catalogPath)
         {
-            var catalog = CatalogStore.Open(catalogPath);
-            var root = preferences.DryRun ? catalog.FindRoot(request.Directory) : catalog.GetOrAddRoot(request.Directory);
+            var catalog = CatalogStore.Open(catalogPath, migrate: !preferences.DryRun);
+            var root = catalog.ResolveRoot(request.Directory, create: !preferences.DryRun, preferences.ActiveStorageRoot);
             if (root is not null)
             {
                 if (!preferences.DryRun)
@@ -111,8 +111,8 @@ public sealed class AnalysisRunner(
                 indexing = new CatalogIndexer(catalog, root, preferences.Naming == "append",
                     preferences.DetectFaces ? YuNetFaceDetector.Identity() : null,
                     preferences.DetectFaces ? lazyModel : null, new FacePreviewExtractor());
-                if (preferences.DetectFaces && !preferences.ForceFaceDetection && !preferences.DryRun)
-                    faces = new FaceDetectionService(indexing.ForAnalysis(diagnostic));
+                if (preferences.DetectFaces && !preferences.DryRun)
+                    faces = new FaceDetectionService(indexing.ForAnalysis(diagnostic, preferences.ForceFaceDetection ? detector : null));
             }
         }
 
@@ -135,7 +135,7 @@ public sealed class AnalysisRunner(
                 if (indexing is not null) await indexing.PersistAnalysisDetectionAsync(photo, ct);
                 if (preferences.SaveFaceCache) await SaveFaceAsync(photo, ct);
             } : null,
-            indexing is null ? null : indexing.ConfirmedNames,
+            indexing is null ? null : indexing.ConfirmedContext,
             indexing is null ? null : async (path, ct) => { await indexing.SynchronizeAsync(path, ct); });
         var outcome = await session.ExecuteAsync(pipeline, request.Files, preferences.PipelineSettings(request.Instruction),
             preferences.DryRun, token, progress);

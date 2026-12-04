@@ -11,6 +11,8 @@ public sealed class Options
 {
     [Option("catalog", HelpText = "Explicit path to a local SQLite catalog.")]
     public string? Catalog { get; set; }
+    [Option("storage-root", HelpText = "Permanent ancestor for the selected indexing directory.")]
+    public string? StorageRoot { get; set; }
     [Option("create-catalog", HelpText = "Create a new catalog at the explicit path.")]
     public bool CreateCatalog { get; set; }
     [Option("index-only", HelpText = "Index selected originals and their XMP without Ollama.")]
@@ -23,6 +25,10 @@ public sealed class Options
     public string? RestoreCatalog { get; set; }
     [Option("rebuild-catalog-search", HelpText = "Rebuild the derived FTS5 index.")]
     public bool RebuildCatalogSearch { get; set; }
+    [Option("estimate-detection-cleanup", HelpText = "Count historical detections eligible for cleanup.")]
+    public bool EstimateDetectionCleanup { get; set; }
+    [Option("prune-detections", HelpText = "Delete unreferenced and inactive historical detections.")]
+    public bool PruneDetections { get; set; }
     [Option("import-face-cache", HelpText = "Import XMP face caches in index-only mode without inference.")]
     public bool ImportFaceCache { get; set; }
     [Option("refresh-index", HelpText = "Reread XMP in index-only mode even if timestamps and sizes match.")]

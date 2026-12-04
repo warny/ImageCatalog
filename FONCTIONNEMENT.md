@@ -681,12 +681,14 @@ accompagnent le [script SQL versionné](ImageCatalog.Index/Migrations/001.sql).
 
 La création explicite réserve un nouveau fichier et installe le schéma initial
 dans une transaction. La base contient une seule ligne `CatalogInfo` avec
-`CatalogId` permanent. `application_id` identifie ImageCatalog et `user_version`
-doit correspondre au schéma 1 enregistré dans `CatalogInfo`. L’ouverture refuse
-un chemin inexistant, une base étrangère ou une version inconnue. La validation
-vérifie les tables, FTS5, `quick_check` et les clés étrangères. Le schéma 1 est
-la première version SQLite. Il n’existe donc aucune migration de base utilisateur
-antérieure à exécuter. Les fichiers inconnus ou corrompus restent en place.
+`CatalogId` permanent. `application_id` identifie ImageCatalog et `user_version` correspond à la
+version enregistrée dans `CatalogInfo`. Le schéma courant est la version 2.
+La [migration additive](ImageCatalog.Index/Migrations/002.sql) ajoute la révision
+relationnelle, l’état technique et la dépendance au compagnon, en une transaction.
+Elle conserve les identifiants, les lignes et les BLOB du brouillon v1. Une simulation
+requiert une base déjà migrée. L’ouverture refuse un fichier absent, étranger,
+corrompu ou d’une version inconnue. La validation vérifie notamment les tables,
+FTS5, `quick_check` et les clés étrangères.
 
 WPF mémorise le catalogue validé dans `HKCU\Software\ImageCatalog`, valeur `CatalogPath`
 de type `REG_SZ`. Le menu **Catalogue** propose création, ouverture, indexation
@@ -733,33 +735,68 @@ diagnostic. Une absence établie sur un dossier énumérable retire les ancienne
 métadonnées. Le retrait d’un original pendant un parcours ne supprime aucune
 ligne. La sonde explicite distingue chemin absent et dossier indisponible.
 
-Les racines sont explicites, sans fusion d’alias UNC, lecteurs mappés ou chemins
-imbriqués. Chaque racine a son propre espace de chemins. Le déplacement
-confirmé dans les services préserve l’identité et les liaisons. Une copie
-indexée séparément possède ses propres identifiants, même si les occurrences
-portables XMP sont identiques. SHA-256 des originaux disponible sur demande.
-Une relocalisation de racine préserve les chemins relatifs et exige une
-nouvelle observation de disponibilité. Aucune découverte de déplacement
-n’est déduite de la taille et de la date.
+La racine permanente est distincte du dossier indexé et de sa récursion.
+L’indexeur réutilise le propriétaire existant du chemin complet. Pour un nouveau
+fichier, la racine enregistrée la plus profonde qui contient le fichier par
+composants l’emporte. Quand un enfant a été indexé avant son parent, les entrées
+de l’enfant conservent leurs identifiants et leurs relations. La résolution
+respecte la casse native et ne fusionne ni des alias UNC et lecteurs mappés ni
+des racines d’équivalence physique inconnue. Les doublons préexistants éventuels
+restent distincts et la racine la plus profonde est retenue à la consultation
+du fichier. Le CLI accepte `--storage-root`. Le menu WPF permet un choix pour
+les traitements de la session.
+
+Un déplacement explicite préserve les identifiants et relations. Une copie
+indexée séparément possède ses propres identifiants. SHA-256 des originaux est
+disponible sur demande. La publication compare sous transaction la révision
+relationnelle et le rattachement de la photo, y compris pour les observations
+de disponibilité et de détection. Un résultat concurrent devenu ancien est
+abandonné. Aucune transaction ne couvre une lecture NAS, une inférence ou
+une extraction. Le dernier accès réussi est enregistré une fois par racine
+après un traitement ayant traité des originaux accessibles. Il représente
+l’instant d’enregistrement de cette observation. Une annulation ou un
+parcours exclusivement en erreur peut laisser la dernière date enregistrée.
+
+Pour JPEG, PNG, GIF et BMP, les dimensions de la première image sont obtenues
+sans décodage complet. Le catalogue stocke les dimensions après orientation,
+avec orientation et date EXIF facultatives et sans fuseau ajouté. Une nouvelle
+lecture réussie remplace les anciennes valeurs absentes par NULL. Une lecture
+technique échouée peut laisser les anciennes valeurs avec `TechnicalState=2`.
+L’état 0 indique une lecture non encore publiée et l’état 1 une lecture réussie.
+Les instantanés des compagnons sont renouvelés à chaque appel d’indexation.
+Une publication XMP invalide aussi l’instantané du dossier concerné.
 
 ### Détections, portraits et personnes
 
-Un cache XMP est vérifié lorsqu’il participe à la résolution de la détection.
-Un cache compatible prime. En son absence, une inférence indépendante
-conservée dans SQLite est réutilisable si les dimensions et l’identité
-appartiennent à la bonne version de l’original. Si aucun résultat compatible
-n’est disponible, YuNet démarre seulement si ce mode a été demandé.
-Une détection dépendante d’un XMP devenant invalide cesse d’être courante
-sans être supprimée. Une édition sémantique du compagnon conserve une
-détection dont la géométrie et les identifiants n’ont pas changé.
-La version SQL repose sur un SHA-256 du détecteur, de l’empreinte, des
-dimensions, de l’identifiant d’inférence et des occurrences canoniquement triées.
-L’identifiant d’inférence est aussi conservé dans les nouveaux XMP pour distinguer
-deux exécutions réussies sans visage. Les anciens XMP restent lisibles avec une
-version dérivée de leur contenu. Une réussite vide
-reste une détection valide. Une nouvelle inférence n’hérite d’aucune
-association. L’indexation autonome et les résultats restaurés de SQLite
-ou d’un XMP ne produisent aucune écriture XMP.
+Un cache XMP compatible prime. Lorsque le même compagnon, sa taille, sa
+date UTC, la version de l’original et l’identité du détecteur correspondent au
+résultat courant déjà validé, SQLite restitue la géométrie sans rouvrir le XMP.
+Une nouvelle résolution détecte la disparition ou l’ambiguïté du compagnon.
+`--refresh-index` relit aussi les XMP dont la taille et la date sont inchangées.
+
+Seule l’inférence indépendante courante est réutilisable en l’absence de cache
+XMP compatible. Une version remplacée ou invalidée reste historique, avec ses
+associations. La disparition d’un résultat XMP qui avait remplacé une inférence
+ne réactive pas cette inférence. Si l’inférence courante est ensuite copiée sans
+changement dans son compagnon, sa provenance d’origine et son indépendance
+restent intactes. L’import explicite d’un XMP valide peut republier sa version
+précise, y compris si elle est connue. La version SQL comprend l’original,
+le détecteur, les dimensions, l’identité d’inférence et les occurrences
+triées. Les résultats vides sont des réussites. L’indexation autonome et les
+objets restaurés ne déclenchent aucune écriture XMP.
+
+`--estimate-detection-cleanup` et `--prune-detections` évaluent puis suppriment
+explicitement l’historique sans associations, représentations ou annotation
+d’ignorance. Les détections courantes et leurs résultats indépendants restent
+éligibles et protégés. Le volume annoncé correspond aux octets PNG de sortie
+technique. Les pages libérées restent réutilisables par SQLite et le nettoyage
+ne lance pas de VACUUM.
+
+Les contrats de consultation paginent les personnes, leurs noms, les
+photographies distinctes et les occurrences courantes ou historiques,
+avec filtres d’anonymat et d’ignorance. Ils utilisent des GUID relationnels
+distincts des identifiants XMP. Seule la consultation explicite du portrait lit
+le BLOB.
 
 Les portraits sont stockés en PNG, au plus 256 pixels par côté, dans une
 table séparée. Seuls les portraits manquants ou d’une ancienne version
@@ -793,12 +830,17 @@ confirmées restent recherchables, y compris si l’original est hors ligne.
 Avant Ollama, le pipeline peut lire les noms principaux confirmés de la photo,
 en excluant les associations à une détection devenue historique. Un bloc
 JSON distinct de la consigne transporte ces valeurs comme données, avec la
-restriction à la seule photographie annotée. Un hash déterministe par
-photographie invalide l’analyse initiale dépendante. La synthèse, ses lots
-intermédiaires et les révisions dépendent de leurs entrées ou du contexte
-qui en résulte. Une photo sans nom confirmé conserve l’empreinte historique
-de son analyse. Le catalogue ne remplace pas `RunState`. La simulation
-consulte les noms sans publier de données SQL ou XMP.
+restriction à la seule photographie annotée. Un hash déterministe par photographie
+englobe les identifiants des associations et des noms ainsi que leurs valeurs.
+Le contexte contient l’empreinte source qui est vérifiée avant la lecture de
+l’image. Les noms capturés restent stables pendant les appels Ollama. Le
+pipeline revalide les dépendances avant la barrière sémantique, pour chaque
+écriture et après la séquence. Un conflit signale la reprise et préserve les
+checkpoints. Une modification pendant des écritures séquentielles peut
+intervenir après une publication déjà effectuée. SQLite et les fichiers XMP
+ont des transactions séparées. La reprise recalcule les analyses individuelles
+concernées et les phases de synthèse ou de révision qui en dépendent. Les
+checkpoints historiques sans contexte restent compatibles.
 
 L’indexation après publication relit le compagnon réellement produit,
 y compris les mots-clés conservés par la fusion XMP. Un échec SQLite
@@ -814,25 +856,29 @@ Linux. Ils ne mesurent pas SMB.
 
 | Photos | Création | Première indexation | Transactions SQL cumulées | Réindexation | 20 recherches | Base indexée |
 | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 100 | 82 ms | 478 ms | 154 ms | 87 ms | 21 ms | 286 720 octets |
-| 500 | 8 ms | 2,21 s | 867 ms | 368 ms | 13 ms | 622 592 octets |
-| 5 000 | 6 ms | 19,69 s | 8,07 s | 4,28 s | 27 ms | 4 055 040 octets |
+| 100 | 55 ms | 521 ms | 190 ms | 57 ms | 20 ms | 286 720 octets |
+| 500 | 8 ms | 1,99 s | 807 ms | 198 ms | 15 ms | 630 784 octets |
+| 5 000 | 8 ms | 19,28 s | 8,74 s | 2,99 s | 79 ms | 4 112 384 octets |
 
-Chaque première passe a fait un parcours de dossier et une lecture XMP
-par photo. Une seconde passe a fait un parcours, zéro lecture XMP et
-zéro transaction d’écriture. Ces passes n’ont ni chargé ONNX ni décodé
-les originaux. À 100 photos, l’import de caches préfabriqués a pris
-884 ms, avec 200 lectures de compagnon et zéro inférence. L’étape
-portrait a pris 11,59 s, dont 153 ms de transactions et 100 décodages.
-Les 100 PNG synthétiques totalisaient 57 800 octets. La base est passée de
-344 064 à 413 696 octets. Une série de portraits réels peut être beaucoup
-plus volumineuse.
+Chaque passe de métadonnées seule a parcouru le dossier une fois. La première
+a lu un compagnon et ouvert un en-tête par photo, avec une transaction par photo
+et une par racine. La seconde a enregistré uniquement la disponibilité de la
+racine. Elle n’a relu aucun XMP ni en-tête. Les deux passes n’ont déclenché ni
+décodage complet ni inférence.
 
-À 50 000 photographies synthétiques créées sans images, reconstruire FTS5
-a pris 178 ms et 20 requêtes paginées ont pris 71 ms. La base occupait
-16 211 968 octets. Le pic résident cumulé de ce processus était de 219 Mio.
-Le WAL mesuré après fermeture des connexions à chaque étape n’occupait
-aucun octet. Cela ne renseigne pas sur son pic pendant une transaction.
+| Étape sur 100 JPEG | Temps | Lectures XMP | Ouvertures d’originaux | Inférences | Décodages | Transactions |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Import des caches de détection | 889 ms | 200 | 0 | 0 | 0 | 201 |
+| Détections SQL, portraits à créer | 12,10 s | 0 | 100 | 0 | 100 | 101 |
+| Toute la série inchangée, portraits présents | 148 ms | 0 | 0 | 0 | 0 | 1 |
+| Dix portraits manquants | 1,35 s | 0 | 10 | 0 | 10 | 11 |
+| Un compagnon modifié, même détection | 142 ms | 3 | 0 | 0 | 0 | 2 |
+
+Les cent PNG synthétiques totalisent 57 800 octets. Les 50 000 entrées
+synthétiques sans images occupent 16 244 736 octets. La reconstruction
+FTS5 prend 352 ms et vingt recherches paginées prennent 96 ms.
+Le pic résident cumulé est de 242 Mio. Le WAL mesuré après fermeture des
+connexions n’occupe aucun octet.
 
 Références : [FTS5](https://www.sqlite.org/fts5.html),
 [clés étrangères](https://www.sqlite.org/foreignkeys.html),

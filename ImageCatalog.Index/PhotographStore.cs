@@ -8,13 +8,13 @@ public sealed record StorageRoot(long StorageRootId, string RootPath);
 
 /// <summary>Technical state used for incremental comparison.</summary>
 internal sealed record IndexedSource(Guid PhotographId, SourceStamp Stamp, string? XmpPath, SourceStamp? XmpStamp,
-    CatalogMetadataState MetadataState, PhotographAvailability Availability, long? CurrentDetectionId);
+    CatalogMetadataState MetadataState, PhotographAvailability Availability, long? CurrentDetectionId, long Revision, bool DependsOnXmp, int TechnicalState);
 
 /// <summary>Displays independent original and companion observations prepared outside the database.</summary>
 internal sealed record PhotographUpdate(SourceStamp Stamp, CatalogMetadataState MetadataState, string? CompanionPath,
     SourceStamp? CompanionStamp, byte[]? XmpHash, string? Title, string? Description, string? DefaultTitle,
     string? DefaultDescription, string? TitleLanguage, string? DescriptionLanguage, IReadOnlyList<string> Keywords,
-    string? CaptureDate, int? Orientation, byte[]? MatchingDetectionVersion);
+    string? CaptureDate, int? Orientation, byte[]? MatchingDetectionVersion, uint? Width, uint? Height, int TechnicalState);
 
 public sealed partial class CatalogStore
 {
@@ -47,12 +47,14 @@ public sealed partial class CatalogStore
     public void RelocateRoot(long storageRootId, string newPath)
     {
         newPath = System.IO.Path.TrimEndingDirectorySeparator(System.IO.Path.GetFullPath(newPath));
+        var original = Roots().FirstOrDefault(root => root.StorageRootId == storageRootId)
+            ?? throw new InvalidOperationException("Racine inconnue.");
         Write((db, tx) =>
         {
-            if (Execute(db, tx, "UPDATE StorageRoot SET RootPath=$path,PathKey=$key,LastAvailableUtc=NULL WHERE StorageRootId=$root",
-                ("$path", newPath), ("$key", PathKey(newPath)), ("$root", storageRootId)) != 1)
-                throw new InvalidOperationException("Racine inconnue.");
-            Execute(db, tx, "UPDATE Photograph SET Availability=2 WHERE StorageRootId=$root", ("$root", storageRootId));
+            if (Execute(db, tx, "UPDATE StorageRoot SET RootPath=$path,PathKey=$key,LastAvailableUtc=NULL WHERE StorageRootId=$root AND PathKey=$old",
+                ("$path", newPath), ("$key", PathKey(newPath)), ("$root", storageRootId), ("$old", PathKey(original.RootPath))) != 1)
+                throw StaleObservation();
+            Execute(db, tx, "UPDATE Photograph SET Availability=2,Revision=Revision+1 WHERE StorageRootId=$root", ("$root", storageRootId));
             return true;
         });
     }
@@ -60,12 +62,22 @@ public sealed partial class CatalogStore
     /// <summary>Records a user-confirmed move without merging copies or guessing from file dates.</summary>
     public void MovePhotograph(Guid photographId, StorageRoot newRoot, string newRelativePath)
     {
+        long revision = ReadRevision(photographId);
         newRelativePath = RelativePath(newRoot, System.IO.Path.Combine(newRoot.RootPath, newRelativePath));
         Write((db, tx) =>
         {
+            RequireRevision(db, tx, photographId, revision);
+            if (Scalar(db, tx, "SELECT PathKey FROM StorageRoot WHERE StorageRootId=$root",
+                ("$root", newRoot.StorageRootId)) as string != PathKey(newRoot.RootPath)) throw StaleObservation();
+            var absolute = System.IO.Path.Combine(newRoot.RootPath, newRelativePath);
+            foreach (var candidate in ReadRoots(db, tx).Where(item => ContainsPath(item.RootPath, absolute)))
+                if (Scalar(db, tx, "SELECT 1 FROM Photograph WHERE StorageRootId=$root AND PathKey=$key AND PhotographId<>$photo",
+                    ("$root", candidate.StorageRootId), ("$key", PathKey(RelativePath(candidate, absolute))),
+                    ("$photo", Bytes(photographId))) is not null)
+                    throw new IOException("Une autre photographie occupe déjà ce chemin dans le catalogue.");
             if (Execute(db, tx, """
                 UPDATE Photograph SET StorageRootId=$root,RelativePath=$relative,PathKey=$key,FileName=$name,Availability=2,
-                    XmpRelativePath=NULL,XmpFileLength=NULL,XmpLastWriteUtc=NULL,XmpContentHash=NULL,MetadataState=5,CurrentDetectionId=NULL
+                    XmpRelativePath=NULL,XmpFileLength=NULL,XmpLastWriteUtc=NULL,XmpContentHash=NULL,MetadataState=5,CurrentDetectionId=NULL,CurrentDetectionDependsOnXmp=0,Revision=Revision+1
                 WHERE PhotographId=$id
                 """, ("$root", newRoot.StorageRootId), ("$relative", newRelativePath), ("$key", PathKey(newRelativePath)),
                 ("$name", System.IO.Path.GetFileName(newRelativePath)), ("$id", Bytes(photographId))) != 1)
@@ -77,50 +89,80 @@ public sealed partial class CatalogStore
 
     /// <summary>Records observed availability without deleting metadata, associations or portraits.</summary>
     public void SetAvailability(Guid photographId, PhotographAvailability availability) =>
-        Write((db, tx) => Execute(db, tx, "UPDATE Photograph SET Availability=$status WHERE PhotographId=$id AND Availability<>$status",
-            ("$status", (int)availability), ("$id", Bytes(photographId))));
+        SetAvailability(photographId, availability, ReadRevision(photographId));
+
+    /// <summary>Applies an availability observation only to the same row version.</summary>
+    internal void SetAvailability(Guid photographId, PhotographAvailability availability, long revision) =>
+        Write((db, tx) =>
+        {
+            RequireRevision(db, tx, photographId, revision);
+            return Execute(db, tx, """
+                UPDATE Photograph SET Availability=$status,Revision=Revision+1 WHERE PhotographId=$id AND Availability<>$status
+                """, ("$status", (int)availability), ("$id", Bytes(photographId)));
+        });
+
+    /// <summary>Captures a photograph version before preparing an observation.</summary>
+    internal long ReadRevision(Guid photographId)
+    {
+        using var db = Connect(readOnly: true);
+        return (long?)Scalar(db, null, "SELECT Revision FROM Photograph WHERE PhotographId=$id", ("$id", Bytes(photographId)))
+            ?? throw StaleObservation();
+    }
+
+    /// <summary>Validates an expected row version under the write lock.</summary>
+    private static void RequireRevision(SqliteConnection db, SqliteTransaction? tx, Guid photographId, long revision)
+    {
+        if (Scalar(db, tx, "SELECT Revision FROM Photograph WHERE PhotographId=$id", ("$id", Bytes(photographId))) is not long actual ||
+            actual != revision) throw StaleObservation();
+    }
 
     /// <summary>Finds existing comparison data using the platform's filename conventions.</summary>
     internal IndexedSource? Find(StorageRoot root, string relative)
     {
         using var db = Connect(readOnly: true);
         using var cmd = Command(db, null, """
-            SELECT PhotographId,FileLength,LastWriteUtc,XmpRelativePath,XmpFileLength,XmpLastWriteUtc,MetadataState,Availability,CurrentDetectionId
+            SELECT PhotographId,FileLength,LastWriteUtc,XmpRelativePath,XmpFileLength,XmpLastWriteUtc,MetadataState,Availability,CurrentDetectionId,Revision,CurrentDetectionDependsOnXmp,TechnicalState
             FROM Photograph WHERE StorageRootId=$root AND PathKey=$key
             """, [("$root", root.StorageRootId), ("$key", PathKey(relative))]);
         using var row = cmd.ExecuteReader();
         return !row.Read() ? null : new(Id((byte[])row[0]), new(row.GetInt64(1), row.GetInt64(2)),
             Text(row, 3), row.IsDBNull(4) ? null : new(row.GetInt64(4), row.GetInt64(5)),
-            (CatalogMetadataState)row.GetInt32(6), (PhotographAvailability)row.GetInt32(7), Integer(row, 8));
+            (CatalogMetadataState)row.GetInt32(6), (PhotographAvailability)row.GetInt32(7), Integer(row, 8), row.GetInt64(9), row.GetBoolean(10), row.GetInt32(11));
     }
 
     /// <summary>Writes prepared metadata and refreshes the text index atomically.</summary>
-    internal Guid SavePhotograph(StorageRoot root, string relative, PhotographUpdate data)
+    internal Guid SavePhotograph(StorageRoot root, string relative, IndexedSource? expected, PhotographUpdate data)
     {
         return Write((db, tx) =>
         {
+            VerifyObservedLocation(db, tx, root, relative, expected);
             byte[] generated = Bytes(Guid.NewGuid());
             var key = PathKey(relative);
             bool authoritative = data.MetadataState is CatalogMetadataState.Valid or CatalogMetadataState.Absent;
             var id = Id((byte[])Scalar(db, tx, """
                 INSERT INTO Photograph(PhotographId,StorageRootId,RelativePath,PathKey,FileName,FileLength,LastWriteUtc,
-                    Availability,MetadataState,IndexedUtc,Orientation,CaptureDate)
-                VALUES($id,$root,$relative,$key,$name,$length,$stamp,0,$state,$utc,$orientation,$capture)
+                    Availability,MetadataState,IndexedUtc,Orientation,CaptureDate,Width,Height,TechnicalState)
+                VALUES($id,$root,$relative,$key,$name,$length,$stamp,0,$state,$utc,$orientation,$capture,$width,$height,$technical)
                 ON CONFLICT(StorageRootId,PathKey) DO UPDATE SET
                     RelativePath=excluded.RelativePath, FileName=excluded.FileName, Availability=0,
                     CurrentDetectionId=CASE WHEN FileLength=excluded.FileLength AND LastWriteUtc=excluded.LastWriteUtc
                         THEN CurrentDetectionId ELSE NULL END,
                     ContentHash=CASE WHEN FileLength=excluded.FileLength AND LastWriteUtc=excluded.LastWriteUtc
                         THEN ContentHash ELSE NULL END,
-                    Width=CASE WHEN FileLength=excluded.FileLength AND LastWriteUtc=excluded.LastWriteUtc THEN Width END,
-                    Height=CASE WHEN FileLength=excluded.FileLength AND LastWriteUtc=excluded.LastWriteUtc THEN Height END,
+                    Width=CASE WHEN $technical=1 THEN excluded.Width ELSE Width END,
+                    Height=CASE WHEN $technical=1 THEN excluded.Height ELSE Height END,
+                    CurrentDetectionDependsOnXmp=CASE WHEN FileLength=excluded.FileLength AND LastWriteUtc=excluded.LastWriteUtc
+                        THEN CurrentDetectionDependsOnXmp ELSE 0 END,
                     FileLength=excluded.FileLength, LastWriteUtc=excluded.LastWriteUtc, IndexedUtc=excluded.IndexedUtc,
-                    MetadataState=excluded.MetadataState, Orientation=coalesce(excluded.Orientation,Orientation),
-                    CaptureDate=coalesce(excluded.CaptureDate,CaptureDate)
+                    MetadataState=excluded.MetadataState, Revision=Revision+1,
+                    TechnicalState=CASE WHEN $technical=0 THEN TechnicalState ELSE $technical END,
+                    Orientation=CASE WHEN $technical=1 THEN excluded.Orientation ELSE Orientation END,
+                    CaptureDate=CASE WHEN $technical=1 THEN excluded.CaptureDate ELSE CaptureDate END
                 RETURNING PhotographId
                 """, ("$id", generated), ("$root", root.StorageRootId), ("$relative", relative), ("$key", key),
                 ("$name", System.IO.Path.GetFileName(relative)), ("$length", data.Stamp.Length), ("$stamp", data.Stamp.ModifiedTicks),
-                ("$state", (int)data.MetadataState), ("$orientation", data.Orientation), ("$capture", data.CaptureDate), ("$utc", Now()))!);
+                ("$state", (int)data.MetadataState), ("$technical", data.TechnicalState), ("$width", (long?)data.Width),
+                ("$height", (long?)data.Height), ("$orientation", data.Orientation), ("$capture", data.CaptureDate), ("$utc", Now()))!);
             var idBytes = Bytes(id);
             if (authoritative)
             {
@@ -128,7 +170,7 @@ public sealed partial class CatalogStore
                     UPDATE Photograph SET Title=$title,Description=$description,DefaultTitle=$defaultTitle,DefaultDescription=$defaultDescription,
                         TitleLanguage=$titleLanguage,DescriptionLanguage=$descriptionLanguage,XmpRelativePath=$xmp,XmpFileLength=$length,
                         XmpLastWriteUtc=$stamp,XmpContentHash=$hash,MetadataIndexedUtc=$utc,
-                        CurrentDetectionId=CASE WHEN CurrentDetectionId IN (SELECT DetectionId FROM Detection WHERE Origin=1)
+                        CurrentDetectionId=CASE WHEN CurrentDetectionDependsOnXmp=1
                             AND XmpContentHash IS NOT $hash AND NOT EXISTS
                             (SELECT 1 FROM Detection WHERE DetectionId=CurrentDetectionId AND VersionKey=$matching)
                             THEN NULL ELSE CurrentDetectionId END
@@ -142,13 +184,31 @@ public sealed partial class CatalogStore
             }
             else Execute(db, tx, """
                 UPDATE Photograph SET CurrentDetectionId=NULL
-                WHERE PhotographId=$id AND CurrentDetectionId IN (SELECT DetectionId FROM Detection WHERE Origin=1)
+                WHERE PhotographId=$id AND CurrentDetectionDependsOnXmp=1
                 """, ("$id", idBytes));
-            Execute(db, tx, "UPDATE StorageRoot SET LastAvailableUtc=$now WHERE StorageRootId=$id AND LastAvailableUtc IS NULL",
-                ("$now", Now()), ("$id", root.StorageRootId));
+            Execute(db, tx, "UPDATE Photograph SET CurrentDetectionDependsOnXmp=0 WHERE PhotographId=$id AND CurrentDetectionId IS NULL",
+                ("$id", idBytes));
             RefreshSearch(db, tx, id);
             return id;
         });
+    }
+
+    /// <summary>Prevents stale publication after a relocation, concurrent edit or overlapping insertion.</summary>
+    private static void VerifyObservedLocation(SqliteConnection db, SqliteTransaction tx, StorageRoot root,
+        string relative, IndexedSource? expected)
+    {
+        if (Scalar(db, tx, "SELECT PathKey FROM StorageRoot WHERE StorageRootId=$id",
+            ("$id", root.StorageRootId)) is not string key || key != PathKey(root.RootPath)) throw StaleObservation();
+        if (expected is not null)
+        {
+            RequireRevision(db, tx, expected.PhotographId, expected.Revision);
+            return;
+        }
+        var absolute = System.IO.Path.Combine(root.RootPath, relative);
+        foreach (var candidate in ReadRoots(db, tx).Where(item => ContainsPath(item.RootPath, absolute)))
+            if (Scalar(db, tx, "SELECT 1 FROM Photograph WHERE StorageRootId=$root AND PathKey=$key",
+                ("$root", candidate.StorageRootId), ("$key", PathKey(RelativePath(candidate, absolute)))) is not null)
+                throw StaleObservation();
     }
 
     /// <summary>Updates ordered keyword links while retaining each photograph's spelling.</summary>
@@ -181,10 +241,12 @@ public sealed partial class CatalogStore
         var hash = await System.Security.Cryptography.SHA256.HashDataAsync(input, token).ConfigureAwait(false);
         token.ThrowIfCancellationRequested();
         if (SourceStamp.Read(path) != previous.Stamp) throw new IOException("Original modifié durant le hachage.");
-        Write((db, tx) => Execute(db, tx, """
-            UPDATE Photograph SET ContentHash=$hash WHERE PhotographId=$id AND FileLength=$length AND LastWriteUtc=$time
-            """, ("$hash", hash), ("$id", Bytes(previous.PhotographId)), ("$length", previous.Stamp.Length),
-            ("$time", previous.Stamp.ModifiedTicks)));
+        Write((db, tx) =>
+        {
+            RequireRevision(db, tx, previous.PhotographId, previous.Revision);
+            return Execute(db, tx, "UPDATE Photograph SET ContentHash=$hash,Revision=Revision+1 WHERE PhotographId=$id",
+                ("$hash", hash), ("$id", Bytes(previous.PhotographId)));
+        });
         return hash;
     }
 

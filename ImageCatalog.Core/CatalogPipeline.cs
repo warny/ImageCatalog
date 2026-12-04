@@ -11,7 +11,7 @@ namespace ImageCatalog.Core;
 public sealed class CatalogPipeline(IImageFileFactory factory, IPhotoIntelligence ai, Action<string>? log = null,
     FaceDetectionService? faceDetection = null, Action<IReadOnlyList<PhotoFaceDetection>>? facesDetected = null,
     Func<PhotoFaceDetection, CancellationToken, Task>? saveFace = null,
-    Func<string, IReadOnlyList<string>>? confirmedNames = null,
+    Func<string, ConfirmedPhotographContext?>? confirmedContext = null,
     Func<string, CancellationToken, Task>? sidecarPublished = null)
 {
     /// <summary>
@@ -68,15 +68,29 @@ public sealed class CatalogPipeline(IImageFileFactory factory, IPhotoIntelligenc
                 foreach (var photo in results)
                     await saveFace(photo, ct);
         }
+        var contexts = new Dictionary<string, ConfirmedPhotographContext?>(StringComparer.Ordinal);
         var annotations = new Dictionary<string, string>(StringComparer.Ordinal);
-        if (confirmedNames is not null)
+        if (confirmedContext is not null)
             foreach (var path in files)
             {
                 ct.ThrowIfCancellationRequested();
-                var names = confirmedNames(path).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
-                if (names.Length > 0) annotations[path] = JsonSerializer.Serialize(names);
+                var captured = confirmedContext(path);
+                contexts[path] = captured;
+                if (captured is { Names.Count: > 0 })
+                    annotations[path] = JsonSerializer.Serialize(captured.Names);
             }
-        var annotationKeys = annotations.ToDictionary(pair => pair.Key, pair => Hash(pair.Value), StringComparer.Ordinal);
+
+        /// <summary>Refuses semantic publication when its catalog dependency changed during processing.</summary>
+        void VerifyContext(string path)
+        {
+            if (confirmedContext is null) return;
+            var expected = contexts.GetValueOrDefault(path);
+            var current = confirmedContext(path);
+            if (expected?.DependencyKey != current?.DependencyKey ||
+                expected is not null && current is not null && expected.SourceStamp != current.SourceStamp)
+                throw new IOException($"Contexte nominatif modifié pour {path}. Reprendre l’analyse.");
+        }
+
         var isResuming = state.Photos.Count > 0;
         var reusedWrites = 0;
 
@@ -130,11 +144,13 @@ public sealed class CatalogPipeline(IImageFileFactory factory, IPhotoIntelligenc
                 await Parallel.ForEachAsync(files, new ParallelOptions { MaxDegreeOfParallelism = settings.Readers, CancellationToken = ct }, async (path, token) =>
                 {
                     var stamp = SourceStamp.Read(path);
+                    if (contexts.GetValueOrDefault(path) is { } captured && captured.SourceStamp != stamp)
+                        throw new IOException($"Original modifié depuis la capture du contexte nominatif : {path}");
                     if (detectedSources is not null && stamp != detectedSources[path])
                         throw new IOException($"Image modifiée depuis la détection : {path}");
                     await stateGate.WaitAsync(token);
                     bool cached;
-                    try { cached = state.Photos.TryGetValue(path, out var value) && value.Stamp == stamp && value.ConfirmedContextKey == annotationKeys.GetValueOrDefault(path) && value.Initial?.ExifData is not null && IsUsable(value.Initial); }
+                    try { cached = state.Photos.TryGetValue(path, out var value) && value.Stamp == stamp && value.ConfirmedContextKey == contexts.GetValueOrDefault(path)?.DependencyKey && value.Initial?.ExifData is not null && IsUsable(value.Initial); }
                     finally { stateGate.Release(); }
                     if (cached)
                     {
@@ -188,7 +204,7 @@ public sealed class CatalogPipeline(IImageFileFactory factory, IPhotoIntelligenc
                     
                     // Store EXIF data in the checkpoint
                     photoText.ExifData = item.Exif;
-                    var cachedPhoto = new CachedPhoto(item.Stamp, photoText, null, string.Empty, ConfirmedContextKey: annotationKeys.GetValueOrDefault(item.Path));
+                    var cachedPhoto = new CachedPhoto(item.Stamp, photoText, null, string.Empty, ConfirmedContextKey: contexts.GetValueOrDefault(item.Path)?.DependencyKey);
                     await Checkpoint(item.Path, cachedPhoto);
                     Report(AnalysisPhase.Analyze, 0, files.Count, item.Path, advance: true);
                 }
@@ -204,6 +220,8 @@ public sealed class CatalogPipeline(IImageFileFactory factory, IPhotoIntelligenc
             ? JsonSerializer.Serialize(new { observation = state.Photos[f].Initial, confirmed_names = JsonSerializer.Deserialize<string[]>(names) })
             : JsonSerializer.Serialize(state.Photos[f].Initial)).ToList();
         var contextKey = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(string.Join("\n", observations))));
+        if (annotations.Count > 0)
+            contextKey += Hash(JsonSerializer.Serialize(files.Select(path => contexts.GetValueOrDefault(path)?.DependencyKey)));
         log?.Invoke("Synthèse du contexte de la série");
         completed = 0;
         var cachedContext = state.ContextInputKey == contextKey && state.Context is not null;
@@ -258,6 +276,7 @@ public sealed class CatalogPipeline(IImageFileFactory factory, IPhotoIntelligenc
         {
             ct.ThrowIfCancellationRequested();
             VerifySource(path, state.Photos[path].Stamp);
+            if (!dryRun) VerifyContext(path);
             Report(AnalysisPhase.Verify, 3, files.Count, path, advance: true);
         }
         if (dryRun)
@@ -276,6 +295,7 @@ public sealed class CatalogPipeline(IImageFileFactory factory, IPhotoIntelligenc
                 var revisionHash = Hash(JsonSerializer.Serialize(photo.Revised));
 
                 VerifySource(path, photo.Stamp);
+                VerifyContext(path);
                 if (photo.Sidecar is { } saved && saved.Path == sidecar && saved.RevisionHash == revisionHash &&
                     await MatchesSidecarAsync(sidecar, saved.ContentHash, ct))
                 {
@@ -288,6 +308,7 @@ public sealed class CatalogPipeline(IImageFileFactory factory, IPhotoIntelligenc
                 await BeginWorkAsync(ct);
                 log?.Invoke($"XMP : {sidecar}");
                 VerifySource(path, photo.Stamp);
+                VerifyContext(path);
                 var result = await factory.Open(path).EnsureMetadataAsync(photo.Revised!, photo.Initial.ExifData, ct);
                 if (!result.Changed) reusedWrites++;
                 Report(AnalysisPhase.Write, 4, files.Count, path, advance: true, fileChanged: result.Changed);
@@ -308,6 +329,7 @@ public sealed class CatalogPipeline(IImageFileFactory factory, IPhotoIntelligenc
             {
                 ct.ThrowIfCancellationRequested();
                 VerifySource(path, state.Photos[path].Stamp);
+                VerifyContext(path);
                 Report(AnalysisPhase.VerifyFinal, 5, files.Count, path, advance: true);
             }
         }

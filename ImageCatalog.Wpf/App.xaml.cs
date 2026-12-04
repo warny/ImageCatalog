@@ -61,7 +61,8 @@ public partial class App : Application
         {
             ActiveCatalogPath = catalog.UseInAnalysis
                 ? catalog.ActivePath ?? throw new InvalidOperationException("Choisissez ou créez un catalogue dans le menu Catalogue.")
-                : null
+                : null,
+            ActiveStorageRoot = catalog.PermanentRoot
         }, () => prompt.Instruction, new AnalysisRunner(), errors, faces);
         analysis.CompanionWritten += metadata.CompanionWritten;
         var toolbar = new ToolbarViewModel(path.Browse, path.Reload, analysis.Analyze, analysis.Reanalyze, analysis.DetectFaces, analysis.Cancel, settings.Edit, faces, catalog);
