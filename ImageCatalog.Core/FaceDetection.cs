@@ -7,7 +7,7 @@ public sealed record FaceRectangle
     public FaceRectangle(float x, float y, float width, float height)
     {
         if (!float.IsFinite(x) || !float.IsFinite(y) || !float.IsFinite(width) || !float.IsFinite(height) ||
-            x < 0 || y < 0 || width <= 0 || height <= 0 || x + width > 1 || y + height > 1)
+            x < 0 || y < 0 || width <= 0 || height <= 0 || width > 1 - x || height > 1 - y)
             throw new ArgumentOutOfRangeException(nameof(width), "Rectangle de visage invalide.");
         (X, Y, Width, Height) = (x, y, width, height);
     }
@@ -18,20 +18,40 @@ public sealed record FaceRectangle
     public float Height { get; }
 }
 
+/// <summary>A finite normalized point on the complete oriented image.</summary>
+public sealed record FacePoint
+{
+    /// <summary>Validates that the point is finite and inside the image.</summary>
+    public FacePoint(float x, float y)
+    {
+        if (!float.IsFinite(x) || !float.IsFinite(y) || x is < 0 or > 1 || y is < 0 or > 1)
+            throw new ArgumentOutOfRangeException(nameof(x), "Point caractéristique hors de l’image.");
+        (X, Y) = (x, y);
+    }
+
+    public float X { get; }
+    public float Y { get; }
+}
+
+/// <summary>Five geometric landmarks in anatomical right/left order, as seen from the subject.</summary>
+public sealed record FaceLandmarks(FacePoint RightEye, FacePoint LeftEye, FacePoint Nose,
+    FacePoint RightMouthCorner, FacePoint LeftMouthCorner);
+
 /// <summary>A face location and detector confidence.</summary>
 public sealed record DetectedFace
 {
     /// <summary>Checks that the confidence is a finite score in the unit interval.</summary>
-    public DetectedFace(FaceRectangle rectangle, float confidence)
+    public DetectedFace(FaceRectangle rectangle, float confidence, FaceLandmarks? landmarks = null)
     {
         ArgumentNullException.ThrowIfNull(rectangle);
         if (!float.IsFinite(confidence) || confidence is < 0 or > 1)
             throw new ArgumentOutOfRangeException(nameof(confidence));
-        (Rectangle, Confidence) = (rectangle, confidence);
+        (Rectangle, Confidence, Landmarks) = (rectangle, confidence, landmarks);
     }
 
     public FaceRectangle Rectangle { get; }
     public float Confidence { get; }
+    public FaceLandmarks? Landmarks { get; }
 }
 
 /// <summary>One successful detection, including an empty face list when applicable.</summary>

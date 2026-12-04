@@ -13,9 +13,13 @@ public sealed class YuNetFaceDetector : IFaceDetector, IDisposable
     private const string Model = "face_detection_yunet_2023mar.onnx";
     private const string Digest = "8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4";
     private const int Edge = 640;
+    private const float ConfidenceThreshold = 0.75f;
+    private const float OverlapThreshold = 0.30f;
+    private const int CandidateLimit = 5000;
     private static readonly int[] Strides = [8, 16, 32];
     private readonly InferenceSession session;
     private readonly int contentEdge;
+    private readonly string detectorIdentity;
     private readonly Action<FaceDetectionTimings>? observe;
 
     /// <summary>Verifies the installed weights and opens one reusable, single-threaded CPU session.</summary>
@@ -23,6 +27,8 @@ public sealed class YuNetFaceDetector : IFaceDetector, IDisposable
     {
         if (contentEdge is < 128 or > Edge) throw new ArgumentOutOfRangeException(nameof(contentEdge));
         this.contentEdge = contentEdge;
+        detectorIdentity = FormattableString.Invariant(
+            $"yunet/{Model}@{Digest}/pre=2/post=2/input={Edge}/edge={contentEdge}/confidence={ConfidenceThreshold:R}/iou={OverlapThreshold:R}/top={CandidateLimit}");
         this.observe = observe;
         var path = Path.Combine(AppContext.BaseDirectory, "Models", Model);
         byte[] bytes;
@@ -58,9 +64,7 @@ public sealed class YuNetFaceDetector : IFaceDetector, IDisposable
         token.ThrowIfCancellationRequested();
         var stamp = SourceStamp.Read(path);
         FaceImageTimings? timings = null;
-        using var image = await FaceImages.OpenAsync(path, token, value => timings = value);
-        var width = image.Width;
-        var height = image.Height;
+        using var image = await FaceImages.OpenAsync(path, token, value => timings = value, reducedJpeg: true);
         long decoded = Stopwatch.GetTimestamp();
         image.Resize((uint)contentEdge, (uint)contentEdge);
         token.ThrowIfCancellationRequested();
@@ -99,7 +103,7 @@ public sealed class YuNetFaceDetector : IFaceDetector, IDisposable
         if (SourceStamp.Read(path) != stamp) throw new IOException($"Image modifiée pendant la détection : {path}");
         observe?.Invoke(new(timings!, Stopwatch.GetElapsedTime(decoded, prepared),
             Stopwatch.GetElapsedTime(prepared, inferred), Stopwatch.GetElapsedTime(inferred)));
-        return new(path, stamp, width, height, $"{Model}@{Digest}/edge={contentEdge}", faces);
+        return new(path, stamp, timings!.ReferenceWidth, timings.ReferenceHeight, detectorIdentity, faces);
     }
 
     /// <summary>Decodes the pinned stride heads and suppresses overlapping detections in stable score order.</summary>
@@ -112,26 +116,45 @@ public sealed class YuNetFaceDetector : IFaceDetector, IDisposable
             var cls = Head(output, $"cls_{stride}", cells, 1);
             var obj = Head(output, $"obj_{stride}", cells, 1);
             var boxes = Head(output, $"bbox_{stride}", cells, 4);
-            _ = Head(output, $"kps_{stride}", cells, 10);
+            var points = Head(output, $"kps_{stride}", cells, 10);
             for (int i = 0; i < cells; i++)
             {
                 if (!float.IsFinite(cls[i]) || !float.IsFinite(obj[i])) continue;
                 float score = float.Sqrt(float.Clamp(cls[i], 0, 1) * float.Clamp(obj[i], 0, 1));
-                if (!float.IsFinite(score) || score < 0.75f) continue;
+                if (!float.IsFinite(score) || score < ConfidenceThreshold) continue;
                 float cx = (i % side + boxes[i * 4]) * stride, cy = (i / side + boxes[i * 4 + 1]) * stride;
                 float w = float.Exp(boxes[i * 4 + 2]) * stride, h = float.Exp(boxes[i * 4 + 3]) * stride;
                 if (!float.IsFinite(cx) || !float.IsFinite(cy) || !float.IsFinite(w) || !float.IsFinite(h) ||
                     cx < 0 || cy < 0 || cx >= width || cy >= height) continue;
                 float x = float.Clamp((cx - w / 2) / width, 0, 1), y = float.Clamp((cy - h / 2) / height, 0, 1);
                 float right = float.Clamp((cx + w / 2) / width, 0, 1), bottom = float.Clamp((cy + h / 2) / height, 0, 1);
-                if (right > x && bottom > y) candidates.Add(new(new(x, y, right - x, bottom - y), score));
+                if (right > x && bottom > y)
+                    candidates.Add(new(new(x, y, right - x, bottom - y), score,
+                        DecodeLandmarks(points.AsSpan(i * 10, 10), i % side, i / side, stride, width, height)));
             }
         }
 
         var faces = new List<DetectedFace>();
-        foreach (var face in candidates.OrderByDescending(face => face.Confidence).Take(5000))
-            if (!faces.Any(other => IntersectionOverUnion(other.Rectangle, face.Rectangle) > 0.3f)) faces.Add(face);
+        foreach (var face in candidates.OrderByDescending(face => face.Confidence).Take(CandidateLimit))
+            if (!faces.Any(other => IntersectionOverUnion(other.Rectangle, face.Rectangle) > OverlapThreshold)) faces.Add(face);
         return faces.AsReadOnly();
+    }
+
+    /// <summary>Decodes the five signed offsets in model order, omitting the set if a point is outside the image.</summary>
+    private static FaceLandmarks? DecodeLandmarks(ReadOnlySpan<float> values, int column, int row, int stride,
+        uint width, uint height)
+    {
+        Span<float> normalized = stackalloc float[10];
+        for (int i = 0; i < 10; i += 2)
+        {
+            float x = (column + values[i]) * stride / width;
+            float y = (row + values[i + 1]) * stride / height;
+            if (!float.IsFinite(x) || !float.IsFinite(y) || x is < 0 or > 1 || y is < 0 or > 1) return null;
+            normalized[i] = x;
+            normalized[i + 1] = y;
+        }
+        return new(new(normalized[0], normalized[1]), new(normalized[2], normalized[3]),
+            new(normalized[4], normalized[5]), new(normalized[6], normalized[7]), new(normalized[8], normalized[9]));
     }
 
     /// <summary>Validates an output head against the pinned model dimensions and element type.</summary>

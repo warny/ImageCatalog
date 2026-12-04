@@ -53,13 +53,14 @@ public sealed class CatalogPipeline(IImageFileFactory factory, IPhotoIntelligenc
             var failure = detections.FirstOrDefault(item => item.Error is not null);
             if (failure is not null) throw new InvalidDataException($"Détection impossible pour {failure.Path} : {failure.Error}");
             var results = Array.AsReadOnly(detections.Select(item => item.Detection!).ToArray());
-            facesDetected?.Invoke(results);
             detectedSources = results.ToDictionary(item => item.Path, item => item.Stamp, StringComparer.Ordinal);
             foreach (var path in files)
             {
                 ct.ThrowIfCancellationRequested();
                 VerifySource(path, detectedSources[path]);
             }
+            ct.ThrowIfCancellationRequested();
+            facesDetected?.Invoke(results);
         }
         var isResuming = state.Photos.Count > 0;
         var reusedWrites = 0;
