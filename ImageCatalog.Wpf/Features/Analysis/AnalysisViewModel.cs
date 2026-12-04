@@ -1,3 +1,4 @@
+using ImageCatalog.Wpf.Features.FaceRegions;
 using System.Diagnostics;
 using System.IO;
 using System.Net.Http;
@@ -16,18 +17,20 @@ public sealed class AnalysisViewModel : ViewModel, IDisposable
     private readonly Func<CatalogPreferences> preferences;
     private readonly Func<string> instruction;
     private readonly IAnalysisRunner runner;
+    private readonly FaceDetectionCache? faceCache;
     private CancellationTokenSource? active;
     private Task? running;
     private bool cancelling;
 
     /// <summary>Creates commands that capture their inputs at invocation time.</summary>
     public AnalysisViewModel(DirectorySession directory, Func<CatalogPreferences> preferences, Func<string> instruction,
-        IAnalysisRunner runner, IErrorPresenter? errors = null)
+        IAnalysisRunner runner, IErrorPresenter? errors = null, FaceDetectionCache? faceCache = null)
     {
         this.directory = directory;
         this.preferences = preferences;
         this.instruction = instruction;
         this.runner = runner;
+        this.faceCache = faceCache;
         Analyze = new(() => Start(false), CanStart, errors);
         Reanalyze = new(() => Start(true), CanStart, errors);
         DetectFaces = new(() => Start(false, facesOnly: true), CanStart, errors);
@@ -96,13 +99,15 @@ public sealed class AnalysisViewModel : ViewModel, IDisposable
             StatePath = path;
             Notify(nameof(StatePath));
         });
+        long? faceTicket = request.FacesOnly || request.Preferences.DetectFaces ? faceCache?.Begin(request.Directory) : null;
+        IReadOnlyList<FaceDetectionOutcome>? faceResults = null;
         try
         {
             IProgress<string>? written = request.Preferences.DryRun || request.FacesOnly ? null :
                 new Progress<string>(path => CompanionWritten?.Invoke(path));
             var displayProgress = new DisplayProgress(progress, written);
-            await runner.RunAsync(request, displayProgress, ((IProgress<string>)checkpoints).Report,
-                message => Trace.WriteLine(message), source.Token);
+            await runner.RunWithFacesAsync(request, displayProgress, ((IProgress<string>)checkpoints).Report,
+                message => Trace.WriteLine(message), batch => faceResults = batch, source.Token);
             var outcome = displayProgress.Outcome;
             if (request.FacesOnly && displayProgress.FaceSummary is { } summary)
             {
@@ -131,6 +136,9 @@ public sealed class AnalysisViewModel : ViewModel, IDisposable
         }
         finally
         {
+            if (!source.IsCancellationRequested && ReferenceEquals(active, source) &&
+                faceTicket is { } ticket && faceResults is { } batch)
+                faceCache?.Publish(ticket, batch);
             active = null;
             cancelling = false;
             NotifyRun();

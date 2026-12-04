@@ -1,3 +1,5 @@
+using System.IO;
+using ImageCatalog.Wpf.Features.FaceRegions;
 using ImageCatalog.Wpf.Features.ImageMetadata;
 using System.Windows.Media.Imaging;
 using ImageCatalog.Wpf.Features.DirectoryNavigation;
@@ -12,6 +14,7 @@ public sealed class ImageGalleryViewModel : ViewModel, IDisposable
     private readonly IThumbnailLoader<BitmapSource> loader;
     private readonly IErrorPresenter? errors;
     private readonly MetadataDirectory? metadata;
+    private readonly FaceDetectionCache? faceCache;
     private DirectorySelection? selection;
     private ImageThumbnailViewModel<BitmapSource>[] images = [];
     private int columns;
@@ -19,12 +22,14 @@ public sealed class ImageGalleryViewModel : ViewModel, IDisposable
 
     /// <summary>Observes the selection and zoom independently of the gallery view.</summary>
     public ImageGalleryViewModel(DirectorySession directory, GalleryZoom zoom, IThumbnailLoader<BitmapSource> loader,
-        IErrorPresenter? errors = null, MetadataDirectory? metadata = null, ImageViewModeViewModel? viewMode = null)
+        IErrorPresenter? errors = null, MetadataDirectory? metadata = null, ImageViewModeViewModel? viewMode = null, FaceDetectionCache? faceCache = null)
     {
         this.directory = directory;
         this.loader = loader;
         this.errors = errors;
         this.metadata = metadata;
+        this.faceCache = faceCache;
+        if (faceCache is not null) faceCache.SourcesInvalidated += RefreshOriginals;
         ViewMode = viewMode ?? new(null, errors);
         Zoom = zoom;
         directory.Changed += OnDirectoryChanged;
@@ -60,6 +65,7 @@ public sealed class ImageGalleryViewModel : ViewModel, IDisposable
     public void Dispose()
     {
         directory.Changed -= OnDirectoryChanged;
+        if (faceCache is not null) faceCache.SourcesInvalidated -= RefreshOriginals;
         Zoom.PropertyChanged -= OnZoomChanged;
         foreach (var image in images) image.Retire();
         loader.OpenDirectory(null);
@@ -92,14 +98,30 @@ public sealed class ImageGalleryViewModel : ViewModel, IDisposable
             foreach (var image in images) image.Retire();
             selection = directory.Current;
             loader.OpenDirectory(selection?.Path, selection?.Files, refresh: directory.IsRefresh);
+            if (directory.IsRefresh && !directory.IsAnalysisRefresh && selection is not null)
+                faceCache?.Invalidate(selection.Path);
             metadata?.Open(selection);
-            images = selection?.Files.Select(path => new ImageThumbnailViewModel<BitmapSource>(path, loader, errors, metadata?.For(path))).ToArray() ?? [];
+            images = selection?.Files.Select(path => new ImageThumbnailViewModel<BitmapSource>(path, loader, errors, metadata?.For(path), faceCache)).ToArray() ?? [];
             Notify(nameof(Images));
             Reflow(force: true);
             Notify(nameof(ImageCount));
         }
         Notify(nameof(IsLoading));
         Notify(nameof(EmptyMessage));
+    }
+
+    /// <summary>Evicts watched rasters before requesting new pixels for affected visible tiles.</summary>
+    private void RefreshOriginals(string folder, IReadOnlySet<string>? changed)
+    {
+        var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+
+        /// <summary>Matches exact paths or all images in the watched folder after overflow.</summary>
+        bool Affected(string path) => string.Equals(Path.GetDirectoryName(path), folder, comparison) &&
+            (changed is null || changed.Contains(path));
+
+        loader.InvalidateOriginals(Affected);
+        foreach (var image in images)
+            if (Affected(image.FullPath)) image.RefreshOriginal();
     }
 
     /// <summary>Groups image items into rows so the stock virtualizing panel can recycle whole rows.</summary>

@@ -36,6 +36,7 @@ internal static partial class Program
             await CheckPreferencesAsync(root.FullName);
             await CheckCommandSnapshotAsync();
             await CheckStandaloneFacesAsync(root.FullName);
+            await CheckFaceRegionsAsync(root.FullName);
             await CheckCleanupWarningAsync();
             await CheckAnalysisAsync(root.FullName);
             await CheckStatePathsAsync(root.FullName);

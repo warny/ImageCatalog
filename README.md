@@ -151,3 +151,8 @@ existants sont conservés. Les résultats incluent les cinq points YuNet lorsque
 leurs coordonnées sont valides. Les photos haute résolution restent soumises
 au champ utile de l’entrée de 640 pixels. Les mesures de résolution et de
 mémoire figurent dans [FONCTIONNEMENT.md](FONCTIONNEMENT.md#stabilisation-sur-les-originaux-haute-résolution).
+
+Dans la barre d’outils WPF, **Afficher les visages détectés** affiche les
+rectangles sur les miniatures définitives de la galerie et de la vue détaillée.
+La bascule est désactivée au démarrage. Elle réutilise les détections de la
+session et ne relance aucun traitement.

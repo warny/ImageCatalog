@@ -43,6 +43,21 @@ public sealed class ProgressiveThumbnailService<T>(
         return Task.WhenAll(retired.Select(provider => Task.Run(provider.Dispose)));
     }
 
+    /// <summary>Evicts changed originals and prevents older decoding tasks from repopulating their cache.</summary>
+    public void InvalidateOriginals(Predicate<string> affected)
+    {
+        Flight[] retired;
+        lock (gate)
+        {
+            generation++;
+            cache.RemoveWhere(affected);
+            var paths = flights.Keys.Where(path => affected(path)).ToArray();
+            retired = paths.Select(path => flights[path]).ToArray();
+            foreach (var path in paths) flights.Remove(path);
+        }
+        foreach (var flight in retired) flight.Cancel();
+    }
+
     /// <inheritdoc />
     public async Task<T> LoadAsync(string path, CancellationToken token)
     {

@@ -470,3 +470,28 @@ Pour reproduire, générer deux dégradés JPEG par taille (4 000 × 3 000,
 
 Le benchmark de 500 répétitions du portrait NASA a été rejoué en 10,43 s,
 soit 47,9 photos/s, avec deux travailleurs et 640 pixels utiles.
+
+### Régions de visage dans WPF
+
+**Afficher les visages détectés** est une bascule de la barre d’outils, désactivée
+au démarrage et conservée pendant la session. La galerie et la vue détaillée
+utilisent la même tuile. Elle dessine une bordure orange de deux unités WPF
+sur le rectangle occupé par l’image en mode Uniform. La surcouche est
+transparente à la souris. Son activation réutilise les pixels déjà affichés.
+
+Les deux modes de détection transmettent un lot de résultats structurés
+au Dispatcher à la fin du traitement. Une réussite sans visage reste un
+résultat valide. Une erreur autonome reste distincte et les résultats des
+autres photos sont conservés. Un lot annulé ou remplacé est ignoré. Le
+cache LRU transitoire conserve la dernière identité de détecteur et la
+dernière empreinte par chemin, avec un budget estimé de 4 Mio. Seules les
+miniatures définitives issues de l’original et de même empreinte affichent
+les régions. Le cache survit au recyclage, à la navigation et à l’actualisation
+automatique de fin d’analyse.
+
+Les notifications concernant un original invalident ses régions et ses
+pixels, même si sa taille et sa date sont identiques. Une actualisation
+manuelle invalide toutes les détections du dossier. Les notifications XMP
+restent distinctes. Sur un partage sans surveillance fiable, une modification
+à empreinte identique peut nécessiter une actualisation manuelle. Les résultats
+de visage ne sont écrits ni dans les fichiers d’état ni dans les XMP.

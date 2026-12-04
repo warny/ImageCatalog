@@ -24,6 +24,9 @@ public sealed class ThumbnailLoader(ThumbnailProvidersConfiguration? configurati
                 new SubDirectoryThumbnailProvider<BitmapSource>(directory, definition,
                     BitmapThumbnailDecoder.ReadSubDirectory, originals)).ToArray(), refresh ? directory : null);
 
+    /// <inheritdoc />
+    public void InvalidateOriginals(Predicate<string> affected) => service.InvalidateOriginals(affected);
+
     /// <summary>Closes the directory and waits for its watchers to be disposed off the dispatcher.</summary>
     public Task CloseDirectoryAsync() => service.SetSubDirectoryProviders([]);
 
