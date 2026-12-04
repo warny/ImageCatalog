@@ -67,11 +67,31 @@ public sealed partial class CatalogStore : IPersonAssociationReader, IPersonAsso
         return names;
     }
 
-    /// <summary>Returns primary names and the IDs of their confirmed, currently applicable associations.</summary>
-    internal IReadOnlyList<(Guid PersonAssociationId, Guid PersonNameId, string Name)> ConfirmedNameDependencies(Guid photographId)
+    /// <summary>Reads the photo identity, current detection, and confirmed names inside one short SQLite snapshot.</summary>
+    internal ConfirmedPhotographContext? ReadConfirmedContext(string path, Action? afterObservation = null)
     {
         using var db = Connect(readOnly: true);
-        using var cmd = Command(db, null, """
+        using var tx = db.BeginTransaction(deferred: true);
+        foreach (var root in ReadRoots(db, tx).Where(root => ContainsPath(root.RootPath, path)))
+        {
+            var relative = RelativePath(root, path);
+            if (Find(db, tx, root, relative) is not { } photo) continue;
+            afterObservation?.Invoke();
+            var dependencies = ConfirmedNameDependencies(db, tx, photo.PhotographId);
+            var names = dependencies.Select(item => item.Name).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
+            string? key = names.Length == 0 ? null : Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
+                System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(dependencies.Select(item => new
+                { item.PersonAssociationId, item.PersonNameId, item.Name }))));
+            return new(photo.Stamp, names, key, photo.PhotographId, root.StorageRootId, relative, photo.Revision, photo.CurrentDetectionId);
+        }
+        return null;
+    }
+
+    /// <summary>Returns named associations applicable to the photograph within the same SQL snapshot.</summary>
+    private static IReadOnlyList<(Guid PersonAssociationId, Guid PersonNameId, string Name)> ConfirmedNameDependencies(
+        SqliteConnection db, SqliteTransaction tx, Guid photographId)
+    {
+        using var cmd = Command(db, tx, """
             SELECT a.PersonAssociationId,n.PersonNameId,n.DisplayName FROM PersonName n JOIN PersonAssociation a USING(PersonId)
             WHERE a.PhotographId=$id AND n.IsPrimary=1 AND (a.FaceOccurrenceId IS NULL OR EXISTS(
                 SELECT 1 FROM FaceOccurrence o JOIN Photograph p ON p.CurrentDetectionId=o.DetectionId

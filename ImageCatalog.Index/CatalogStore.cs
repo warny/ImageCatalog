@@ -7,7 +7,7 @@ namespace ImageCatalog.Index;
 /// <summary>Opens short-lived, independently configured SQLite connections for a validated catalog.</summary>
 public sealed partial class CatalogStore : IPhotographCatalog
 {
-    public const int SchemaVersion = 2;
+    public const int SchemaVersion = 3;
     public const int ApplicationId = 0x494D4341;
     public string Path { get; }
     public Guid CatalogId { get; private set; }
@@ -35,6 +35,7 @@ public sealed partial class CatalogStore : IPhotographCatalog
             using var tx = db.BeginTransaction();
             ApplyScript(db, tx, 1);
             ApplyScript(db, tx, 2);
+            ApplyScript(db, tx, 3);
             Execute(db, tx, $"PRAGMA application_id={ApplicationId}; PRAGMA user_version={SchemaVersion};");
             Execute(db, tx, "INSERT INTO CatalogInfo VALUES($id,1,$name,$version,$utc,$utc)",
                 ("$id", Bytes(store.CatalogId)), ("$name", name), ("$version", SchemaVersion), ("$utc", Now()));
@@ -89,9 +90,9 @@ public sealed partial class CatalogStore : IPhotographCatalog
             throw new InvalidDataException("Le catalogue a changé avant sa migration.");
         var version = Long(db, tx, "PRAGMA user_version");
         if (version == SchemaVersion) return;
-        if (version != 1 || Long(db, tx, "SELECT SchemaVersion FROM CatalogInfo") != version)
+        if (version is < 1 or > SchemaVersion || Long(db, tx, "SELECT SchemaVersion FROM CatalogInfo") != version)
             throw new InvalidDataException("Version de migration inattendue.");
-        ApplyScript(db, tx, 2);
+        for (int next = (int)version + 1; next <= SchemaVersion; next++) ApplyScript(db, tx, next);
         Execute(db, tx, "UPDATE CatalogInfo SET SchemaVersion=$version,ModifiedUtc=$utc",
             ("$version", SchemaVersion), ("$utc", Now()));
         Execute(db, tx, $"PRAGMA user_version={SchemaVersion}");

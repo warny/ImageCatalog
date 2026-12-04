@@ -51,7 +51,9 @@ public sealed record ExternalPersonAnnotation(string Name, string Source, Guid? 
 public sealed record PersonNameSuggestion(Guid PersonId, string DisplayName, PersonNameType NameType, bool ExplicitMatch);
 
 /// <summary>Binds scoped, confirmed naming data and its dependency fingerprint to one original version.</summary>
-public sealed record ConfirmedPhotographContext(SourceStamp SourceStamp, IReadOnlyList<string> Names, string? DependencyKey);
+public sealed record ConfirmedPhotographContext(SourceStamp SourceStamp, IReadOnlyList<string> Names, string? DependencyKey,
+    Guid? PhotographId = null, long? StorageRootId = null, string? RelativePath = null, long? Revision = null,
+    long? CurrentDetectionId = null);
 
 /// <summary>Summarizes a person without loading the representative image bytes.</summary>
 public sealed record CatalogPersonSummary(Guid PersonId, string? PrimaryName, Guid? RepresentativeFaceOccurrenceId,
@@ -59,15 +61,29 @@ public sealed record CatalogPersonSummary(Guid PersonId, string? PrimaryName, Gu
 
 /// <summary>Projects a face record with typed internal IDs and its separate portable XMP identifier.</summary>
 public sealed record CatalogOccurrenceSummary(Guid FaceOccurrenceId, Guid PhotographId, long DetectionId,
-    string? XmpOccurrenceId, bool IsCurrent, bool IsIgnored, Guid? PersonId, bool HasPortrait);
+    string? XmpOccurrenceId, bool IsCurrent, bool IsIgnored, Guid? PersonId, bool HasPortrait,
+    FaceRectangle Rectangle, float Confidence, PortraitAvailability PortraitAvailability);
 
 /// <summary>Filters face consultation independently by lifecycle and confirmed annotations.</summary>
 public sealed record CatalogOccurrenceQuery(Guid? PhotographId = null, Guid? PersonId = null,
     bool? Current = null, bool? Anonymous = null, bool? Ignored = null, int Offset = 0, int Limit = 100);
 
+/// <summary>Describes a storage root without probing the original filesystem.</summary>
+public sealed record CatalogStorageRoot(long StorageRootId, string RootPath, long? LastAvailableUtc);
+
+/// <summary>Resolves the indexed location and visual dimensions without accessing the original.</summary>
+public sealed record CatalogPhotographLocation(Guid PhotographId, long StorageRootId, string RelativePath,
+    string AbsolutePath, uint? Width, uint? Height, PhotographAvailability Availability);
+
 /// <summary>Provides bounded read models for person and face interfaces without image data.</summary>
 public interface ICatalogPeopleReader
 {
+    /// <summary>Lists a bounded page of registered roots without checking their availability.</summary>
+    IReadOnlyList<CatalogStorageRoot> ListStorageRoots(int offset = 0, int limit = 100);
+
+    /// <summary>Looks up the recorded full path and oriented dimensions of one photograph.</summary>
+    CatalogPhotographLocation? PhotographLocation(Guid photographId);
+
     /// <summary>Pages persons, with primary name and separate portrait identifier.</summary>
     IReadOnlyList<CatalogPersonSummary> ListPeople(int offset = 0, int limit = 100);
 

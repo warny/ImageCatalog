@@ -80,6 +80,7 @@ public sealed record PhotoFaceDetection
     public uint Height { get; init; }
     public string Detector { get; init; }
     public FaceDetectionOrigin Origin { get; init; }
+    public bool XmpDependent { get; init; }
     public Guid? InferenceVersion { get; init; }
     public IReadOnlyList<FaceOccurrence> Occurrences
     {

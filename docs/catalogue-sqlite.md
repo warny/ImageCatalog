@@ -1,8 +1,8 @@
 # Modèle du catalogue SQLite
 
 Le [script initial](../ImageCatalog.Index/Migrations/001.sql) et la
-[migration 002](../ImageCatalog.Index/Migrations/002.sql) constituent la référence
-exécutable du schéma v2. Les identifiants métier (`BLOB` de 16 octets) sont encodés en ordre réseau
+[migration 002](../ImageCatalog.Index/Migrations/002.sql), puis la
+[migration 003](../ImageCatalog.Index/Migrations/003.sql), définissent le schéma v3. Les identifiants métier (`BLOB` de 16 octets) sont encodés en ordre réseau
 RFC 9562. Les identifiants techniques entiers sont propres à la base. Les chemins
 relatifs suivent la casse native de l’OS. Les ticks de l’original et du XMP sont
 stockés indépendamment. Les dates de prise de vue EXIF n’acquièrent pas de fuseau.
@@ -29,6 +29,11 @@ erDiagram
         integer Revision
         integer TechnicalState
         integer CurrentDetectionDependsOnXmp
+        blob CurrentDetectionXmpHash
+    }
+    ReplacedDetection {
+        blob PhotographId PK,FK
+        blob VersionKey PK
     }
     Detection {
         integer DetectionId PK
@@ -116,3 +121,19 @@ EXIF effectivement absente. La dépendance XMP décrit le résultat courant,
 indépendamment de la provenance d’origine stockée dans `Detection`.
 La migration déduit l’état initial de dépendance de la provenance de la
 détection courante et laisse les anciennes lignes techniques à revalider.
+
+La migration 003 enregistre les clés des détections déjà historiques dans
+`ReplacedDetection`. Ces clés restent présentes après le nettoyage des détections
+et empêchent leur réactivation automatique depuis un ancien XMP. Un import
+explicite peut sélectionner une version historique. Une détection dépendante
+héritée de v2 acquiert son empreinte liée au XMP lors de sa prochaine validation.
+
+Le SHA-256 du compagnon indexé sert aussi à valider le cache SQL courant pour
+cette version du fichier. Métadonnées et géométrie sont dérivées des mêmes
+octets bornés. Une vérification des attributs précède la publication SQLite.
+Un rafraîchissement explicite permet de contrôler un remplacement externe qui
+aurait conservé à la fois la longueur et la date du fichier.
+
+Le contexte nominatif lit dans une même transaction l’identité, la révision
+et les associations confirmées. La vérification de l’original a lieu après la
+lecture SQL. Les clés des noms restent fondées sur leur contenu sémantique.

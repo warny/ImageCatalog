@@ -87,6 +87,8 @@ public sealed class CatalogPipeline(IImageFileFactory factory, IPhotoIntelligenc
             var expected = contexts.GetValueOrDefault(path);
             var current = confirmedContext(path);
             if (expected?.DependencyKey != current?.DependencyKey ||
+                expected?.PhotographId != current?.PhotographId || expected?.StorageRootId != current?.StorageRootId ||
+                expected?.RelativePath != current?.RelativePath ||
                 expected is not null && current is not null && expected.SourceStamp != current.SourceStamp)
                 throw new IOException($"Contexte nominatif modifié pour {path}. Reprendre l’analyse.");
         }

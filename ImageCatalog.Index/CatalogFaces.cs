@@ -18,10 +18,11 @@ public sealed partial class CatalogStore
 
     /// <summary>Imports an order-independent detection version and retains earlier associated occurrences.</summary>
     public IReadOnlyList<IndexedOccurrence> ImportDetection(Guid photographId, PhotoFaceDetection detection) =>
-        ImportDetection(photographId, detection, ReadRevision(photographId));
+        ImportDetection(photographId, detection, ReadRevision(photographId), allowHistorical: true);
 
     /// <summary>Publishes a detection only for the row observed before detection work started.</summary>
-    internal IReadOnlyList<IndexedOccurrence> ImportDetection(Guid photographId, PhotoFaceDetection detection, long expectedRevision)
+    internal IReadOnlyList<IndexedOccurrence> ImportDetection(Guid photographId, PhotoFaceDetection detection, long expectedRevision, bool allowHistorical = false, byte[]? xmpHash = null,
+        CatalogDetectionObservation? observed = null, byte[]? replacedXmpVersion = null)
     {
         if (detection.Width == 0 || detection.Height == 0 || detection.Occurrences.Count > 512 ||
             string.IsNullOrWhiteSpace(detection.Detector))
@@ -29,19 +30,42 @@ public sealed partial class CatalogStore
         var key = DetectionKey(detection);
         var photo = Bytes(photographId);
         using (var db = Connect(readOnly: true))
-            if (Scalar(db, null, """
+        using (var tx = db.BeginTransaction(deferred: true))
+        {
+            if (observed is not null) RequireObservationLocation(db, tx, observed);
+            if (detection.Origin == FaceDetectionOrigin.Catalog && observed?.CurrentDetectionId is { } restoredId)
+                key = RestoredVersionKey(db, tx, restoredId, detection);
+            if (Scalar(db, tx, """
                 SELECT d.DetectionId FROM Photograph p JOIN Detection d ON d.DetectionId=p.CurrentDetectionId
-                WHERE p.PhotographId=$photo AND d.VersionKey=$key AND p.FileLength=$length AND p.LastWriteUtc=$stamp AND p.Revision=$revision
+                WHERE p.PhotographId=$photo AND d.VersionKey=$key
+                    AND p.FileLength=$length AND p.LastWriteUtc=$stamp AND p.Revision=$revision
+                    AND ($hash IS NULL OR p.CurrentDetectionXmpHash IS $hash)
                 """, ("$photo", photo), ("$key", key), ("$length", detection.Stamp.Length),
-                ("$stamp", detection.Stamp.ModifiedTicks), ("$revision", expectedRevision)) is long existing)
-                return ReadOccurrences(db, null, existing);
+                ("$stamp", detection.Stamp.ModifiedTicks), ("$revision", expectedRevision), ("$hash", xmpHash)) is long existing)
+                return ReadOccurrences(db, tx, existing);
+        }
 
         return Write((db, tx) =>
         {
             RequireRevision(db, tx, photographId, expectedRevision);
+            if (observed is not null) RequireObservationLocation(db, tx, observed);
+            if (xmpHash is not null && Scalar(db, tx, "SELECT 1 FROM Photograph WHERE PhotographId=$id AND XmpContentHash IS $hash",
+                ("$id", photo), ("$hash", xmpHash)) is null) throw StaleObservation();
             if (Scalar(db, tx, "SELECT 1 FROM Photograph WHERE PhotographId=$id AND FileLength=$length AND LastWriteUtc=$stamp",
                 ("$id", photo), ("$length", detection.Stamp.Length), ("$stamp", detection.Stamp.ModifiedTicks)) is null)
                 throw new IOException("Détection périmée pour la photographie indexée.");
+            long? current = Scalar(db, tx, "SELECT CurrentDetectionId FROM Photograph WHERE PhotographId=$id",
+                ("$id", photo)) as long?;
+            if (current is { } currentId && Scalar(db, tx, "SELECT VersionKey FROM Detection WHERE DetectionId=$d",
+                ("$d", currentId)) is byte[] activeKey && activeKey.AsSpan().SequenceEqual(key))
+            {
+                if (xmpHash is not null) Execute(db, tx, """
+                    UPDATE Photograph SET CurrentDetectionXmpHash=$hash,Revision=Revision+1 WHERE PhotographId=$id
+                    """, ("$hash", xmpHash), ("$id", photo));
+                return ReadOccurrences(db, tx, currentId);
+            }
+            if (!allowHistorical && IsReplaced(db, tx, photo, key))
+                throw new IOException("Cette version de détection est historique et a été remplacée.");
             long detectionId;
             if (Scalar(db, tx, "SELECT DetectionId FROM Detection WHERE PhotographId=$photo AND VersionKey=$key",
                 ("$photo", photo), ("$key", key)) is long known)
@@ -58,13 +82,49 @@ public sealed partial class CatalogStore
                 for (int i = 0; i < detection.Occurrences.Count; i++)
                     InsertOccurrence(db, tx, detectionId, photo, i, detection.Occurrences[i]);
             }
+            if (replacedXmpVersion is not null && !key.AsSpan().SequenceEqual(replacedXmpVersion))
+                Execute(db, tx, "INSERT INTO ReplacedDetection VALUES($id,$key) ON CONFLICT DO NOTHING",
+                    ("$id", photo), ("$key", replacedXmpVersion));
+            if (current is { } previous && previous != detectionId)
+                Execute(db, tx, """
+                    INSERT INTO ReplacedDetection SELECT PhotographId,VersionKey FROM Detection WHERE DetectionId=$d
+                    ON CONFLICT DO NOTHING
+                    """, ("$d", previous));
             Execute(db, tx, """
-                UPDATE Photograph SET CurrentDetectionId=$d,CurrentDetectionDependsOnXmp=$depends,Revision=Revision+1
+                UPDATE Photograph SET CurrentDetectionId=$d,CurrentDetectionDependsOnXmp=$depends,CurrentDetectionXmpHash=$hash,Revision=Revision+1
                 WHERE PhotographId=$id
-                """, ("$d", detectionId), ("$depends", detection.Origin == FaceDetectionOrigin.Xmp ? 1 : 0), ("$id", photo));
+                """, ("$d", detectionId), ("$depends", detection.Origin == FaceDetectionOrigin.Xmp || detection.XmpDependent ? 1 : 0), ("$hash", xmpHash), ("$id", photo));
             return ReadOccurrences(db, tx, detectionId);
         });
     }
+
+    /// <summary>Validates restored geometry against its immutable detection version, including after a proven move.</summary>
+    private static byte[] RestoredVersionKey(SqliteConnection db, SqliteTransaction tx, long id, PhotoFaceDetection detection)
+    {
+        using var cmd = Command(db, tx, "SELECT SourceLength,SourceLastWriteUtc,VersionKey FROM Detection WHERE DetectionId=$id", [("$id", id)]);
+        using var row = cmd.ExecuteReader();
+        if (!row.Read()) throw StaleObservation();
+        var key = DetectionKey(detection with { Stamp = new(row.GetInt64(0), row.GetInt64(1)) });
+        if (!key.AsSpan().SequenceEqual((byte[])row[2])) throw StaleObservation();
+        return key;
+    }
+
+    /// <summary>Detects a previously replaced cache independently of historical payload cleanup.</summary>
+    internal bool IsReplaced(Guid photographId, PhotoFaceDetection detection)
+    {
+        using var db = Connect(readOnly: true);
+        var key = DetectionKey(detection);
+        var id = Bytes(photographId);
+        if (Scalar(db, null, """
+            SELECT 1 FROM Photograph p JOIN Detection d ON d.DetectionId=p.CurrentDetectionId
+            WHERE p.PhotographId=$id AND d.VersionKey=$key
+            """, ("$id", id), ("$key", key)) is not null) return false;
+        return IsReplaced(db, null, id, key);
+    }
+
+    /// <summary>Tests the replacement marker using the same serialized key as detection import.</summary>
+    private static bool IsReplaced(SqliteConnection db, SqliteTransaction? tx, byte[] photo, byte[] key) =>
+        Scalar(db, tx, "SELECT 1 FROM ReplacedDetection WHERE PhotographId=$id AND VersionKey=$key", ("$id", photo), ("$key", key)) is not null;
 
     /// <summary>Finds the dependency of a photograph's current imported XMP result.</summary>
     internal (string Identity, byte[] Version)? CurrentXmpVersion(Guid photographId)
@@ -92,7 +152,7 @@ public sealed partial class CatalogStore
         {
             RequireRevision(db, tx, photographId, expectedRevision);
             return Execute(db, tx, """
-                UPDATE Photograph SET CurrentDetectionId=NULL,CurrentDetectionDependsOnXmp=0,Revision=Revision+1
+                UPDATE Photograph SET CurrentDetectionId=NULL,CurrentDetectionDependsOnXmp=0,CurrentDetectionXmpHash=NULL,Revision=Revision+1
                 WHERE PhotographId=$id AND CurrentDetectionId IS NOT NULL AND ($all=1 OR CurrentDetectionDependsOnXmp=1)
                 """, ("$id", Bytes(photographId)), ("$all", includeIndependent ? 1 : 0));
         });
@@ -109,19 +169,21 @@ public sealed partial class CatalogStore
         using var db = Connect(readOnly: true);
         using var tx = db.BeginTransaction(deferred: true);
         using var cmd = Command(db, tx, """
-            SELECT d.DetectionId,d.Width,d.Height,d.InferenceVersion FROM Photograph p
+            SELECT d.DetectionId,d.Width,d.Height,d.InferenceVersion,p.CurrentDetectionDependsOnXmp FROM Photograph p
                 JOIN Detection d ON d.DetectionId=p.CurrentDetectionId
-            WHERE p.PhotographId=$id AND d.DetectorIdentity=$name AND d.SourceLength=$length AND d.SourceLastWriteUtc=$stamp
+            WHERE p.PhotographId=$id AND d.DetectorIdentity=$name AND p.Availability=0 AND p.FileLength=$length AND p.LastWriteUtc=$stamp
                 AND (p.CurrentDetectionDependsOnXmp=0 OR $dependent=1)
             """, [("$id", Bytes(photographId)), ("$name", identity), ("$length", stamp.Length), ("$stamp", stamp.ModifiedTicks), ("$dependent", permitDependent ? 1 : 0)]);
         long id;
         uint width, height;
         Guid? version;
+        bool dependent;
         using (var row = cmd.ExecuteReader())
         {
             if (!row.Read()) return null;
             id = row.GetInt64(0); width = (uint)row.GetInt64(1); height = (uint)row.GetInt64(2);
             version = row.IsDBNull(3) ? null : Id((byte[])row[3]);
+            dependent = row.GetBoolean(4);
         }
         using var faces = Command(db, tx, """
             SELECT XmpOccurrenceId,X,Y,Width,Height,Confidence,RightEyeX,RightEyeY,LeftEyeX,LeftEyeY,NoseX,NoseY,
@@ -136,7 +198,7 @@ public sealed partial class CatalogStore
             result.Add(new(rows.GetString(0), new(new(rows.GetFloat(1), rows.GetFloat(2), rows.GetFloat(3), rows.GetFloat(4)),
                 rows.GetFloat(5), points)));
         }
-        return new(imagePath, stamp, width, height, identity, result) { Origin = FaceDetectionOrigin.Catalog, InferenceVersion = version };
+        return new(imagePath, stamp, width, height, identity, result) { Origin = FaceDetectionOrigin.Catalog, InferenceVersion = version, XmpDependent = dependent };
     }
 
     /// <summary>Lists paginated portrait identifiers without reading PNG data.</summary>

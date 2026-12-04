@@ -17,6 +17,10 @@ internal static class CatalogStabilizationTests
         await CheckConcurrencyAsync(work, assert);
         await CheckLifecycleAsync(work, assert);
         await CheckCompanionSnapshotsAsync(work, assert);
+        await CheckRetiredCompanionAsync(work, assert);
+        await CheckDeferredIdentityAsync(work, assert);
+        await CheckSnapshotRacesAsync(work, assert);
+        await CheckVerifiedMoveAsync(work, assert);
         CheckMigration(work, assert);
     }
 
@@ -210,6 +214,201 @@ internal static class CatalogStabilizationTests
         return (long)cmd.ExecuteScalar()!;
     }
 
+    /// <summary>Checks that normal reconciliation cannot unseat a forced inference with a stale companion.</summary>
+    private static async Task CheckRetiredCompanionAsync(string work, Action<bool, string> assert)
+    {
+        var folder = Directory.CreateDirectory(Path.Combine(work, "retired-companion")).FullName;
+        var path = Path.Combine(folder, "photo.jpg");
+        MakeJpeg(path);
+        var catalog = CatalogStore.Create(Path.Combine(work, "retired.sqlite"));
+        var root = catalog.ResolveRoot(folder, create: true)!;
+        var stamp = SourceStamp.Read(path);
+        var a = PhotoFaceDetection.FromInference(path, stamp, 80, 40, "model", []);
+        await new XmpFaceCache().SaveAsync(a, default);
+        await new CatalogIndexer(catalog, root, detectorIdentity: "model").RunAsync([path], default);
+        var old = catalog.Search(new()).Single();
+        var forced = PhotoFaceDetection.FromInference(path, stamp, 80, 40, "model",
+            [new(new(.2f, .2f, .2f, .2f), .8f)]);
+        var indexer = new CatalogIndexer(catalog, root, detectorIdentity: "model");
+        var b = await indexer.ForAnalysis(force: new FixedDetector(forced)).DetectAsync(path, default);
+        await indexer.PersistAnalysisDetectionAsync(b, default);
+        var current = catalog.Search(new()).Single().CurrentDetectionId;
+        assert(current != old.CurrentDetectionId, "A fresh local inference replaces the previous imported version");
+        catalog.PruneDetections();
+        var unchanged = await indexer.RunAsync([path], default);
+        assert(unchanged is { Errors: 0, XmpReads: 0, Inferences: 0 } && catalog.Search(new()).Single().CurrentDetectionId == current,
+            "An unchanged companion cannot reactivate a replaced version even after payload cleanup");
+
+        var external = PhotoFaceDetection.FromInference(path, stamp, 80, 40, "model", []);
+        await new XmpFaceCache().SaveAsync(external, default);
+        assert((await indexer.RunAsync([path], default)).Errors == 0 &&
+            catalog.Search(new()).Single().CurrentDetectionId != current, "A genuinely different compatible XMP version is imported");
+        var prior = a with { Origin = FaceDetectionOrigin.Xmp };
+        catalog.ImportDetection(old.PhotographId, prior);
+        assert(catalog.Find(root, "photo.jpg")?.DependsOnXmp == true, "Explicit import can select an earlier version");
+        File.Delete(Path.ChangeExtension(path, ".xmp"));
+        await new CatalogIndexer(catalog, root, detectorIdentity: "different-model").RunAsync([path], default);
+        assert(catalog.Search(new()).Single().CurrentDetectionId is null, "Removal and model change do not resurrect another version");
+    }
+
+    /// <summary>Delays detection A while its path is reassigned to B at the same row revision.</summary>
+    private static async Task CheckDeferredIdentityAsync(string work, Action<bool, string> assert)
+    {
+        var folder = Directory.CreateDirectory(Path.Combine(work, "deferred-identity")).FullName;
+        var path = Path.Combine(folder, "photo.jpg");
+        var moved = Path.Combine(folder, "moved.jpg");
+        MakeJpeg(path);
+        var catalog = CatalogStore.Create(Path.Combine(work, "deferred.sqlite"));
+        var other = CatalogStore.Open(catalog.Path);
+        var root = catalog.ResolveRoot(folder, create: true)!;
+        await new CatalogIndexer(catalog, root).RunAsync([path], default);
+        var a = catalog.Find(root, "photo.jpg")!;
+        var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var result = PhotoFaceDetection.FromInference(path, a.Stamp, 80, 40, "model", []);
+        var indexer = new CatalogIndexer(catalog, root, detectorIdentity: "model");
+        var retrieving = indexer.ForAnalysis(force: new FixedDetector(result, async () =>
+        {
+            ready.SetResult();
+            await release.Task;
+        })).DetectAsync(path, default);
+        await ready.Task;
+        var captured = catalog.ReadConfirmedContext(path, () =>
+        {
+            File.Move(path, moved);
+            other.MovePhotograph(a.PhotographId, root, "moved.jpg");
+        });
+        assert(captured?.PhotographId == a.PhotographId && captured.RelativePath == "photo.jpg" &&
+            catalog.ReadConfirmedContext(moved)?.PhotographId == a.PhotographId,
+            "A move during nominative capture leaves the original routing in that snapshot");
+        File.Copy(moved, path);
+        File.SetLastWriteTimeUtc(path, File.GetLastWriteTimeUtc(moved));
+        await new CatalogIndexer(other, root).RunAsync([path], default);
+        var b = other.Find(root, "photo.jpg")!;
+        assert(a.Revision == b.Revision && a.Stamp == b.Stamp && a.PhotographId != b.PhotographId,
+            "The replacement path has the same revision and stamp but a new permanent identity");
+        assert(catalog.ReadConfirmedContext(path)?.PhotographId == b.PhotographId,
+            "A replacement at the original path is captured with its own nominative identity");
+        var resultB = await indexer.ForAnalysis(force: new FixedDetector(result, () => Task.CompletedTask)).DetectAsync(path, default);
+        release.SetResult();
+        var completed = await retrieving;
+        try { await indexer.PersistAnalysisDetectionAsync(completed, default); assert(false, "Reject stale identity"); }
+        catch (IOException)
+        {
+            assert(other.Find(root, "photo.jpg")?.CurrentDetectionId is null &&
+                other.Find(root, "moved.jpg")?.CurrentDetectionId is null,
+                "A delayed detection cannot be attached to a different photograph at the same path");
+        }
+        await indexer.PersistAnalysisDetectionAsync(resultB, default);
+        assert(other.Find(root, "photo.jpg")?.CurrentDetectionId is not null,
+            "Overlapping observations of the same path are published independently");
+    }
+
+    /// <summary>Interleaves catalog changes between SQL reads and a companion edit before detection publication.</summary>
+    private static async Task CheckSnapshotRacesAsync(string work, Action<bool, string> assert)
+    {
+        var folder = Directory.CreateDirectory(Path.Combine(work, "snapshot-races")).FullName;
+        var path = Path.Combine(folder, "photo.jpg");
+        MakeJpeg(path);
+        var catalog = CatalogStore.Create(Path.Combine(work, "snapshot-race.sqlite"));
+        var concurrent = CatalogStore.Open(catalog.Path);
+        var root = catalog.ResolveRoot(folder, create: true)!;
+        await new CatalogIndexer(catalog, root).RunAsync([path], default);
+        Guid photo = catalog.Search(new()).Single().PhotographId;
+        var person = catalog.CreatePerson();
+        catalog.AddPersonName(person, "Alice", primary: true);
+        var association = Guid.NewGuid();
+        await catalog.ConfirmAsync(new(association, photo, person, null), default);
+
+        var captured = catalog.ReadConfirmedContext(path, () => concurrent.AddPersonName(person, "Alicia", primary: true));
+        assert(captured?.Names.SequenceEqual(["Alice"]) == true &&
+            catalog.ReadConfirmedContext(path)?.Names.SequenceEqual(["Alicia"]) == true,
+            "A rename between catalog queries cannot produce a mixed nominative snapshot");
+        captured = catalog.ReadConfirmedContext(path, () => concurrent.Dissociate(association));
+        assert(captured?.Names.SequenceEqual(["Alicia"]) == true && catalog.ReadConfirmedContext(path)?.DependencyKey is null,
+            "Dissociation is observed at the next snapshot, not halfway through the old one");
+
+        var face = new DetectedFace(new(.2f, .2f, .2f, .3f), .6f);
+        var stamp = SourceStamp.Read(path);
+        var detection = PhotoFaceDetection.FromInference(path, stamp, 80, 40, "model", [face]);
+        var old = catalog.ImportDetection(photo, detection).Single();
+        await catalog.ConfirmAsync(new(Guid.NewGuid(), photo, person, old.FaceOccurrenceId.ToString("N")), default);
+        var replacement = PhotoFaceDetection.FromInference(path, stamp, 80, 40, "model", []);
+        captured = catalog.ReadConfirmedContext(path, () => concurrent.ImportDetection(photo, replacement));
+        assert(captured?.Names.Count == 1 && catalog.ReadConfirmedContext(path)?.Names.Count == 0,
+            "A concurrent current-detection change does not mix its identity with old names");
+
+        var sidecar = Path.ChangeExtension(path, ".xmp");
+        await new XmpSidecarWriter().WriteAsync(path, new("Premier", "Description", ["un", "deux", "trois"]), null, default);
+        var first = PhotoFaceDetection.FromInference(path, stamp, 80, 40, "model", [face]);
+        await new XmpFaceCache().SaveAsync(first, default);
+        var indexer = new CatalogIndexer(catalog, root, detectorIdentity: "model");
+        indexer.BeforeDetectionResolution = () => File.AppendAllText(sidecar, "\n<!-- companion changed -->");
+        assert((await indexer.RunAsync([path], default)).Errors == 1 &&
+            catalog.FindLocalDetection(catalog.Search(new()).Single(), path, stamp, "model")?.InferenceVersion == replacement.InferenceVersion,
+            "An edit after SQL metadata publication cannot attach geometry from a mismatched companion");
+        indexer.BeforeDetectionResolution = null;
+        assert((await indexer.RunAsync([path], default, refreshMetadata: true)) is { Errors: 0, XmpReads: 1 },
+            "A forced pass reads one shared snapshot for the new metadata and face version");
+    }
+
+    /// <summary>Checks preserved independent geometry across proven and temporarily unavailable destinations.</summary>
+    private static async Task CheckVerifiedMoveAsync(string work, Action<bool, string> assert)
+    {
+        var origin = Directory.CreateDirectory(Path.Combine(work, "move-original")).FullName;
+        var target = Directory.CreateDirectory(Path.Combine(work, "move-target")).FullName;
+        string original = Path.Combine(origin, "photo.jpg"), moved = Path.Combine(target, "new.jpg");
+        MakeJpeg(original);
+        var catalog = CatalogStore.Create(Path.Combine(work, "moves.sqlite"));
+        var first = catalog.ResolveRoot(origin, create: true)!;
+        var second = catalog.ResolveRoot(target, create: true)!;
+        await new CatalogIndexer(catalog, first).RunAsync([original], default);
+        var photo = catalog.Search(new()).Single();
+        var stamp = SourceStamp.Read(original);
+        var geometry = new DetectedFace(new(.2f, .2f, .2f, .3f), .8f);
+        var detection = PhotoFaceDetection.FromInference(original, stamp, 80, 40, "model", [geometry]);
+        var occurrence = catalog.ImportDetection(photo.PhotographId, detection).Single();
+        var person = catalog.CreatePerson();
+        await catalog.ConfirmAsync(new(Guid.NewGuid(), photo.PhotographId, person, occurrence.FaceOccurrenceId.ToString("N")), default);
+        await catalog.HashOriginalAsync(first, original, default);
+        catalog.MovePhotograph(photo.PhotographId, second, "new.jpg");
+        assert(catalog.ListOccurrences(new(Current: true)).Single().FaceOccurrenceId == occurrence.FaceOccurrenceId &&
+            catalog.PhotographLocation(photo.PhotographId)?.Availability == PhotographAvailability.Unavailable,
+            "A move to a temporarily unavailable destination retains the independent geometry pending verification");
+        File.Move(original, moved);
+        File.SetLastWriteTimeUtc(moved, File.GetLastWriteTimeUtc(moved).AddMinutes(1));
+        var indexer = new CatalogIndexer(catalog, second, detectorIdentity: "model");
+        assert((await indexer.RunAsync([moved], default)) is { Errors: 0, Inferences: 0 } &&
+            catalog.ListOccurrences(new(Current: true)).Single().FaceOccurrenceId == occurrence.FaceOccurrenceId,
+            "A strong hash preserves the detection and confirmed association across roots and changed timestamps");
+        var located = catalog.PhotographLocation(photo.PhotographId);
+        var face = catalog.ListOccurrences(new(PersonId: person)).Single();
+        assert(located is { AbsolutePath: var actual, Width: 80, Height: 40 } && actual == moved &&
+            face.Rectangle == geometry.Rectangle && face.Confidence == geometry.Confidence &&
+            face.PortraitAvailability == PortraitAvailability.Missing && catalog.ListStorageRoots().Count == 2,
+            "Consultation returns locations, oriented dimensions and geometry without accessing image BLOBs");
+
+        var different = Path.Combine(origin, "different.jpg");
+        MakeJpeg(different, 6);
+        catalog.MovePhotograph(photo.PhotographId, first, "different.jpg");
+        await new CatalogIndexer(catalog, first, detectorIdentity: "model").RunAsync([different], default);
+        assert(catalog.Search(new()).Single().CurrentDetectionId is null &&
+            catalog.ListOccurrences(new(Current: false)).Single().FaceOccurrenceId == occurrence.FaceOccurrenceId,
+            "Different destination content retires the geometry while keeping historical association");
+    }
+
+    /// <summary>Supplies a deterministic inference and optionally holds it before completion.</summary>
+    private sealed class FixedDetector(PhotoFaceDetection result, Func<Task>? capture = null) : IFaceDetector
+    {
+        /// <inheritdoc />
+        public async Task<PhotoFaceDetection> DetectAsync(string path, CancellationToken token)
+        {
+            if (capture is not null) await capture();
+            token.ThrowIfCancellationRequested();
+            return result;
+        }
+    }
+
     /// <summary>Reads technical columns without deriving them from face dimensions.</summary>
     private static (long?, long?, long?, string?) ReadTechnical(string path)
     {
@@ -228,6 +427,13 @@ internal static class CatalogStabilizationTests
     {
         string path = Path.Combine(work, "version-one.sqlite");
         var id = Guid.NewGuid();
+        var photo = Guid.NewGuid();
+        var face = Guid.NewGuid();
+        var primary = Guid.NewGuid();
+        var alias = Guid.NewGuid();
+        var association = Guid.NewGuid();
+        using var portrait = new MagickImage(MagickColors.Red, 8, 8);
+        var png = portrait.ToByteArray(MagickFormat.Png);
         using (var db = new SqliteConnection("Data Source=" + path + ";Pooling=False"))
         {
             db.Open();
@@ -238,9 +444,32 @@ internal static class CatalogStabilizationTests
                 PRAGMA application_id={CatalogStore.ApplicationId};
                 PRAGMA user_version=1;
                 INSERT INTO CatalogInfo VALUES($id,1,'v1',1,0,0);
+                INSERT INTO StorageRoot VALUES(5,'Photos','/photos','/photos',NULL);
+                INSERT INTO Photograph(PhotographRowId,PhotographId,StorageRootId,RelativePath,PathKey,
+                    FileName,FileLength,LastWriteUtc,Width,Height,Orientation,Title,Description,MetadataState,Availability,IndexedUtc)
+                VALUES(17,$photo,5,'été.jpg','été.jpg','été.jpg',100,20,800,600,1,'Été','Au jardin',2,0,30);
+                INSERT INTO Detection VALUES(21,$photo,zeroblob(32),NULL,'fixture',100,20,800,600,30,1,1);
+                INSERT INTO FaceOccurrence(FaceOccurrenceId,DetectionId,PhotographId,SortOrder,X,Y,Width,Height,Confidence)
+                VALUES($face,21,$photo,0,0.2,0.3,0.4,0.5,0.9);
+                INSERT INTO FacePortrait VALUES($face,$png,8,8,'PNG',30,'fixture');
                 INSERT INTO Person(PersonId,CreatedUtc,ModifiedUtc) VALUES($id,0,0);
+                INSERT INTO PersonName(PersonNameId,PersonId,DisplayName,NormalizedName,IsPrimary,NameType,CreatedUtc)
+                VALUES($primary,$id,'Élodie','elodie',1,0,0),($alias,$id,'Lili','lili',0,1,0);
+                INSERT INTO PersonAssociation VALUES($association,$id,$photo,$face,0,30,30,30);
+                UPDATE Person SET RepresentativeFaceOccurrenceId=$face WHERE PersonId=$id;
+                UPDATE Photograph SET CurrentDetectionId=21 WHERE PhotographId=$photo;
+                INSERT INTO Keyword VALUES(9,'Jardin','jardin',30);
+                INSERT INTO PhotographKeyword VALUES($photo,9,'Jardin',0);
+                INSERT INTO PhotographSearch(rowid,FileName,Title,Description,Keywords,Persons)
+                VALUES(17,'été.jpg','Été','Au jardin','Jardin','Élodie Lili');
                 """;
             cmd.Parameters.AddWithValue("$id", id.ToByteArray(bigEndian: true));
+            cmd.Parameters.AddWithValue("$photo", photo.ToByteArray(bigEndian: true));
+            cmd.Parameters.AddWithValue("$face", face.ToByteArray(bigEndian: true));
+            cmd.Parameters.AddWithValue("$primary", primary.ToByteArray(bigEndian: true));
+            cmd.Parameters.AddWithValue("$alias", alias.ToByteArray(bigEndian: true));
+            cmd.Parameters.AddWithValue("$association", association.ToByteArray(bigEndian: true));
+            cmd.Parameters.AddWithValue("$png", png);
             cmd.ExecuteNonQuery();
         }
         var interrupted = Path.Combine(work, "inconsistent-v1.sqlite");
@@ -261,8 +490,49 @@ internal static class CatalogStabilizationTests
             }
         }
         var migrated = CatalogStore.Open(path);
-        assert(migrated.CatalogId == id && migrated.ListPeople().Single().PersonId == id && CatalogStore.SchemaVersion == 2,
+        assert(migrated.CatalogId == id && migrated.ListPeople().Single().PersonId == id && CatalogStore.SchemaVersion == 3,
             "The transactional upgrade preserves existing draft catalog data");
+        using var verified = new SqliteConnection("Data Source=" + path + ";Pooling=False");
+        verified.Open();
+        using var check = verified.CreateCommand();
+        check.CommandText = """
+            SELECT p.PhotographId,r.StorageRootId,d.DetectionId,f.FaceOccurrenceId,
+                a.PersonAssociationId,a.PersonId,n.PersonNameId,alias.PersonNameId,k.KeywordId,
+                portrait.Image,p.Title,p.Description,p.Revision,p.TechnicalState,p.CurrentDetectionDependsOnXmp,
+                p.CurrentDetectionXmpHash,person.RepresentativeFaceOccurrenceId
+            FROM Photograph p
+            JOIN StorageRoot r USING(StorageRootId)
+            JOIN Detection d ON d.DetectionId=p.CurrentDetectionId
+            JOIN FaceOccurrence f ON f.DetectionId=d.DetectionId
+            JOIN FacePortrait portrait USING(FaceOccurrenceId)
+            JOIN PersonAssociation a ON a.FaceOccurrenceId=f.FaceOccurrenceId AND a.PhotographId=p.PhotographId
+            JOIN Person person USING(PersonId)
+            JOIN PersonName n ON n.PersonId=a.PersonId AND n.IsPrimary=1
+            JOIN PersonName alias ON alias.PersonId=a.PersonId AND alias.IsPrimary=0
+            JOIN PhotographKeyword pk ON pk.PhotographId=p.PhotographId
+            JOIN Keyword k USING(KeywordId)
+            WHERE p.PhotographRowId=17
+            """;
+        using (var row = check.ExecuteReader())
+        {
+            assert(row.Read(), "Migrated v1 entities are still linked");
+            assert(new Guid((byte[])row[0], bigEndian: true) == photo && row.GetInt64(1) == 5 && row.GetInt64(2) == 21
+                && new Guid((byte[])row[3], bigEndian: true) == face && new Guid((byte[])row[4], bigEndian: true) == association
+                && new Guid((byte[])row[5], bigEndian: true) == id && new Guid((byte[])row[6], bigEndian: true) == primary
+                && new Guid((byte[])row[7], bigEndian: true) == alias && row.GetInt64(8) == 9
+                && new Guid((byte[])row[16], bigEndian: true) == face, "Migration preserves identities and associations");
+            assert(((byte[])row[9]).SequenceEqual(png) && row.GetString(10) == "Été" && row.GetString(11) == "Au jardin",
+                "Migration preserves original PNG bytes and Unicode metadata");
+            assert(row.GetInt64(12) == 0 && row.GetInt64(13) == 0 && row.GetInt64(14) == 1 && row.IsDBNull(15),
+                "A legacy XMP detection is dependent with no unverified companion binding");
+        }
+        check.CommandText = "SELECT rowid FROM PhotographSearch WHERE PhotographSearch MATCH 'elodie jardin'";
+        assert((long?)check.ExecuteScalar() == 17, "The original FTS5 index remains searchable");
+        check.CommandText = "PRAGMA integrity_check";
+        assert((string?)check.ExecuteScalar() == "ok", "The migrated SQLite database passes integrity checking");
+        check.CommandText = "PRAGMA foreign_key_check";
+        assert(check.ExecuteScalar() is null, "The migrated database keeps referential integrity");
+
     }
 
     /// <summary>Asserts an optimistic conflict without relying on exception message text.</summary>

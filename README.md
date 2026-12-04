@@ -197,6 +197,8 @@ n’ont pas changé. Utilisez `--rebuild-catalog-search` pour reconstruire FTS5.
 Les dossiers imbriqués réutilisent les identifiants déjà enregistrés.
 La commande `--estimate-detection-cleanup` estime l’historique supprimable
 avant l’action explicite `--prune-detections`. Une ouverture normale migre
-le brouillon SQLite v1 vers le schéma v2 en conservant ses données.
+les catalogues SQLite v1 et v2 vers le schéma v3 en conservant leurs données.
+Un cache XMP déjà remplacé reste historique lors de la réindexation.
+L’import explicite permet de sélectionner à nouveau cette version.
 Le [schéma](docs/catalogue-sqlite.md) et les
 [mesures](FONCTIONNEMENT.md#mesures-locales) détaillent le stockage et la reprise.
