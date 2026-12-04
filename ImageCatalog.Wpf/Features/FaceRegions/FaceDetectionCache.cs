@@ -7,7 +7,9 @@ namespace ImageCatalog.Wpf.Features.FaceRegions;
 /// <summary>Owns the bounded, transient detection results and display toggle on the UI context.</summary>
 public sealed class FaceDetectionCache(long capacity = 4L * 1024 * 1024) : ViewModel
 {
-    private readonly BoundedLruCache<string, PhotoFaceDetection> entries = new(capacity);
+    private readonly BoundedLruCache<string, Entry> entries = new(capacity);
+    /// <summary>Distinguishes restored results from an in-memory detection.</summary>
+    private sealed record Entry(PhotoFaceDetection Photo, bool Persisted);
     private readonly HashSet<string> changedDuringRun = new(OperatingSystem.IsWindows()
         ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
     private long generation;
@@ -42,7 +44,7 @@ public sealed class FaceDetectionCache(long capacity = 4L * 1024 * 1024) : ViewM
         {
             if (item.Detection is not { } photo || !string.Equals(photo.Path, item.Path, StringComparison.Ordinal) ||
                 changedDuringRun.Contains(photo.Path)) continue;
-            entries.Add(photo.Path, photo, 256L + 2L * (photo.Path.Length + photo.Detector.Length) + 256L * photo.Faces.Count);
+            Add(photo, persisted: false);
         }
         runningDirectory = null;
         changedDuringRun.Clear();
@@ -51,7 +53,25 @@ public sealed class FaceDetectionCache(long capacity = 4L * 1024 * 1024) : ViewM
 
     /// <summary>Returns the latest detector result only for the same path and source version.</summary>
     internal PhotoFaceDetection? Find(string path, SourceStamp stamp, string? detector = null) =>
-        entries.TryGet(path, out var item) && item!.Stamp == stamp && (detector is null || item.Detector == detector) ? item : null;
+        entries.TryGet(path, out var item) && item!.Photo.Stamp == stamp && (detector is null || item.Photo.Detector == detector)
+            ? item.Photo : null;
+
+    /// <summary>Restores a disk result without replacing a current in-memory detection.</summary>
+    internal void Restore(PhotoFaceDetection photo)
+    {
+        if (Find(photo.Path, photo.Stamp) is null) Add(photo, persisted: true);
+    }
+
+    /// <summary>Evicts a disk result when its XMP changes, leaving a live inference result available.</summary>
+    internal void InvalidateCompanion(string path)
+    {
+        if (entries.TryGet(path, out var entry) && entry!.Persisted)
+            entries.RemoveWhere(candidate => candidate == path);
+    }
+
+    /// <summary>Inserts a result with an estimate for its strings and geometry.</summary>
+    private void Add(PhotoFaceDetection photo, bool persisted) =>
+        entries.Add(photo.Path, new(photo, persisted), 256L + 2L * (photo.Path.Length + photo.Detector.Length) + 256L * photo.Faces.Count);
 
     /// <summary>Expels reported originals, or the whole folder when its identity is uncertain.</summary>
     internal void Invalidate(string directory, IReadOnlySet<string>? paths = null)

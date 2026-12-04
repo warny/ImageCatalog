@@ -1,5 +1,7 @@
 using System.Runtime.CompilerServices;
 using ImageCatalog.Core;
+using ImageCatalog.Faces;
+using ImageCatalog.Formats;
 using ImageCatalog.Formats.Metadata;
 using ImageCatalog.Wpf.Features.ImageMetadata;
 using ImageCatalog.Wpf.Features.Analysis;
@@ -22,6 +24,7 @@ internal static partial class Program
         await CheckFaceTileAsync(root);
         await CheckWatchedRasterInvalidationAsync(root);
         CheckWatchedFaceSources(root);
+        CheckPersistedFaceTile(root);
         var face = new FaceRectangle(.25f, .25f, .5f, .5f);
         Assert(FaceOverlayLayout.Project(face, 200, 200, 100, 50) == new DisplayFaceBox(50, 75, 100, 50),
             "Landscape face coordinates include vertical letterboxing");
@@ -180,6 +183,37 @@ internal static partial class Program
         await notified.Task.WaitAsync(TimeSpan.FromSeconds(5));
         Assert(SourceStamp.Read(path) == stamp && cache.Find(path, stamp) is null,
             "The filesystem watcher evicts face geometry even when the source stamp is unchanged");
+    });
+
+    /// <summary>Restores a saved overlay into a fresh session without loading new image pixels.</summary>
+    private static void CheckPersistedFaceTile(string root) => MetadataContext.Run(async ui =>
+    {
+        var folder = Directory.CreateDirectory(Path.Combine(root, "face-restart")).FullName;
+        var path = Path.Combine(folder, "photo.png");
+        using (var picture = new MagickImage(MagickColors.White, 200, 100)) picture.Write(path);
+        var stamp = SourceStamp.Read(path);
+        var writer = new XmpFaceCache();
+        var photo = Detection(path, stamp) with { Detector = YuNetFaceDetector.Identity() };
+        await writer.SaveAsync(photo, default);
+        using var metadata = new MetadataDirectory(new ImageMetadataService(), () => false, ui);
+        metadata.Open(new(folder, [path]));
+        await metadata.Indexing!;
+        var cache = new FaceDetectionCache();
+        var loader = new FaceTileLoader(stamp);
+        var tile = new ImageThumbnailViewModel<string>(path, loader, metadata: metadata.For(path), faceCache: cache);
+        tile.Realize();
+        await loader.Provisional.Task;
+        loader.Final.SetResult();
+        await WaitForMetadataAsync(() => tile.Preview == "final");
+        Assert(cache.Find(path, stamp) is null && tile.FaceRegions is null,
+            "The persisted result is not loaded while overlays are hidden");
+        cache.Toggle();
+        await WaitForMetadataAsync(() => tile.FaceRegions?.Count == 1);
+        Assert(loader.Loads == 1, "The overlay reuses XMP after restart without reloading the thumbnail");
+        await writer.SaveAsync(photo with { Faces = [] }, default);
+        await WaitForMetadataAsync(() => tile.FaceRegions?.Count == 0);
+        Assert(loader.Loads == 1, "A watched XMP change replaces restored regions without decoding the image");
+        tile.Unrealize();
     });
 
     /// <summary>Provides labelled pixels for the source eviction test.</summary>

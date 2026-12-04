@@ -13,6 +13,9 @@ public sealed class ImageMetadataViewModel(string path, IImageMetadataService se
     private XmpCompanion companion = new(null);
     public string Name { get; } = Path.GetFileName(path);
     public string InitialFormat { get; } = Path.GetExtension(path).TrimStart('.').ToUpperInvariant();
+    internal string? FaceCompanion => companion.Ambiguous is null && companion.Alternative is null ? companion.Selected : null;
+    internal event Action? CompanionChanged;
+    internal long CompanionRevision { get; private set; }
     public bool HasXmp => companion.Exists;
     public string? CompanionName => Path.GetFileName(companion.Selected ?? companion.Ambiguous);
     public string XmpStatus => !HasXmp ? "Aucun fichier XMP associé" :
@@ -33,6 +36,8 @@ public sealed class ImageMetadataViewModel(string path, IImageMetadataService se
     {
         if (retired || (!refresh && companion == value)) return;
         companion = value;
+        CompanionRevision++;
+        CompanionChanged?.Invoke();
         Notify(nameof(HasXmp));
         Notify(nameof(XmpStatus));
         Notify(nameof(BadgeHint));

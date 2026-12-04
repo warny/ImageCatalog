@@ -100,6 +100,12 @@ public sealed class AnalysisViewModel : ViewModel, IDisposable
             Notify(nameof(StatePath));
         });
         long? faceTicket = request.FacesOnly || request.Preferences.DetectFaces ? faceCache?.Begin(request.Directory) : null;
+        bool hasUiContext = SynchronizationContext.Current is not null;
+        var faces = new Progress<IReadOnlyList<FaceDetectionOutcome>>(batch =>
+        {
+            if (!source.IsCancellationRequested && ReferenceEquals(active, source) && faceTicket is { } ticket)
+                faceCache?.Publish(ticket, batch);
+        });
         IReadOnlyList<FaceDetectionOutcome>? faceResults = null;
         try
         {
@@ -107,7 +113,11 @@ public sealed class AnalysisViewModel : ViewModel, IDisposable
                 new Progress<string>(path => CompanionWritten?.Invoke(path));
             var displayProgress = new DisplayProgress(progress, written);
             await runner.RunWithFacesAsync(request, displayProgress, ((IProgress<string>)checkpoints).Report,
-                message => Trace.WriteLine(message), batch => faceResults = batch, source.Token);
+                message => Trace.WriteLine(message), batch =>
+                {
+                    faceResults = batch;
+                    if (hasUiContext) ((IProgress<IReadOnlyList<FaceDetectionOutcome>>)faces).Report(batch);
+                }, source.Token);
             var outcome = displayProgress.Outcome;
             if (request.FacesOnly && displayProgress.FaceSummary is { } summary)
             {

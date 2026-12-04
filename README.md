@@ -137,15 +137,20 @@ phase avant le premier appel Ollama.
 
 ```powershell
 ImageCatalog.Cli --directory "D:\Photos" --faces-only
-ImageCatalog.Cli --directory "D:\Photos" --detect-faces
+ImageCatalog.Cli --directory "D:\Photos" --faces-only --save-face-cache
+ImageCatalog.Cli --directory "D:\Photos" --detect-faces --save-face-cache
 ```
 
 `--faces-only` renvoie un bilan JSON sur stdout, avec rectangles, scores et
 échecs par photographie. Il fonctionne sans Ollama. YuNet tourne localement sur
 CPU, avec son modèle MIT fourni dans `Models/`. Les coordonnées se rapportent
-à l’original orienté. L’étape détecte des emplacements de visages et la détection
-est refaite lorsqu’une analyse activée reprend. Voir les détails et les commandes
-de benchmark dans [FONCTIONNEMENT.md](FONCTIONNEMENT.md#détection-locale-des-visages).
+à l’original orienté. Une détection compatible peut être relue dans le compagnon
+XMP sans charger le modèle. Ajoutez `--save-face-cache` ou activez **Enregistrer les
+régions de visage dans les XMP** dans WPF pour conserver les détections anonymes.
+`--force-face-detection` relance l’inférence locale. La simulation peut relire le
+cache et conserve les XMP intacts. En analyse complète, le cache demandé est
+écrit avant le premier appel Ollama et reste disponible si Ollama échoue.
+Voir les commandes de benchmark dans [FONCTIONNEMENT.md](FONCTIONNEMENT.md#détection-locale-des-visages).
 
 Le diagnostic facultatif `--faces-only --face-diagnostics "D:\Diagnostic"`
 crée des SVG contenant les rectangles sur des copies réduites. Les fichiers
@@ -157,4 +162,4 @@ mémoire figurent dans [FONCTIONNEMENT.md](FONCTIONNEMENT.md#stabilisation-sur-l
 Dans la barre d’outils WPF, **Afficher les visages détectés** affiche les
 rectangles sur les miniatures définitives de la galerie et de la vue détaillée.
 La bascule est désactivée au démarrage. Elle réutilise les détections de la
-session et ne relance aucun traitement.
+session et relit les régions XMP des tuiles visibles, sans inférence ni nouveau décodage.

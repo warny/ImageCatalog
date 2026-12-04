@@ -106,7 +106,7 @@ Chaque `PhotoText` initial est ensuite **révisé séparément** avec le context
 
 ### 3.5 Écriture des sidecars XMP
 
-L'application **n'écrit aucun XMP** tant que les phases d'analyse et de révision n'ont pas toutes réussi. Elle vérifie encore les empreintes des fichiers sources avant les écritures. Avec `--dry-run`, les analyses et l'état JSON sont conservés sans écrire de sidecars.
+L’application écrit les métadonnées sémantiques dans les XMP une fois les phases d’analyse et de révision validées. La sauvegarde optionnelle des régions de visage intervient plus tôt. Elle vérifie encore les empreintes des fichiers sources avant les écritures. Avec `--dry-run`, les analyses et l'état JSON sont conservés sans écrire de sidecars.
 
 | Mode | Fichier original | Sidecar |
 | --- | --- | --- |
@@ -385,10 +385,52 @@ l’analyse** ajoutent une barrière avant la phase sémantique, y compris en si
 Un échec de détection arrête le pipeline avant Ollama et avant les XMP. Après
 la détection, les empreintes des originaux sont vérifiées globalement, puis lors
 de leur prise en charge par le pipeline. Les résultats sont publiés après la vérification globale et un contrôle d’annulation. Une analyse désactivée conserve le chemin
-historique de traitement. La clé de configuration sémantique est inchangée et
-une reprise activée recommence la détection. Aucun nom, portrait ou résultat de
-détection n’est écrit dans le checkpoint ou les XMP. La persistance des personnes
-et les associations confirmées sont réservées aux issues #10 à #13.
+historique de traitement. La clé de configuration sémantique est inchangée.
+
+### Persistance des régions anonymes dans les XMP
+
+Le lecteur vérifie l’empreinte taille/date UTC et l’identité complète du détecteur
+avant de réutiliser un succès, y compris si aucun visage n’a été trouvé. Le modèle
+ONNX reste paresseux. Un cache absent ou périmé déclenche une inférence. Un cache
+illisible est diagnostiqué, et un document illisible ou un schéma privé inconnu est
+préservé lors d’une tentative d’écriture.
+
+La propriété RDF `Detection` dans
+`https://warny.github.io/ImageCatalog/ns/faces/1.0/` contient un littéral XML
+versionné. Elle conserve dimensions et orientation, empreinte, identifiants,
+rectangles, scores et points éventuels, sans chemin absolu ni raster. Les régions
+standard MWG Face utilisent un centre normalisé dans l’image stockée avant
+orientation EXIF. Le lecteur vérifie la cohérence de cette projection avec les
+occurrences privées. La mise à jour conserve les régions tierces, dont les
+propriétés IPTC existantes, et les régions nommées. Elle écrit les régions
+anonymes ImageCatalog en MWG. Le document est limité à 512 K caractères et le
+cache à 512 occurrences.
+
+L’écriture est explicite avec `--save-face-cache` ou **Enregistrer les régions
+de visage dans les XMP**. Le mode autonome reste en lecture seule par défaut.
+`--force-face-detection` force l’inférence indépendamment de `--force`. Le CLI
+refuse `--save-face-cache` avec `--dry-run` et WPF suspend la sauvegarde en
+simulation. En analyse complète, les résultats validés sont publiés puis le cache
+demandé est écrit avant Ollama. Un échec de sauvegarde arrête l’analyse avant
+Ollama. Les XMP déjà publiés peuvent servir à la reprise. La barrière d’écriture
+des propriétés sémantiques reste en vigueur. Aucune donnée faciale n’est ajoutée
+au checkpoint JSON.
+
+Le lecteur accepte un compagnon unique selon la résolution stem/append. Pour
+écrire, il faut que le compagnon éventuel corresponde au nom configuré. Le
+writer refuse les collisions de noms avec les originaux du dossier, même exclus
+de la sélection, les compagnons ambigus et les liens. Un nouveau XMP de régions
+inclut les données EXIF disponibles. Les deux écritures partagent un verrou de
+chemin en mémoire du processus, la comparaison des octets, le remplacement
+atomique et la sauvegarde de la révision précédente. Entre processus ou machines,
+la comparaison réduit le risque de concurrence sans garantir un verrou partagé.
+Le checkpoint sémantique continue à contrôler le SHA-256 du compagnon.
+
+Les tests vérifient les huit orientations, la cohérence des régions, les caches
+vides et périmés, l’absence d’initialisation ONNX sur un résultat réutilisé,
+les fichiers illisibles, les collisions et la fusion avec les métadonnées
+sémantiques. Le test WPF portable couvre la restauration dans une nouvelle
+session et l’actualisation après une modification du compagnon.
 
 Le benchmark exécute une inférence réelle et rapporte les temps par étape, un pic
 managé échantillonné et le pic du jeu de travail du processus. Exemple depuis le dépôt.
@@ -480,7 +522,7 @@ sur le rectangle occupé par l’image en mode Uniform. La surcouche est
 transparente à la souris. Son activation réutilise les pixels déjà affichés.
 
 Les deux modes de détection transmettent un lot de résultats structurés
-au Dispatcher à la fin du traitement. Une réussite sans visage reste un
+au Dispatcher après la vérification des résultats, avant Ollama en analyse complète. Une réussite sans visage reste un
 résultat valide. Une erreur autonome reste distincte et les résultats des
 autres photos sont conservés. Un lot annulé ou remplacé est ignoré. Le
 cache LRU transitoire conserve la dernière identité de détecteur et la
@@ -492,6 +534,7 @@ automatique de fin d’analyse.
 Les notifications concernant un original invalident ses régions et ses
 pixels, même si sa taille et sa date sont identiques. Une actualisation
 manuelle invalide toutes les détections du dossier. Les notifications XMP
-restent distinctes. Sur un partage sans surveillance fiable, une modification
-à empreinte identique peut nécessiter une actualisation manuelle. Les résultats
-de visage ne sont écrits ni dans les fichiers d’état ni dans les XMP.
+restent distinctes et invalident les régions relues dans le compagnon. Les
+tuiles visibles relisent leur XMP en arrière-plan lorsque la surcouche est
+active et que la miniature finale est disponible. L’empreinte persistante reste
+sensible aux modifications qui conservent la taille et la date UTC.

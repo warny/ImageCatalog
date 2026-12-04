@@ -17,6 +17,14 @@ public sealed class Options
     [Option("faces-only", HelpText = "Detect faces only and emit JSON results.")]
     public bool FacesOnly { get; set; }
 
+    /// <summary>Persists successful anonymous detections in XMP.</summary>
+    [Option("save-face-cache", HelpText = "Save detected face regions and the cache to XMP.")]
+    public bool SaveFaceCache { get; set; }
+
+    /// <summary>Bypasses previously cached detections without invalidating semantic checkpoints.</summary>
+    [Option("force-face-detection", HelpText = "Run face inference even if a compatible XMP cache exists.")]
+    public bool ForceFaceDetection { get; set; }
+
     /// <summary>Exports reduced SVG overlays to an explicit directory in standalone mode.</summary>
     [Option("face-diagnostics", HelpText = "Export reduced SVG face overlays into the specified directory (faces-only).")]
     public string? FaceDiagnostics { get; set; }
