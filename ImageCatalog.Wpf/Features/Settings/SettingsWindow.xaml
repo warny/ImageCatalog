@@ -56,6 +56,10 @@
                           IsChecked="{Binding DryRun}" Margin="5,8,0,0"/>
                 <CheckBox Grid.Row="11" Grid.ColumnSpan="2" Content="Détecter les visages avant l’analyse"
                           IsChecked="{Binding DetectFaces}" Margin="5,8,0,0"/>
+                <CheckBox Content="Enregistrer les régions de visage dans les XMP"
+                          IsChecked="{Binding SaveFaceCache}" Margin="5,8,0,0"/>
+                <CheckBox Content="Forcer une nouvelle détection des visages"
+                          IsChecked="{Binding ForceFaceDetection}" Margin="5,8,0,0"/>
             </Grid>
         </ScrollViewer>
     </DockPanel>

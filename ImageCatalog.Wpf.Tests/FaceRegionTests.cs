@@ -1,5 +1,7 @@
 using System.Runtime.CompilerServices;
 using ImageCatalog.Core;
+using ImageCatalog.Faces;
+using ImageCatalog.Formats;
 using ImageCatalog.Formats.Metadata;
 using ImageCatalog.Wpf.Features.ImageMetadata;
 using ImageCatalog.Wpf.Features.Analysis;
@@ -18,10 +20,14 @@ internal static partial class Program
     private static async Task CheckFaceRegionsAsync(string root)
     {
         await CheckFaceBatchesAsync(root);
+        await CheckFacePersistenceProgressAsync(root);
         await CheckFaceNavigationAsync(root);
         await CheckFaceTileAsync(root);
         await CheckWatchedRasterInvalidationAsync(root);
+        CheckFaceCompanionWithoutWatcher(root);
+        CheckDeferredCompanionPublication(root);
         CheckWatchedFaceSources(root);
+        CheckPersistedFaceTile(root);
         var face = new FaceRectangle(.25f, .25f, .5f, .5f);
         Assert(FaceOverlayLayout.Project(face, 200, 200, 100, 50) == new DisplayFaceBox(50, 75, 100, 50),
             "Landscape face coordinates include vertical letterboxing");
@@ -53,6 +59,83 @@ internal static partial class Program
             progress, _ => { }, _ => { }, batch => results = batch, default);
         Assert(results is { Count: 1 } && results[0].Detection?.Stamp == SourceStamp.Read(valid),
             "Integrated analysis forwards the verified pipeline batch");
+    }
+
+    /// <summary>Checks saved, unchanged and failed XMP writes independently of successful local detection.</summary>
+    private static async Task CheckFacePersistenceProgressAsync(string root)
+    {
+        var folder = Directory.CreateDirectory(Path.Combine(root, "face-progress")).FullName;
+        var path = Path.Combine(folder, "photo.png");
+        using (var picture = new MagickImage(MagickColors.White, 128, 128)) picture.Write(path);
+        string sidecar = Path.ChangeExtension(path, ".xmp");
+        var runner = new AnalysisRunner();
+        var preferences = new CatalogPreferences(SaveFaceCache: true);
+        var request = new AnalysisRequest(folder, [path], "", preferences, false, FacesOnly: true);
+        IReadOnlyList<FaceDetectionOutcome>? published = null;
+        var progress = new ProgressLog();
+        await runner.RunWithFacesAsync(request, progress, _ => { }, _ => { }, batch => published = batch, default);
+        Assert(File.Exists(sidecar) && published?.Single().Detection is { Origin: FaceDetectionOrigin.Inference } &&
+            progress.Updates.Count(update => update.Phase == AnalysisPhase.WriteFaceCache && update.FileChanged) == 1,
+            "A new companion is reported independently of the watcher");
+        progress = new ProgressLog();
+        await runner.RunWithFacesAsync(request, progress, _ => { }, _ => { }, batch => published = batch, default);
+        Assert(published?.Single().Detection is { Origin: FaceDetectionOrigin.Xmp } &&
+            !progress.Updates.Any(update => update.Phase == AnalysisPhase.WriteFaceCache),
+            "An unchanged companion emits no change event and retains XMP provenance");
+        using (File.Open(sidecar, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            progress = new ProgressLog();
+            await runner.RunWithFacesAsync(request, progress, _ => { }, _ => { }, batch => published = batch, default);
+            Assert(published?.Single().Detection is { Origin: FaceDetectionOrigin.Inference } &&
+                progress.Updates.Last() is { FaceErrors: 0, FaceSaveErrors: 1, FirstFaceSaveError: not null } &&
+                !progress.Updates.Any(update => update.Phase == AnalysisPhase.WriteFaceCache),
+                "A locked companion retains the successful detection and a separate persistence failure");
+        }
+
+        File.Delete(sidecar);
+        var integrated = request with { FacesOnly = false, Preferences = preferences with
+        {
+            DetectFaces = true, StatePath = Path.Combine(folder, "state.json")
+        } };
+        progress = new ProgressLog();
+        var failing = new AnalysisRunner(_ => new TestImage(path), (_, _) => new UnavailableFaceIntelligence());
+        published = null;
+        try
+        {
+            await failing.RunWithFacesAsync(integrated, progress, _ => { }, _ => { }, batch => published = batch, default);
+            Assert(false, "Integrated test must reach the simulated Ollama error");
+        }
+        catch (IOException ex) when (ex.Message == "Ollama indisponible")
+        {
+            Assert(File.Exists(sidecar) && published?.Single().Detection is not null &&
+                progress.Updates.Count(update => update.Phase == AnalysisPhase.WriteFaceCache) == 1,
+                "Validated faces and the companion notification survive failure after the cache write");
+        }
+
+        File.Delete(sidecar);
+        progress = new ProgressLog();
+        var simulation = new AnalysisRunner(_ => new TestImage(path), (_, _) => new TestIntelligence());
+        await simulation.RunWithFacesAsync(integrated with
+            { Preferences = integrated.Preferences with { DryRun = true } },
+            progress, _ => { }, _ => { }, _ => { }, default);
+        Assert(!File.Exists(sidecar) && !progress.Updates.Any(update => update.Phase == AnalysisPhase.WriteFaceCache),
+            "Simulation neither persists the detection nor announces a companion change");
+    }
+
+    /// <summary>Simulates an unavailable Ollama endpoint after the face phase.</summary>
+    private sealed class UnavailableFaceIntelligence : IPhotoIntelligence
+    {
+        /// <inheritdoc />
+        public Task<PhotoText> AnalyzeAsync(byte[] preview, string instruction, CancellationToken ct) =>
+            throw new IOException("Ollama indisponible");
+
+        /// <inheritdoc />
+        public Task<string> SummarizeAsync(IReadOnlyList<string> observations, string instruction, CancellationToken ct) =>
+            throw new InvalidOperationException();
+
+        /// <inheritdoc />
+        public Task<PhotoText> ReviseAsync(PhotoText original, string context, string instruction, CancellationToken ct) =>
+            throw new InvalidOperationException();
     }
 
     /// <summary>Checks that navigation and cancellation fence terminal result publication.</summary>
@@ -91,6 +174,49 @@ internal static partial class Program
         await Task.WhenAll(canceledRun, stopped);
         Assert(canceledCache.Find(path, stamp) is null, "A late batch cannot populate the cache after cancellation");
     }
+
+    /// <summary>Holds a restored result while metadata reports a companion edit before dispatcher publication.</summary>
+    private static void CheckDeferredCompanionPublication(string root) => MetadataContext.Run(async ui =>
+    {
+        var folder = Directory.CreateDirectory(Path.Combine(root, "face-publication")).FullName;
+        var path = Path.Combine(folder, "photo.png");
+        using (var picture = new MagickImage(MagickColors.White, 200, 100)) picture.Write(path);
+        var stamp = SourceStamp.Read(path);
+        var sidecar = Path.ChangeExtension(path, ".xmp");
+        var store = new XmpFaceCache();
+        var inference = Detection(path, stamp);
+        await store.SaveAsync(inference, default);
+        var restored = (await store.ReadAsync(path, inference.Detector, default))!;
+        var cache = new FaceDetectionCache();
+        cache.Publish(cache.Begin(folder), [new(path, inference, null)]);
+        using var session = new DirectorySession(new BrowserStub((name, _) => Task.FromResult(
+            new DirectorySelection(name, [path]))));
+        await session.SelectAsync(folder);
+        using var metadata = new MetadataDirectory(new ImageMetadataService(), () => false, ui,
+            watchChanges: false, companionChanges: cache.CompanionsChanged);
+        metadata.Open(new(folder, [path]));
+        await metadata.Indexing!;
+
+        foreach (var result in (PhotoFaceDetection[])[restored, inference])
+        {
+            var barrier = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            using var model = new AnalysisViewModel(session, () => new CatalogPreferences(), () => "",
+                new DeferredFaceRunner(barrier.Task, stamp, result), faceCache: cache);
+            var active = model.DetectFaces.ExecuteAsync();
+            if (File.Exists(sidecar)) File.Delete(sidecar);
+            metadata.CompanionWritten(path);
+            barrier.SetResult();
+            await active;
+            Assert(ReferenceEquals(cache.Find(path, stamp), inference),
+                "A companion notification fences a delayed XMP result and preserves the independent inference");
+        }
+
+        cache.Invalidate(folder);
+        var ticket = cache.Begin(folder);
+        metadata.CompanionWritten(path);
+        cache.Publish(ticket, [new(path, restored, null)]);
+        Assert(cache.Find(path, stamp) is null, "A removed companion cannot repopulate an empty overlay cache");
+    });
 
     /// <summary>Checks progressive raster matching, toggle isolation, cache invalidation and eviction.</summary>
     private static async Task CheckFaceTileAsync(string root)
@@ -182,6 +308,79 @@ internal static partial class Program
             "The filesystem watcher evicts face geometry even when the source stamp is unchanged");
     });
 
+    /// <summary>Routes autonomous companion writes to metadata with the filesystem watcher disabled.</summary>
+    private static void CheckFaceCompanionWithoutWatcher(string root) => MetadataContext.Run(async ui =>
+    {
+        var folder = Directory.CreateDirectory(Path.Combine(root, "face-unwatched")).FullName;
+        var path = Path.Combine(folder, "photo.png");
+        using (var picture = new MagickImage(MagickColors.White, 128, 128)) picture.Write(path);
+        using var session = new DirectorySession(new BrowserStub((name, _) => Task.FromResult(
+            new DirectorySelection(name, [path]))));
+        await session.SelectAsync(folder);
+        using var metadata = new MetadataDirectory(new ImageMetadataService(), () => false, ui, watchChanges: false);
+        metadata.Open(new(folder, [path]));
+        await metadata.Indexing!;
+        using var model = new AnalysisViewModel(session, () => new CatalogPreferences(SaveFaceCache: true),
+            () => "", new AnalysisRunner(), faceCache: new FaceDetectionCache());
+        int events = 0;
+        model.CompanionWritten += changed =>
+        {
+            events++;
+            metadata.CompanionWritten(changed);
+        };
+        await model.DetectFaces.ExecuteAsync();
+        await WaitForMetadataAsync(() => metadata.For(path).HasXmp);
+        Assert(events == 1, "Autonomous cache creation refreshes metadata even without a watcher");
+        await model.DetectFaces.ExecuteAsync();
+        Assert(events == 1, "Reusing the same companion does not notify metadata");
+    });
+
+    /// <summary>Restores a saved overlay into a fresh session without loading new image pixels.</summary>
+    private static void CheckPersistedFaceTile(string root) => MetadataContext.Run(async ui =>
+    {
+        var folder = Directory.CreateDirectory(Path.Combine(root, "face-restart")).FullName;
+        var path = Path.Combine(folder, "photo.png");
+        using (var picture = new MagickImage(MagickColors.White, 200, 100)) picture.Write(path);
+        var stamp = SourceStamp.Read(path);
+        var writer = new XmpFaceCache();
+        var photo = Detection(path, stamp) with { Detector = YuNetFaceDetector.Identity() };
+        await writer.SaveAsync(photo, default);
+        using var metadata = new MetadataDirectory(new ImageMetadataService(), () => false, ui);
+        metadata.Open(new(folder, [path]));
+        await metadata.Indexing!;
+        var cache = new FaceDetectionCache();
+        var loader = new FaceTileLoader(stamp);
+        var tile = new ImageThumbnailViewModel<string>(path, loader, metadata: metadata.For(path), faceCache: cache);
+        tile.Realize();
+        await loader.Provisional.Task;
+        loader.Final.SetResult();
+        await WaitForMetadataAsync(() => tile.Preview == "final");
+        Assert(cache.Find(path, stamp) is null && tile.FaceRegions is null,
+            "The persisted result is not loaded while overlays are hidden");
+        cache.Toggle();
+        await WaitForMetadataAsync(() => tile.FaceRegions?.Count == 1);
+        Assert(loader.Loads == 1, "The overlay reuses XMP after restart without reloading the thumbnail");
+        await writer.SaveAsync(photo with { Occurrences = [] }, default);
+        await WaitForMetadataAsync(() => tile.FaceRegions?.Count == 0);
+        Assert(loader.Loads == 1, "A watched XMP change replaces restored regions without decoding the image");
+        var restored = await new XmpFaceCache().ReadAsync(path, YuNetFaceDetector.Identity(), default);
+        cache.Publish(cache.Begin(folder), [new(path, restored, null)]);
+        var sidecar = Path.ChangeExtension(path, ".xmp");
+        var previousTicks = File.GetLastWriteTimeUtc(sidecar);
+        var previousSize = new FileInfo(sidecar).Length;
+        var before = File.ReadAllText(sidecar);
+        File.WriteAllText(sidecar, before.Replace("success", "failure", StringComparison.Ordinal));
+        File.SetLastWriteTimeUtc(sidecar, previousTicks);
+        await WaitForMetadataAsync(() => tile.FaceRegions is null);
+        Assert(new FileInfo(sidecar).Length == previousSize && File.GetLastWriteTimeUtc(sidecar) == previousTicks,
+            "A published XMP result is invalidated even if the changed companion's length and timestamp match");
+        var inference = photo with { Origin = FaceDetectionOrigin.Inference };
+        cache.Publish(cache.Begin(folder), [new(path, inference, null)]);
+        cache.InvalidateCompanion(path);
+        Assert(tile.FaceRegions?.Count == 1, "A fresh inference does not depend on the companion");
+        tile.Unrealize();
+    });
+
     /// <summary>Provides labelled pixels for the source eviction test.</summary>
     private sealed class FaceRasterProvider(Func<ThumbnailRequest, ThumbnailResult<string>?> read) : IThumbnailProvider<string>
     {
@@ -191,10 +390,10 @@ internal static partial class Program
 
     /// <summary>Builds a light result with one known normalized region.</summary>
     private static PhotoFaceDetection Detection(string path, SourceStamp stamp) =>
-        new(path, stamp, 200, 100, "test-model", [new(new(.25f, .25f, .5f, .5f), .9f)]);
+        PhotoFaceDetection.FromInference(path, stamp, 200, 100, "test-model", [new(new(.25f, .25f, .5f, .5f), .9f)]);
 
     /// <summary>Publishes only after a test-controlled treatment boundary.</summary>
-    private sealed class DeferredFaceRunner(Task completion, SourceStamp stamp) : IAnalysisRunner
+    private sealed class DeferredFaceRunner(Task completion, SourceStamp stamp, PhotoFaceDetection? fixedResult = null) : IAnalysisRunner
     {
         /// <inheritdoc />
         public Task RunAsync(AnalysisRequest request, IProgress<AnalysisProgress> progress, Action<string> stateOpened,
@@ -206,7 +405,7 @@ internal static partial class Program
             CancellationToken token)
         {
             await completion;
-            publishFaces(request.Files.Select(path => new FaceDetectionOutcome(path, Detection(path, stamp), null)).ToArray());
+            publishFaces(request.Files.Select(path => new FaceDetectionOutcome(path, fixedResult ?? Detection(path, stamp), null)).ToArray());
         }
     }
 

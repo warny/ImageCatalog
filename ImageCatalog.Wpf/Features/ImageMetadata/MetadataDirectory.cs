@@ -8,7 +8,8 @@ namespace ImageCatalog.Wpf.Features.ImageMetadata;
 /// <summary>Tracks a directory's companion index and batches invalidations for realized photographs.</summary>
 public sealed class MetadataDirectory(
     IImageMetadataService service, Func<bool> preferAppend, SynchronizationContext ui, IErrorPresenter? errors = null,
-    Func<string, CancellationToken, IEnumerable<string>>? listFiles = null, bool watchChanges = true, Action<string, IReadOnlySet<string>?>? originalChanges = null) : IDisposable
+    Func<string, CancellationToken, IEnumerable<string>>? listFiles = null, bool watchChanges = true, Action<string, IReadOnlySet<string>?>? originalChanges = null,
+    Action<string, IReadOnlySet<string>?>? companionChanges = null) : IDisposable
 {
     private readonly SemaphoreSlim indexLane = new(1);
     private Dictionary<string, ImageMetadataViewModel> images = new(StringComparer.Ordinal);
@@ -30,6 +31,7 @@ public sealed class MetadataDirectory(
             {
                 var outstanding = previous.Stop();
                 ReportOriginalChanges(previous);
+                ReportCompanionChanges(previous.Path, outstanding);
                 service.Invalidate(images.Keys.Where(path => Affected(path, outstanding)));
             }
             watcher?.Dispose();
@@ -59,6 +61,9 @@ public sealed class MetadataDirectory(
     {
         if (disposed) return;
         service.Invalidate([path]);
+        if (Path.GetDirectoryName(path) is { } directory)
+            companionChanges?.Invoke(directory, new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+                { XmpSidecarResolver.PathFor(path, false), XmpSidecarResolver.PathFor(path, true) });
         if (folder is { } current &&
             string.Equals(Path.GetDirectoryName(path), current.Path, StringComparison.OrdinalIgnoreCase))
         {
@@ -86,6 +91,7 @@ public sealed class MetadataDirectory(
             Interlocked.Exchange(ref source.NotificationPosted, 0);
             if (disposed || !ReferenceEquals(source, folder)) return;
             ReportOriginalChanges(source);
+            ReportCompanionChanges(source.Path, source.Capture().Paths);
             Schedule(immediate: false);
         }, null);
     }
@@ -95,6 +101,19 @@ public sealed class MetadataDirectory(
     {
         var changed = source.TakeOriginals();
         if (changed.Count > 0) originalChanges?.Invoke(source.Path, changed.Contains("") ? null : changed);
+    }
+
+    /// <summary>Reports XMP notifications before the debounced indexing or metadata reload.</summary>
+    private void ReportCompanionChanges(string directory, HashSet<string> changes)
+    {
+        if (companionChanges is null) return;
+        if (changes.Contains("")) companionChanges(directory, null);
+        else
+        {
+            var sidecars = changes.Where(file => Path.GetExtension(file).Equals(".xmp", StringComparison.OrdinalIgnoreCase))
+                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+            if (sidecars.Count > 0) companionChanges(directory, sidecars);
+        }
     }
 
     /// <summary>Starts a bounded, replaceable index pass.</summary>

@@ -87,7 +87,7 @@ Les originaux peuvent être volumineux, notamment sur NAS ; le parallélisme des
 Le client appelle `POST /api/chat` d'Ollama avec `stream=false`, `format=json`, `think=false`, `temperature=0`, une fenêtre `num_ctx` paramétrable et `num_predict=2048`. L'aperçu est envoyé sous forme Base64, avec les EXIF sérialisés séparément de la consigne.
 
 Les réponses sont structurées en `PhotoText` :
-- **Title** : non vide, 80 caractères maximum ;
+- **Title** : obligatoire et non blanc. Le prompt demande un titre factuel et concis sans fixer de longueur. La longueur seule ne déclenche aucun réessai. Le titre complet est conservé dans les checkpoints JSON et le XMP, et la fiche WPF l’affiche avec retour à la ligne. Les checkpoints déjà compatibles restent réutilisables ;
 - **Description** : non vide, destinée notamment à la recherche et à l'identification du type d'image ;
 - **Keywords** : entre 3 et 8 chaînes non vides ;
 - **ExifData** : données extraites, associées à l'analyse initiale sauvegardée.
@@ -106,7 +106,7 @@ Chaque `PhotoText` initial est ensuite **révisé séparément** avec le context
 
 ### 3.5 Écriture des sidecars XMP
 
-L'application **n'écrit aucun XMP** tant que les phases d'analyse et de révision n'ont pas toutes réussi. Elle vérifie encore les empreintes des fichiers sources avant les écritures. Avec `--dry-run`, les analyses et l'état JSON sont conservés sans écrire de sidecars.
+L’application écrit les métadonnées sémantiques dans les XMP une fois les phases d’analyse et de révision validées. La sauvegarde optionnelle des régions de visage intervient plus tôt. Elle vérifie encore les empreintes des fichiers sources avant les écritures. Avec `--dry-run`, les analyses et l'état JSON sont conservés sans écrire de sidecars.
 
 | Mode | Fichier original | Sidecar |
 | --- | --- | --- |
@@ -385,10 +385,126 @@ l’analyse** ajoutent une barrière avant la phase sémantique, y compris en si
 Un échec de détection arrête le pipeline avant Ollama et avant les XMP. Après
 la détection, les empreintes des originaux sont vérifiées globalement, puis lors
 de leur prise en charge par le pipeline. Les résultats sont publiés après la vérification globale et un contrôle d’annulation. Une analyse désactivée conserve le chemin
-historique de traitement. La clé de configuration sémantique est inchangée et
-une reprise activée recommence la détection. Aucun nom, portrait ou résultat de
-détection n’est écrit dans le checkpoint ou les XMP. La persistance des personnes
-et les associations confirmées sont réservées aux issues #10 à #13.
+historique de traitement. La clé de configuration sémantique est inchangée.
+
+### Persistance des régions anonymes dans les XMP
+
+Le lecteur vérifie l’empreinte taille/date UTC et l’identité complète du détecteur
+avant de réutiliser un succès, y compris si aucun visage n’a été trouvé. Le modèle
+ONNX reste paresseux. Un cache absent ou périmé déclenche une inférence. Un cache
+illisible est diagnostiqué, et un document illisible ou un schéma privé inconnu est
+préservé lors d’une tentative d’écriture.
+
+La propriété RDF `Detection` dans
+`https://warny.github.io/ImageCatalog/ns/faces/1.0/` contient un littéral XML
+versionné. Elle conserve dimensions et orientation, empreinte, identifiants,
+rectangles, scores et points éventuels, sans chemin absolu ni raster. Une
+occurrence reçoit un identifiant opaque à chaque nouvelle inférence, même
+lorsque sa géométrie coïncide avec une ancienne détection. La lecture restaure
+les identifiants existants, y compris ceux produits par les premières versions
+du cache. Les occurrences constituent la collection de référence du contrat.
+`Faces` est une projection en lecture seule. La reconstruction ou le
+réordonnancement conserve les identifiants portés par les occurrences. Le
+contrat rejette les identifiants invalides ou dupliqués avant la sauvegarde.
+Déplacer l’original avec son XMP conserve ces identifiants si la taille et la
+date UTC de l’original sont préservées.
+
+La sauvegarde d’un résultat restauré ne fait aucune opération de persistance,
+même avec l’option d’écriture active. Une région déplacée ou supprimée, un
+compagnon effacé, un cache remplacé ou un candidat concurrent ne sont donc pas
+réécrits à partir d’un ancien résultat. Pour renouveler les détections, lancer
+une nouvelle inférence. Les contrôles de publication du writer s’appliquent
+aux résultats de cette nouvelle inférence.
+
+Les contrats Core séparent le résultat de détection, l’occurrence, la photographie,
+la personne et l’association confirmée manuellement. Deux personnes peuvent avoir
+le même nom. Une association peut viser une photographie entière ou une occurrence.
+Le transfert explicite d’une liste d’associations entre identifiants de personnes
+permet la fusion, la scission et leur inversion. Aucune correspondance nominative
+n’est déduite d’un rectangle ni transférée à une nouvelle occurrence.
+
+Les régions MWG Face utilisent un centre normalisé dans l’image stockée avant
+orientation EXIF. Le lecteur vérifie la cohérence de cette projection avec les
+occurrences privées. Le writer produit des structures `rdf:parseType="Resource"`
+et une `rdf:Bag` de régions. La lecture accepte les scalaires en attribut ou
+élément et la structure développée avec une seule `rdf:Description`. Les
+préfixes XML et l’ordre des champs d’une zone sont libres. Les structures
+mixtes ambiguës, les listes concurrentes et les dimensions incompatibles sont
+refusées. Seuls les éléments anonymes générés par ImageCatalog qui portent
+une ancienne identité et dont la géométrie n’a pas été modifiée sont
+remplaçables. Un nom, une extension tierce ou une annotation ajoutée à la zone
+protège la région. Les champs IPTC `ImageRegion` sont conservés sans import
+dans les occurrences ImageCatalog. Le document est limité à 512 K caractères
+et le cache à 512 occurrences.
+
+L’interopérabilité MWG a été vérifiée contre la [structure publiée par
+ExifTool](https://github.com/exiftool/exiftool/blob/master/lib/Image/ExifTool/MWG.pm)
+et par un aller-retour avec ExifTool 13.65. Un XMP produit par ExifTool avec une
+région nommée accepte une nouvelle région anonyme, puis ExifTool relit les deux.
+Le test automatisé couvre aussi les attributs compacts, les régions de
+types différents et la préservation des champs IPTC. Les URL de la
+spécification MWG et de la spécification IPTC ont renvoyé HTTP 403 depuis
+l’environnement de validation.
+
+L’écriture est explicite avec `--save-face-cache` ou **Enregistrer les régions
+de visage dans les XMP**. Le mode autonome reste en lecture seule par défaut.
+`--force-face-detection` force l’inférence indépendamment de `--force`. Le CLI
+refuse `--save-face-cache` avec `--dry-run` et WPF suspend la sauvegarde en
+simulation. En analyse complète, les résultats validés sont publiés puis le cache
+demandé est écrit avant Ollama. Un échec de sauvegarde arrête l’analyse avant
+Ollama. Les XMP déjà publiés peuvent servir à la reprise. La barrière d’écriture
+des propriétés sémantiques reste en vigueur. Aucune donnée faciale n’est ajoutée
+au checkpoint JSON.
+
+Le contexte de résolution vit pendant un traitement. Il indexe une fois par
+dossier les compagnons et les revendications de nom, y compris celles des
+originaux hors sélection. Un compagnon modifié par le traitement met à jour
+son entrée de lecture. Avant une écriture et avant sa publication, le writer
+réexamine le sous-ensemble des noms portant le même stem, le candidat append et
+les originaux concurrents. Ce contrôle est particulièrement utile lorsqu’un XMP
+ou un original apparaît après le premier index. Les caractères de recherche
+littéraux `*` et `?` dans un nom peuvent entraîner un parcours de secours.
+La résolution initiale n’émet qu’une énumération complète par dossier sans
+indice global. Une recherche de noms ciblée reste une opération de répertoire.
+Le système de fichiers peut lui-même parcourir une liste plus large pour
+évaluer le filtre. Les contrôles de fraîcheur et de sécurité restent locaux
+au chemin en cours.
+
+Le lecteur accepte un compagnon unique selon la résolution stem/append. Pour
+écrire, il faut que le compagnon éventuel corresponde au nom configuré. Le
+writer refuse les collisions de noms avec les originaux du dossier, même exclus
+de la sélection, les compagnons ambigus et les liens. Un nouveau XMP de régions
+inclut les données EXIF disponibles. Les deux écritures partagent un verrou de
+chemin en mémoire du processus, la comparaison des octets, le remplacement
+atomique et la sauvegarde de la révision précédente. Entre processus ou machines,
+la comparaison réduit le risque de concurrence sans garantir un verrou partagé.
+Le checkpoint sémantique continue à contrôler le SHA-256 du compagnon.
+
+Les tests vérifient les huit orientations, la cohérence des régions, les caches
+vides et périmés, l’absence d’initialisation ONNX sur un résultat réutilisé,
+les fichiers illisibles, les collisions et la fusion avec les métadonnées
+sémantiques. Le test WPF portable couvre la restauration dans une nouvelle
+session et l’actualisation après une modification du compagnon.
+
+La provenance distingue les inférences locales des résultats relus dans
+un XMP. Une modification ou suppression du compagnon invalide les résultats
+issus du disque, même si sa taille et sa date n’ont pas changé lorsque le
+watcher signale l’événement. Les inférences récentes restent affichables après
+une modification sémantique ou un échec d’enregistrement. En mode autonome,
+WPF compte séparément les échecs de détection et d’écriture. Chaque vraie
+publication XMP prévient le module de métadonnées via `CompanionWritten`,
+même si Ollama échoue ensuite. Les sauvegardes inchangées et la simulation
+n’émettent aucune notification. Ce signal n’exige ni inférence ni redécodage.
+
+Pour extraire plusieurs portraits d’une photo, l’extracteur groupé ouvre et
+décode l’original une fois, dans son orientation visuelle. Il clone chaque
+zone sans modifier le raster partagé, encode des PNG d’au plus 256 pixels sur
+le côté long et associe chaque PNG à l’identifiant de son occurrence. Un appel
+accepte au plus 64 portraits issus de la même version de détection. Les
+doublons et les occurrences étrangères sont rejetés avant l’ouverture de
+l’original. Il
+contrôle les dimensions, l’empreinte et l’annulation, et libère l’original
+avant de revenir à l’appelant. Le mode individuel reste disponible.
 
 Le benchmark exécute une inférence réelle et rapporte les temps par étape, un pic
 managé échantillonné et le pic du jeu de travail du processus. Exemple depuis le dépôt.
@@ -471,6 +587,58 @@ Pour reproduire, générer deux dégradés JPEG par taille (4 000 × 3 000,
 Le benchmark de 500 répétitions du portrait NASA a été rejoué en 10,43 s,
 soit 47,9 photos/s, avec deux travailleurs et 640 pixels utiles.
 
+### Mesures locales du cache XMP et des portraits
+
+Les mesures Linux utilisent des fichiers JPEG de 4 000 × 3 000 pixels contenant
+deux occurrences, composés à partir du portrait NASA utilisé par les tests.
+Chaque lot se trouve dans un dossier local et répète le même JPEG de 1 027 244
+octets. Le traitement utilise deux travailleurs pour la détection. Le test
+partiel retire un compagnon sur deux avant de recommencer. Les deux modes de
+portrait traitent les mêmes occurrences séquentiellement photo par photo.
+Les résultats ne mesurent ni SMB ni la précision sur une photothèque variée.
+
+```powershell
+dotnet run --project ImageCatalog.Tests -c Release -- --face-cache-benchmark 100
+dotnet run --project ImageCatalog.Tests -c Release -- --face-cache-benchmark 500
+```
+
+| Lot | Opération | Temps (s) | Parcours complets + ciblés | XMP lus / écrits | Inférences / chargements ONNX | Ouvertures / décodages | Sortie (octets) | Mémoire résidente / pic (Mio) |
+| ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 100 | Détection seule | 6,233 | 1 + 0 | 0 / 0 | 100 / 1 | 100 / 100 | 0 | 168 / 203 |
+| 100 | Détection et XMP | 6,231 | 1 + 200 | 0 / 100 | 100 / 1 | 300 / 100 | 356 200 | 229 / 249 |
+| 100 | Cache intégral | 0,027 | 1 + 0 | 100 / 0 | 0 / 0 | 0 / 0 | 0 | 214 / 249 |
+| 100 | Cache à 50 % | 3,091 | 1 + 0 | 50 / 0 | 50 / 1 | 50 / 50 | 0 | 255 / 282 |
+| 100 | Portraits individuels | 27,457 | 0 + 0 | 0 / 0 | 0 / 0 | 200 / 200 | 11 434 200 | 242 / 282 |
+| 100 | Portraits groupés | 18,590 | 0 + 0 | 0 / 0 | 0 / 0 | 100 / 100 | 11 434 200 | 243 / 282 |
+| 500 | Détection seule | 29,877 | 1 + 0 | 0 / 0 | 500 / 1 | 500 / 500 | 0 | 230 / 233 |
+| 500 | Détection et XMP | 53,254 | 1 + 1000 | 0 / 500 | 500 / 1 | 1500 / 500 | 1 781 000 | 287 / 304 |
+| 500 | Cache intégral | 0,082 | 1 + 0 | 500 / 0 | 0 / 0 | 0 / 0 | 0 | 272 / 304 |
+| 500 | Cache à 50 % | 15,231 | 1 + 0 | 250 / 0 | 250 / 1 | 250 / 250 | 0 | 308 / 345 |
+| 500 | Portraits individuels | 178,381 | 0 + 0 | 0 / 0 | 0 / 0 | 1000 / 1000 | 57 171 000 | 302 / 345 |
+| 500 | Portraits groupés | 93,474 | 0 + 0 | 0 / 0 | 0 / 0 | 500 / 500 | 57 171 000 | 302 / 345 |
+
+Les ouvertures comprennent celles des décodeurs et, lors de la création d’un
+XMP, deux ouvertures de métadonnées par original pour l’orientation et les
+EXIF. Les lectures XMP de la table comptent les compagnons consultés pour
+réutiliser une détection. Les relectures des temporaires créés pour validation
+et hachage ne figurent pas dans ce compteur. Les volumes de sortie sont les
+octets XMP publiés ou PNG encodés. Les volumes d’entrée sont des tailles de
+fichier, sans mesure des octets lus sur le support. Les pics mémoire sont
+cumulés dans le processus du lot et incluent les étapes précédentes.
+
+La seconde exécution avec sauvegarde activée a été mesurée séparément. Elle
+correspond à un second `--faces-only --save-face-cache` sur des compagnons
+complets. Le compteur de sauvegardes est vérifié après le chronométrage.
+
+| Lot | Temps | Parcours complets / ciblés | Lectures XMP | Écritures / sauvegardes | Inférences / chargements ONNX | Ouvertures / décodages |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 100 | 26 ms | 1 / 0 | 100 | 0 / 0 | 0 / 0 | 0 / 0 |
+| 500 | 63 ms | 1 / 0 | 500 | 0 / 0 | 0 / 0 | 0 / 0 |
+
+Pour reproduire uniquement cette comparaison, ajouter
+`--reuse-with-save-only` après la taille du lot. Ces mesures ont été réalisées
+sur des fichiers locaux Linux.
+
 ### Régions de visage dans WPF
 
 **Afficher les visages détectés** est une bascule de la barre d’outils, désactivée
@@ -480,7 +648,7 @@ sur le rectangle occupé par l’image en mode Uniform. La surcouche est
 transparente à la souris. Son activation réutilise les pixels déjà affichés.
 
 Les deux modes de détection transmettent un lot de résultats structurés
-au Dispatcher à la fin du traitement. Une réussite sans visage reste un
+au Dispatcher après la vérification des résultats, avant Ollama en analyse complète. Une réussite sans visage reste un
 résultat valide. Une erreur autonome reste distincte et les résultats des
 autres photos sont conservés. Un lot annulé ou remplacé est ignoré. Le
 cache LRU transitoire conserve la dernière identité de détecteur et la
@@ -492,6 +660,11 @@ automatique de fin d’analyse.
 Les notifications concernant un original invalident ses régions et ses
 pixels, même si sa taille et sa date sont identiques. Une actualisation
 manuelle invalide toutes les détections du dossier. Les notifications XMP
-restent distinctes. Sur un partage sans surveillance fiable, une modification
-à empreinte identique peut nécessiter une actualisation manuelle. Les résultats
-de visage ne sont écrits ni dans les fichiers d’état ni dans les XMP.
+restent distinctes et invalident les régions relues dans le compagnon. Les
+tuiles visibles relisent leur XMP en arrière-plan lorsque la surcouche est
+active et que la miniature finale est disponible. La notification XMP
+invalide les résultats concernés dès son arrivée sur le Dispatcher, avant
+la réindexation différée. Elle écarte aussi une publication XMP déjà en attente
+pour ce compagnon, tout en conservant les inférences locales indépendantes.
+L’empreinte persistante reste
+sensible aux modifications qui conservent la taille et la date UTC.

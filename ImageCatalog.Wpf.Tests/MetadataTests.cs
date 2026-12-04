@@ -37,6 +37,9 @@ internal static partial class Program
         var own = await reader.ReadAsync(stem, Path.GetFileName(photo), default);
         Assert(own.Fields["Title"] == "Titre natif" && own.Fields["Keywords"].Split('\n').Length == 3,
             "The consultation reader accepts ImageCatalog's output");
+        string longTitlePhoto = Path.Combine(root, "lecture-titres.jpg");
+        File.Copy(photo, longTitlePhoto);
+        await CheckDisplayedTitleLengthsAsync(longTitlePhoto, Path.ChangeExtension(longTitlePhoto, ".xmp"), writer);
         await File.WriteAllTextAsync(append, """
           <r:RDF xmlns:r="http://www.w3.org/1999/02/22-rdf-syntax-ns#"
                  xmlns:d="http://purl.org/dc/elements/1.1/" xmlns:e="http://ns.adobe.com/exif/1.0/"
@@ -114,6 +117,21 @@ internal static partial class Program
         Assert(deleted.Warnings.Count > 0 && deleted.Fields.Any(field => field.Key == "Make"), "A missing companion after indexing preserves EXIF");
         byte[] after = await File.ReadAllBytesAsync(photo);
         Assert(original.SequenceEqual(after), "Consultation never modifies any bytes in the original");
+    }
+
+    /// <summary>Checks that the XMP reader and the WPF metadata rows preserve long Unicode titles.</summary>
+    private static async Task CheckDisplayedTitleLengthsAsync(string photo, string sidecar, XmpSidecarWriter writer)
+    {
+        const string unicode = "Été 漢字 🐈 e\u0301";
+        foreach (int length in (int[])[79, 80, 81, 256, 1024])
+        {
+            string title = unicode + new string('x', length - unicode.Length);
+            await writer.WriteAsync(photo, new PhotoText(title, "Description", ["chat", "paysage", "portrait"]), null, default);
+            var metadata = await new ImageMetadataReader().ReadAsync(photo, new(sidecar), default);
+            var row = FrenchMetadataFormatter.Format(metadata).SelectMany(group => group.Lines)
+                .Single(line => line.Label is "Titre" or "Titre (x-default)");
+            Assert(row.Value == title, $"The WPF metadata row preserves all {length} title characters");
+        }
     }
 
     /// <summary>Checks stamp invalidation, deduplication, eviction, and late responses from recycled visuals.</summary>

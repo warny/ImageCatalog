@@ -25,10 +25,8 @@ public sealed class YuNetFaceDetector : IFaceDetector, IDisposable
     /// <summary>Verifies the installed weights and opens one reusable, single-threaded CPU session.</summary>
     public YuNetFaceDetector(int contentEdge = 640, Action<FaceDetectionTimings>? observe = null)
     {
-        if (contentEdge is < 128 or > Edge) throw new ArgumentOutOfRangeException(nameof(contentEdge));
         this.contentEdge = contentEdge;
-        detectorIdentity = FormattableString.Invariant(
-            $"yunet/{Model}@{Digest}/pre=2/post=2/input={Edge}/edge={contentEdge}/confidence={ConfidenceThreshold:R}/iou={OverlapThreshold:R}/top={CandidateLimit}");
+        detectorIdentity = Identity(contentEdge);
         this.observe = observe;
         var path = Path.Combine(AppContext.BaseDirectory, "Models", Model);
         byte[] bytes;
@@ -53,6 +51,14 @@ public sealed class YuNetFaceDetector : IFaceDetector, IDisposable
         { throw new InvalidOperationException("Dépendance native ONNX Runtime indisponible.", ex); }
         catch (OnnxRuntimeException ex)
         { throw new InvalidDataException("Modèle YuNet incompatible avec ONNX Runtime.", ex); }
+    }
+
+    /// <summary>Returns the detector configuration without loading the model or native runtime.</summary>
+    public static string Identity(int contentEdge = 640)
+    {
+        if (contentEdge is < 128 or > Edge) throw new ArgumentOutOfRangeException(nameof(contentEdge));
+        return FormattableString.Invariant(
+            $"yunet/{Model}@{Digest}/pre=2/post=2/input={Edge}/edge={contentEdge}/confidence={ConfidenceThreshold:R}/iou={OverlapThreshold:R}/top={CandidateLimit}");
     }
 
     /// <inheritdoc />
@@ -103,7 +109,8 @@ public sealed class YuNetFaceDetector : IFaceDetector, IDisposable
         if (SourceStamp.Read(path) != stamp) throw new IOException($"Image modifiée pendant la détection : {path}");
         observe?.Invoke(new(timings!, Stopwatch.GetElapsedTime(decoded, prepared),
             Stopwatch.GetElapsedTime(prepared, inferred), Stopwatch.GetElapsedTime(inferred)));
-        return new(path, stamp, timings!.ReferenceWidth, timings.ReferenceHeight, detectorIdentity, faces);
+        return PhotoFaceDetection.FromInference(path, stamp, timings!.ReferenceWidth,
+            timings.ReferenceHeight, detectorIdentity, faces);
     }
 
     /// <summary>Decodes the pinned stride heads and suppresses overlapping detections in stable score order.</summary>

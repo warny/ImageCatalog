@@ -1,4 +1,7 @@
 using ImageCatalog.Core;
+using ImageCatalog.Faces;
+using ImageCatalog.Formats;
+using System.Diagnostics;
 using ImageCatalog.Wpf.Features.FaceRegions;
 using ImageCatalog.Wpf.Features.ImageMetadata;
 using ImageCatalog.Wpf.Features.ImageGallery.Thumbnails;
@@ -15,6 +18,10 @@ public sealed class ImageThumbnailViewModel<TThumbnail>(string path, IThumbnailL
     where TThumbnail : class
 {
     private CancellationTokenSource? active;
+    private static readonly SemaphoreSlim FaceReadLane = new(2);
+    private CancellationTokenSource? faceRead;
+    private bool triedFaceRead;
+    private long companionRevision = -1;
     private int realizations;
     private bool retired;
     private SourceStamp? originalPreviewStamp;
@@ -87,7 +94,15 @@ public sealed class ImageThumbnailViewModel<TThumbnail>(string path, IThumbnailL
     public void Realize()
     {
         if (retired) return;
-        if (realizations++ == 0 && faceCache is not null) faceCache.Changed += OnFacesChanged;
+        if (realizations++ == 0 && faceCache is not null)
+        {
+            faceCache.Changed += OnFacesChanged;
+            if (Metadata is not null)
+            {
+                Metadata.CompanionChanged += OnCompanionChanged;
+                if (companionRevision != Metadata.CompanionRevision) OnCompanionChanged();
+            }
+        }
         UiTasks.Start(LoadAsync, errors);
     }
 
@@ -96,7 +111,7 @@ public sealed class ImageThumbnailViewModel<TThumbnail>(string path, IThumbnailL
     {
         if (realizations > 0 && --realizations == 0)
         {
-            if (faceCache is not null) faceCache.Changed -= OnFacesChanged;
+            DetachFaces();
             Release();
         }
     }
@@ -105,7 +120,7 @@ public sealed class ImageThumbnailViewModel<TThumbnail>(string path, IThumbnailL
     public void Retire()
     {
         retired = true;
-        if (realizations > 0 && faceCache is not null) faceCache.Changed -= OnFacesChanged;
+        if (realizations > 0) DetachFaces();
         realizations = 0;
         Release();
     }
@@ -128,6 +143,7 @@ public sealed class ImageThumbnailViewModel<TThumbnail>(string path, IThumbnailL
     /// <summary>Clears the raster and its associated geometry together.</summary>
     private void ClearPreview()
     {
+        CancelFaceRead();
         originalPreviewStamp = null;
         Preview = null;
         Notify(nameof(Preview));
@@ -135,5 +151,84 @@ public sealed class ImageThumbnailViewModel<TThumbnail>(string path, IThumbnailL
     }
 
     /// <summary>Updates the overlay independently of the raster.</summary>
-    private void OnFacesChanged() => Notify(nameof(FaceRegions));
+    private void OnFacesChanged()
+    {
+        Notify(nameof(FaceRegions));
+        if (faceCache is not { IsVisible: true })
+        {
+            CancelFaceRead();
+            return;
+        }
+        if (realizations == 0 || triedFaceRead || originalPreviewStamp is not { } stamp ||
+            Metadata?.FaceCompanion is not { } path || faceCache.Find(fullPath, stamp) is not null) return;
+        triedFaceRead = true;
+        var request = new CancellationTokenSource();
+        faceRead = request;
+        long version = faceCache.CompanionVersion;
+        UiTasks.Start(() => RestoreFacesAsync(path, stamp, request, version), errors);
+    }
+
+    /// <summary>Reads the companion off the dispatcher and restores only the matching realization.</summary>
+    private async Task RestoreFacesAsync(string path, SourceStamp stamp, CancellationTokenSource request, long version)
+    {
+        using (request)
+        {
+            try
+            {
+                var photo = await Task.Run(async () =>
+                {
+                    await FaceReadLane.WaitAsync(request.Token);
+                    try { return await XmpFaceCache.ReadResolvedAsync(fullPath, path, stamp, YuNetFaceDetector.Identity(), request.Token); }
+                    finally { FaceReadLane.Release(); }
+                }, request.Token);
+                if (ReferenceEquals(faceRead, request) && photo is not null && faceCache?.CompanionVersion == version)
+                {
+                    faceCache?.Restore(photo);
+                    Notify(nameof(FaceRegions));
+                }
+            }
+            catch (OperationCanceledException) when (request.IsCancellationRequested) { }
+            catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException)
+            {
+                Trace.TraceWarning("{0} : lecture des régions de visage : {1}", fullPath, ex.Message);
+            }
+            finally
+            {
+                if (ReferenceEquals(faceRead, request))
+                {
+                    faceRead = null;
+                    if (faceCache?.CompanionVersion != version)
+                    {
+                        triedFaceRead = false;
+                        OnFacesChanged();
+                    }
+                }
+            }
+        }
+    }
+
+    /// <summary>Invalidates a restored result when the indexed companion changes.</summary>
+    private void OnCompanionChanged()
+    {
+        companionRevision = Metadata!.CompanionRevision;
+        CancelFaceRead();
+        faceCache?.InvalidateCompanion(fullPath);
+        OnFacesChanged();
+    }
+
+    /// <summary>Stops observing geometry and companion changes when a container detaches.</summary>
+    private void DetachFaces()
+    {
+        if (faceCache is not null) faceCache.Changed -= OnFacesChanged;
+        if (Metadata is not null) Metadata.CompanionChanged -= OnCompanionChanged;
+    }
+
+    /// <summary>Cancels a pending XMP read and allows a new attempt on the next source version.</summary>
+    private void CancelFaceRead()
+    {
+        var request = faceRead;
+        faceRead = null;
+        triedFaceRead = false;
+        request?.Cancel();
+    }
 }

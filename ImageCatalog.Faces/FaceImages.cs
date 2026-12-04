@@ -87,28 +87,78 @@ public sealed record FaceImageTimings(TimeSpan Open, TimeSpan Decode, TimeSpan O
     uint ReferenceWidth, uint ReferenceHeight, uint DecodedWidth, uint DecodedHeight);
 
 /// <summary>Extracts a portrait on demand from the original in its visual orientation.</summary>
-public sealed class FacePreviewExtractor : IFacePreviewExtractor
+public sealed class FacePreviewExtractor(Action<FaceImageTimings>? observe = null)
+    : IFacePreviewExtractor, IFacePortraitBatchExtractor
 {
+    public const int MaximumBatchPortraits = 64;
+
     /// <inheritdoc />
     public async Task<byte[]> ExtractAsync(PhotoFaceDetection photo, DetectedFace face, CancellationToken token)
     {
-        if (SourceStamp.Read(photo.Path) != photo.Stamp) throw new IOException($"Image modifiée : {photo.Path}");
-        using var image = await FaceImages.OpenAsync(photo.Path, token);
-        if (image.Width != photo.Width || image.Height != photo.Height)
-            throw new InvalidDataException("Dimensions de référence incompatibles avec l’original orienté.");
+        token.ThrowIfCancellationRequested();
+        Verify(photo);
+        using var image = await FaceImages.OpenAsync(photo.Path, token, observe);
+        CheckDimensions(photo, image);
+        var png = Encode(image, face, token);
+        Verify(photo);
+        return png;
+    }
+
+    /// <inheritdoc />
+    public async Task<IReadOnlyList<FacePortrait>> ExtractBatchAsync(PhotoFaceDetection photo,
+        IReadOnlyList<FaceOccurrence> occurrences, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        var requested = occurrences.Take(MaximumBatchPortraits + 1).ToArray();
+        if (requested.Length > MaximumBatchPortraits) throw new ArgumentOutOfRangeException(nameof(occurrences));
+        if (requested.Length == 0) return [];
+        var known = photo.Occurrences.ToDictionary(item => item.Id, StringComparer.Ordinal);
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var item in requested)
+            if (item is null || !seen.Add(item.Id) || !known.TryGetValue(item.Id, out var occurrence) || occurrence != item)
+                throw new ArgumentException("Occurrences dupliquées ou incompatibles avec la détection.", nameof(occurrences));
+        Verify(photo);
+        using var image = await FaceImages.OpenAsync(photo.Path, token, observe);
+        CheckDimensions(photo, image);
+        var portraits = new FacePortrait[requested.Length];
+        for (int i = 0; i < requested.Length; i++)
+        {
+            var occurrence = requested[i];
+            portraits[i] = new(occurrence.Id, Encode(image, occurrence.Face, token));
+        }
+        Verify(photo);
+        return Array.AsReadOnly(portraits);
+    }
+
+    /// <summary>Copies only the selected rectangle and encodes a bounded PNG without mutating the source.</summary>
+    private static byte[] Encode(MagickImage image, DetectedFace face, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
         var r = face.Rectangle;
         int left = (int)double.Floor((double)r.X * image.Width);
         int top = (int)double.Floor((double)r.Y * image.Height);
         uint right = uint.Max((uint)left + 1, (uint)double.Ceiling(((double)r.X + r.Width) * image.Width));
         uint bottom = uint.Max((uint)top + 1, (uint)double.Ceiling(((double)r.Y + r.Height) * image.Height));
-        image.Crop(new MagickGeometry(left, top, uint.Min(image.Width, right) - (uint)left,
-            uint.Min(image.Height, bottom) - (uint)top));
-        image.ResetPage();
-        if (uint.Max(image.Width, image.Height) > 256) image.Resize(256, 256);
-        image.Strip();
-        var result = image.ToByteArray(MagickFormat.Png);
+        using var crop = image.CloneArea(left, top, uint.Min(image.Width, right) - (uint)left,
+            uint.Min(image.Height, bottom) - (uint)top);
+        crop.ResetPage();
+        if (uint.Max(crop.Width, crop.Height) > 256) crop.Resize(256, 256);
+        crop.Strip();
+        var result = crop.ToByteArray(MagickFormat.Png);
         token.ThrowIfCancellationRequested();
-        if (SourceStamp.Read(photo.Path) != photo.Stamp) throw new IOException($"Image modifiée : {photo.Path}");
         return result;
+    }
+
+    /// <summary>Rejects geometry referring to a different decoded image size.</summary>
+    private static void CheckDimensions(PhotoFaceDetection photo, MagickImage image)
+    {
+        if (image.Width != photo.Width || image.Height != photo.Height)
+            throw new InvalidDataException("Dimensions de référence incompatibles avec l’original orienté.");
+    }
+
+    /// <summary>Rejects an original whose source stamp has changed.</summary>
+    private static void Verify(PhotoFaceDetection photo)
+    {
+        if (SourceStamp.Read(photo.Path) != photo.Stamp) throw new IOException($"Image modifiée : {photo.Path}");
     }
 }

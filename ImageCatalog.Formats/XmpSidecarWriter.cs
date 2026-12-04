@@ -41,20 +41,31 @@ public sealed class XmpSidecarWriter(bool appendExtension = false)
         _ = await EnsureAsync(imagePath, text, exif, ct);
 
     /// <summary>Applies the normal metadata merge and leaves an already compliant document untouched.</summary>
-    public async Task<SidecarWriteResult> EnsureAsync(string imagePath, PhotoText text, ExifData? exif, CancellationToken ct)
+    public Task<SidecarWriteResult> EnsureAsync(string imagePath, PhotoText text, ExifData? exif, CancellationToken ct) =>
+        UpdateAsync(GetPath(imagePath), (descriptions, target, exists) => MergeText(descriptions, target, exists, text, exif), null, ct);
+
+    /// <summary>Serializes in-process updates with a fixed set of path-based locks.</summary>
+    internal static async Task<SidecarWriteResult> UpdateAsync(string path,
+        Action<IReadOnlyList<XElement>, XElement, bool> merge, Action? verifySource, CancellationToken ct)
     {
-        var path = GetPath(imagePath);
-        var exists = File.Exists(path);
-        if (!text.Validate(out string error, requireKeywords: !exists || text.Keywords is { Length: > 0 })) throw new InvalidDataException(error);
-        var before = exists ? await File.ReadAllBytesAsync(path, ct) : null;
+        var gate = Gates[(uint)StringComparer.OrdinalIgnoreCase.GetHashCode(Path.GetFullPath(path)) % (uint)Gates.Length];
+        await gate.WaitAsync(ct);
+        try { return await UpdateDocumentAsync(path, merge, verifySource, ct); }
+        finally { gate.Release(); }
+    }
+
+    private static readonly SemaphoreSlim[] Gates = Enumerable.Range(0, 64).Select(_ => new SemaphoreSlim(1)).ToArray();
+
+    /// <summary>Reads, merges and atomically publishes one sidecar under its in-process lock.</summary>
+    private static async Task<SidecarWriteResult> UpdateDocumentAsync(string path,
+        Action<IReadOnlyList<XElement>, XElement, bool> merge, Action? verifySource, CancellationToken ct)
+    {
+        var before = File.Exists(path) ? await ReadBytesAsync(path, ct) : null;
         XDocument doc;
         // Load existing XMP file if it exists.
         if (before is not null)
         {
-            using var stream = new MemoryStream(before);
-            using var reader = XmlReader.Create(stream, new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null });
-            doc = XDocument.Load(reader, LoadOptions.PreserveWhitespace);
-            if (doc.Descendants(Rdf + "RDF").Count() != 1) throw new InvalidDataException($"Structure XMP ambiguë : {path}");
+            doc = Parse(before, path);
         }
         else doc = new(new XElement(X + "xmpmeta", new XAttribute(XNamespace.Xmlns + "x", X),
             new XElement(Rdf + "RDF", new XAttribute(XNamespace.Xmlns + "rdf", Rdf),
@@ -67,6 +78,89 @@ public sealed class XmpSidecarWriter(bool appendExtension = false)
         // Get the target Description element to modify.
         var target = descriptions[0];
 
+        merge(descriptions, target, before is not null);
+
+        if (before is not null && XNode.DeepEquals(original, doc))
+        {
+            verifySource?.Invoke();
+            await VerifyUnchangedAsync(path, before, ct);
+            return new(false, Convert.ToHexString(SHA256.HashData(before)));
+        }
+
+        // Write the XMP file to disk atomically using a temporary file.
+        var temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        bool ownsTemp = false;
+        try
+        {
+            // Create XML writer with UTF-8 encoding and pretty-print indentation.
+            await using (var output = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                ownsTemp = true;
+                using var writer = XmlWriter.Create(output, new XmlWriterSettings { Encoding = new UTF8Encoding(false), Async = true, Indent = before is null });
+                await doc.SaveAsync(writer, ct);
+            }
+
+            _ = Parse(await ReadBytesAsync(temp, ct), path);
+            // Hash the prepared bytes before publishing them and close the stream before replacement.
+            string hash;
+            await using (var prepared = File.OpenRead(temp))
+                hash = Convert.ToHexString(await SHA256.HashDataAsync(prepared, ct));
+            ct.ThrowIfCancellationRequested();
+
+            verifySource?.Invoke();
+            // Validate that the file content hasn't been modified externally.
+            if (before is not null)
+            {
+                await VerifyUnchangedAsync(path, before, ct);
+                verifySource?.Invoke();
+
+                // Keep every previous revision by copying to a backup file. Move/replace are in the same NAS directory.
+                var backup = path + "." + DateTime.UtcNow.ToString("yyyyMMddTHHmmssfff") + "." + Guid.NewGuid().ToString("N") + ".bak";
+                File.Replace(temp, path, backup);
+            }
+            else File.Move(temp, path, false);
+            return new(true, hash);
+        }
+        finally {
+            // Delete the temporary file after successful write or exception.
+            if (ownsTemp && File.Exists(temp)) File.Delete(temp);
+        }
+    }
+
+    /// <summary>Reads at most the maximum encoded size that the XMP reader accepts.</summary>
+    internal static async Task<byte[]> ReadBytesAsync(string path, CancellationToken ct)
+    {
+        await using var stream = File.OpenRead(path);
+        if (stream.Length > 4L * Metadata.XmpSidecarReader.MaximumCharacters)
+            throw new InvalidDataException($"XMP trop volumineux : {path}");
+        var bytes = new byte[stream.Length];
+        await stream.ReadExactlyAsync(bytes, ct);
+        if (stream.ReadByte() != -1) throw new IOException($"XMP modifié pendant la lecture : {path}");
+        return bytes;
+    }
+
+    /// <summary>Parses bounded RDF without resolving outside resources or permitting deep nesting.</summary>
+    internal static XDocument Parse(byte[] bytes, string path)
+    {
+        using var stream = new MemoryStream(bytes);
+        var settings = new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null,
+            MaxCharactersInDocument = Metadata.XmpSidecarReader.MaximumCharacters };
+        using (var depth = XmlReader.Create(stream, settings))
+            while (depth.Read())
+                if (depth.Depth > 64) throw new InvalidDataException($"Structure XMP trop profonde : {path}");
+        stream.Position = 0;
+        using var reader = XmlReader.Create(stream, settings);
+        var doc = XDocument.Load(reader, LoadOptions.PreserveWhitespace);
+        if (doc.Descendants(Rdf + "RDF").Count() != 1) throw new InvalidDataException($"Structure XMP ambiguë : {path}");
+        return doc;
+    }
+
+    /// <summary>Merges only the semantic properties and initializes EXIF for a new companion.</summary>
+    private static void MergeText(IReadOnlyList<XElement> descriptions, XElement target, bool exists,
+        PhotoText text, ExifData? exif)
+    {
+        if (!text.Validate(out string error, requireKeywords: !exists || text.Keywords is { Length: > 0 }))
+            throw new InvalidDataException(error);
         // Update or create title and description in the XMP metadata.
         (string Field, string Value)[] textFields = [("title", text.Title), ("description", text.Description)];
         foreach (var (field, value) in textFields)
@@ -95,54 +189,15 @@ public sealed class XmpSidecarWriter(bool appendExtension = false)
         }
 
         if (text.Keywords is { Length: > 0 }) MergeKeywords(descriptions, target, text.Keywords);
-        if (before is null) AddInitialMetadata(target, exif);
+        if (!exists) AddInitialMetadata(target, exif);
 
-        if (before is not null && XNode.DeepEquals(original, doc))
-        {
-            await VerifyUnchangedAsync(path, before, ct);
-            return new(false, Convert.ToHexString(SHA256.HashData(before)));
-        }
-
-        // Write the XMP file to disk atomically using a temporary file.
-        var temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
-        try
-        {
-            // Create XML writer with UTF-8 encoding and pretty-print indentation.
-            await using (var output = File.Create(temp))
-            {
-                using var writer = XmlWriter.Create(output, new XmlWriterSettings { Encoding = new UTF8Encoding(false), Async = true, Indent = before is null });
-                await doc.SaveAsync(writer, ct);
-            }
-
-            // Hash the prepared bytes before publishing them and close the stream before replacement.
-            string hash;
-            await using (var prepared = File.OpenRead(temp))
-                hash = Convert.ToHexString(await SHA256.HashDataAsync(prepared, ct));
-            ct.ThrowIfCancellationRequested();
-
-            // Validate that the file content hasn't been modified externally.
-            if (before is not null)
-            {
-                await VerifyUnchangedAsync(path, before, ct);
-
-                // Keep every previous revision by copying to a backup file. Move/replace are in the same NAS directory.
-                var backup = path + "." + DateTime.UtcNow.ToString("yyyyMMddTHHmmssfff") + "." + Guid.NewGuid().ToString("N") + ".bak";
-                File.Replace(temp, path, backup);
-            }
-            else File.Move(temp, path, false);
-            return new(true, hash);
-        }
-        finally {
-            // Delete the temporary file after successful write or exception.
-            if (File.Exists(temp)) File.Delete(temp);
-        }
     }
 
     /// <summary>Checks that the bytes read during preparation still match the sidecar.</summary>
     private static async Task VerifyUnchangedAsync(string path, byte[] before, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
-        if (!(await File.ReadAllBytesAsync(path, ct)).AsSpan().SequenceEqual(before))
+        if (!(await ReadBytesAsync(path, ct)).AsSpan().SequenceEqual(before))
             throw new IOException($"XMP modifié pendant le traitement : {path}");
     }
 
@@ -193,7 +248,7 @@ public sealed class XmpSidecarWriter(bool appendExtension = false)
     /// <summary>
     /// Adds available camera metadata to a newly created sidecar.
     /// </summary>
-    private static void AddInitialMetadata(XElement target, ExifData? exif)
+    internal static void AddInitialMetadata(XElement target, ExifData? exif)
     {
         if (exif is null) return;
 

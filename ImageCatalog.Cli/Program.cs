@@ -32,15 +32,43 @@ static async Task<int> Run(Options o)
         if (!o.FacesOnly && o.FaceDiagnostics is not null)
             throw new ArgumentException("--face-diagnostics exige --faces-only.");
 
+        if ((o.SaveFaceCache || o.ForceFaceDetection) && !o.FacesOnly && !o.DetectFaces)
+            throw new ArgumentException("Les options de cache exigent --faces-only ou --detect-faces.");
+        if (o.SaveFaceCache && o.DryRun)
+            throw new ArgumentException("--save-face-cache est incompatible avec --dry-run.");
+        if (o.Naming is not ("stem" or "append"))
+            throw new ArgumentException("--sidecar-naming doit être stem ou append.");
+
         var url = o.FacesOnly ? null : AnalysisDefaults.ValidateEndpoint(o.Url, o.Naming, o.Timeout, o.ContextWindow);
         var files = ImageSelection.Enumerate(o.Directory, stop.Token, o.Recursive,
             o.IncludeExtensions, o.ExcludeExtensions, o.IncludePattern, o.ExcludePattern, thumbnails);
 
+        var cache = new XmpFaceCache(o.Naming == "append");
+        using var detector = o.DetectFaces || o.FacesOnly
+            ? new CachedFaceDetector<YuNetFaceDetector>(cache, YuNetFaceDetector.Identity(), () => new(),
+                o.ForceFaceDetection, Console.Error.WriteLine) : null;
+
         if (o.FacesOnly)
         {
-            using var standalone = files.Length == 0 ? null : new YuNetFaceDetector();
-            IReadOnlyList<FaceDetectionOutcome> results = standalone is null ? [] :
-                await new FaceDetectionService(standalone).DetectAsync(files, stop.Token);
+            var results = (await new FaceDetectionService(detector!).DetectAsync(files, stop.Token)).ToArray();
+            int saved = 0, unchanged = 0, saveErrors = 0;
+            if (o.SaveFaceCache)
+            {
+                foreach (var item in results)
+                {
+                    if (item.Detection is not { } photo) continue;
+                    try
+                    {
+                        if ((await cache.SaveAsync(photo, stop.Token)).Changed) saved++;
+                        else unchanged++;
+                    }
+                    catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or System.Xml.XmlException)
+                    {
+                        saveErrors++;
+                        Console.Error.WriteLine($"{item.Path} : sauvegarde du cache XMP : {ex.Message}");
+                    }
+                }
+            }
             var successful = results.Where(item => item.Detection is not null).ToArray();
             if (o.FaceDiagnostics is { } output)
             {
@@ -51,17 +79,18 @@ static async Task<int> Run(Options o)
                     if (dir.Exists && dir.Attributes.HasFlag(FileAttributes.ReparsePoint))
                         throw new IOException($"Lien interdit dans le répertoire de diagnostic : {dir.FullName}");
                 Directory.CreateDirectory(destination);
-                for (int i = 0; i < results.Count; i++)
+                for (int i = 0; i < results.Length; i++)
                     if (results[i].Detection is { } photo)
                         await FaceDiagnosticWriter.WriteAsync(photo, Path.Combine(destination, $"face-{i + 1:D6}.svg"), stop.Token);
             }
             Console.WriteLine(JsonSerializer.Serialize(new
             {
-                Photos = results.Count, Successful = successful.Length, WithFaces = successful.Count(item => item.Detection!.Faces.Count != 0),
+                Photos = results.Length, Successful = successful.Length, WithFaces = successful.Count(item => item.Detection!.Faces.Count != 0),
                 WithoutFaces = successful.Count(item => item.Detection!.Faces.Count == 0),
-                Failed = results.Count - successful.Length, Faces = successful.Sum(item => item.Detection!.Faces.Count), Results = results
+                Failed = results.Length - successful.Length, Faces = successful.Sum(item => item.Detection!.Faces.Count), Results = results,
+                Reused = detector!.Reused, Inferred = detector.Inferred, Saved = saved, Unchanged = unchanged, SaveErrors = saveErrors
             }));
-            return successful.Length == results.Count ? 0 : 1;
+            return successful.Length == results.Length && saveErrors == 0 ? 0 : 1;
         }
 
         // Log count of retained images
@@ -76,7 +105,6 @@ static async Task<int> Run(Options o)
         var key = RunConfigurationKey.Create(o.Directory, o.Model, url!, o.Instruction, o.ContextBatchChars,
             o.ContextWindow, o.Naming, o.IncludeExtensions, o.ExcludeExtensions, o.IncludePattern, o.ExcludePattern, o.Recursive);
 
-        using var detector = o.DetectFaces ? new YuNetFaceDetector() : null;
         var extensions = ImageSelection.ExtensionsForStateValidation;
         var statePath = StateSession.Resolve(o.State, o.Directory, extensions);
         using var session = await StateSession.OpenActiveAsync(statePath, key, o.Force, factory, files, extensions, stop.Token);
@@ -87,7 +115,8 @@ static async Task<int> Run(Options o)
         // Initialize CatalogPipeline with factory, Ollama client, and console logger
         var pipeline = new CatalogPipeline(factory, new OllamaClient(http, o.Model, o.ContextWindow), Console.WriteLine,
             detector is null ? null : new FaceDetectionService(detector),
-            results => Console.WriteLine($"Détection locale : {results.Count} photos, {results.Sum(item => item.Faces.Count)} visages."));
+            results => Console.WriteLine($"Détection locale : {results.Count} photos, {results.Sum(item => item.Faces.Count)} visages."),
+            o.SaveFaceCache ? async (photo, ct) => { await cache.SaveAsync(photo, ct); } : null);
 
         // Execute the main catalog processing pipeline
         if (session.State.Photos.Count > 0) Console.WriteLine($"Reprise du traitement précédent : {session.Path}");

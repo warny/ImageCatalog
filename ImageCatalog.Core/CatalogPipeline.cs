@@ -9,7 +9,8 @@ namespace ImageCatalog.Core;
 /// Reads images, analyzes them with an AI model, and writes metadata to XMP sidecar files.
 /// </summary>
 public sealed class CatalogPipeline(IImageFileFactory factory, IPhotoIntelligence ai, Action<string>? log = null,
-    FaceDetectionService? faceDetection = null, Action<IReadOnlyList<PhotoFaceDetection>>? facesDetected = null)
+    FaceDetectionService? faceDetection = null, Action<IReadOnlyList<PhotoFaceDetection>>? facesDetected = null,
+    Func<PhotoFaceDetection, CancellationToken, Task>? saveFace = null)
 {
     /// <summary>
     /// Runs the complete image analysis pipeline.
@@ -61,6 +62,9 @@ public sealed class CatalogPipeline(IImageFileFactory factory, IPhotoIntelligenc
             }
             ct.ThrowIfCancellationRequested();
             facesDetected?.Invoke(results);
+            if (!dryRun && saveFace is not null)
+                foreach (var photo in results)
+                    await saveFace(photo, ct);
         }
         var isResuming = state.Photos.Count > 0;
         var reusedWrites = 0;

@@ -25,6 +25,18 @@ if (args is ["--face-benchmark", var sampleDirectory, var edge, var workers])
     return;
 }
 
+if (args is ["--face-cache-benchmark", var sampleSize])
+{
+    await ImageCatalog.Tests.FaceCacheBenchmark.RunAsync(int.Parse(sampleSize));
+    return;
+}
+
+if (args is ["--face-cache-benchmark", var reuseSample, "--reuse-with-save-only"])
+{
+    await ImageCatalog.Tests.FaceCacheBenchmark.RunAsync(int.Parse(reuseSample), reuseOnly: true);
+    return;
+}
+
 if (args is ["--exit-during-write", var folder])
 {
     await ImageCatalog.Tests.RecoveryTests.ExitDuringWriteAsync(folder);
@@ -310,6 +322,7 @@ try
     await factory.Open(pngExifPath).WriteMetadataAsync(text, new ExifData { ShutterSpeed = exif.ShutterSpeed }, default);
     Assert(XDocument.Load(writer.GetPath(pngExifPath)).Descendants(xmpExif + "ExposureTime").Single().Value == "1/125",
         "XMP exposure without EXIF timestamp");
+    await CheckTitleLengthsAsync(root, exifPath, factory, writer, settings, Assert);
     var exifStore = new StateStore(System.IO.Path.Combine(root, "exif-state.json"));
     var exifState = await exifStore.LoadAsync("exif", default);
     File.Delete(writer.GetPath(exifPath));
@@ -350,12 +363,45 @@ try
     await ImageCatalog.Tests.RecoveryTests.CheckPrimaryExceptionAsync(root, exifPath, Assert);
     await ImageCatalog.Tests.StateStoreRetryTests.RunAsync(root, Assert);
     await ImageCatalog.Tests.FaceTests.RunAsync(root, Assert);
+    await ImageCatalog.Tests.FaceCacheTests.RunAsync(root, Assert);
     if (args.Contains("--checkpoint-benchmark", StringComparer.Ordinal))
         foreach (var size in (int[])[50, 200, 500])
             await ImageCatalog.Tests.RecoveryTests.BenchmarkAsync(root, exifPath, size, Assert);
     Console.WriteLine($"PASS : {checks} vérifications (formats, XMP, pipeline, reprise, échec et HTTP Ollama simulé).");
 }
 finally { Directory.Delete(root, true); }
+
+/// <summary>Verifies exact titles across Ollama, checkpoint resume and XMP.</summary>
+static async Task CheckTitleLengthsAsync(string root, string source, IImageFileFactory factory,
+    XmpSidecarWriter writer, RunSettings settings, Action<bool, string> assert)
+{
+    foreach (var empty in (string[])["", " \t", null!])
+        assert(!new PhotoText(empty, "Description", ["un", "deux", "trois"]).Validate(out _),
+            "Empty, whitespace and null titles are rejected");
+
+    const string unicode = "Été 漢字 🐈 e\u0301";
+    foreach (int length in (int[])[79, 80, 81, 256, 1024])
+    {
+        string title = unicode + new string('x', length - unicode.Length);
+        string photo = Path.Combine(root, $"long-title-{length}.jpg");
+        File.Copy(source, photo);
+        var handler = new FakeHandler(title);
+        using var http = new HttpClient(handler) { BaseAddress = new Uri("http://localhost:11434/") };
+        var pipeline = new CatalogPipeline(factory, new OllamaClient(http, "test-model"));
+        var store = new StateStore(Path.Combine(root, $"long-title-{length}.json"));
+        await pipeline.RunAsync([photo], settings, store, await store.LoadAsync("title", default), true, default);
+        assert(handler.Calls == 3 && handler.TitlePrompts == 2,
+            $"Title length {length} needs exactly one analysis, summary and revision");
+        var checkpoint = await store.LoadAsync("title", default);
+        assert(checkpoint.Photos[photo].Initial.Title == title && checkpoint.Photos[photo].Revised?.Title == title,
+            $"Checkpoint JSON preserves all {length} title characters");
+        await pipeline.RunAsync([photo], settings, store, checkpoint, false, default);
+        assert(handler.Calls == 3, $"Checkpoint resume reuses the {length}-character title");
+        XNamespace dc = "http://purl.org/dc/elements/1.1/";
+        assert(XDocument.Load(writer.GetPath(photo)).Descendants(dc + "title").Single().Value == title,
+            $"XMP preserves all {length} title characters");
+    }
+}
 
 /// <summary>
 /// FakeFactory is a mock implementation of IImageFileFactory for testing the catalog pipeline.
@@ -443,13 +489,17 @@ sealed class FakeAi(List<string> events, bool fail = false) : IPhotoIntelligence
 /// FakeHandler is a mock HTTPMessageHandler that simulates the Ollama API at localhost:11434.
 /// It captures and validates incoming HTTP requests to test image payload handling in catalog processing.
 /// </summary>
-sealed class FakeHandler : HttpMessageHandler
+sealed class FakeHandler(string title = "Photo") : HttpMessageHandler
 {
     /// <summary>
     /// Flag indicating whether an image payload was received in the HTTP request.
     /// Used to verify that images are correctly transmitted during Ollama analysis.
     /// </summary>
     public bool SawImage;
+    /// <summary>Counts requests to detect unnecessary retries and inference during resume.</summary>
+    public int Calls { get; private set; }
+    /// <summary>Counts analysis and revision prompts with the requested title wording.</summary>
+    public int TitlePrompts { get; private set; }
     /// <summary>Captures the EXIF data block for image analysis requests.</summary>
     public string? ExifJson { get; private set; }
 
@@ -465,6 +515,9 @@ sealed class FakeHandler : HttpMessageHandler
         var prompt = message.GetProperty("content").GetString()!;
         const string marker = "MÉTADONNÉES EXIF (JSON) :";
         var exifStart = prompt.IndexOf(marker, StringComparison.Ordinal);
+        Calls++;
+        if (prompt.Contains("\"title\":\"titre factuel et concis\"", StringComparison.Ordinal))
+            TitlePrompts++;
 
         if (images.ValueKind == JsonValueKind.Array)
         {
@@ -480,7 +533,7 @@ sealed class FakeHandler : HttpMessageHandler
 
         string content = prompt.Contains("OBSERVATIONS JSON", StringComparison.Ordinal)
             ? """{"context":"Contexte prudent."}"""
-            : """{"title":"Photo","description":"Description","keywords":["un","deux","trois"]}""";
+            : JsonSerializer.Serialize(new { title, description = "Description", keywords = (string[])["un", "deux", "trois"] });
         return new(HttpStatusCode.OK)
         {
             Content = new StringContent(JsonSerializer.Serialize(new { message = new { content } }),

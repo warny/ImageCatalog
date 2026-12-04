@@ -49,7 +49,7 @@ public partial class App : Application
         var mode = new ImageViewModeViewModel(Path.Combine(dataPath, "gallery-view.txt"), errors);
         var faces = new FaceDetectionCache();
         using var metadata = new MetadataDirectory(new ImageMetadataService(), () => settings.Current.Naming == "append",
-            new DispatcherSynchronizationContext(Dispatcher), errors, originalChanges: faces.InvalidateSources);
+            new DispatcherSynchronizationContext(Dispatcher), errors, originalChanges: faces.InvalidateSources, companionChanges: faces.CompanionsChanged);
         using var gallery = new ImageGalleryViewModel(directory, new GalleryZoom(), new ThumbnailLoader(thumbnails), errors, metadata, mode, faces);
         settings.PropertyChanged += (_, args) =>
         {

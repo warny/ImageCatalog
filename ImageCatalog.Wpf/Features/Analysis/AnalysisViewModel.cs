@@ -100,20 +100,30 @@ public sealed class AnalysisViewModel : ViewModel, IDisposable
             Notify(nameof(StatePath));
         });
         long? faceTicket = request.FacesOnly || request.Preferences.DetectFaces ? faceCache?.Begin(request.Directory) : null;
+        bool hasUiContext = SynchronizationContext.Current is not null;
+        var faces = new Progress<IReadOnlyList<FaceDetectionOutcome>>(batch =>
+        {
+            if (!source.IsCancellationRequested && ReferenceEquals(active, source) && faceTicket is { } ticket)
+                faceCache?.Publish(ticket, batch);
+        });
         IReadOnlyList<FaceDetectionOutcome>? faceResults = null;
         try
         {
-            IProgress<string>? written = request.Preferences.DryRun || request.FacesOnly ? null :
+            IProgress<string>? written = request.Preferences.DryRun ? null :
                 new Progress<string>(path => CompanionWritten?.Invoke(path));
             var displayProgress = new DisplayProgress(progress, written);
             await runner.RunWithFacesAsync(request, displayProgress, ((IProgress<string>)checkpoints).Report,
-                message => Trace.WriteLine(message), batch => faceResults = batch, source.Token);
+                message => Trace.WriteLine(message), batch =>
+                {
+                    faceResults = batch;
+                    if (hasUiContext) ((IProgress<IReadOnlyList<FaceDetectionOutcome>>)faces).Report(batch);
+                }, source.Token);
             var outcome = displayProgress.Outcome;
             if (request.FacesOnly && displayProgress.FaceSummary is { } summary)
             {
                 Progress = summary;
-                Error = summary.FirstFaceError;
-                Message = $"Détection terminée · {summary.Completed - summary.FaceErrors}/{summary.ImageCount} photos · {summary.Faces} visages · {summary.FaceErrors} échecs";
+                Error = summary.FirstFaceError ?? summary.FirstFaceSaveError;
+                Message = $"Détection terminée · {summary.Completed - summary.FaceErrors}/{summary.ImageCount} photos · {summary.Faces} visages · {summary.FaceErrors} échecs de détection · {summary.FaceSaveErrors} échecs de sauvegarde";
                 return;
             }
             if (!request.Preferences.DryRun && !request.FacesOnly)
@@ -156,6 +166,11 @@ public sealed class AnalysisViewModel : ViewModel, IDisposable
         /// <summary>Forwards stage changes immediately and limits within-stage refreshes to ten per second.</summary>
         public void Report(AnalysisProgress update)
         {
+            if (update is { Phase: AnalysisPhase.WriteFaceCache, File: { } faceFile, FileChanged: true })
+            {
+                written?.Report(faceFile);
+                return;
+            }
             if (update.Phase == AnalysisPhase.Complete) FaceSummary = update;
             if (update.Outcome is { } outcome) Outcome = outcome;
             if (update is { Phase: AnalysisPhase.Write, File: { } path, FileChanged: true } && update.Completed > 0)
