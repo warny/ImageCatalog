@@ -21,7 +21,7 @@ internal static partial class Program
         await CheckFaceNavigationAsync(root);
         await CheckFaceTileAsync(root);
         await CheckWatchedRasterInvalidationAsync(root);
-        await CheckWatchedFaceSourcesAsync(root);
+        CheckWatchedFaceSources(root);
         var face = new FaceRectangle(.25f, .25f, .5f, .5f);
         Assert(FaceOverlayLayout.Project(face, 200, 200, 100, 50) == new DisplayFaceBox(50, 75, 100, 50),
             "Landscape face coordinates include vertical letterboxing");
@@ -155,7 +155,7 @@ internal static partial class Program
     }
 
     /// <summary>Checks that watcher invalidation distinguishes companion writes from physical source changes.</summary>
-    private static async Task CheckWatchedFaceSourcesAsync(string root)
+    private static void CheckWatchedFaceSources(string root) => MetadataContext.Run(async ui =>
     {
         var folder = Directory.CreateDirectory(Path.Combine(root, "face-watcher")).FullName;
         var path = Path.Combine(folder, "photo.jpg");
@@ -164,7 +164,7 @@ internal static partial class Program
         var cache = new FaceDetectionCache();
         cache.Publish(cache.Begin(folder), [new(path, Detection(path, stamp), null)]);
         var notified = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        using var metadata = new MetadataDirectory(new ImageMetadataService(), () => true, new MetadataContext(),
+        using var metadata = new MetadataDirectory(new ImageMetadataService(), () => true, ui,
             originalChanges: (directory, changes) =>
             {
                 cache.InvalidateSources(directory, changes);
@@ -172,7 +172,7 @@ internal static partial class Program
             });
         metadata.Open(new(folder, [path]));
         await metadata.Indexing!;
-        File.WriteAllText(path + ".xmp", "<xmp/>");
+        File.WriteAllText(Path.ChangeExtension(path, ".xmp"), "<xmp/>");
         await WaitForMetadataAsync(() => metadata.For(path).HasXmp);
         Assert(!notified.Task.IsCompleted && cache.Find(path, stamp) is not null,
             "An XMP notification does not evict detection data");
@@ -180,7 +180,7 @@ internal static partial class Program
         await notified.Task.WaitAsync(TimeSpan.FromSeconds(5));
         Assert(SourceStamp.Read(path) == stamp && cache.Find(path, stamp) is null,
             "The filesystem watcher evicts face geometry even when the source stamp is unchanged");
-    }
+    });
 
     /// <summary>Provides labelled pixels for the source eviction test.</summary>
     private sealed class FaceRasterProvider(Func<ThumbnailRequest, ThumbnailResult<string>?> read) : IThumbnailProvider<string>
