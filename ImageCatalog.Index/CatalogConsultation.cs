@@ -83,7 +83,7 @@ public sealed partial class CatalogStore : ICatalogPeopleReader
 
     /// <inheritdoc />
     public IReadOnlyList<IndexedPhotograph> PersonPhotographs(Guid personId, long afterRowId = 0, int limit = 100) =>
-        Search(new(PersonIds: [personId], AfterRowId: afterRowId, Limit: limit));
+        Search(new(PersonIds: [personId], AfterRowId: afterRowId, Limit: limit), includeHistoricalAssociations: true);
 
     /// <summary>Validates an offset page.</summary>
     private static void ValidatePage(int offset, int limit)

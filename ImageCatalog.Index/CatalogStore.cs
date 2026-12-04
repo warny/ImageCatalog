@@ -7,7 +7,7 @@ namespace ImageCatalog.Index;
 /// <summary>Opens short-lived, independently configured SQLite connections for a validated catalog.</summary>
 public sealed partial class CatalogStore : IPhotographCatalog
 {
-    public const int SchemaVersion = 3;
+    public const int SchemaVersion = 4;
     public const int ApplicationId = 0x494D4341;
     public string Path { get; }
     public Guid CatalogId { get; private set; }
@@ -33,9 +33,7 @@ public sealed partial class CatalogStore : IPhotographCatalog
             if ((string?)Scalar(db, null, "PRAGMA journal_mode=WAL") != "wal")
                 throw new InvalidDataException("Le journal WAL du catalogue n’a pas pu être activé.");
             using var tx = db.BeginTransaction();
-            ApplyScript(db, tx, 1);
-            ApplyScript(db, tx, 2);
-            ApplyScript(db, tx, 3);
+            for (int version = 1; version <= SchemaVersion; version++) ApplyScript(db, tx, version);
             Execute(db, tx, $"PRAGMA application_id={ApplicationId}; PRAGMA user_version={SchemaVersion};");
             Execute(db, tx, "INSERT INTO CatalogInfo VALUES($id,1,$name,$version,$utc,$utc)",
                 ("$id", Bytes(store.CatalogId)), ("$name", name), ("$version", SchemaVersion), ("$utc", Now()));
@@ -54,29 +52,17 @@ public sealed partial class CatalogStore : IPhotographCatalog
     {
         var store = new CatalogStore(ValidatePath(path));
         using var db = store.Connect(readOnly: true);
-        if (Long(db, null, "PRAGMA application_id") != ApplicationId)
-            throw new InvalidDataException("Ce fichier SQLite n’est pas un catalogue ImageCatalog.");
-        var version = Long(db, null, "PRAGMA user_version");
-        if (version is < 1 or > SchemaVersion)
-            throw new InvalidDataException($"Version du catalogue non prise en charge : {version}.");
-        if (Long(db, null, """
-            SELECT count(*) FROM sqlite_schema WHERE name IN ('CatalogInfo','StorageRoot','Photograph','Detection',
-            'FaceOccurrence','FacePortrait','Person','PersonName','PersonAssociation','Keyword','PhotographKeyword',
-            'PhotographSearch') AND type='table'
-            """) != 12)
-            throw new InvalidDataException("Tables du catalogue incomplètes.");
-        if (Scalar(db, null, "SELECT CatalogId FROM CatalogInfo WHERE Singleton=1 AND SchemaVersion=$version",
-            ("$version", version)) is not byte[] { Length: 16 } id)
-            throw new InvalidDataException("Informations de catalogue incohérentes.");
-        _ = Long(db, null, "SELECT count(*) FROM PhotographSearch WHERE PhotographSearch MATCH 'validation'");
-        if (integrityCheck || version < SchemaVersion) ValidateIntegrity(db);
+        using var tx = db.BeginTransaction(deferred: true);
+        var (version, id) = ValidateSchema(db, tx);
+        if (integrityCheck || version < SchemaVersion) ValidateIntegrity(db, tx);
+        tx.Commit();
         if (version < SchemaVersion)
         {
             if (!migrate) throw new InvalidDataException("Le catalogue doit être ouvert hors simulation pour être migré.");
             db.Close();
-            store.Upgrade(Id(id));
+            store.Upgrade(id);
         }
-        store.CatalogId = Id(id);
+        store.CatalogId = id;
         return store;
     }
 
@@ -85,17 +71,17 @@ public sealed partial class CatalogStore : IPhotographCatalog
     {
         using var db = Connect();
         using var tx = db.BeginTransaction();
-        if (Long(db, tx, "PRAGMA application_id") != ApplicationId ||
-            Scalar(db, tx, "SELECT CatalogId FROM CatalogInfo WHERE Singleton=1") is not byte[] id || Id(id) != expectedId)
-            throw new InvalidDataException("Le catalogue a changé avant sa migration.");
-        var version = Long(db, tx, "PRAGMA user_version");
+        var (version, id) = ValidateSchema(db, tx);
+        if (id != expectedId) throw new InvalidDataException("Le catalogue a changé avant sa migration.");
+        ValidateIntegrity(db, tx);
         if (version == SchemaVersion) return;
-        if (version is < 1 or > SchemaVersion || Long(db, tx, "SELECT SchemaVersion FROM CatalogInfo") != version)
-            throw new InvalidDataException("Version de migration inattendue.");
         for (int next = (int)version + 1; next <= SchemaVersion; next++) ApplyScript(db, tx, next);
         Execute(db, tx, "UPDATE CatalogInfo SET SchemaVersion=$version,ModifiedUtc=$utc",
             ("$version", SchemaVersion), ("$utc", Now()));
         Execute(db, tx, $"PRAGMA user_version={SchemaVersion}");
+        if (ValidateSchema(db, tx) != (SchemaVersion, expectedId))
+            throw new InvalidDataException("Informations de catalogue incohérentes après migration.");
+        ValidateIntegrity(db, tx);
         tx.Commit();
     }
 
@@ -169,10 +155,10 @@ public sealed partial class CatalogStore : IPhotographCatalog
     }
 
     /// <summary>Checks database pages and all foreign-key relationships.</summary>
-    private static void ValidateIntegrity(SqliteConnection db)
+    private static void ValidateIntegrity(SqliteConnection db, SqliteTransaction tx)
     {
-        if ((string?)Scalar(db, null, "PRAGMA quick_check") != "ok" ||
-            Scalar(db, null, "PRAGMA foreign_key_check") is not null)
+        if ((string?)Scalar(db, tx, "PRAGMA quick_check") != "ok" ||
+            Scalar(db, tx, "PRAGMA foreign_key_check") is not null)
             throw new InvalidDataException("Le catalogue SQLite est corrompu ou incohérent.");
     }
 

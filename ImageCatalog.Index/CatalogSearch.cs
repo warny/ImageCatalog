@@ -11,12 +11,15 @@ public sealed partial class CatalogStore
             coalesce(p.Description,'') || ' ' || coalesce(p.DefaultDescription,''),
             coalesce((SELECT group_concat(k.OriginalName,' ') FROM PhotographKeyword k WHERE k.PhotographId=p.PhotographId),''),
             coalesce((SELECT group_concat(n.DisplayName,' ') FROM PersonName n WHERE n.PersonId IN
-                (SELECT a.PersonId FROM PersonAssociation a WHERE a.PhotographId=p.PhotographId)),'')
+                (SELECT a.PersonId FROM ApplicablePersonAssociation a WHERE a.PhotographId=p.PhotographId)),'')
         FROM Photograph p
         """;
 
     /// <inheritdoc />
-    public IReadOnlyList<IndexedPhotograph> Search(PhotographQuery query)
+    public IReadOnlyList<IndexedPhotograph> Search(PhotographQuery query) => Search(query, includeHistoricalAssociations: false);
+
+    /// <summary>Runs a current search or an explicitly historical person consultation.</summary>
+    private IReadOnlyList<IndexedPhotograph> Search(PhotographQuery query, bool includeHistoricalAssociations)
     {
         if (query.Limit is < 1 or > 1000 || query.AfterRowId < 0)
             throw new ArgumentOutOfRangeException(nameof(query), "Pagination du catalogue invalide.");
@@ -42,8 +45,9 @@ public sealed partial class CatalogStore
                 EXISTS(SELECT 1 FROM PhotographKeyword pk JOIN Keyword k USING(KeywordId)
                      WHERE pk.PhotographId=p.PhotographId AND k.NormalizedName=$filter)
                 """, KeywordKey(keyword));
+        string associations = includeHistoricalAssociations ? "PersonAssociation" : "ApplicablePersonAssociation";
         foreach (var personId in (query.PersonIds ?? []).Take(64))
-            Apply("EXISTS(SELECT 1 FROM PersonAssociation a WHERE a.PhotographId=p.PhotographId AND a.PersonId=$filter)", Bytes(personId));
+            Apply($"EXISTS(SELECT 1 FROM {associations} a WHERE a.PhotographId=p.PhotographId AND a.PersonId=$filter)", Bytes(personId));
         if (query.Keywords?.Count > 64 || query.PersonIds?.Count > 64)
             throw new ArgumentException("Au maximum 64 filtres de chaque type sont acceptés.");
 
@@ -96,6 +100,14 @@ public sealed partial class CatalogStore
         Execute(db, tx, "DELETE FROM PhotographSearch WHERE rowid=(SELECT PhotographRowId FROM Photograph WHERE PhotographId=$id)", ("$id", id));
         Execute(db, tx, "INSERT INTO PhotographSearch(rowid,FileName,Title,Description,Keywords,Persons) " + SearchProjection +
             " WHERE p.PhotographId=$id", ("$id", id));
+    }
+
+    /// <summary>Refreshes names after detection changes only for photos with face associations.</summary>
+    private static void RefreshOccurrenceSearch(SqliteConnection db, SqliteTransaction tx, Guid photographId)
+    {
+        if (Scalar(db, tx, "SELECT 1 FROM PersonAssociation WHERE PhotographId=$id AND FaceOccurrenceId IS NOT NULL LIMIT 1",
+            ("$id", Bytes(photographId))) is not null)
+            RefreshSearch(db, tx, photographId);
     }
 
     /// <summary>Refreshes all photographs explicitly associated with one person.</summary>

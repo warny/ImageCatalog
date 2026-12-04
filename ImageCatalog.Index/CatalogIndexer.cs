@@ -172,8 +172,7 @@ public sealed class CatalogIndexer(CatalogStore store, StorageRoot root, bool ap
             availability = PhotographAvailability.Unavailable;
         }
         // Indexing must verify the stored content hash before a pending explicit move becomes current.
-        if (previous is { Availability: PhotographAvailability.Unavailable, MetadataState: CatalogMetadataState.Changed,
-            ContentHash: not null, CurrentDetectionId: not null }) return previous.Availability;
+        if (previous.ContentVerificationPending) return previous.Availability;
         if (availability != previous.Availability) catalog.SetAvailability(previous.PhotographId, availability, previous.Revision);
         return availability;
     }
@@ -212,7 +211,7 @@ public sealed class CatalogIndexer(CatalogStore store, StorageRoot root, bool ap
                     throw new IOException("Lien interdit pour le compagnon XMP.");
                 companionStamp = SourceStamp.Read(companion.Selected!);
             }
-            if (!reread && previous is { Availability: PhotographAvailability.Available } && previous.Stamp == stamp &&
+            if (!reread && previous is { Availability: PhotographAvailability.Available, ContentVerificationPending: false } && previous.Stamp == stamp &&
                 previous.MetadataState == state && previous.XmpPath == companionPath && previous.XmpStamp == companionStamp &&
                 previous.TechnicalState == 1 && state is CatalogMetadataState.Valid or CatalogMetadataState.Absent)
                 return (previous.PhotographId, false, stamp, new(companion, companionStamp, previous.XmpHash, null));
@@ -233,8 +232,7 @@ public sealed class CatalogIndexer(CatalogStore store, StorageRoot root, bool ap
         }
 
         bool? continuesMoved = null;
-        if (previous is { Availability: PhotographAvailability.Unavailable, MetadataState: CatalogMetadataState.Changed,
-            ContentHash: { } proof })
+        if (previous is { ContentVerificationPending: true, ContentHash: { } proof })
         {
             var identity = CatalogStore.TryReadIdentity(path);
             if (identity is null || identity.Value.Stamp != stamp)

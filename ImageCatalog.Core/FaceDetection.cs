@@ -130,7 +130,11 @@ public sealed record CatalogPerson([property: System.Text.Json.Serialization.Jso
 /// <summary>A confirmed photo annotation, optionally attached to a particular persistent occurrence.</summary>
 public sealed record ConfirmedPersonAssociation([property: System.Text.Json.Serialization.JsonPropertyName("Id")] Guid PersonAssociationId,
     Guid PhotographId, Guid PersonId,
-    [property: System.Text.Json.Serialization.JsonPropertyName("OccurrenceId")] string? FaceOccurrenceId);
+    [property: System.Text.Json.Serialization.JsonPropertyName("OccurrenceId")] string? FaceOccurrenceId)
+{
+    /// <summary>Indicates whether the confirmation applies to the current indexed content.</summary>
+    public bool AppliesToCurrentContent { get; init; } = true;
+}
 
 /// <summary>Reads confirmed annotations for a photo independently of the persistence technology.</summary>
 public interface IPersonAssociationReader

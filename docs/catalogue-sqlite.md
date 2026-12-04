@@ -2,7 +2,8 @@
 
 Le [script initial](../ImageCatalog.Index/Migrations/001.sql) et la
 [migration 002](../ImageCatalog.Index/Migrations/002.sql), puis la
-[migration 003](../ImageCatalog.Index/Migrations/003.sql), définissent le schéma v3. Les identifiants métier (`BLOB` de 16 octets) sont encodés en ordre réseau
+[migration 003](../ImageCatalog.Index/Migrations/003.sql) et la
+[migration 004](../ImageCatalog.Index/Migrations/004.sql) définissent le schéma v4. Les identifiants métier (`BLOB` de 16 octets) sont encodés en ordre réseau
 RFC 9562. Les identifiants techniques entiers sont propres à la base. Les chemins
 relatifs suivent la casse native de l’OS. Les ticks de l’original et du XMP sont
 stockés indépendamment. Les dates de prise de vue EXIF n’acquièrent pas de fuseau.
@@ -30,6 +31,8 @@ erDiagram
         integer TechnicalState
         integer CurrentDetectionDependsOnXmp
         blob CurrentDetectionXmpHash
+        integer ContentVersion
+        integer ContentVerificationPending
     }
     ReplacedDetection {
         blob PhotographId PK,FK
@@ -67,6 +70,7 @@ erDiagram
         blob PersonId FK
         blob PhotographId FK
         blob FaceOccurrenceId FK
+        integer ConfirmedContentVersion
     }
     Keyword {
         integer KeywordId PK
@@ -137,3 +141,29 @@ aurait conservé à la fois la longueur et la date du fichier.
 Le contexte nominatif lit dans une même transaction l’identité, la révision
 et les associations confirmées. La vérification de l’original a lieu après la
 lecture SQL. Les clés des noms restent fondées sur leur contenu sémantique.
+
+
+La migration 004 ajoute une version du contenu et un indicateur de vérification
+en attente à la photographie. `ConfirmedContentVersion` est renseigné par
+confirmation explicite pour une association sans occurrence. Les anciennes
+associations restent consultables avec cette valeur à NULL, car le catalogue
+ne possède pas de preuve du contenu auquel elles s’appliquaient. Les
+associations à des occurrences continuent de suivre la détection courante.
+
+La vue `ApplicablePersonAssociation` fournit la règle commune du contexte
+Ollama, du champ `Persons` de FTS5 et des filtres par personne. La migration
+recalcule ce champ à partir des associations applicables. Les requêtes de
+consultation peuvent lire les associations historiques et leur statut.
+
+Les déplacements comparent le SHA-256 lorsque la continuité doit être prouvée.
+Une destination en attente avec une empreinte de référence conserve la version
+mais suspend son applicabilité jusqu’à une réindexation vérifiée. La migration
+conserve aussi les vérifications de destination déjà en attente en v3. Le chemin
+rapide garde l’empreinte taille/date et peut manquer un remplacement préservant
+ces deux attributs. Les vérifications des fichiers et la publication SQLite
+restent distinctes.
+
+L’ouverture valide les structures requises par la version déclarée et compare
+`CatalogInfo.SchemaVersion` à `user_version`. La transaction de migration
+revérifie la structure avant et après transformation et contrôle son intégrité
+avant validation. Une base invalide reste sur disque pour diagnostic.

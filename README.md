@@ -197,7 +197,10 @@ n’ont pas changé. Utilisez `--rebuild-catalog-search` pour reconstruire FTS5.
 Les dossiers imbriqués réutilisent les identifiants déjà enregistrés.
 La commande `--estimate-detection-cleanup` estime l’historique supprimable
 avant l’action explicite `--prune-detections`. Une ouverture normale migre
-les catalogues SQLite v1 et v2 vers le schéma v3 en conservant leurs données.
+les catalogues SQLite v1 à v3 vers le schéma v4 en conservant leurs données.
+Les associations à une photo entière suivent la version de son contenu.
+Une association héritée sans occurrence reste consultable et demande une
+confirmation explicite avant d’alimenter les recherches et le contexte Ollama.
 Un cache XMP déjà remplacé reste historique lors de la réindexation.
 L’import explicite permet de sélectionner à nouveau cette version.
 Le [schéma](docs/catalogue-sqlite.md) et les

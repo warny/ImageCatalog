@@ -8,7 +8,7 @@ public sealed record StorageRoot(long StorageRootId, string RootPath);
 
 /// <summary>Technical state used for incremental comparison.</summary>
 internal sealed record IndexedSource(Guid PhotographId, SourceStamp Stamp, string? XmpPath, SourceStamp? XmpStamp,
-    CatalogMetadataState MetadataState, PhotographAvailability Availability, long? CurrentDetectionId, long Revision, bool DependsOnXmp, int TechnicalState, byte[]? XmpHash, byte[]? BoundXmpHash, byte[]? ContentHash);
+    CatalogMetadataState MetadataState, PhotographAvailability Availability, long? CurrentDetectionId, long Revision, bool DependsOnXmp, int TechnicalState, byte[]? XmpHash, byte[]? BoundXmpHash, byte[]? ContentHash, bool ContentVerificationPending);
 
 /// <summary>Displays independent original and companion observations prepared outside the database.</summary>
 internal sealed record PhotographUpdate(SourceStamp Stamp, CatalogMetadataState MetadataState, string? CompanionPath,
@@ -49,14 +49,61 @@ public sealed partial class CatalogStore
         newPath = System.IO.Path.TrimEndingDirectorySeparator(System.IO.Path.GetFullPath(newPath));
         var original = Roots().FirstOrDefault(root => root.StorageRootId == storageRootId)
             ?? throw new InvalidOperationException("Racine inconnue.");
+        if (PathKey(original.RootPath) == PathKey(newPath)) return;
+        var proofs = ReadRootContinuityCandidates(storageRootId).Select(photo =>
+        {
+            var hash = photo.Hash;
+            if (hash is null && TryReadIdentity(System.IO.Path.Combine(original.RootPath, photo.RelativePath)) is { } source &&
+                source.Stamp == photo.Stamp) hash = source.Hash;
+            return (photo.Id, photo.Revision, Hash: hash);
+        }).ToArray();
         Write((db, tx) =>
         {
             if (Execute(db, tx, "UPDATE StorageRoot SET RootPath=$path,PathKey=$key,LastAvailableUtc=NULL WHERE StorageRootId=$root AND PathKey=$old",
                 ("$path", newPath), ("$key", PathKey(newPath)), ("$root", storageRootId), ("$old", PathKey(original.RootPath))) != 1)
                 throw StaleObservation();
+            // Recheck the affected rows in case an association or source changed while reading files.
+            var latest = ReadRootContinuityCandidates(storageRootId, db, tx);
+            if (!latest.Select(photo => (photo.Id, photo.Revision)).SequenceEqual(proofs.Select(photo => (photo.Id, photo.Revision))))
+                throw StaleObservation();
+            foreach (var proof in proofs)
+            {
+                Execute(db, tx, """
+                    UPDATE Photograph SET ContentVerificationPending=$pending,ContentHash=$hash,
+                        ContentVersion=ContentVersion+CASE WHEN $pending=0 THEN 1 ELSE 0 END
+                    WHERE PhotographId=$id
+                    """, ("$pending", proof.Hash is null ? 0 : 1), ("$hash", proof.Hash), ("$id", Bytes(proof.Id)));
+                RefreshSearch(db, tx, proof.Id);
+            }
             Execute(db, tx, "UPDATE Photograph SET Availability=2,Revision=Revision+1 WHERE StorageRootId=$root", ("$root", storageRootId));
             return true;
         });
+    }
+
+    /// <summary>Finds photos whose whole-image confirmations require proof when changing root.</summary>
+    private IReadOnlyList<(Guid Id, string RelativePath, long Revision, SourceStamp Stamp, byte[]? Hash)> ReadRootContinuityCandidates(long rootId)
+    {
+        using var db = Connect(readOnly: true);
+        return ReadRootContinuityCandidates(rootId, db, null);
+    }
+
+    /// <summary>Reads root continuity candidates from the caller's SQLite snapshot.</summary>
+    private static IReadOnlyList<(Guid Id, string RelativePath, long Revision, SourceStamp Stamp, byte[]? Hash)> ReadRootContinuityCandidates(
+        long rootId, SqliteConnection db, SqliteTransaction? tx)
+    {
+        using var cmd = Command(db, tx, """
+            SELECT p.PhotographId,p.RelativePath,p.Revision,p.FileLength,p.LastWriteUtc,p.ContentHash
+            FROM Photograph p WHERE p.StorageRootId=$root AND EXISTS (
+                SELECT 1 FROM PersonAssociation a WHERE a.PhotographId=p.PhotographId
+                AND a.ConfirmedContentVersion=p.ContentVersion
+            ) ORDER BY p.PhotographId
+            """, [("$root", rootId)]);
+        using var rows = cmd.ExecuteReader();
+        var result = new List<(Guid, string, long, SourceStamp, byte[]?)>();
+        while (rows.Read())
+            result.Add((Id((byte[])rows[0]), rows.GetString(1), rows.GetInt64(2),
+                new(rows.GetInt64(3), rows.GetInt64(4)), rows.IsDBNull(5) ? null : (byte[])rows[5]));
+        return result;
     }
 
     /// <summary>Records a user-confirmed move without merging copies or guessing from file dates.</summary>
@@ -93,12 +140,14 @@ public sealed partial class CatalogStore
                     MetadataState=5,TechnicalState=CASE WHEN $keep OR $verified THEN TechnicalState ELSE 0 END,
                     CurrentDetectionId=CASE WHEN $keep THEN CurrentDetectionId END,
                     CurrentDetectionDependsOnXmp=0,Revision=Revision+1,
-                    ContentHash=CASE WHEN $keep OR $verified THEN $hash END,
+                    ContentHash=CASE WHEN $pending OR $verified THEN $hash END,
+                    ContentVerificationPending=$pending,
+                    ContentVersion=ContentVersion+CASE WHEN $pending OR $verified THEN 0 ELSE 1 END,
                     FileLength=coalesce($length,FileLength),LastWriteUtc=coalesce($stamp,LastWriteUtc)
                 WHERE PhotographId=$id
                 """, ("$root", newRoot.StorageRootId), ("$relative", newRelativePath), ("$key", PathKey(newRelativePath)),
                 ("$name", System.IO.Path.GetFileName(newRelativePath)), ("$id", Bytes(photographId)),
-                ("$keep", keepIndependent ? 1 : 0), ("$verified", verified ? 1 : 0), ("$hash", hash),
+                ("$keep", keepIndependent ? 1 : 0), ("$verified", verified ? 1 : 0), ("$pending", pending ? 1 : 0), ("$hash", hash),
                 ("$length", verified ? target!.Value.Stamp.Length : null), ("$stamp", verified ? target!.Value.Stamp.ModifiedTicks : null)) != 1)
                 throw new InvalidOperationException("Photographie inconnue.");
             RefreshSearch(db, tx, photographId);
@@ -182,14 +231,14 @@ public sealed partial class CatalogStore
     private static IndexedSource? Find(SqliteConnection db, SqliteTransaction? tx, StorageRoot root, string relative)
     {
         using var cmd = Command(db, tx, """
-            SELECT PhotographId,FileLength,LastWriteUtc,XmpRelativePath,XmpFileLength,XmpLastWriteUtc,MetadataState,Availability,CurrentDetectionId,Revision,CurrentDetectionDependsOnXmp,TechnicalState,XmpContentHash,CurrentDetectionXmpHash,ContentHash
+            SELECT PhotographId,FileLength,LastWriteUtc,XmpRelativePath,XmpFileLength,XmpLastWriteUtc,MetadataState,Availability,CurrentDetectionId,Revision,CurrentDetectionDependsOnXmp,TechnicalState,XmpContentHash,CurrentDetectionXmpHash,ContentHash,ContentVerificationPending
             FROM Photograph WHERE StorageRootId=$root AND PathKey=$key
             """, [("$root", root.StorageRootId), ("$key", PathKey(relative))]);
         using var row = cmd.ExecuteReader();
         return !row.Read() ? null : new(Id((byte[])row[0]), new(row.GetInt64(1), row.GetInt64(2)),
             Text(row, 3), row.IsDBNull(4) ? null : new(row.GetInt64(4), row.GetInt64(5)),
             (CatalogMetadataState)row.GetInt32(6), (PhotographAvailability)row.GetInt32(7), Integer(row, 8), row.GetInt64(9), row.GetBoolean(10), row.GetInt32(11),
-            row.IsDBNull(12) ? null : (byte[])row[12], row.IsDBNull(13) ? null : (byte[])row[13], row.IsDBNull(14) ? null : (byte[])row[14]);
+            row.IsDBNull(12) ? null : (byte[])row[12], row.IsDBNull(13) ? null : (byte[])row[13], row.IsDBNull(14) ? null : (byte[])row[14], row.GetBoolean(15));
     }
 
     /// <summary>Writes prepared metadata and refreshes the text index atomically.</summary>
@@ -213,6 +262,10 @@ public sealed partial class CatalogStore
                         THEN CurrentDetectionId ELSE NULL END,
                     ContentHash=CASE WHEN $continuity=1 OR ($continuity IS NULL AND FileLength=excluded.FileLength AND LastWriteUtc=excluded.LastWriteUtc)
                         THEN ContentHash ELSE NULL END,
+                    ContentVersion=ContentVersion+CASE
+                        WHEN $continuity=1 OR ($continuity IS NULL AND FileLength=excluded.FileLength AND LastWriteUtc=excluded.LastWriteUtc)
+                        THEN 0 ELSE 1 END,
+                    ContentVerificationPending=0,
                     Width=CASE WHEN $technical=1 THEN excluded.Width ELSE Width END,
                     Height=CASE WHEN $technical=1 THEN excluded.Height ELSE Height END,
                     CurrentDetectionDependsOnXmp=CASE WHEN $continuity=1 OR ($continuity IS NULL AND FileLength=excluded.FileLength AND LastWriteUtc=excluded.LastWriteUtc)
@@ -303,6 +356,8 @@ public sealed partial class CatalogStore
     {
         var relative = RelativePath(root, path);
         var previous = Find(root, relative) ?? throw new InvalidOperationException("Photographie non indexée.");
+        if (previous.ContentVerificationPending)
+            throw new IOException("Réindexer la destination avant de calculer son empreinte.");
         if (SourceStamp.Read(path) != previous.Stamp) throw new IOException("Original modifié depuis l’indexation.");
         await using var input = File.OpenRead(path);
         var hash = await System.Security.Cryptography.SHA256.HashDataAsync(input, token).ConfigureAwait(false);

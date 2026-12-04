@@ -94,6 +94,7 @@ public sealed partial class CatalogStore
                 UPDATE Photograph SET CurrentDetectionId=$d,CurrentDetectionDependsOnXmp=$depends,CurrentDetectionXmpHash=$hash,Revision=Revision+1
                 WHERE PhotographId=$id
                 """, ("$d", detectionId), ("$depends", detection.Origin == FaceDetectionOrigin.Xmp || detection.XmpDependent ? 1 : 0), ("$hash", xmpHash), ("$id", photo));
+            RefreshOccurrenceSearch(db, tx, photographId);
             return ReadOccurrences(db, tx, detectionId);
         });
     }
@@ -151,10 +152,12 @@ public sealed partial class CatalogStore
         Write((db, tx) =>
         {
             RequireRevision(db, tx, photographId, expectedRevision);
-            return Execute(db, tx, """
+            int changed = Execute(db, tx, """
                 UPDATE Photograph SET CurrentDetectionId=NULL,CurrentDetectionDependsOnXmp=0,CurrentDetectionXmpHash=NULL,Revision=Revision+1
                 WHERE PhotographId=$id AND CurrentDetectionId IS NOT NULL AND ($all=1 OR CurrentDetectionDependsOnXmp=1)
                 """, ("$id", Bytes(photographId)), ("$all", includeIndependent ? 1 : 0));
+            if (changed != 0) RefreshOccurrenceSearch(db, tx, photographId);
+            return changed;
         });
     }
 

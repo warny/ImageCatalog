@@ -79,28 +79,36 @@ public sealed partial class CatalogStore : IPersonAssociationReader, IPersonAsso
             afterObservation?.Invoke();
             var dependencies = ConfirmedNameDependencies(db, tx, photo.PhotographId);
             var names = dependencies.Select(item => item.Name).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
-            string? key = names.Length == 0 ? null : Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
-                System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(dependencies.Select(item => new
-                { item.PersonAssociationId, item.PersonNameId, item.Name }))));
+            string? key = null;
+            if (names.Length != 0)
+            {
+                var entries = dependencies.Select(item => new { item.PersonAssociationId, item.PersonNameId, item.Name });
+                var wholePhotoVersions = dependencies.Where(item => item.ContentVersion is not null)
+                    .Select(item => new { item.PersonAssociationId, item.ContentVersion }).ToArray();
+                var bytes = wholePhotoVersions.Length == 0
+                    ? System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(entries)
+                    : System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(new { Entries = entries, WholePhotoVersions = wholePhotoVersions });
+                key = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes));
+            }
             return new(photo.Stamp, names, key, photo.PhotographId, root.StorageRootId, relative, photo.Revision, photo.CurrentDetectionId);
         }
         return null;
     }
 
     /// <summary>Returns named associations applicable to the photograph within the same SQL snapshot.</summary>
-    private static IReadOnlyList<(Guid PersonAssociationId, Guid PersonNameId, string Name)> ConfirmedNameDependencies(
+    private static IReadOnlyList<(Guid PersonAssociationId, Guid PersonNameId, string Name, long? ContentVersion)> ConfirmedNameDependencies(
         SqliteConnection db, SqliteTransaction tx, Guid photographId)
     {
         using var cmd = Command(db, tx, """
-            SELECT a.PersonAssociationId,n.PersonNameId,n.DisplayName FROM PersonName n JOIN PersonAssociation a USING(PersonId)
-            WHERE a.PhotographId=$id AND n.IsPrimary=1 AND (a.FaceOccurrenceId IS NULL OR EXISTS(
-                SELECT 1 FROM FaceOccurrence o JOIN Photograph p ON p.CurrentDetectionId=o.DetectionId
-                WHERE o.FaceOccurrenceId=a.FaceOccurrenceId AND p.PhotographId=a.PhotographId))
+            SELECT a.PersonAssociationId,n.PersonNameId,n.DisplayName,stored.ConfirmedContentVersion
+            FROM PersonName n JOIN ApplicablePersonAssociation a USING(PersonId)
+            JOIN PersonAssociation stored USING(PersonAssociationId)
+            WHERE a.PhotographId=$id AND n.IsPrimary=1
             ORDER BY a.PersonAssociationId,n.PersonNameId
             """, [("$id", Bytes(photographId))]);
         using var rows = cmd.ExecuteReader();
-        var result = new List<(Guid, Guid, string)>();
-        while (rows.Read()) result.Add((Id((byte[])rows[0]), Id((byte[])rows[1]), rows.GetString(2)));
+        var result = new List<(Guid, Guid, string, long?)>();
+        while (rows.Read()) result.Add((Id((byte[])rows[0]), Id((byte[])rows[1]), rows.GetString(2), Integer(rows, 3)));
         return result;
     }
 
@@ -134,8 +142,9 @@ public sealed partial class CatalogStore : IPersonAssociationReader, IPersonAsso
         token.ThrowIfCancellationRequested();
         using var db = Connect(readOnly: true);
         using var cmd = Command(db, null, """
-            SELECT PersonAssociationId,PersonId,FaceOccurrenceId FROM PersonAssociation
-            WHERE PhotographId=$photo ORDER BY PersonAssociationId
+            SELECT a.PersonAssociationId,a.PersonId,a.FaceOccurrenceId,current.PersonAssociationId IS NOT NULL
+            FROM PersonAssociation a LEFT JOIN ApplicablePersonAssociation current USING(PersonAssociationId)
+            WHERE a.PhotographId=$photo ORDER BY a.PersonAssociationId
             """, [("$photo", Bytes(photographId))]);
         using var rows = cmd.ExecuteReader();
         var result = new List<ConfirmedPersonAssociation>();
@@ -143,7 +152,7 @@ public sealed partial class CatalogStore : IPersonAssociationReader, IPersonAsso
         {
             token.ThrowIfCancellationRequested();
             result.Add(new(Id((byte[])rows[0]), photographId, Id((byte[])rows[1]),
-                rows.IsDBNull(2) ? null : Id((byte[])rows[2]).ToString("N")));
+                rows.IsDBNull(2) ? null : Id((byte[])rows[2]).ToString("N")) { AppliesToCurrentContent = rows.GetBoolean(3) });
         }
         return Task.FromResult<IReadOnlyList<ConfirmedPersonAssociation>>(result);
     }
@@ -153,11 +162,37 @@ public sealed partial class CatalogStore : IPersonAssociationReader, IPersonAsso
     {
         token.ThrowIfCancellationRequested();
         var face = association.FaceOccurrenceId is { } occurrence ? Bytes(Guid.Parse(occurrence)) : null;
+        var location = face is null ? GetMoveSource(association.PhotographId) : default;
+        if (face is null && SourceStamp.Read(location.AbsolutePath) != location.Stamp)
+            throw StaleObservation();
         Write((db, tx) =>
         {
-            Execute(db, tx, "INSERT INTO PersonAssociation VALUES($id,$person,$photo,$face,0,$stamp,$stamp,$stamp)",
-                ("$id", Bytes(association.PersonAssociationId)), ("$person", Bytes(association.PersonId)), ("$photo", Bytes(association.PhotographId)),
-                ("$face", face), ("$stamp", Now()));
+            var id = Bytes(association.PersonAssociationId);
+            var person = Bytes(association.PersonId);
+            var photo = Bytes(association.PhotographId);
+            var now = Now();
+            long? contentVersion = null;
+            if (face is null)
+            {
+                RequireRevision(db, tx, association.PhotographId, location.Revision);
+                contentVersion = Scalar(db, tx, """
+                    SELECT ContentVersion FROM Photograph WHERE PhotographId=$photo AND Availability=0 AND ContentVerificationPending=0
+                    """, ("$photo", photo)) as long? ?? throw StaleObservation();
+                if (Execute(db, tx, """
+                    UPDATE PersonAssociation SET ConfirmedContentVersion=$version,ConfirmedUtc=$now,ModifiedUtc=$now
+                    WHERE PersonAssociationId=$id AND PersonId=$person AND PhotographId=$photo AND FaceOccurrenceId IS NULL
+                        AND ConfirmedContentVersion IS NOT $version
+                    """, ("$version", contentVersion), ("$now", now), ("$id", id), ("$person", person), ("$photo", photo)) == 1)
+                {
+                    RefreshSearch(db, tx, association.PhotographId);
+                    return true;
+                }
+            }
+            Execute(db, tx, """
+                INSERT INTO PersonAssociation(PersonAssociationId,PersonId,PhotographId,FaceOccurrenceId,Origin,
+                    ConfirmedUtc,CreatedUtc,ModifiedUtc,ConfirmedContentVersion)
+                VALUES($id,$person,$photo,$face,0,$stamp,$stamp,$stamp,$version)
+                """, ("$id", id), ("$person", person), ("$photo", photo), ("$face", face), ("$stamp", now), ("$version", contentVersion));
             RefreshSearch(db, tx, association.PhotographId);
             return true;
         });

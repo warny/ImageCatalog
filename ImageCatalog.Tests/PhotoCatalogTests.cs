@@ -290,6 +290,8 @@ internal static class PhotoCatalogTests
         }
         File.Delete(writer.GetPath(a));
 
+        await pipeline.RunAsync([a, b], settings, checkpoint, await checkpoint.LoadAsync("catalog", default), true, default);
+
         bool replaced = false;
         var sourceChange = new RecordingIntelligence();
         var replacedSource = new CatalogPipeline(factory, sourceChange, confirmedContext: path =>
@@ -315,6 +317,17 @@ internal static class PhotoCatalogTests
             assert(sourceChange.Inputs.Count == 0, "A new original cannot receive context captured for its earlier source");
         }
         await indexer.RunAsync([a, b], default);
+
+        var beforeReplacementResume = ai.Inputs.Count;
+        await pipeline.RunAsync([a, b], settings, checkpoint, await checkpoint.LoadAsync("catalog", default), true, default);
+        assert(ai.Inputs.Count == beforeReplacementResume + 1 &&
+            !ai.Inputs.Last().Contains("Alice 3", StringComparison.Ordinal) &&
+            (await checkpoint.LoadAsync("catalog", default)).Photos[a].ConfirmedContextKey is null &&
+            (await checkpoint.LoadAsync("catalog", default)).Photos[b].ConfirmedContextKey is not null,
+            "The replacement reaches Ollama without the suspended name while the other photo retains its own context");
+        var beforeUnchangedResume = ai.Inputs.Count;
+        await pipeline.RunAsync([a, b], settings, checkpoint, await checkpoint.LoadAsync("catalog", default), true, default);
+        assert(ai.Inputs.Count == beforeUnchangedResume, "The new semantic checkpoints resume without analyzing either photo again");
 
         var interrupted = new CatalogPipeline(factory, ai, confirmedContext: indexer.ConfirmedContext,
             sidecarPublished: (_, _) => throw new IOException("Catalogue indisponible après publication"));

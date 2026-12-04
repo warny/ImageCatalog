@@ -93,6 +93,6 @@ public interface ICatalogPeopleReader
     /// <summary>Pages current or historical relational occurrences without loading BLOBs.</summary>
     IReadOnlyList<CatalogOccurrenceSummary> ListOccurrences(CatalogOccurrenceQuery query);
 
-    /// <summary>Pages distinct photos associated with a person via the stable photo cursor.</summary>
+    /// <summary>Pages distinct photos associated with a person, including historical associations.</summary>
     IReadOnlyList<IndexedPhotograph> PersonPhotographs(Guid personId, long afterRowId = 0, int limit = 100);
 }

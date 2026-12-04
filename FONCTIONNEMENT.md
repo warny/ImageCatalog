@@ -682,16 +682,21 @@ accompagnent le [script SQL versionné](ImageCatalog.Index/Migrations/001.sql).
 La création explicite réserve un nouveau fichier et installe le schéma initial
 dans une transaction. La base contient une seule ligne `CatalogInfo` avec
 `CatalogId` permanent. `application_id` identifie ImageCatalog et `user_version` correspond à la
-version enregistrée dans `CatalogInfo`. Le schéma courant est la version 3.
+version enregistrée dans `CatalogInfo`. Le schéma courant est la version 4.
 La [migration 002](ImageCatalog.Index/Migrations/002.sql) ajoute la révision
 relationnelle, l’état technique et la dépendance au compagnon. La
 [migration 003](ImageCatalog.Index/Migrations/003.sql) ajoute l’empreinte du
 compagnon liée au résultat courant et les clés des détections remplacées.
+La [migration 004](ImageCatalog.Index/Migrations/004.sql) rattache les
+confirmations sans occurrence à une version de contenu et réactualise le champ
+des personnes dans FTS5.
 La mise à niveau est transactionnelle et conserve les identifiants, les lignes
 et les BLOB du brouillon v1. Une simulation
 requiert une base déjà migrée. L’ouverture refuse un fichier absent, étranger,
-corrompu ou d’une version inconnue. La validation vérifie notamment les tables,
-FTS5, `quick_check` et les clés étrangères.
+corrompu ou d’une version inconnue. La validation contrôle les tables, les colonnes déclarées, FTS5 et la
+concordance des versions avant toute migration, puis vérifie la structure cible
+et l’intégrité dans la transaction avant de la valider. Les contrôles incluent
+`quick_check` et les clés étrangères.
 
 WPF mémorise le catalogue validé dans `HKCU\Software\ImageCatalog`, valeur `CatalogPath`
 de type `REG_SZ`. Le menu **Catalogue** propose création, ouverture, indexation
@@ -829,7 +834,28 @@ conserve le précédent. Les noms sont normalisés en Unicode NFC, avec espaces
 uniformisés et casse invariante. Les homonymes restent distincts. L’identifiant
 explicite ou les noms actuels et anciens permettent de proposer des
 correspondances sans les confirmer. Une association confirmée peut porter
-sur toute la photographie ou sur l’une de ses occurrences. La dissociation
+sur toute la photographie ou sur l’une de ses occurrences. Une confirmation
+portant sur la photo entière enregistre la version du contenu indexé. Cette
+version évolue lors d’un remplacement observé de l’original ou d’un changement
+d’emplacement sans preuve de continuité. Elle est indépendante de la révision
+relationnelle, des détections et du XMP. Une nouvelle détection ou un changement
+éditorial du compagnon préserve ces confirmations.
+
+Un déplacement dont les octets sont confirmés conserve la version du contenu.
+Si une empreinte de référence est disponible et que la destination doit encore
+être vérifiée, la réindexation suspend puis rétablit l’applicabilité si le
+SHA-256 correspond. Lors d’un changement de chemin de racine, la vérification
+cible les photos dont une confirmation sans occurrence est liée au contenu.
+L’indexation ordinaire utilise la longueur et la date de modification. Un
+remplacement conservant les deux attributs peut donc rester indétecté.
+Le hachage intégral intervient sur demande ou pour vérifier la continuité d’un
+déplacement.
+
+Toutes les associations restent consultables avec leur statut d’applicabilité.
+Les confirmations sans occurrence héritées des schémas v1 à v3 sont conservées
+sans version de référence. Une confirmation explicite avec le même identifiant
+les rattache au contenu courant disponible et indexé. Cette opération s’applique
+aussi aux associations suspendues après remplacement. La dissociation
 ou la réaffectation explicite retire, si nécessaire, le choix du portrait
 représentatif. L’import complet du vocabulaire des annotations nominatives
 tierces et les retouches de ces annotations restent distincts de cette étape.
@@ -842,14 +868,18 @@ Les filtres relationnels combinent mots-clés exacts, personnes confirmées,
 dates, racine, détection et disponibilité. La pagination utilise un
 `PhotographRowId` strictement croissant. Le titre et la description incluent
 la valeur affichée et la valeur par défaut. Les noms et les alias de personnes
-confirmées restent recherchables, y compris si l’original est hors ligne.
-`--rebuild-catalog-search` reconstruit FTS5 depuis les relations.
+dont la confirmation s’applique au contenu indexé restent recherchables, y
+compris si l’original est hors ligne à son emplacement habituel. Le champ des
+personnes dans FTS5 et les filtres par personne utilisent la même règle que le
+contexte Ollama. Les listes de consultation conservent les associations et les
+occurrences historiques. `--rebuild-catalog-search` reconstruit FTS5 depuis les relations.
 
 Avant Ollama, le pipeline peut lire les noms principaux confirmés de la photo,
-en excluant les associations à une détection devenue historique. Un bloc
+en utilisant les associations applicables à son contenu courant. Un bloc
 JSON distinct de la consigne transporte ces valeurs comme données, avec la
 restriction à la seule photographie annotée. Un hash déterministe par photographie
-englobe les identifiants des associations et des noms ainsi que leurs valeurs.
+englobe les identifiants des associations et des noms, leurs valeurs et la
+version de contenu des confirmations portant sur la photo entière.
 Une transaction de lecture capture ensemble l’identité, la révision, le
 rattachement, la détection courante et les noms confirmés. L’empreinte source
 est vérifiée hors transaction avant la lecture de l’image. Les noms capturés restent stables pendant les appels Ollama. Le
@@ -870,8 +900,11 @@ Une indexation ultérieure réconcilie les données.
 
 Reproduction avec `dotnet run --project ImageCatalog.Tests -c Release -- --photo-catalog-benchmark`.
 Des JPEG synthétiques locaux de 4 000 × 3 000 pixels étaient accompagnés
-d’un XMP structuré. Les résultats suivants proviennent d’un seul passage
-Linux. Ils ne mesurent pas SMB.
+d’un XMP structuré. Les tableaux proviennent d’un passage Linux sur le schéma
+v3. Un nouveau passage sur le schéma v4 a confirmé les mêmes compteurs sur
+100 photos inchangées avec portraits, en 257 ms. La suite couvre aussi la
+réindexation inchangée d’une photo portant une confirmation active. Les
+mesures concernent le stockage local Linux.
 
 | Photos | Création | Première indexation | Transactions SQL cumulées | Réindexation | 20 recherches | Base indexée |
 | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -905,5 +938,7 @@ Références : [FTS5](https://www.sqlite.org/fts5.html),
 [WAL](https://www.sqlite.org/wal.html),
 [API synchrones du fournisseur](https://learn.microsoft.com/dotnet/standard/data/sqlite/async)
 et [sauvegarde](https://learn.microsoft.com/dotnet/standard/data/sqlite/backup).
-Les invariants sont vérifiés dans les tests natifs SQLite indépendamment
-de l’accès aux pages de référence.
+Les tests SQLite rejouent les migrations depuis v1, v2 et v3 avec des données
+et un portrait PNG. Un échec injecté tardivement vérifie le rollback et les
+tests de reprise vérifient que le remplacement d’une photo suspend son nom
+dans Ollama sans recalculer la photo voisine.
