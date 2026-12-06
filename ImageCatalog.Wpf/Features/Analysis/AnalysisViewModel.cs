@@ -1,3 +1,4 @@
+using ImageCatalog.Wpf.Features.PhotoCatalog;
 using ImageCatalog.Wpf.Features.FaceRegions;
 using System.Diagnostics;
 using System.IO;
@@ -44,6 +45,7 @@ public sealed class AnalysisViewModel : ViewModel, IDisposable
     public Command Cancel { get; }
     public bool IsRunning => active is not null;
     public event Action<string>? CompanionWritten;
+    internal event Action<CatalogConnectionException>? CatalogUnavailable;
     public AnalysisProgress? Progress { get; private set; }
     public string? StatePath { get; private set; }
     public string? RunDirectory { get; private set; }
@@ -140,6 +142,7 @@ public sealed class AnalysisViewModel : ViewModel, IDisposable
         catch (Exception ex)
         {
             Trace.TraceError(ex.ToString());
+            if (ex is CatalogConnectionException unavailable) CatalogUnavailable?.Invoke(unavailable);
             Error = Describe(ex);
             Message = request.FacesOnly ? "Échec de la détection." : StatePath is not null
                 ? "Échec de l’analyse. État de reprise conservé." : "Échec de l’analyse";

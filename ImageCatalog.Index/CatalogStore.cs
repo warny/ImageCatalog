@@ -8,6 +8,7 @@ namespace ImageCatalog.Index;
 public sealed partial class CatalogStore : IPhotographCatalog
 {
     public const int SchemaVersion = 4;
+    public const string FileExtension = ".imc";
     public const int ApplicationId = 0x494D4341;
     public string Path { get; }
     public Guid CatalogId { get; private set; }
@@ -23,7 +24,7 @@ public sealed partial class CatalogStore : IPhotographCatalog
     public static CatalogStore Create(string path, string name = "ImageCatalog")
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
-        path = ValidatePath(path);
+        path = ValidatePath(path, newFile: true);
         using (File.Open(path, FileMode.CreateNew, FileAccess.Write, FileShare.None)) { }
         try
         {
@@ -102,7 +103,7 @@ public sealed partial class CatalogStore : IPhotographCatalog
     /// <summary>Creates and validates a coherent online backup without overwriting a destination.</summary>
     public void BackupTo(string destination)
     {
-        destination = ValidatePath(destination);
+        destination = ValidatePath(destination, newFile: true);
         using (File.Open(destination, FileMode.CreateNew, FileAccess.Write, FileShare.None)) { }
         try
         {
@@ -121,6 +122,7 @@ public sealed partial class CatalogStore : IPhotographCatalog
     /// <summary>Opens a validated backup and restores it to a new path.</summary>
     public static CatalogStore Restore(string backup, string destination)
     {
+        destination = ValidatePath(destination, newFile: true);
         Open(backup).BackupTo(destination);
         var restored = Open(destination);
         using var db = restored.Connect();
@@ -163,17 +165,18 @@ public sealed partial class CatalogStore : IPhotographCatalog
     }
 
     /// <summary>Requires a local file and avoids writing through known linked destinations.</summary>
-    private static string ValidatePath(string path)
+    private static string ValidatePath(string path, bool newFile = false)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
         path = System.IO.Path.GetFullPath(path);
+        if (newFile && !System.IO.Path.HasExtension(path)) path += FileExtension;
         if (OperatingSystem.IsWindows() && (path.StartsWith(@"\\", StringComparison.Ordinal) ||
             new DriveInfo(System.IO.Path.GetPathRoot(path)!).DriveType == DriveType.Network))
             throw new IOException("Le catalogue SQLite actif doit être placé sur un disque local.");
         if (File.Exists(path) && File.GetAttributes(path).HasFlag(FileAttributes.ReparsePoint))
             throw new IOException("Lien interdit pour un fichier de catalogue SQLite.");
-        if (System.IO.Path.GetExtension(path) is not (".sqlite" or ".sqlite3" or ".db"))
-            throw new ArgumentException("Extension de catalogue attendue : .sqlite, .sqlite3 ou .db.");
+        if (System.IO.Path.GetExtension(path).ToLowerInvariant() is not (FileExtension or ".sqlite" or ".sqlite3" or ".db"))
+            throw new ArgumentException("Extension de catalogue attendue : .imc (ou .sqlite, .sqlite3, .db pour un ancien catalogue).");
         return path;
     }
 

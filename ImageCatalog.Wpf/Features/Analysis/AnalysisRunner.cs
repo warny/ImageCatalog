@@ -6,6 +6,7 @@ using ImageCatalog.Formats;
 using ImageCatalog.Index;
 using ImageCatalog.Ollama;
 using ImageCatalog.Wpf.Features.Settings;
+using ImageCatalog.Wpf.Features.PhotoCatalog;
 
 namespace ImageCatalog.Wpf.Features.Analysis;
 
@@ -101,7 +102,7 @@ public sealed class AnalysisRunner(
         using var lazyModel = new LazyCatalogDetector<YuNetFaceDetector>(() => new());
         if (preferences.ActiveCatalogPath is { } catalogPath)
         {
-            var catalog = CatalogStore.Open(catalogPath, migrate: !preferences.DryRun);
+            var catalog = CatalogConnectionViewModel.OpenForOperation(catalogPath, migrate: !preferences.DryRun);
             var root = catalog.ResolveRoot(request.Directory, create: !preferences.DryRun, preferences.ActiveStorageRoot);
             if (root is not null)
             {

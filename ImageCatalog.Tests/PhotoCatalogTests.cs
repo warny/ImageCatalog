@@ -12,6 +12,7 @@ internal static class PhotoCatalogTests
     /// <summary>Runs catalog checks independently of Ollama and with a detector that can fail on unintended inference.</summary>
     internal static async Task RunAsync(string temp, Action<bool, string> assert)
     {
+        CheckFileExtensions(temp, assert);
         var folder = Directory.CreateDirectory(Path.Combine(temp, "catalog-data")).FullName;
         var path = Path.Combine(temp, "main.sqlite");
         var missing = Path.Combine(temp, "absent.sqlite");
@@ -369,6 +370,40 @@ internal static class PhotoCatalogTests
         /// <inheritdoc />
         public Task<PhotoText> ReviseAsync(PhotoText original, string context, string instruction, CancellationToken ct) =>
             Task.FromResult(new PhotoText(original.Title, original.Description, original.Keywords));
+    }
+
+    /// <summary>Verifies the official filename and legacy table format through the storage entry points.</summary>
+    private static void CheckFileExtensions(string temp, Action<bool, string> assert)
+    {
+        string basePath = Path.Combine(temp, "official");
+        var catalog = CatalogStore.Create(basePath);
+        assert(catalog.Path == basePath + ".imc" && CatalogStore.Open(catalog.Path).CatalogId == catalog.CatalogId &&
+            CatalogStore.SchemaVersion == 4, "A new catalog defaults to .imc and retains its validated v4 identity");
+        foreach (string extension in (string[])[".IMC", ".sqlite", ".SQLITE3", ".db"])
+        {
+            string copy = Path.Combine(temp, "legacy" + extension);
+            catalog.BackupTo(copy);
+            assert(CatalogStore.Open(copy).CatalogId == catalog.CatalogId && File.Exists(copy),
+                $"An explicitly named {extension} catalog opens without renaming");
+        }
+
+        string backup = Path.Combine(temp, "catalog-backup");
+        catalog.BackupTo(backup);
+        var restored = CatalogStore.Restore(backup + ".imc", Path.Combine(temp, "catalog-restore"));
+        assert(restored.Path.EndsWith(".imc", StringComparison.Ordinal) && restored.CatalogId == catalog.CatalogId,
+            "Backup and restore destinations default to .imc");
+        string invalid = Path.Combine(temp, "foreign.imc");
+        using (var db = new SqliteConnection("Data Source=" + invalid))
+        {
+            db.Open();
+            using var command = db.CreateCommand();
+            command.CommandText = "CREATE TABLE OtherDatabase(Value TEXT)";
+            command.ExecuteNonQuery();
+        }
+        Reject(() => CatalogStore.Open(invalid), "The .imc extension does not bypass SQLite application validation", assert);
+        Reject(() => CatalogStore.Restore(invalid, Path.Combine(temp, "invalid-restore")),
+            "Restoring from a foreign .imc is rejected", assert);
+        assert(!File.Exists(Path.Combine(temp, "invalid-restore.imc")), "A rejected restore does not leave a new catalog");
     }
 
     /// <summary>Asserts that invalid filesystem or database operations fail explicitly.</summary>

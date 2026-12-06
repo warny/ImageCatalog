@@ -28,13 +28,32 @@ public sealed class SettingsViewModel : ViewModel
     }
 
     public CatalogPreferences Current { get; private set; } = new();
+    public bool DetectFaces
+    {
+        get => Current.DetectFaces;
+        set
+        {
+            if (Current.DetectFaces == value) return;
+            SetCurrent(Current with { DetectFaces = value });
+        }
+    }
+
+    /// <summary>Publishes the effective settings and face option from the same snapshot.</summary>
+    private void SetCurrent(CatalogPreferences settings)
+    {
+        bool facesChanged = Current.DetectFaces != settings.DetectFaces;
+        Current = settings;
+        if (facesChanged) Notify(nameof(DetectFaces));
+        Notify(nameof(Current));
+    }
+
     public string? Error { get; private set; }
     public Command Edit { get; }
 
     /// <summary>Loads the local preferences and exposes recoverable configuration errors.</summary>
     public async Task InitializeAsync()
     {
-        try { Current = await store.LoadAsync(); }
+        try { SetCurrent(await store.LoadAsync()); }
         catch (Exception ex) when (DirectorySession.IsFileError(ex) || ex is JsonException)
         {
             Error = $"Préférences indisponibles. {ex.Message}";
@@ -45,10 +64,10 @@ public sealed class SettingsViewModel : ViewModel
     /// <summary>Opens the preferences dialog and applies its result only after it has been saved.</summary>
     private void EditSettings()
     {
-        var editor = new SettingsEditor(Current, store, errors);
+        var initial = Current;
+        var editor = new SettingsEditor(initial, store, errors);
         if (!dialog.Edit(editor) || editor.SavedPreferences is not { } saved) return;
-        Current = saved;
-        Notify(nameof(Current));
+        SetCurrent(saved.DetectFaces == initial.DetectFaces ? saved with { DetectFaces = Current.DetectFaces } : saved);
         Error = null;
         Notify(nameof(Error));
     }
@@ -91,10 +110,20 @@ public sealed class SettingsEditor : ViewModel
     public string TimeoutSeconds { get; set; }
     public string Naming { get; set; }
     public string StatePath { get; set; }
-    public bool DetectFaces { get; set; }
-    public bool SaveFaceCache { get; set; }
-    public bool ForceFaceDetection { get; set; }
-    public bool DryRun { get; set; }
+    private bool detectFaces, saveFaceCache, forceFaceDetection, dryRun;
+    public bool DetectFaces { get => detectFaces; set => SetFlag(ref detectFaces, value); }
+    public bool SaveFaceCache { get => saveFaceCache; set => SetFlag(ref saveFaceCache, value); }
+    public bool ForceFaceDetection { get => forceFaceDetection; set => SetFlag(ref forceFaceDetection, value); }
+    public bool DryRun { get => dryRun; set => SetFlag(ref dryRun, value); }
+
+    /// <summary>Reports a changed checkbox in the settings draft.</summary>
+    private void SetFlag(ref bool field, bool value, [System.Runtime.CompilerServices.CallerMemberName] string? name = null)
+    {
+        if (field == value) return;
+        field = value;
+        Notify(name);
+    }
+
     public bool CanEdit => !saving;
     public string? Error { get; private set; }
     public Command Save { get; }

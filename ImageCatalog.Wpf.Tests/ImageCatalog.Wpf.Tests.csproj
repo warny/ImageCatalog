@@ -24,6 +24,7 @@
     <Compile Include="../ImageCatalog.Wpf/Features/ImageGallery/ImageThumbnailViewModel.cs" Link="Desktop/ImageThumbnailViewModel.cs" />
     <Compile Include="../ImageCatalog.Wpf/Features/ImageGallery/ThumbnailOrientation.cs" Link="Desktop/ThumbnailOrientation.cs" />
     <Compile Include="../ImageCatalog.Wpf/Infrastructure/BoundedLruCache.cs" Link="Desktop/BoundedLruCache.cs" />
+    <Compile Include="../ImageCatalog.Wpf/Features/PhotoCatalog/CatalogConnectionViewModel.cs" Link="Desktop/CatalogConnectionViewModel.cs" />
     <Compile Include="../ImageCatalog.Wpf/Features/Settings/CatalogPreferences.cs" Link="Desktop/CatalogPreferences.cs" />
     <Compile Include="../ImageCatalog.Wpf/Features/Settings/SettingsViewModel.cs" Link="Desktop/SettingsViewModel.cs" />
     <Compile Include="../ImageCatalog.Wpf/Features/Settings/PreferencesStore.cs" Link="Desktop/PreferencesStore.cs" />

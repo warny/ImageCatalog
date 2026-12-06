@@ -181,14 +181,23 @@ d’activer l’intégration à l’analyse. Les métadonnées et les portraits
 indexés restent consultables quand le dossier d’origine est indisponible.
 
 ```powershell
-ImageCatalog.Cli --catalog photos.sqlite --create-catalog
-ImageCatalog.Cli --catalog photos.sqlite --storage-root "P:\Photos" --directory "P:\Photos\2026" --index-only --recursive
-ImageCatalog.Cli --catalog photos.sqlite --directory "P:\2026" --index-only --import-face-cache
-ImageCatalog.Cli --catalog photos.sqlite --directory "P:\2026" --index-only --detect-faces
-ImageCatalog.Cli --catalog photos.sqlite --search "montagne neige"
-ImageCatalog.Cli --catalog photos.sqlite --backup-catalog sauvegarde.sqlite
-ImageCatalog.Cli --catalog restaure.sqlite --restore-catalog sauvegarde.sqlite
+ImageCatalog.Cli --catalog photos.imc --create-catalog
+ImageCatalog.Cli --catalog photos.imc --storage-root "P:\Photos" --directory "P:\Photos\2026" --index-only --recursive
+ImageCatalog.Cli --catalog photos.imc --directory "P:\2026" --index-only --import-face-cache
+ImageCatalog.Cli --catalog photos.imc --directory "P:\2026" --index-only --detect-faces
+ImageCatalog.Cli --catalog photos.imc --search "montagne neige"
+ImageCatalog.Cli --catalog photos.imc --backup-catalog sauvegarde.imc
+ImageCatalog.Cli --catalog restaure.imc --restore-catalog sauvegarde.imc
 ```
+
+Les nouveaux catalogues utilisent l’extension `.imc` et le format SQLite v4.
+Le CLI complète l’extension pour les nouvelles destinations de création,
+de sauvegarde et de restauration. Les fichiers `.sqlite`, `.sqlite3` et
+`.db` restent ouvrables sous leur nom d’origine. WPF valide le chemin
+mémorisé avant de connecter le catalogue. Une connexion réussie active les
+options de catalogue et de détection de visages proposées dans le menu.
+Les choix manuels s’appliquent aux analyses suivantes dans la session.
+
 
 L’indexation autonome fonctionne sans Ollama et n’écrit pas de XMP.
 `--import-face-cache` réutilise les détections sans lancer YuNet.

@@ -698,13 +698,30 @@ concordance des versions avant toute migration, puis vérifie la structure cible
 et l’intégrité dans la transaction avant de la valider. Les contrôles incluent
 `quick_check` et les clés étrangères.
 
-WPF mémorise le catalogue validé dans `HKCU\Software\ImageCatalog`, valeur `CatalogPath`
-de type `REG_SZ`. Le menu **Catalogue** propose création, ouverture, indexation
-du dossier courant, récursion, détection et annulation. Le chemin complet est
-visible dans l’infobulle. L’activation pendant l’analyse est volontaire et le
-chemin est capturé pour le traitement. Les opérations SQLite, NAS et modèle
-s’exécutent en arrière-plan. Une annulation ou une sélection invalide laisse
-le chemin précédent. Une base disparue déclenche une erreur lors de son usage.
+L’extension officielle est `.imc` et le contenu reste SQLite v4. WPF
+complète l’extension dans le dialogue de création. Le CLI la complète pour
+une nouvelle destination de création, de sauvegarde ou de restauration.
+L’ouverture accepte aussi `.sqlite`, `.sqlite3` et `.db`, sans tenir compte
+de la casse ni renommer les fichiers. Le dialogue d’ouverture propose un
+filtre dédié aux anciennes extensions. La validation du contenu reste
+obligatoire et SQLite conserve ses conventions, dont `photos.imc-wal`
+et `photos.imc-shm`.
+
+WPF mémorise le catalogue validé dans `HKCU\Software\ImageCatalog`, valeur
+`CatalogPath` de type `REG_SZ`. Le menu **Catalogue** distingue l’absence
+de configuration, la validation en cours, la connexion et l’indisponibilité.
+Le chemin du registre est vérifié hors du Dispatcher avant d’être utilisé.
+Une validation réussie au démarrage ou après une sélection explicite active
+l’utilisation du catalogue en analyse, la détection des visages en analyse
+et leur indexation autonome. Ces trois choix restent modifiables. Chaque
+traitement capture les options effectives au démarrage. Changer de dossier
+ou lancer une analyse reprend les choix de la session.
+
+Annuler ou refuser une nouvelle sélection conserve le catalogue actif et
+ses options. Un catalogue indisponible est signalé et retiré des analyses
+suivantes. La détection indépendante reste disponible. La connexion seule
+ne lance aucun traitement et ne change ni la sauvegarde du cache de visages,
+ni l’inférence forcée, ni le mode simulation.
 
 Le CLI utilise uniquement le chemin explicite `--catalog`. Les analyses
 historiques restent disponibles sans catalogue. La base active se place sur

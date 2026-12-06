@@ -8,6 +8,12 @@ RFC 9562. Les identifiants techniques entiers sont propres à la base. Les chemi
 relatifs suivent la casse native de l’OS. Les ticks de l’original et du XMP sont
 stockés indépendamment. Les dates de prise de vue EXIF n’acquièrent pas de fuseau.
 
+L’extension officielle est `.imc`, avec un contenu SQLite. Les fichiers
+`.sqlite`, `.sqlite3` et `.db` restent compatibles sous leur nom existant.
+L’extension est reconnue sans distinction de casse. L’ouverture vérifie
+l’identifiant d’application, la version et les structures SQLite.
+SQLite gère les fichiers auxiliaires `.imc-wal` et `.imc-shm` selon ses
+conventions habituelles.
 ```mermaid
 erDiagram
     CatalogInfo {

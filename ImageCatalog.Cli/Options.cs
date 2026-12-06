@@ -9,19 +9,19 @@ namespace ImageCatalog.Cli;
 /// </summary>
 public sealed class Options
 {
-    [Option("catalog", HelpText = "Explicit path to a local SQLite catalog.")]
+    [Option("catalog", HelpText = "Local ImageCatalog (.imc; legacy .sqlite, .sqlite3 and .db are supported).")]
     public string? Catalog { get; set; }
     [Option("storage-root", HelpText = "Permanent ancestor for the selected indexing directory.")]
     public string? StorageRoot { get; set; }
-    [Option("create-catalog", HelpText = "Create a new catalog at the explicit path.")]
+    [Option("create-catalog", HelpText = "Create a new catalog (defaults to .imc when no extension is given).")]
     public bool CreateCatalog { get; set; }
     [Option("index-only", HelpText = "Index selected originals and their XMP without Ollama.")]
     public bool IndexOnly { get; set; }
     [Option("search", HelpText = "Search the catalog for literal text terms.")]
     public string? Search { get; set; }
-    [Option("backup-catalog", HelpText = "Back up the active catalog to a new file.")]
+    [Option("backup-catalog", HelpText = "Back up to a new file (default extension: .imc).")]
     public string? BackupCatalog { get; set; }
-    [Option("restore-catalog", HelpText = "Restore this backup to a new --catalog path.")]
+    [Option("restore-catalog", HelpText = "Restore this backup to a new --catalog file (default extension: .imc).")]
     public string? RestoreCatalog { get; set; }
     [Option("rebuild-catalog-search", HelpText = "Rebuild the derived FTS5 index.")]
     public bool RebuildCatalogSearch { get; set; }

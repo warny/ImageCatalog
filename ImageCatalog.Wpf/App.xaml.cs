@@ -56,14 +56,10 @@ public partial class App : Application
         {
             if (args.PropertyName == nameof(SettingsViewModel.Current)) metadata.PreferencesChanged();
         };
-        using var catalog = new CatalogWorkspaceViewModel(new RegistryCatalogLocation(), directory, () => settings.Current, errors);
-        using var analysis = new AnalysisViewModel(directory, () => settings.Current with
-        {
-            ActiveCatalogPath = catalog.UseInAnalysis
-                ? catalog.ActivePath ?? throw new InvalidOperationException("Choisissez ou créez un catalogue dans le menu Catalogue.")
-                : null,
-            ActiveStorageRoot = catalog.PermanentRoot
-        }, () => prompt.Instruction, new AnalysisRunner(), errors, faces);
+        using var catalog = new CatalogWorkspaceViewModel(new RegistryCatalogLocation(), directory, settings, errors);
+        using var analysis = new AnalysisViewModel(directory, () => catalog.Connection.CapturePreferences(catalog.PermanentRoot),
+            () => prompt.Instruction, new AnalysisRunner(), errors, faces);
+        analysis.CatalogUnavailable += catalog.Connection.ReportUnavailable;
         analysis.CompanionWritten += metadata.CompanionWritten;
         var toolbar = new ToolbarViewModel(path.Browse, path.Reload, analysis.Analyze, analysis.Reanalyze, analysis.DetectFaces, analysis.Cancel, settings.Edit, faces, catalog);
         using var status = new StatusBarViewModel(analysis, gallery, settings, directory);
@@ -79,6 +75,7 @@ public partial class App : Application
         window.Closed += (_, _) => closed.TrySetResult();
         ShutdownMode = ShutdownMode.OnExplicitShutdown;
         window.Show();
+        UiTasks.Start(catalog.Connection.InitializeAsync, errors);
         UiTasks.Start(tree.InitializeAsync, errors);
         await closed.Task;
         window.Closing -= CloseAfterAnalysis;
