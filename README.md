@@ -221,3 +221,20 @@ Un cache XMP déjà remplacé reste historique lors de la réindexation.
 L’import explicite permet de sélectionner à nouveau cette version.
 Le [schéma](docs/catalogue-sqlite.md) et les
 [mesures](FONCTIONNEMENT.md#mesures-locales) détaillent le stockage et la reprise.
+
+
+## Espace Personnes
+
+Ouvrez un catalogue, puis choisissez **Personnes** dans la barre d’outils.
+Le répertoire affiche les portraits représentatifs, les noms et le nombre de
+photos distinctes. La recherche inclut les alias. Sélectionnez les visages avec
+Ctrl ou Maj pour les associer à une personne existante ou en créer une. Le
+répertoire permet également le renommage, la fusion, la scission et la
+réaffectation. Un clic droit sur une miniature ouvre les associations de cette
+photo, y compris les confirmations portant sur la photo entière.
+
+**Indexer les personnes du dossier** lance une détection locale avec suivi et
+annulation. Le réglage **Détecter les visages pendant l’analyse** réutilise le
+même indexeur avant la phase sémantique. Les modifications d’identité sont
+enregistrées dans SQLite. Les portraits déjà stockés restent accessibles
+lorsqu’un original se trouve sur un NAS indisponible.

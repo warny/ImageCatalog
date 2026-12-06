@@ -62,11 +62,11 @@ public sealed record CatalogPersonSummary(Guid PersonId, string? PrimaryName, Gu
 /// <summary>Projects a face record with typed internal IDs and its separate portable XMP identifier.</summary>
 public sealed record CatalogOccurrenceSummary(Guid FaceOccurrenceId, Guid PhotographId, Guid DetectionId,
     string? XmpOccurrenceId, bool IsCurrent, bool IsIgnored, Guid? PersonId, bool HasPortrait,
-    FaceRectangle Rectangle, float Confidence, PortraitAvailability PortraitAvailability);
+    FaceRectangle Rectangle, float Confidence, PortraitAvailability PortraitAvailability, Guid? AssociationId = null, string? RelativePath = null);
 
 /// <summary>Filters face consultation independently by lifecycle and confirmed annotations.</summary>
 public sealed record CatalogOccurrenceQuery(Guid? PhotographId = null, Guid? PersonId = null,
-    bool? Current = null, bool? Anonymous = null, bool? Ignored = null, int Offset = 0, int Limit = 100);
+    bool? Current = null, bool? Anonymous = null, bool? Ignored = null, int Offset = 0, int Limit = 100, Guid? StorageRootId = null, string? FileName = null);
 
 /// <summary>Describes a storage root without probing the original filesystem.</summary>
 public sealed record CatalogStorageRoot(Guid StorageRootId, string RootPath, long? LastAvailableUtc);

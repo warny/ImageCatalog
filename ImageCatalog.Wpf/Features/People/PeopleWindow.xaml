@@ -1,0 +1,154 @@
+<Window x:Class="ImageCatalog.Wpf.Features.People.PeopleWindow"
+ xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+ xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+ xmlns:gallery="clr-namespace:ImageCatalog.Wpf.Features.ImageGallery"
+ Title="Personnes · ImageCatalog" Width="1240" Height="820" MinWidth="900" MinHeight="600"
+ WindowStartupLocation="CenterOwner" Background="#F4F6F9">
+ <Window.Resources>
+  <Style TargetType="Button"><Setter Property="Margin" Value="2"/><Setter Property="Padding" Value="9,5"/></Style>
+  <Style TargetType="TextBox"><Setter Property="Padding" Value="5"/><Setter Property="Margin" Value="2"/></Style>
+  <Style TargetType="ComboBox"><Setter Property="Margin" Value="2"/><Setter Property="MinWidth" Value="112"/></Style>
+  <Style TargetType="ListBox">
+   <Setter Property="VirtualizingPanel.IsVirtualizing" Value="True"/>
+   <Setter Property="VirtualizingPanel.VirtualizationMode" Value="Recycling"/>
+   <Setter Property="ScrollViewer.CanContentScroll" Value="True"/>
+   <Setter Property="ScrollViewer.HorizontalScrollBarVisibility" Value="Disabled"/>
+  </Style>
+  <DataTemplate x:Key="Portrait"><Border Width="56" Height="56" Margin="4" Background="#E5EBF3" CornerRadius="6">
+   <Grid><TextBlock Text="&#xE77B;" FontFamily="Segoe MDL2 Assets" Foreground="#64748B" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+    <Image Stretch="Uniform" Loaded="LoadPortrait" Unloaded="UnloadPortrait" DataContextChanged="ChangePortrait"/>
+   </Grid>
+  </Border></DataTemplate>
+ </Window.Resources>
+ <DockPanel Margin="16">
+  <DockPanel DockPanel.Dock="Top" Margin="0,0,0,12">
+   <WrapPanel DockPanel.Dock="Right">
+    <Button Content="Indexer les personnes du dossier" Command="{Binding IndexPeople}"/>
+    <Button Content="Annuler l’indexation" Command="{Binding CancelIndex}"/>
+   </WrapPanel>
+   <StackPanel><TextBlock Text="Personnes" FontSize="26" FontWeight="SemiBold"/>
+    <TextBlock Text="{Binding IndexStatus}" Foreground="#475569" TextTrimming="CharacterEllipsis"/></StackPanel>
+  </DockPanel>
+  <StatusBar DockPanel.Dock="Bottom"><TextBlock x:Name="Status" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/></StatusBar>
+  <Grid x:Name="Workspace">
+   <Grid.ColumnDefinitions><ColumnDefinition Width="265"/><ColumnDefinition Width="10"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+   <Border Background="White" CornerRadius="8" Padding="10">
+    <DockPanel>
+     <StackPanel DockPanel.Dock="Top">
+      <TextBlock Text="Répertoire" FontSize="18" FontWeight="SemiBold"/>
+      <TextBox x:Name="PersonSearch" AutomationProperties.Name="Rechercher un nom ou un alias" KeyDown="SearchOnEnter" ToolTip="Rechercher un nom ou un alias"/>
+      <WrapPanel><ComboBox x:Name="NamesFilter" SelectedIndex="0" AutomationProperties.Name="Statut du nom">
+       <ComboBoxItem Content="Toutes"/><ComboBoxItem Content="Nommées"/><ComboBoxItem Content="Sans nom"/>
+      </ComboBox><Button Content="Rechercher" Click="Refresh"/></WrapPanel>
+     </StackPanel>
+     <StackPanel DockPanel.Dock="Bottom">
+      <WrapPanel><Button Content="‹" Tag="people-" Click="Page" AutomationProperties.Name="Personnes précédentes"/><Button Content="›" Tag="people+" Click="Page" AutomationProperties.Name="Personnes suivantes"/></WrapPanel>
+      <Button Content="Créer une personne" Tag="create" Click="Edit"/>
+     </StackPanel>
+     <ListBox x:Name="People" SelectionChanged="SelectPerson" AutomationProperties.Name="Personnes du catalogue">
+      <ListBox.ItemTemplate><DataTemplate>
+       <StackPanel Orientation="Horizontal"><ContentControl Content="{Binding}" ContentTemplate="{StaticResource Portrait}"/>
+        <StackPanel VerticalAlignment="Center"><TextBlock Text="{Binding Label}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" MaxWidth="150"/>
+         <TextBlock Text="{Binding Summary.PhotographCount, StringFormat={}{0} photo(s)}" Foreground="#475569"/></StackPanel>
+       </StackPanel>
+      </DataTemplate></ListBox.ItemTemplate>
+     </ListBox>
+    </DockPanel>
+   </Border>
+   <Border Grid.Column="2" Background="White" CornerRadius="8" Padding="10">
+    <DockPanel>
+     <StackPanel DockPanel.Dock="Top">
+      <TextBlock x:Name="ScopeTitle" FontSize="18" FontWeight="SemiBold"/>
+      <WrapPanel>
+       <Button Content="Visages non associés" Tag="anonymous" Click="SwitchScope"/>
+       <Button Content="Visages de la personne" Tag="person" Click="SwitchScope"/>
+       <Button Content="Photo sélectionnée" Tag="photo" Click="SwitchScope"/>
+       <Button Content="Actualiser" Click="Refresh"/>
+      </WrapPanel>
+      <WrapPanel>
+       <ComboBox x:Name="HistoryFilter" SelectedIndex="0" AutomationProperties.Name="Versions de détection"><ComboBoxItem Content="Courantes"/><ComboBoxItem Content="Historiques"/><ComboBoxItem Content="Toutes les versions"/></ComboBox>
+       <ComboBox x:Name="IgnoredFilter" SelectedIndex="0" AutomationProperties.Name="Visages ignorés"><ComboBoxItem Content="Visibles"/><ComboBoxItem Content="Ignorés"/><ComboBoxItem Content="Tous les visages"/></ComboBox>
+       <ComboBox x:Name="RootFilter" DisplayMemberPath="Label" AutomationProperties.Name="Racine de stockage"/>
+       <TextBox x:Name="FileFilter" Width="150" AutomationProperties.Name="Filtrer par chemin de photo" KeyDown="SearchOnEnter"/>
+       <Button Content="Filtrer les visages" Click="Refresh"/>
+      </WrapPanel>
+     </StackPanel>
+     <StackPanel DockPanel.Dock="Bottom" Margin="0,7,0,0">
+      <TextBlock x:Name="ActivePerson" FontWeight="SemiBold" Foreground="#334155"/>
+      <TextBlock Text="Ctrl et Maj étendent la sélection." Foreground="#475569"/>
+      <WrapPanel>
+       <Button Content="Associer à la personne" Tag="attach" Click="Edit"/>
+       <Button Content="Créer et associer" Tag="create-attach" Click="Edit"/>
+       <Button Content="Dissocier" Tag="dissociate" Click="Edit"/>
+       <Button Content="Ignorer" Tag="ignore" Click="Edit"/>
+       <Button Content="Rétablir" Tag="restore" Click="Edit"/>
+       <Button Content="Portrait représentatif" Tag="representative" Click="Edit"/>
+       <Button Content="Retirer le portrait" Tag="clear-portrait" Click="Edit"/>
+      </WrapPanel>
+      <WrapPanel>
+       <ComboBox x:Name="Target" DisplayMemberPath="Label" Width="180" AutomationProperties.Name="Personne destinataire"/>
+       <Button Content="Choisir le destinataire" Tag="target" Click="Edit"/>
+       <Button Content="Réaffecter au destinataire" Tag="reassign" Click="Edit"/>
+       <Button Content="Fusionner vers le destinataire" Tag="merge" Click="Edit"/>
+       <Button Content="Scinder la sélection" Tag="split" Click="Edit"/>
+      </WrapPanel>
+     </StackPanel>
+     <TabControl x:Name="Details">
+      <TabItem Header="Visages">
+       <DockPanel>
+        <WrapPanel DockPanel.Dock="Bottom">
+         <Button Content="‹ Précédents" Tag="faces-" Click="Page"/><Button Content="Suivants ›" Tag="faces+" Click="Page"/>
+         <Button Content="Ouvrir la fiche photo" Tag="photo" Click="SwitchScope"/>
+        </WrapPanel>
+        <ListBox x:Name="Faces" SelectionMode="Extended" AutomationProperties.Name="Visages" MouseDoubleClick="OpenFacePhoto">
+         <ListBox.ItemTemplate><DataTemplate>
+          <StackPanel Orientation="Horizontal"><ContentControl Content="{Binding}" ContentTemplate="{StaticResource Portrait}"/>
+           <StackPanel VerticalAlignment="Center"><TextBlock Text="{Binding Summary.RelativePath}" FontWeight="SemiBold"/>
+            <TextBlock Text="{Binding Label}" Foreground="#475569"/></StackPanel>
+          </StackPanel>
+         </DataTemplate></ListBox.ItemTemplate>
+        </ListBox>
+       </DockPanel>
+      </TabItem>
+      <TabItem Header="Photographies associées">
+       <DockPanel>
+        <WrapPanel DockPanel.Dock="Bottom"><Button Content="‹ Précédentes" Tag="photos-" Click="Page"/><Button Content="Suivantes ›" Tag="photos+" Click="Page"/>
+         <Button Content="Gérer les associations de cette photo" Tag="selected-photo" Click="SwitchScope"/></WrapPanel>
+        <ListBox x:Name="Photos" AutomationProperties.Name="Photographies associées" MouseDoubleClick="OpenAssociatedPhoto">
+         <ListBox.ItemTemplate><DataTemplate>
+          <DockPanel Margin="4" ToolTip="{Binding Thumbnail.Hint}"><gallery:ThumbnailTile DockPanel.Dock="Left" DataContext="{Binding Thumbnail}" Width="126" PreviewHeight="80"/>
+           <StackPanel VerticalAlignment="Center"><TextBlock Text="{Binding Location.RelativePath}" FontWeight="SemiBold"/>
+            <TextBlock Text="{Binding Location.AbsolutePath}" TextTrimming="CharacterEllipsis"/>
+            <TextBlock Text="{Binding Label}" Foreground="#475569"/></StackPanel>
+          </DockPanel>
+         </DataTemplate></ListBox.ItemTemplate>
+        </ListBox>
+       </DockPanel>
+      </TabItem>
+      <TabItem Header="Noms et alias">
+       <DockPanel>
+        <WrapPanel DockPanel.Dock="Bottom"><Button Content="Nommer ou renommer" Tag="rename" Click="Edit"/>
+         <Button Content="Ajouter un alias" Tag="alias" Click="Edit"/><Button Content="Définir comme nom principal" Tag="promote" Click="Edit"/>
+         <Button Content="Modifier l’alias" Tag="edit-alias" Click="Edit"/>
+         <Button Content="Supprimer l’alias" Tag="remove-name" Click="Edit"/></WrapPanel>
+        <ListBox x:Name="Names" AutomationProperties.Name="Noms et alias">
+         <ListBox.ItemTemplate><DataTemplate><StackPanel Margin="4"><TextBlock Text="{Binding DisplayName}" FontWeight="SemiBold"/>
+          <TextBlock Text="{Binding NameType}" Foreground="#475569"/></StackPanel></DataTemplate></ListBox.ItemTemplate>
+        </ListBox>
+       </DockPanel>
+      </TabItem>
+      <TabItem Header="Associations de la photo">
+       <DockPanel>
+        <WrapPanel DockPanel.Dock="Bottom"><Button Content="Confirmer sur toute la photo" Tag="whole" Click="Edit"/>
+         <Button Content="Dissocier la sélection" Tag="photo-dissociate" Click="Edit"/>
+         <Button Content="Réaffecter la sélection" Tag="photo-reassign" Click="Edit"/></WrapPanel>
+        <gallery:ThumbnailTile x:Name="AssociationPreview" DockPanel.Dock="Right" Width="270" PreviewHeight="200"/>
+        <ListBox x:Name="PhotoAssociations" SelectionMode="Extended" DisplayMemberPath="Label" AutomationProperties.Name="Associations de la photo"/>
+       </DockPanel>
+      </TabItem>
+     </TabControl>
+    </DockPanel>
+   </Border>
+  </Grid>
+ </DockPanel>
+</Window>

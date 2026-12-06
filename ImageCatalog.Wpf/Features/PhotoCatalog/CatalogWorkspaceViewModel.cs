@@ -36,6 +36,7 @@ public sealed class CatalogWorkspaceViewModel : ViewModel, IDisposable
     public Command Open { get; }
     public Command Create { get; }
     public Command Index { get; }
+    public Command IndexPeople { get; }
     public Command ChooseRoot { get; }
     public Command ResetRoot { get; }
     public Command Cancel { get; }
@@ -48,7 +49,8 @@ public sealed class CatalogWorkspaceViewModel : ViewModel, IDisposable
         this.directory = directory;
         Open = new(() => ChooseAsync(create: false), () => active is null && !Connection.IsValidating, errors);
         Create = new(() => ChooseAsync(create: true), () => active is null && !Connection.IsValidating, errors);
-        Index = new(IndexAsync, () => active is null && !Connection.IsValidating && directory.Current is not null, errors);
+        Index = new(() => IndexAsync(), CanIndex, errors);
+        IndexPeople = new(() => IndexAsync(forceFaces: true), CanIndex, errors);
         Cancel = new(() => active?.Cancel(), () => active is { IsCancellationRequested: false });
         ChooseRoot = new(ChoosePermanentRoot, () => active is null, errors);
         ResetRoot = new(() => SetPermanentRoot(null), () => active is null && PermanentRoot is not null);
@@ -93,7 +95,7 @@ public sealed class CatalogWorkspaceViewModel : ViewModel, IDisposable
     }
 
     /// <summary>Captures the selected directory and indexes off the dispatcher.</summary>
-    private async Task IndexAsync()
+    private async Task IndexAsync(bool forceFaces = false)
     {
         if (directory.Current is not { } current) return;
         if (!Connection.IsConnected)
@@ -107,20 +109,21 @@ public sealed class CatalogWorkspaceViewModel : ViewModel, IDisposable
         if (Connection.FaceCatalog is not { Store: var store }) return;
         var recurse = Recursive;
         var permanentRoot = PermanentRoot;
-        var detect = Connection.IndexFaces;
+        var detect = forceFaces || Connection.IndexFaces;
         bool append = Connection.Settings.Current.Naming == "append";
         using var request = new CancellationTokenSource();
         active = request;
         var completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         indexingFinished = completion;
         Refresh();
+        string label = forceFaces ? "Indexation des personnes" : "Catalogue";
         var progress = new Progress<(int Done, int Total)>(value =>
         {
-            if (ReferenceEquals(active, request)) SetStatus($"Catalogue · {value.Done}/{value.Total}");
+            if (ReferenceEquals(active, request)) SetStatus($"{label} · {value.Done}/{value.Total}");
         });
         try
         {
-            SetStatus("Indexation du catalogue…");
+            SetStatus($"{label}…");
             var result = await Task.Run(async () =>
             {
                 try { _ = store.ListStorageRoots(limit: 1); }
@@ -134,7 +137,7 @@ public sealed class CatalogWorkspaceViewModel : ViewModel, IDisposable
                 return await indexer.RunAsync(files, request.Token, message => System.Diagnostics.Trace.TraceWarning(message),
                     (done, total) => ((IProgress<(int, int)>)progress).Report((done, total)));
             }, request.Token);
-            SetStatus($"Catalogue · {result.Created} ajoutées, {result.Updated} actualisées, {result.Errors} erreurs");
+            SetStatus($"{label} · {result.Created} ajoutées, {result.Updated} actualisées, {result.Errors} erreurs");
         }
         catch (OperationCanceledException) when (request.IsCancellationRequested)
         {
@@ -158,6 +161,9 @@ public sealed class CatalogWorkspaceViewModel : ViewModel, IDisposable
         }
     }
 
+    /// <summary>Checks whether the current directory can be indexed.</summary>
+    private bool CanIndex() => active is null && !Connection.IsValidating && directory.Current is not null;
+
     /// <summary>Updates the indexer's status text.</summary>
     private void SetStatus(string status)
     {
@@ -174,6 +180,7 @@ public sealed class CatalogWorkspaceViewModel : ViewModel, IDisposable
         Open.Refresh();
         Create.Refresh();
         Index.Refresh();
+        IndexPeople.Refresh();
         Cancel.Refresh();
         ChooseRoot.Refresh();
         ResetRoot.Refresh();

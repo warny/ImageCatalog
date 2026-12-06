@@ -1,4 +1,5 @@
 using ImageCatalog.Wpf.Features.FaceRegions;
+using ImageCatalog.Wpf.Features.People;
 using ImageCatalog.Core;
 using ImageCatalog.Faces;
 using ImageCatalog.Wpf.Features.PhotoCatalog;
@@ -84,7 +85,33 @@ public partial class App : Application
             () => prompt.Instruction, new AnalysisRunner(), errors, faces);
         analysis.CatalogUnavailable += catalog.Connection.ReportUnavailable;
         analysis.CompanionWritten += metadata.CompanionWritten;
-        var toolbar = new ToolbarViewModel(path.Browse, path.Reload, analysis.Analyze, analysis.Reanalyze, analysis.DetectFaces, analysis.Cancel, settings.Edit, faces, catalog, new Command(settings.ToggleFaceRegionsAsync, errors: errors));
+        PeopleWindow? people = null;
+        var openPeople = new Command(() => OpenPeople(null), () => catalog.Connection.IsConnected, errors);
+        gallery.EditPeople = path => UiTasks.Start(() => OpenPeople(path), errors);
+        catalog.Connection.PropertyChanged += (_, notification) =>
+        {
+            if (notification.PropertyName != nameof(CatalogConnectionViewModel.FaceCatalog)) return;
+            people?.Close();
+            openPeople.Refresh();
+        };
+        var toolbar = new ToolbarViewModel(path.Browse, path.Reload, analysis.Analyze, analysis.Reanalyze,
+            analysis.DetectFaces, analysis.Cancel, settings.Edit, faces, catalog,
+            new Command(settings.ToggleFaceRegionsAsync, errors: errors), openPeople);
+
+        /// <summary>Opens the catalog workspace, optionally scoped to a photograph in the main gallery.</summary>
+        async Task OpenPeople(string? photo)
+        {
+            if (catalog.Connection.FaceCatalog is not { } context)
+                throw new InvalidOperationException("Ouvrez un catalogue pour gérer les personnes.");
+            if (people is null)
+            {
+                people = new PeopleWindow(catalog, context.Store, faces, faceRestore, errors) { Owner = MainWindow };
+                people.Closed += (_, _) => people = null;
+                people.Show();
+            }
+            people.Activate();
+            if (photo is not null) await people.OpenPhotoAsync(photo);
+        }
         using var status = new StatusBarViewModel(analysis, gallery, settings, directory);
         var window = new MainWindow { DataContext = new MainWindowViewModel(toolbar, path, tree, prompt, gallery, status) };
         MainWindow = window;

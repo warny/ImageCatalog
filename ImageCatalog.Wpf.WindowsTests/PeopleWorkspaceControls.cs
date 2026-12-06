@@ -1,0 +1,72 @@
+using System.IO;
+using System.Windows.Controls;
+using ImageCatalog.Core;
+using ImageCatalog.Index;
+using ImageCatalog.Wpf.Features.DirectoryNavigation;
+using ImageCatalog.Wpf.Features.FaceRegions;
+using ImageCatalog.Wpf.Features.People;
+using ImageCatalog.Wpf.Features.PhotoCatalog;
+using ImageCatalog.Wpf.Features.Settings;
+
+namespace ImageCatalog.Wpf.WindowsTests;
+
+internal static partial class Program
+{
+    /// <summary>Checks the actual WPF workspace, asynchronous catalog load and virtualized selection controls.</summary>
+    private static async Task CheckPeopleWorkspaceAsync()
+    {
+        var folder = Directory.CreateTempSubdirectory("imagecatalog-people-window-");
+        try
+        {
+            var store = CatalogStore.Create(Path.Combine(folder.FullName, "people.imc"));
+            store.CreatePersonWithFaces("Jeanne", []);
+            store.CreatePersonWithFaces(null, []);
+            using var directory = new DirectorySession(new DirectoryBrowser());
+            var errors = new PeopleErrorPresenter();
+            var settings = new SettingsViewModel(new PreferencesStore(Path.Combine(folder.FullName, "preferences.json")),
+                new PeopleSettingsDialog(), errors);
+            using var catalog = new CatalogWorkspaceViewModel(new PeopleCatalogLocation(store.Path), directory, settings, errors);
+            await catalog.Connection.InitializeAsync();
+            var window = new PeopleWindow(catalog, store, new FaceDetectionCache(),
+                new FaceDetectionRestoreService("test-model"), errors);
+            try
+            {
+                window.Show();
+                var people = (ListBox)window.FindName("People");
+                var faces = (ListBox)window.FindName("Faces");
+                await WaitAsync(() => people.Items.Count == 2);
+                people.SelectedIndex = 0;
+                Check(faces.SelectionMode == SelectionMode.Extended &&
+                    VirtualizingPanel.GetVirtualizationMode(faces) == VirtualizationMode.Recycling,
+                    "People workspace uses native multi-selection and virtualized recycling.");
+                Check(errors.Last is null, "The people window loads a catalog without binding or operation errors.");
+            }
+            finally { window.Close(); }
+        }
+        finally { folder.Delete(recursive: true); }
+    }
+
+    /// <summary>Provides a catalog path without changing the saved Windows selection.</summary>
+    private sealed class PeopleCatalogLocation(string path) : ICatalogLocation
+    {
+        /// <inheritdoc />
+        public string GetPath() => path;
+        /// <inheritdoc />
+        public void SetPath(string value) => path = value;
+    }
+
+    /// <summary>Captures unexpected errors during the native controls scenario.</summary>
+    private sealed class PeopleErrorPresenter : ImageCatalog.Wpf.Infrastructure.IErrorPresenter
+    {
+        internal Exception? Last { get; private set; }
+        /// <inheritdoc />
+        public void Show(Exception error) => Last = error;
+    }
+
+    /// <summary>Provides an inert settings dialog for the workspace setup.</summary>
+    private sealed class PeopleSettingsDialog : ISettingsDialog
+    {
+        /// <inheritdoc />
+        public bool Edit(SettingsEditor editor) => false;
+    }
+}

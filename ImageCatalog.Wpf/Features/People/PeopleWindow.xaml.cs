@@ -1,0 +1,315 @@
+using System.IO;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Media.Imaging;
+using ImageCatalog.Core;
+using ImageCatalog.Index;
+using ImageCatalog.Wpf.Features.FaceRegions;
+using ImageCatalog.Wpf.Features.ImageGallery;
+using ImageCatalog.Wpf.Features.PhotoCatalog;
+using ImageCatalog.Wpf.Infrastructure;
+
+namespace ImageCatalog.Wpf.Features.People;
+
+/// <summary>Hosts a virtualized workspace whose reads and transactional edits use a fixed, validated catalog.</summary>
+public partial class PeopleWindow : Window
+{
+    private const int PageSize = 60;
+    private readonly PeopleWorkspace workspace;
+    private readonly IErrorPresenter errors;
+    private readonly CancellationTokenSource lifetime = new();
+    private readonly Dictionary<Image, CancellationTokenSource> portraits = [];
+    private CancellationTokenSource? loading;
+    private CatalogPersonSummary? person;
+    private Guid? photo;
+    private string scope = "anonymous";
+    private int peopleOffset, faceOffset;
+    private readonly List<long> photoCursors = [0];
+    private long nextPhotoCursor;
+    private bool publishing;
+
+    /// <summary>Composes presentation with the validated store and starts an independent read session.</summary>
+    internal PeopleWindow(CatalogWorkspaceViewModel catalog, CatalogStore store, FaceDetectionCache faces,
+        FaceDetectionRestoreService restore, IErrorPresenter errors)
+    {
+        this.errors = errors;
+        workspace = new(store, catalog, faces, restore);
+        InitializeComponent();
+        DataContext = workspace;
+        Loaded += (_, _) => UiTasks.Start(InitializeAsync, errors);
+        Closed += (_, _) =>
+        {
+            loading?.Cancel();
+            lifetime.Cancel();
+            foreach (var request in portraits.Values) request.Cancel();
+            lifetime.Dispose();
+            workspace.Dispose();
+        };
+    }
+
+    /// <summary>Reads registered roots and shows the initial page.</summary>
+    private async Task InitializeAsync()
+    {
+        var roots = await Task.Run(() => workspace.Store.ListStorageRoots(limit: 1000), lifetime.Token);
+        if (lifetime.IsCancellationRequested) return;
+        RootFilter.ItemsSource = new[] { new RootRow(null, "Toutes les racines") }
+            .Concat(roots.Select(root => new RootRow(root.StorageRootId, root.RootPath))).ToArray();
+        RootFilter.SelectedIndex = 0;
+        await ReloadAsync();
+    }
+
+    /// <summary>Opens the association scope for an image already available in the main gallery.</summary>
+    internal async Task OpenPhotoAsync(string path)
+    {
+        try
+        {
+            var id = await Task.Run(() => workspace.Store.FindPhotographId(path), lifetime.Token);
+            if (lifetime.IsCancellationRequested) return;
+            if (id is null)
+            {
+                Status.Text = "Cette photo doit d’abord être indexée dans le catalogue.";
+                return;
+            }
+            await ShowPhotoAsync(id.Value);
+        }
+        catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
+    }
+
+    /// <summary>Uses the chosen photograph as the source for face and whole-photo editing.</summary>
+    private Task ShowPhotoAsync(Guid id)
+    {
+        scope = "photo";
+        photo = id;
+        faceOffset = 0;
+        HistoryFilter.SelectedIndex = 2;
+        IgnoredFilter.SelectedIndex = 2;
+        Details.SelectedIndex = 3;
+        return ReloadAsync();
+    }
+
+    /// <summary>Restarts the current pages with the new filters.</summary>
+    private void Refresh(object sender, RoutedEventArgs e)
+    {
+        peopleOffset = faceOffset = 0;
+        photoCursors.Clear();
+        photoCursors.Add(0);
+        UiTasks.Start(ReloadAsync, errors);
+    }
+
+    /// <summary>Allows keyboard search without requerying SQLite for every keystroke.</summary>
+    private void SearchOnEnter(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Enter) Refresh(sender, e);
+    }
+
+    /// <summary>Updates the person selection while retaining the current workspace scope.</summary>
+    private void SelectPerson(object sender, SelectionChangedEventArgs e)
+    {
+        if (publishing || People.SelectedItem is not PersonRow row) return;
+        person = row.Summary;
+        faceOffset = 0;
+        photoCursors.Clear();
+        photoCursors.Add(0);
+        UiTasks.Start(ReloadAsync, errors);
+    }
+
+    /// <summary>Pages the relevant list without materializing the full catalog.</summary>
+    private void Page(object sender, RoutedEventArgs e)
+    {
+        switch ((sender as Button)?.Tag)
+        {
+            case "people-": peopleOffset = int.Max(0, peopleOffset - PageSize); break;
+            case "people+": if (People.Items.Count == PageSize) peopleOffset += PageSize; break;
+            case "faces-": faceOffset = int.Max(0, faceOffset - PageSize); break;
+            case "faces+": if (Faces.Items.Count == PageSize) faceOffset += PageSize; break;
+            case "photos-": if (photoCursors.Count > 1) photoCursors.RemoveAt(photoCursors.Count - 1); break;
+            case "photos+": if (Photos.Items.Count == PageSize) photoCursors.Add(nextPhotoCursor); break;
+        }
+        UiTasks.Start(ReloadAsync, errors);
+    }
+
+    /// <summary>Changes to anonymous faces, person faces or photograph-specific editing.</summary>
+    private void SwitchScope(object sender, RoutedEventArgs e)
+    {
+        string requested = (sender as Button)?.Tag as string ?? "anonymous";
+        if (requested is "photo" or "selected-photo")
+        {
+            Guid? chosen = requested == "selected-photo" ? (Photos.SelectedItem as PhotoRow)?.Location.PhotographId :
+                (Faces.SelectedItem as FaceRow)?.Summary.PhotographId ?? photo;
+            if (chosen is { } id) UiTasks.Start(() => ShowPhotoAsync(id), errors);
+            else Status.Text = "Sélectionnez un visage ou une photographie.";
+            return;
+        }
+        scope = requested;
+        faceOffset = 0;
+        HistoryFilter.SelectedIndex = scope == "person" ? 2 : 0;
+        IgnoredFilter.SelectedIndex = 0;
+        UiTasks.Start(ReloadAsync, errors);
+    }
+
+    /// <summary>Opens the photograph behind the selected face.</summary>
+    private void OpenFacePhoto(object sender, MouseButtonEventArgs e)
+    {
+        if (Faces.SelectedItem is FaceRow face) UiTasks.Start(() => ShowPhotoAsync(face.Summary.PhotographId), errors);
+    }
+
+    /// <summary>Opens the selected associated photo in the same workspace.</summary>
+    private void OpenAssociatedPhoto(object sender, MouseButtonEventArgs e)
+    {
+        if (Photos.SelectedItem is PhotoRow row) UiTasks.Start(() => ShowPhotoAsync(row.Location.PhotographId), errors);
+    }
+
+    /// <summary>Captures filters on the dispatcher and publishes only the latest asynchronous page.</summary>
+    private async Task ReloadAsync()
+    {
+        loading?.Cancel();
+        using var request = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
+        loading = request;
+        var owner = person?.PersonId;
+        var current = scope;
+        var chosenPhoto = current == "photo" ? photo : null;
+        bool? named = NamesFilter.SelectedIndex == 0 ? null : NamesFilter.SelectedIndex == 1;
+        string search = PersonSearch.Text;
+        var occurrences = new CatalogOccurrenceQuery(chosenPhoto, current == "person" ? owner : null,
+            HistoryFilter.SelectedIndex == 2 ? null : HistoryFilter.SelectedIndex == 0,
+            current == "anonymous" ? true : null, IgnoredFilter.SelectedIndex == 2 ? null : IgnoredFilter.SelectedIndex == 1,
+            faceOffset, PageSize, (RootFilter.SelectedItem as RootRow)?.Id,
+            string.IsNullOrWhiteSpace(FileFilter.Text) ? null : FileFilter.Text.Trim());
+        var left = peopleOffset;
+        long cursor = photoCursors[^1];
+        Status.Text = "Chargement…";
+        try
+        {
+            var result = await Task.Run(() => workspace.ReadPage(search, named, left, owner, current, occurrences, cursor,
+                chosenPhoto, PageSize, request.Token), request.Token);
+            if (request.IsCancellationRequested || loading != request) return;
+            publishing = true;
+            try
+            {
+                People.ItemsSource = result.People;
+                People.SelectedItem = result.People.FirstOrDefault(row => row.Summary.PersonId == owner);
+                person = (People.SelectedItem as PersonRow)?.Summary ?? person;
+                ActivePerson.Text = person is null ? "Aucune personne sélectionnée" : $"Personne active · {new PersonRow(person).Label}";
+                Faces.ItemsSource = result.Faces;
+                Names.ItemsSource = result.Names;
+                Photos.ItemsSource = result.Photos;
+                PhotoAssociations.ItemsSource = result.Associations;
+                AssociationPreview.DataContext = result.FocusedPhoto?.Thumbnail;
+                AssociationPreview.Visibility = result.FocusedPhoto?.Thumbnail is null ? Visibility.Collapsed : Visibility.Visible;
+                nextPhotoCursor = result.NextCursor;
+                ScopeTitle.Text = current == "photo" ? result.FocusedPhoto?.Location.RelativePath ?? "Photographie" :
+                    current == "person" ? person?.PrimaryName ?? "Personne sans nom" : "Visages non associés";
+                Status.Text = $"{result.Faces.Count} visage(s) sur cette page";
+                if (person is not null && People.SelectedItem is null)
+                    Status.Text += " · La sélection de personne est hors de la page actuelle.";
+            }
+            finally { publishing = false; }
+        }
+        catch (OperationCanceledException) when (request.IsCancellationRequested) { }
+        finally { if (loading == request) loading = null; }
+    }
+
+    /// <summary>Collects explicit identifiers before running a catalog edit.</summary>
+    private void Edit(object sender, RoutedEventArgs e) =>
+        UiTasks.Start(() => EditAsync((sender as Button)?.Tag as string ?? ""), errors);
+
+    /// <summary>Dispatches a validated editor action with confirmation for destructive and bulk operations.</summary>
+    private async Task EditAsync(string operation)
+    {
+        var selected = Faces.SelectedItems.OfType<FaceRow>().Select(row => row.Summary).ToArray();
+        Guid[] faces = selected.Select(face => face.FaceOccurrenceId).ToArray();
+        Guid[] links = operation.StartsWith("photo-", StringComparison.Ordinal)
+            ? PhotoAssociations.SelectedItems.OfType<AssociationRow>().Select(row => row.Association.PersonAssociationId).ToArray()
+            : selected.Where(face => face.AssociationId.HasValue).Select(face => face.AssociationId!.Value).ToArray();
+        Guid? owner = person?.PersonId;
+        Guid? target = (Target.SelectedItem as PersonRow)?.Summary.PersonId;
+        var name = Names.SelectedItem as CatalogPersonName;
+        var currentPhoto = photo;
+        if (operation == "target")
+        {
+            if (person is null) { Status.Text = "Sélectionnez d’abord la personne destinataire à gauche."; return; }
+            var destination = new PersonRow(person);
+            Target.ItemsSource = new[] { destination };
+            Target.SelectedItem = destination;
+            return;
+        }
+        if (operation is "create-attach" or "attach" or "ignore" or "restore" && faces.Length == 0 ||
+            operation is "split" or "reassign" or "dissociate" or "photo-dissociate" or "photo-reassign" && links.Length == 0)
+        { Status.Text = "Sélectionnez au moins un élément compatible."; return; }
+        string? text = null;
+        if (operation is "create" or "create-attach" or "split" or "rename" or "alias" or "edit-alias")
+        {
+            var input = new PersonNameDialog(operation is "alias" or "edit-alias" ? "Alias" : "Nom de la personne",
+                operation is "create" or "create-attach" or "split",
+                operation == "edit-alias" ? name?.DisplayName : operation == "rename" ? person?.PrimaryName : null) { Owner = this };
+            if (input.ShowDialog() != true) return;
+            text = input.Value;
+        }
+        var changes = workspace.PrepareEdit(operation, owner, target, currentPhoto, name, text, faces, links, selected);
+        if (changes is null) { Status.Text = "Complétez la sélection et choisissez une personne si nécessaire."; return; }
+        if (operation is "merge" or "split" or "dissociate" or "photo-dissociate" or "remove-name" or "ignore" or "reassign" or "photo-reassign" ||
+            faces.Length > 1 && operation is "attach" or "create-attach" or "restore")
+        {
+            var destinationName = (Target.SelectedItem as PersonRow)?.Label;
+            string detail = operation == "merge" ? $"Fusionner « {person?.PrimaryName ?? "Sans nom"} » vers « {destinationName} » ?" :
+                $"Appliquer cette modification à {int.Max(1, int.Max(faces.Length, links.Length))} élément(s) ?";
+            if (MessageBox.Show(this, detail, "Confirmer la modification", MessageBoxButton.OKCancel, MessageBoxImage.Question) != MessageBoxResult.OK)
+                return;
+        }
+        loading?.Cancel();
+        Workspace.IsEnabled = false;
+        try
+        {
+            var result = await Task.Run(changes, lifetime.Token);
+            if (lifetime.IsCancellationRequested) return;
+            if (result is { } personId) person = new(personId, text, null, 0);
+            foreach (var request in portraits.Values.ToArray()) request.Cancel();
+            await ReloadAsync();
+        }
+        finally { Workspace.IsEnabled = true; }
+    }
+
+    /// <summary>Loads a stored or reconstructable portrait only while its image container is realized.</summary>
+    private void LoadPortrait(object sender, RoutedEventArgs e)
+    {
+        if (sender is Image image) UiTasks.Start(() => SetPortraitAsync(image), errors);
+    }
+
+    /// <summary>Cancels a realized image request if the item is unloaded.</summary>
+    private void UnloadPortrait(object sender, RoutedEventArgs e)
+    {
+        if (sender is Image image) CancelPortrait(image);
+    }
+
+    /// <summary>Replaces a recycled image request with the newly bound item.</summary>
+    private void ChangePortrait(object sender, DependencyPropertyChangedEventArgs e)
+    {
+        if (sender is not Image { IsLoaded: true } image) return;
+        UiTasks.Start(() => SetPortraitAsync(image), errors);
+    }
+
+    /// <summary>Loads outside the dispatcher and checks the current container before assigning pixels.</summary>
+    private async Task SetPortraitAsync(Image image)
+    {
+        CancelPortrait(image);
+        if (image.DataContext is not IPortraitRow { PortraitId: { } id }) return;
+        using var request = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
+        portraits[image] = request;
+        try
+        {
+            var bitmap = await workspace.PortraitAsync(id, request.Token);
+            if (!request.IsCancellationRequested && portraits.GetValueOrDefault(image) == request)
+                image.Source = bitmap;
+        }
+        catch (OperationCanceledException) when (request.IsCancellationRequested) { }
+        finally { if (portraits.GetValueOrDefault(image) == request) portraits.Remove(image); }
+    }
+
+    /// <summary>Clear pixels and cancel the outstanding request when recycling an image.</summary>
+    private void CancelPortrait(Image image)
+    {
+        if (portraits.Remove(image, out var request)) request.Cancel();
+        image.Source = null;
+    }
+}

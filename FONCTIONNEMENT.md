@@ -917,6 +917,48 @@ ou la réaffectation explicite retire, si nécessaire, le choix du portrait
 représentatif. L’import complet du vocabulaire des annotations nominatives
 tierces et les retouches de ces annotations restent distincts de cette étape.
 
+### Espace de travail Personnes
+
+La barre d’outils ouvre une fenêtre liée à la connexion SQLite courante.
+Un changement de catalogue ferme l’espace associé à l’ancienne connexion.
+Le menu contextuel des miniatures ouvre directement la fiche d’une photo.
+Le répertoire recherche les noms et alias normalisés, distingue les personnes
+nommées et anonymes, et montre le nombre de photos distinctes associées.
+L’écran des visages filtre les résultats par racine, chemin, historique et
+statut ignoré. La galerie transversale affiche les photos associées depuis
+toutes les racines, avec la distinction entre original disponible et indisponible.
+
+Les listes paginent leurs requêtes et recyclent les conteneurs. Les lectures
+se font en arrière-plan et une nouvelle sélection annule le chargement précédent.
+Les portraits sont lus à la réalisation, avec deux lecteurs et un cache LRU
+de 16 Mio. En l’absence de PNG enregistré, un portrait peut être reconstitué
+en mémoire si l’empreinte de l’original concorde avec celle de la détection,
+y compris pour une occurrence historique. Les photographies utilisent les
+miniatures progressives et la restitution des régions du reste de l’application.
+Un original indisponible conserve sa fiche et ses portraits déjà enregistrés.
+
+Les commandes éditoriales modifient seulement SQLite. La création avec une
+sélection, la fusion, la scission, la réaffectation, la dissociation et l’ignorance
+sont transactionnelles. L’interface confirme les opérations de masse et
+les suppressions. Le renommage conserve l’ancien nom, un alias peut être
+promu et retirer une association corrige une confirmation erronée.
+La fusion conserve l’identité de destination, ses noms et ses liens existants.
+Elle transfère les autres liens, supprime les doublons de présence sur photo
+entière et privilégie la confirmation applicable à l’original courant.
+La scission crée une nouvelle identité et transfère uniquement les associations
+sélectionnées. Un portrait représentatif doit appartenir à la personne.
+L’ignorance d’un visage le masque de la file de revue sans effacer sa géométrie.
+Un visage associé doit être dissocié avant d’être ignoré et peut être rétabli.
+La fiche photo distingue les liens courants ou historiques et permet de confirmer
+ou de reconfirmer une présence sur la photo entière.
+
+L’indexation autonome des personnes a sa propre progression et annulation.
+Elle réutilise la détection et la persistance du catalogue. Une analyse complète
+avec détection activée réutilise ce parcours avant la phase sémantique. Les
+modifications des noms et des associations sont intégrées à FTS5 dans la
+transaction éditoriale. Les écritures XMP nominatives et la reconnaissance
+automatique des personnes relèvent des étapes suivantes.
+
 ### Recherche et reprise sémantique
 
 FTS5 utilise `unicode61 remove_diacritics 2` pour la recherche de mots sans

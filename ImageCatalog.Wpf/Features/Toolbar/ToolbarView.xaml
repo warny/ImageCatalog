@@ -6,6 +6,7 @@
             <Button DockPanel.Dock="Right" Style="{StaticResource IconButton}" Content="&#xE713;"
                     ToolTip="Paramètres" AutomationProperties.Name="Paramètres" Command="{Binding Settings}"/>
             <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                <Button Content="Personnes" Command="{Binding People}" Margin="3,0,6,0"/>
                 <Menu VerticalAlignment="Center">
                     <MenuItem Header="{Binding Catalog.Connection.Caption}" ToolTip="{Binding Catalog.Connection.Hint}">
                         <MenuItem Header="Ouvrir un catalogue…" Command="{Binding Catalog.Open}"/>

@@ -28,6 +28,7 @@ public sealed class ImageThumbnailViewModel<TThumbnail>(string path, IThumbnailL
     private readonly string fullPath = path;
     public ImageMetadataViewModel? Metadata { get; } = metadata;
     internal string FullPath => fullPath;
+    internal Action<string>? EditPeople { get; init; }
     public string Name => Path.GetFileName(fullPath);
     public TThumbnail? Preview { get; private set; }
     public IReadOnlyList<DetectedFace>? FaceRegions =>

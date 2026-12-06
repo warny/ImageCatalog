@@ -1,0 +1,95 @@
+using ImageCatalog.Core;
+using ImageCatalog.Index;
+
+namespace ImageCatalog.Tests;
+
+/// <summary>Exercises the person commands against a real catalog, including restart and rollback.</summary>
+internal static class PeopleWorkspaceTests
+{
+    /// <summary>Verifies explicit editing preserves identities, search and compatible historical data.</summary>
+    internal static async Task RunAsync(string temporary, Action<bool, string> assert)
+    {
+        string folder = Directory.CreateDirectory(Path.Combine(temporary, "people-editor")).FullName;
+        string otherRoot = Directory.CreateDirectory(Path.Combine(folder, "other-root")).FullName;
+        string first = Path.Combine(folder, "alpha.jpg"), second = Path.Combine(otherRoot, "beta.jpg");
+        using (var picture = new ImageMagick.MagickImage(ImageMagick.MagickColors.White, 80, 40))
+        {
+            picture.Write(first);
+            picture.Write(second);
+        }
+
+        string path = Path.Combine(folder, "people.imc");
+        var store = CatalogStore.Create(path);
+        var root = store.GetOrAddRoot(folder);
+        store.GetOrAddRoot(otherRoot);
+        await new CatalogIndexer(store, root).RunAsync([first, second], default);
+        Guid firstId = store.FindPhotographId(first)!.Value, secondId = store.FindPhotographId(second)!.Value;
+        var geometry = new DetectedFace(new(.2f, .2f, .35f, .35f), .8f);
+        var left = store.ImportDetection(firstId, PhotoFaceDetection.FromInference(first,
+            SourceStamp.Read(first), 80, 40, "test-model", [geometry, geometry])).ToArray();
+        var right = store.ImportDetection(secondId, PhotoFaceDetection.FromInference(second,
+            SourceStamp.Read(second), 80, 40, "test-model", [geometry])).Single();
+        var source = store.CreatePersonWithFaces("Zoé", [left[0].FaceOccurrenceId]);
+        var destination = store.CreatePersonWithFaces("Jeanne", [right.FaceOccurrenceId]);
+        var unnamed = store.CreatePersonWithFaces(null, []);
+        assert(store.SearchPeople(null, false).Single().PersonId == unnamed &&
+            store.ListOccurrences(new(Anonymous: true, Ignored: false, StorageRootId: root.StorageRootId, FileName: "alpha")).Single()
+                .FaceOccurrenceId == left[1].FaceOccurrenceId, "Filters preserve anonymous faces and unnamed identities.");
+
+        Reject(() => store.CreatePersonWithFaces("À annuler", [left[1].FaceOccurrenceId, left[0].FaceOccurrenceId]));
+        assert(store.SearchPeople("À annuler", null).Count == 0 &&
+            store.ListOccurrences(new(Anonymous: true)).Single().FaceOccurrenceId == left[1].FaceOccurrenceId,
+            "An invalid batch rolls back both the new person and previously inserted links.");
+        store.SetFacesIgnored([left[1].FaceOccurrenceId], true);
+        assert(store.ListOccurrences(new(Anonymous: true, Ignored: true)).Count == 1, "The ignored face is still consultable.");
+        Reject(() => store.AssociateFaces(source, [left[1].FaceOccurrenceId]));
+        store.SetFacesIgnored([left[1].FaceOccurrenceId], false);
+        store.AssociateFaces(source, [left[1].FaceOccurrenceId]);
+
+        store.AddPersonName(source, "Zoé ancienne");
+        store.AddPersonName(destination, "Zoé ancienne");
+        store.AddPersonName(source, "Zoé nouvelle", primary: true);
+        assert(store.SearchPeople("Zoé", true).Any(p => p.PersonId == source && p.PrimaryName == "Zoé nouvelle") &&
+            store.PersonNames(source).Any(name => name.DisplayName == "Zoé" && name.NameType == PersonNameType.Former),
+            "Renaming a person preserves the identity and prior name.");
+        store.SetRepresentative(source, left[0].FaceOccurrenceId);
+        await store.ConfirmAsync(new(Guid.CreateVersion7(), firstId, source, null), default);
+        await store.ConfirmAsync(new(Guid.CreateVersion7(), firstId, destination, null), default);
+        store.MergePeople(source, destination);
+        var merged = await store.ReadAsync(firstId, default);
+        assert(merged.Count == 3 && merged.All(link => link.PersonId == destination) &&
+            merged.Count(link => link.FaceOccurrenceId is null && link.AppliesToCurrentContent) == 1 &&
+            store.PersonPhotographs(destination).Count == 2 && store.PersonPhotographLocations(destination, 0, 60).Select(row => row.Location.StorageRootId).Distinct().Count() == 2, "Merge deduplicates whole-photo links and exposes both associated photos.");
+        assert(store.ListPeople().Single(item => item.PersonId == destination).RepresentativeFaceOccurrenceId == left[0].FaceOccurrenceId &&
+            store.PersonNames(destination).Count(item => item.DisplayName == "Zoé ancienne") == 1,
+            "The destination inherits the source portrait and deduplicates identical aliases.");
+
+        Guid association = merged.First(link => link.FaceOccurrenceId == left[0].FaceOccurrenceId.ToString("N")).PersonAssociationId;
+        var split = store.SplitPerson(destination, "Brigitte", [association]);
+        var reopened = CatalogStore.Open(path);
+        assert((await reopened.ReadAsync(firstId, default)).Any(link => link.PersonAssociationId == association && link.PersonId == split) &&
+            reopened.ListPeople().Single(item => item.PersonId == destination).RepresentativeFaceOccurrenceId is null &&
+            reopened.Search(new(Text: "Brigitte")).Single().PhotographId == firstId,
+            "Split keeps the association identity, clears an invalid portrait and updates FTS across restart.");
+        var alias = reopened.AddPersonName(split, "Surnom");
+        reopened.RenamePersonAlias(split, alias, "Bri");
+        assert(reopened.PersonNames(split).Single(item => item.DisplayName == "Bri").PersonNameId == alias,
+            "An edited alias retains its stable name identifier.");
+        reopened.EditPersonName(split, alias, remove: false);
+        var prior = reopened.PersonNames(split).Single(item => item.DisplayName == "Brigitte");
+        reopened.EditPersonName(split, prior.PersonNameId, remove: true);
+        reopened.ReassignMany(destination, [association]);
+        reopened.DissociateMany([association]);
+        assert(reopened.SearchPeople("Bri", true).Single().PersonId == split &&
+            reopened.ListOccurrences(new(Anonymous: true)).Single().FaceOccurrenceId == left[0].FaceOccurrenceId,
+            "Alias promotion, reassignment and dissociation persist without deleting the occurrence.");
+
+        /// <summary>Requires a rejected transactional request.</summary>
+        static void Reject(Action operation)
+        {
+            try { operation(); }
+            catch (Exception ex) when (ex is InvalidOperationException or Microsoft.Data.Sqlite.SqliteException) { return; }
+            throw new InvalidOperationException("The invalid operation unexpectedly succeeded.");
+        }
+    }
+}

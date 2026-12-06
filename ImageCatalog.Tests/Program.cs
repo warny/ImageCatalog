@@ -371,6 +371,7 @@ try
     await ImageCatalog.Tests.FaceTests.RunAsync(root, Assert);
     await ImageCatalog.Tests.FaceCacheTests.RunAsync(root, Assert);
     await ImageCatalog.Tests.PhotoCatalogTests.RunAsync(root, Assert);
+    await ImageCatalog.Tests.PeopleWorkspaceTests.RunAsync(root, Assert);
     await ImageCatalog.Tests.CatalogStabilizationTests.RunAsync(root, Assert);
     if (args.Contains("--checkpoint-benchmark", StringComparer.Ordinal))
         foreach (var size in (int[])[50, 200, 500])

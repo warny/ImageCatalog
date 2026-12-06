@@ -215,34 +215,37 @@ public sealed partial class CatalogStore : IPersonAssociationReader, IPersonAsso
         ("$face", faceOccurrenceId is { } id ? Bytes(id) : null), ("$now", Now()), ("$person", Bytes(personId))));
 
     /// <summary>Changes only explicitly supplied associations and refreshes the affected photos atomically.</summary>
-    private void ChangeAssociations(Guid? from, Guid? to, IReadOnlyList<Guid> ids, CancellationToken token)
+    private void ChangeAssociations(Guid? from, Guid? to, IReadOnlyList<Guid> ids, CancellationToken token) =>
+        Write((db, tx) => { EditAssociations(db, tx, from, to, ids, token); return true; });
+
+    /// <summary>Applies selected association changes inside the caller’s transaction.</summary>
+    private static void EditAssociations(SqliteConnection db, SqliteTransaction tx, Guid? from, Guid? to,
+        IReadOnlyList<Guid> ids, CancellationToken token)
     {
-        Write((db, tx) =>
+        var affected = new HashSet<Guid>();
+        foreach (var id in ids.Distinct())
         {
-            var affected = new HashSet<Guid>();
-            foreach (var id in ids.Distinct())
-            {
-                token.ThrowIfCancellationRequested();
-                var key = Bytes(id);
-                if (Scalar(db, tx, """
-                    SELECT PhotographId FROM PersonAssociation WHERE PersonAssociationId=$id AND ($from IS NULL OR PersonId=$from)
-                    """, ("$id", key), ("$from", from is { } former ? Bytes(former) : null)) is not byte[] photo)
-                    throw new InvalidOperationException("Association confirmée introuvable.");
-                Execute(db, tx, """
-                    UPDATE Person SET RepresentativeFaceOccurrenceId=NULL,ModifiedUtc=$now
-                    WHERE (PersonId,RepresentativeFaceOccurrenceId) IN
-                        (SELECT PersonId,FaceOccurrenceId FROM PersonAssociation WHERE PersonAssociationId=$id)
-                    """, ("$now", Now()), ("$id", key));
-                if (to is { } target)
-                    Execute(db, tx, "UPDATE PersonAssociation SET PersonId=$person,ModifiedUtc=$now WHERE PersonAssociationId=$id",
-                        ("$person", Bytes(target)), ("$now", Now()), ("$id", key));
-                else Execute(db, tx, "DELETE FROM PersonAssociation WHERE PersonAssociationId=$id", ("$id", key));
-                affected.Add(Id(photo));
-            }
-            foreach (var photo in affected) RefreshSearch(db, tx, photo);
             token.ThrowIfCancellationRequested();
-            return true;
-        });
+            var key = Bytes(id);
+            if (Scalar(db, tx, """
+                SELECT PhotographId FROM PersonAssociation WHERE PersonAssociationId=$id AND ($from IS NULL OR PersonId=$from)
+                """, ("$id", key), ("$from", from is { } former ? Bytes(former) : null)) is not byte[] photo)
+                throw new InvalidOperationException("Association confirmée introuvable.");
+            if (to is { } currentTarget && Scalar(db, tx, "SELECT 1 FROM PersonAssociation WHERE PersonAssociationId=$id AND PersonId=$target",
+                ("$id", key), ("$target", Bytes(currentTarget))) is not null) continue;
+            Execute(db, tx, """
+                UPDATE Person SET RepresentativeFaceOccurrenceId=NULL,ModifiedUtc=$now
+                WHERE (PersonId,RepresentativeFaceOccurrenceId) IN
+                    (SELECT PersonId,FaceOccurrenceId FROM PersonAssociation WHERE PersonAssociationId=$id)
+                """, ("$now", Now()), ("$id", key));
+            if (to is { } target)
+                Execute(db, tx, "UPDATE PersonAssociation SET PersonId=$person,ModifiedUtc=$now WHERE PersonAssociationId=$id",
+                    ("$person", Bytes(target)), ("$now", Now()), ("$id", key));
+            else Execute(db, tx, "DELETE FROM PersonAssociation WHERE PersonAssociationId=$id", ("$id", key));
+            affected.Add(Id(photo));
+        }
+        foreach (var photo in affected) RefreshSearch(db, tx, photo);
+        token.ThrowIfCancellationRequested();
     }
 
     /// <summary>Marks a person as modified after an editorial name change.</summary>

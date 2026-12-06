@@ -33,7 +33,10 @@ public sealed partial class CatalogStore : ICatalogPeopleReader
     }
 
     /// <inheritdoc />
-    public IReadOnlyList<CatalogPersonSummary> ListPeople(int offset = 0, int limit = 100)
+    public IReadOnlyList<CatalogPersonSummary> ListPeople(int offset = 0, int limit = 100) => SearchPeople(null, null, offset, limit);
+
+    /// <summary>Finds primary names and aliases while retaining distinct identities.</summary>
+    public IReadOnlyList<CatalogPersonSummary> SearchPeople(string? text, bool? named, int offset = 0, int limit = 100)
     {
         ValidatePage(offset, limit);
         using var db = Connect(readOnly: true);
@@ -41,8 +44,12 @@ public sealed partial class CatalogStore : ICatalogPeopleReader
             SELECT p.PersonId,n.DisplayName,p.RepresentativeFaceOccurrenceId,
               (SELECT count(DISTINCT a.PhotographId) FROM PersonAssociation a WHERE a.PersonId=p.PersonId)
             FROM Person p LEFT JOIN PersonName n ON n.PersonId=p.PersonId AND n.IsPrimary=1
+            WHERE ($named IS NULL OR (n.PersonNameId IS NOT NULL)=$named)
+            AND ($text IS NULL OR EXISTS (SELECT 1 FROM PersonName alias
+                WHERE alias.PersonId=p.PersonId AND instr(alias.NormalizedName,$text)>0))
             ORDER BY n.NormalizedName,p.PersonId LIMIT $limit OFFSET $offset
-            """, [("$limit", limit), ("$offset", offset)]);
+            """, [("$limit", limit), ("$offset", offset), ("$named", Flag(named)),
+                ("$text", string.IsNullOrWhiteSpace(text) ? null : PersonKey(text))]);
         using var rows = cmd.ExecuteReader();
         var result = new List<CatalogPersonSummary>();
         while (rows.Read())
@@ -58,7 +65,7 @@ public sealed partial class CatalogStore : ICatalogPeopleReader
         using var cmd = Command(db, null, """
             SELECT o.FaceOccurrenceId,o.PhotographId,o.DetectionId,o.XmpOccurrenceId,p.CurrentDetectionId IS o.DetectionId,
                    o.IsIgnored,a.PersonId,b.FaceOccurrenceId IS NOT NULL,o.X,o.Y,o.Width,o.Height,o.Confidence,
-                   CASE WHEN b.ExtractorVersion=$version THEN 0 WHEN p.Availability=0 THEN 1 ELSE 2 END
+                   CASE WHEN b.ExtractorVersion=$version THEN 0 WHEN p.Availability=0 THEN 1 ELSE 2 END,a.PersonAssociationId,p.RelativePath
             FROM FaceOccurrence o JOIN Photograph p USING(PhotographId) JOIN Detection d ON d.DetectionId=o.DetectionId
             LEFT JOIN PersonAssociation a ON a.FaceOccurrenceId=o.FaceOccurrenceId
             LEFT JOIN FacePortrait b ON b.FaceOccurrenceId=o.FaceOccurrenceId
@@ -66,10 +73,13 @@ public sealed partial class CatalogStore : ICatalogPeopleReader
             AND ($current IS NULL OR (p.CurrentDetectionId IS o.DetectionId)=$current)
             AND ($anonymous IS NULL OR (a.PersonId IS NULL)=$anonymous)
             AND ($ignored IS NULL OR o.IsIgnored=$ignored)
+            AND ($root IS NULL OR p.StorageRootId=$root)
+            AND ($file IS NULL OR instr(lower(p.RelativePath),lower($file))>0)
             ORDER BY p.PhotographRowId,d.CreatedUtc,o.DetectionId,o.SortOrder LIMIT $limit OFFSET $offset
             """, [("$photo", query.PhotographId is { } photo ? Bytes(photo) : null),
                 ("$person", query.PersonId is { } person ? Bytes(person) : null), ("$current", Flag(query.Current)),
                 ("$anonymous", Flag(query.Anonymous)), ("$ignored", Flag(query.Ignored)),
+                ("$root", query.StorageRootId is { } root ? Bytes(root) : null), ("$file", query.FileName),
                 ("$limit", query.Limit), ("$offset", query.Offset), ("$version", PortraitVersion)]);
         using var rows = cmd.ExecuteReader();
         var result = new List<CatalogOccurrenceSummary>();
@@ -77,13 +87,35 @@ public sealed partial class CatalogStore : ICatalogPeopleReader
             result.Add(new(Id((byte[])rows[0]), Id((byte[])rows[1]), Id((byte[])rows[2]), Text(rows, 3),
                 rows.GetBoolean(4), rows.GetBoolean(5), rows.IsDBNull(6) ? null : Id((byte[])rows[6]), rows.GetBoolean(7),
                 new(rows.GetFloat(8), rows.GetFloat(9), rows.GetFloat(10), rows.GetFloat(11)), rows.GetFloat(12),
-                (PortraitAvailability)rows.GetInt32(13)));
+                (PortraitAvailability)rows.GetInt32(13), OptionalId(rows, 14), rows.GetString(15)));
         return result;
     }
 
     /// <inheritdoc />
     public IReadOnlyList<IndexedPhotograph> PersonPhotographs(Guid personId, long afterRowId = 0, int limit = 100) =>
         Search(new(PersonIds: [personId], AfterRowId: afterRowId, Limit: limit), includeHistoricalAssociations: true);
+
+    /// <summary>Pages photo locations across all roots without loading metadata or creating per-photo connections.</summary>
+    public IReadOnlyList<(long Cursor, CatalogPhotographLocation Location)> PersonPhotographLocations(
+        Guid personId, long cursor, int limit)
+    {
+        ValidatePage(0, limit);
+        using var db = Connect(readOnly: true);
+        using var cmd = Command(db, null, """
+            SELECT p.PhotographRowId,p.PhotographId,p.StorageRootId,r.RootPath,p.RelativePath,p.Width,p.Height,p.Availability
+            FROM Photograph p JOIN StorageRoot r USING(StorageRootId)
+            WHERE p.PhotographRowId>$cursor AND p.PhotographId IN (
+                SELECT a.PhotographId FROM PersonAssociation a WHERE a.PersonId=$id)
+            ORDER BY p.PhotographRowId LIMIT $limit
+            """, [("$id", Bytes(personId)), ("$cursor", cursor), ("$limit", limit)]);
+        using var rows = cmd.ExecuteReader();
+        var result = new List<(long, CatalogPhotographLocation)>();
+        while (rows.Read())
+            result.Add((rows.GetInt64(0), new(Id((byte[])rows[1]), Id((byte[])rows[2]), rows.GetString(4),
+                System.IO.Path.Combine(rows.GetString(3), rows.GetString(4)), (uint?)Integer(rows, 5),
+                (uint?)Integer(rows, 6), (PhotographAvailability)rows.GetInt32(7))));
+        return result;
+    }
 
     /// <summary>Validates an offset page.</summary>
     private static void ValidatePage(int offset, int limit)
