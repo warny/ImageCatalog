@@ -1,5 +1,6 @@
 using ImageCatalog.Wpf.Features.FaceRegions;
 using ImageCatalog.Core;
+using ImageCatalog.Faces;
 using ImageCatalog.Wpf.Features.PhotoCatalog;
 using System.ComponentModel;
 using System.IO;
@@ -51,21 +52,44 @@ public partial class App : Application
         var faces = new FaceDetectionCache();
         using var metadata = new MetadataDirectory(new ImageMetadataService(), () => settings.Current.Naming == "append",
             new DispatcherSynchronizationContext(Dispatcher), errors, originalChanges: faces.InvalidateSources, companionChanges: faces.CompanionsChanged);
-        using var gallery = new ImageGalleryViewModel(directory, new GalleryZoom(), new ThumbnailLoader(thumbnails), errors, metadata, mode, faces);
+        var faceRestore = new FaceDetectionRestoreService(YuNetFaceDetector.Identity());
+        using var gallery = new ImageGalleryViewModel(directory, new GalleryZoom(), new ThumbnailLoader(thumbnails),
+            errors, metadata, mode, faces, faceRestore, () => settings.Current.Naming == "append");
+        var naming = settings.Current.Naming;
         settings.PropertyChanged += (_, args) =>
         {
-            if (args.PropertyName == nameof(SettingsViewModel.Current)) metadata.PreferencesChanged();
+            if (args.PropertyName != nameof(SettingsViewModel.Current)) return;
+            faces.SetVisible(settings.Current.ShowFaceRegions);
+            if (naming == settings.Current.Naming) return;
+            naming = settings.Current.Naming;
+            metadata.PreferencesChanged();
         };
         using var catalog = new CatalogWorkspaceViewModel(new RegistryCatalogLocation(), directory, settings, errors);
+        FaceCatalogContext? subscribedCatalog = null;
+        Action<string?>? catalogChanged = null;
+        catalog.Connection.PropertyChanged += (_, args) =>
+        {
+            if (args.PropertyName != nameof(CatalogConnectionViewModel.FaceCatalog)) return;
+            if (subscribedCatalog is not null) subscribedCatalog.Store.FaceRegionsChanged -= catalogChanged;
+            subscribedCatalog = catalog.Connection.FaceCatalog;
+            faces.SetCatalog(subscribedCatalog);
+            if (subscribedCatalog is not { } context) return;
+            catalogChanged = photo => Dispatcher.InvokeAsync(() =>
+            {
+                if (faces.Catalog == context) faces.InvalidateCatalogPath(photo);
+            });
+            context.Store.FaceRegionsChanged += catalogChanged;
+        };
         using var analysis = new AnalysisViewModel(directory, () => catalog.Connection.CapturePreferences(catalog.PermanentRoot),
             () => prompt.Instruction, new AnalysisRunner(), errors, faces);
         analysis.CatalogUnavailable += catalog.Connection.ReportUnavailable;
         analysis.CompanionWritten += metadata.CompanionWritten;
-        var toolbar = new ToolbarViewModel(path.Browse, path.Reload, analysis.Analyze, analysis.Reanalyze, analysis.DetectFaces, analysis.Cancel, settings.Edit, faces, catalog);
+        var toolbar = new ToolbarViewModel(path.Browse, path.Reload, analysis.Analyze, analysis.Reanalyze, analysis.DetectFaces, analysis.Cancel, settings.Edit, faces, catalog, new Command(settings.ToggleFaceRegionsAsync, errors: errors));
         using var status = new StatusBarViewModel(analysis, gallery, settings, directory);
         var window = new MainWindow { DataContext = new MainWindowViewModel(toolbar, path, tree, prompt, gallery, status) };
         MainWindow = window;
         await settings.InitializeAsync();
+        faces.SetVisible(settings.Current.ShowFaceRegions);
         await mode.InitializeAsync();
 
         var closed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -79,6 +103,7 @@ public partial class App : Application
         UiTasks.Start(tree.InitializeAsync, errors);
         await closed.Task;
         window.Closing -= CloseAfterAnalysis;
+        if (subscribedCatalog is not null) subscribedCatalog.Store.FaceRegionsChanged -= catalogChanged;
         Shutdown();
 
         /// <summary>Waits for the pipeline to release files and preserve completed checkpoints before closing.</summary>

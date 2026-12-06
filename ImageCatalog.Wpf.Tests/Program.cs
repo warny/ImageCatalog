@@ -23,6 +23,11 @@ internal static partial class Program
         var root = Directory.CreateTempSubdirectory("imagecatalog-wpf-");
         try
         {
+            if (args.Contains("--face-restore-benchmark", StringComparer.Ordinal))
+            {
+                RunFaceRestoreBenchmark(root.FullName);
+                return;
+            }
             await ValidateDirectoryAsync(root.FullName);
             await RejectObsoleteNavigationAsync();
             await LoadTreeLazilyAsync();

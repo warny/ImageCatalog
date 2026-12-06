@@ -70,7 +70,10 @@ public sealed class CatalogIndexer(CatalogStore store, StorageRoot root, bool ap
                     if (face is not null)
                         await PersistObservedDetectionAsync(observed, face, verified, token).ConfigureAwait(false);
                     else if (current.CurrentDetectionId is not null)
+                    {
                         catalog.ClearDependentDetection(id, current.Revision, includeIndependent: true);
+                        catalog.NotifyFaceRegionsChanged(path);
+                    }
                 }
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or XmlException or Microsoft.Data.Sqlite.SqliteException)
@@ -130,6 +133,8 @@ public sealed class CatalogIndexer(CatalogStore store, StorageRoot root, bool ap
         if (SourceStamp.Read(detection.Path) != detection.Stamp) throw new IOException("Original modifié avant l’import de la détection.");
         VerifyCompanion(detection.Path, companion);
         var ids = catalog.PublishDetection(observation, detection, companion?.Hash, replacedXmpVersion);
+        if (detection.Origin != FaceDetectionOrigin.Catalog)
+            catalog.NotifyFaceRegionsChanged(detection.Path);
         await SaveMissingPortraitsAsync(detection, ids, token).ConfigureAwait(false);
     }
 
@@ -201,7 +206,7 @@ public sealed class CatalogIndexer(CatalogStore store, StorageRoot root, bool ap
         byte[]? bytes = null;
         try
         {
-            companion = afterPublication ? ResolvePublished(path, token) : Resolve(path, token);
+            companion = afterPublication ? ResolveFaceCompanion(path, append, token) : Resolve(path, token);
             state = companion.Ambiguous is not null || companion.Alternative is not null ? CatalogMetadataState.Ambiguous :
                 companion.Selected is null ? CatalogMetadataState.Absent : CatalogMetadataState.Valid;
             if (state == CatalogMetadataState.Valid)
@@ -279,6 +284,7 @@ public sealed class CatalogIndexer(CatalogStore store, StorageRoot root, bool ap
             metadata?.Keywords ?? [], technical?.CaptureDate, technical?.Orientation, preservedDetection,
             technical?.Width, technical?.Height, technicalState, continuesMoved);
         var id = catalog.SavePhotograph(root, relative, previous, update);
+        if (previous?.CurrentDetectionId is not null) catalog.NotifyFaceRegionsChanged(path);
         if (state is CatalogMetadataState.Invalid or CatalogMetadataState.Changed or CatalogMetadataState.Inaccessible or CatalogMetadataState.Ambiguous)
             throw new InvalidDataException($"Compagnon XMP : {state}. Dernières métadonnées valides conservées.");
         return (id, true, stamp, new(companion, companionStamp, hash, bytes));
@@ -320,7 +326,7 @@ public sealed class CatalogIndexer(CatalogStore store, StorageRoot root, bool ap
     }
 
     /// <summary>Revalidates only filesystem names that can claim the companion just published.</summary>
-    private XmpCompanion ResolvePublished(string path, CancellationToken token)
+    public static XmpCompanion ResolveFaceCompanion(string path, bool append, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
         string stem = Path.GetFileNameWithoutExtension(path);

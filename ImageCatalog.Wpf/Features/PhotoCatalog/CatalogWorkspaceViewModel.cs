@@ -104,7 +104,7 @@ public sealed class CatalogWorkspaceViewModel : ViewModel, IDisposable
             if (choice == System.Windows.MessageBoxResult.Cancel) return;
             await ChooseAsync(create: choice == System.Windows.MessageBoxResult.Yes);
         }
-        if (Connection.ActivePath is not { } path) return;
+        if (Connection.FaceCatalog is not { Store: var store }) return;
         var recurse = Recursive;
         var permanentRoot = PermanentRoot;
         var detect = Connection.IndexFaces;
@@ -123,7 +123,9 @@ public sealed class CatalogWorkspaceViewModel : ViewModel, IDisposable
             SetStatus("Indexation du catalogue…");
             var result = await Task.Run(async () =>
             {
-                var store = CatalogConnectionViewModel.OpenForOperation(path);
+                try { _ = store.ListStorageRoots(limit: 1); }
+                catch (Exception ex) when (CatalogConnectionViewModel.IsConnectionError(ex))
+                { throw new CatalogConnectionException(store.Path, ex, store); }
                 var files = recurse ? ImageSelection.Enumerate(current.Path, request.Token, recursive: true) : current.Files;
                 using var model = new LazyCatalogDetector<YuNetFaceDetector>(() => new());
                 var indexer = new CatalogIndexer(store, store.ResolveRoot(current.Path, create: true, permanentRoot)!, append,

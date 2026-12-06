@@ -1,6 +1,5 @@
 using ImageCatalog.Core;
 using ImageCatalog.Faces;
-using ImageCatalog.Formats;
 using System.Diagnostics;
 using ImageCatalog.Wpf.Features.FaceRegions;
 using ImageCatalog.Wpf.Features.ImageMetadata;
@@ -14,17 +13,18 @@ namespace ImageCatalog.Wpf.Features.ImageGallery;
 
 /// <summary>Owns the thumbnail request for one realized gallery tile.</summary>
 public sealed class ImageThumbnailViewModel<TThumbnail>(string path, IThumbnailLoader<TThumbnail> loader,
-    IErrorPresenter? errors = null, ImageMetadataViewModel? metadata = null, FaceDetectionCache? faceCache = null) : ViewModel
+    IErrorPresenter? errors = null, ImageMetadataViewModel? metadata = null, FaceDetectionCache? faceCache = null, FaceDetectionRestoreService? faceRestore = null, Func<bool>? preferAppend = null) : ViewModel
     where TThumbnail : class
 {
     private CancellationTokenSource? active;
-    private static readonly SemaphoreSlim FaceReadLane = new(2);
+    private static readonly Lazy<FaceDetectionRestoreService> DefaultFaceRestore = new(() => new(YuNetFaceDetector.Identity()));
     private CancellationTokenSource? faceRead;
     private bool triedFaceRead;
     private long companionRevision = -1;
     private int realizations;
     private bool retired;
     private SourceStamp? originalPreviewStamp;
+    private int previewWidth, previewHeight;
     private readonly string fullPath = path;
     public ImageMetadataViewModel? Metadata { get; } = metadata;
     internal string FullPath => fullPath;
@@ -32,7 +32,13 @@ public sealed class ImageThumbnailViewModel<TThumbnail>(string path, IThumbnailL
     public TThumbnail? Preview { get; private set; }
     public IReadOnlyList<DetectedFace>? FaceRegions =>
         faceCache is { IsVisible: true } && originalPreviewStamp is { } stamp ?
-            faceCache.Find(fullPath, stamp)?.Faces : null;
+            faceCache.Find(fullPath, stamp) is { } detection && FitsPreview(detection) ? detection.Faces : null : null;
+
+    /// <summary>Checks oriented aspect agreement within one pixel of thumbnail rounding.</summary>
+    private bool FitsPreview(PhotoFaceDetection detection) =>
+        previewWidth > 0 && previewHeight > 0 &&
+        double.Abs(previewWidth * (double)detection.Height - previewHeight * (double)detection.Width) <=
+            double.Max(detection.Width, detection.Height);
     public string Hint { get; private set; } = path;
 
     /// <summary>Requests a thumbnail and takes ownership of the result if the tile is still realized.</summary>
@@ -82,6 +88,8 @@ public sealed class ImageThumbnailViewModel<TThumbnail>(string path, IThumbnailL
             final = result.Quality == ThumbnailQuality.Final;
             originalPreviewStamp = result is { Source: ThumbnailSource.Original, Quality: ThumbnailQuality.Final }
                 ? result.Request.Stamp : null;
+            previewWidth = result.Width;
+            previewHeight = result.Height;
             Preview = result.Pixels;
             Hint = fullPath;
             Notify(nameof(Preview));
@@ -97,6 +105,7 @@ public sealed class ImageThumbnailViewModel<TThumbnail>(string path, IThumbnailL
         if (realizations++ == 0 && faceCache is not null)
         {
             faceCache.Changed += OnFacesChanged;
+            faceCache.CatalogInvalidated += OnCatalogInvalidated;
             if (Metadata is not null)
             {
                 Metadata.CompanionChanged += OnCompanionChanged;
@@ -160,30 +169,27 @@ public sealed class ImageThumbnailViewModel<TThumbnail>(string path, IThumbnailL
             return;
         }
         if (realizations == 0 || triedFaceRead || originalPreviewStamp is not { } stamp ||
-            Metadata?.FaceCompanion is not { } path || faceCache.Find(fullPath, stamp) is not null) return;
+            faceCache.Find(fullPath, stamp) is not null) return;
         triedFaceRead = true;
         var request = new CancellationTokenSource();
         faceRead = request;
         long version = faceCache.CompanionVersion;
-        UiTasks.Start(() => RestoreFacesAsync(path, stamp, request, version), errors);
+        UiTasks.Start(() => RestoreFacesAsync(stamp, request, version, faceCache.Catalog), errors);
     }
 
     /// <summary>Reads the companion off the dispatcher and restores only the matching realization.</summary>
-    private async Task RestoreFacesAsync(string path, SourceStamp stamp, CancellationTokenSource request, long version)
+    private async Task RestoreFacesAsync(SourceStamp stamp, CancellationTokenSource request, long version, FaceCatalogContext? catalog)
     {
         using (request)
         {
             try
             {
-                var photo = await Task.Run(async () =>
+                var restored = await (faceRestore ?? DefaultFaceRestore.Value)
+                    .RestoreAsync(fullPath, stamp, catalog, preferAppend?.Invoke() ?? false, request.Token);
+                if (ReferenceEquals(faceRead, request) && restored is not null && faceCache?.CompanionVersion == version &&
+                    faceCache.Catalog == catalog && originalPreviewStamp == stamp)
                 {
-                    await FaceReadLane.WaitAsync(request.Token);
-                    try { return await XmpFaceCache.ReadResolvedAsync(fullPath, path, stamp, YuNetFaceDetector.Identity(), request.Token); }
-                    finally { FaceReadLane.Release(); }
-                }, request.Token);
-                if (ReferenceEquals(faceRead, request) && photo is not null && faceCache?.CompanionVersion == version)
-                {
-                    faceCache?.Restore(photo);
+                    faceCache.Restore(restored);
                     Notify(nameof(FaceRegions));
                 }
             }
@@ -216,10 +222,22 @@ public sealed class ImageThumbnailViewModel<TThumbnail>(string path, IThumbnailL
         OnFacesChanged();
     }
 
+    /// <summary>Restarts only realized overlays affected by a catalog connection or publication.</summary>
+    private void OnCatalogInvalidated(string? path)
+    {
+        if (path is not null && !string.Equals(path, fullPath, StringComparison.Ordinal)) return;
+        CancelFaceRead();
+        OnFacesChanged();
+    }
+
     /// <summary>Stops observing geometry and companion changes when a container detaches.</summary>
     private void DetachFaces()
     {
-        if (faceCache is not null) faceCache.Changed -= OnFacesChanged;
+        if (faceCache is not null)
+        {
+            faceCache.Changed -= OnFacesChanged;
+            faceCache.CatalogInvalidated -= OnCatalogInvalidated;
+        }
         if (Metadata is not null) Metadata.CompanionChanged -= OnCompanionChanged;
     }
 

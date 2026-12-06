@@ -28,6 +28,8 @@ internal static partial class Program
         CheckDeferredCompanionPublication(root);
         CheckWatchedFaceSources(root);
         CheckPersistedFaceTile(root);
+        await CheckCatalogFaceRestoreAsync(root);
+        CheckCatalogTileTransitions(root);
         var face = new FaceRectangle(.25f, .25f, .5f, .5f);
         Assert(FaceOverlayLayout.Project(face, 200, 200, 100, 50) == new DisplayFaceBox(50, 75, 100, 50),
             "Landscape face coordinates include vertical letterboxing");
@@ -424,7 +426,7 @@ internal static partial class Program
         {
             Loads++;
             yield return new(new(path, stamp), "preview", 200, 100, 1, ThumbnailSource.WindowsCache, ThumbnailQuality.Preview);
-            Provisional.SetResult();
+            Provisional.TrySetResult();
             await Final.Task.WaitAsync(token);
             yield return new(new(path, stamp), "final", 200, 100, 1, ThumbnailSource.Original, ThumbnailQuality.Final);
         }

@@ -169,8 +169,12 @@ mémoire figurent dans [FONCTIONNEMENT.md](FONCTIONNEMENT.md#stabilisation-sur-l
 
 Dans la barre d’outils WPF, **Afficher les visages détectés** affiche les
 rectangles sur les miniatures définitives de la galerie et de la vue détaillée.
-La bascule est désactivée au démarrage. Elle réutilise les détections de la
-session et relit les régions XMP des tuiles visibles, sans inférence ni nouveau décodage.
+La bascule est activée par défaut et mémorise le choix de l’utilisateur.
+Les tuiles visibles consultent la mémoire, le catalogue connecté puis les
+XMP, sans inférence ni nouveau décodage. La consultation du catalogue est
+indépendante de son activation pour les analyses. Avec cette activation,
+**Détecter les visages** réutilise les résultats compatibles et enregistre
+les détections et portraits manquants dans SQLite.
 
 ## Catalogue photographique SQLite
 

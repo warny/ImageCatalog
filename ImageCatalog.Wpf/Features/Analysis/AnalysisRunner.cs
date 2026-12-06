@@ -7,6 +7,8 @@ using ImageCatalog.Index;
 using ImageCatalog.Ollama;
 using ImageCatalog.Wpf.Features.Settings;
 using ImageCatalog.Wpf.Features.PhotoCatalog;
+using ImageCatalog.Wpf.Features.FaceRegions;
+using Microsoft.Data.Sqlite;
 
 namespace ImageCatalog.Wpf.Features.Analysis;
 
@@ -64,6 +66,31 @@ public sealed class AnalysisRunner(
             }
         }
 
+        using var lazyModel = new LazyCatalogDetector<YuNetFaceDetector>(() => new());
+        if (preferences.ActiveCatalogPath is { } catalogPath)
+        {
+            var catalog = preferences.ActiveCatalog ??
+                CatalogConnectionViewModel.OpenForOperation(catalogPath, migrate: !preferences.DryRun);
+            StorageRoot? root;
+            try { root = catalog.ResolveRoot(request.Directory, create: !preferences.DryRun, preferences.ActiveStorageRoot); }
+            catch (Exception ex) when (CatalogConnectionViewModel.IsConnectionError(ex))
+            { throw new CatalogConnectionException(catalog.Path, ex, catalog); }
+            if (preferences.DryRun && request.FacesOnly)
+                faces = new FaceDetectionService(preferences.ForceFaceDetection ? lazyModel :
+                    new PassiveThenInfer(new(YuNetFaceDetector.Identity()), new(catalog, 0), preferences.Naming == "append", lazyModel));
+            else if (root is not null)
+            {
+                if (!preferences.DryRun)
+                    await new CatalogIndexer(catalog, root, preferences.Naming == "append")
+                        .RunAsync(request.Files, token, diagnostic);
+                bool detect = preferences.DetectFaces || request.FacesOnly;
+                indexing = new CatalogIndexer(catalog, root, preferences.Naming == "append",
+                    detect ? YuNetFaceDetector.Identity() : null, detect ? lazyModel : null, new FacePreviewExtractor());
+                if (detect && !preferences.DryRun)
+                    faces = new FaceDetectionService(indexing.ForAnalysis(diagnostic, preferences.ForceFaceDetection ? detector : null));
+            }
+        }
+
         if (request.FacesOnly)
         {
             progress.Report(new(AnalysisPhase.DetectFaces, request.Files.Count, 0, request.Files.Count, null, 0));
@@ -72,23 +99,33 @@ public sealed class AnalysisRunner(
                     int.Min(99, (int)(100L * count / request.Files.Count)))));
             var verified = results.Select(VerifyDetection).ToArray();
             token.ThrowIfCancellationRequested();
-            publishFaces(verified);
             int saveErrors = 0;
             string? firstSaveError = null;
-            if (preferences.SaveFaceCache && !preferences.DryRun)
+            if (!preferences.DryRun && (indexing is not null || preferences.SaveFaceCache))
                 for (int i = 0; i < verified.Length; i++)
                 {
                     if (verified[i].Detection is not { } photo) continue;
-                    try { await SaveFaceAsync(photo, token); }
-                    catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or System.Xml.XmlException)
+                    string operation = "catalogue";
+                    try
+                    {
+                        if (indexing is not null) await indexing.PersistAnalysisDetectionAsync(photo, token);
+                        operation = "cache XMP";
+                        if (preferences.SaveFaceCache) await SaveFaceAsync(photo, token);
+                    }
+                    catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or System.Xml.XmlException or SqliteException
+                        or ImageMagick.MagickException)
                     {
                         saveErrors++;
-                        var message = $"{photo.Path} : sauvegarde du cache XMP : {ex.Message}";
+                        var message = $"{photo.Path} : sauvegarde ({operation}) : {ex.Message}";
+                        if (operation == "catalogue")
+                            verified[i] = new(photo.Path, null, message);
                         firstSaveError ??= message;
                         diagnostic(message);
                     }
                 }
             token.ThrowIfCancellationRequested();
+            verified = verified.Select(VerifyDetection).ToArray();
+            publishFaces(verified);
             var errors = verified.Where(item => item.Error is not null).ToArray();
             foreach (var item in errors)
                 diagnostic($"{item.Path} : {item.Error}");
@@ -97,24 +134,6 @@ public sealed class AnalysisRunner(
                 FirstFaceError: errors.FirstOrDefault() is { } first ? $"{first.Path} : {first.Error}" : null,
                 FaceSaveErrors: saveErrors, FirstFaceSaveError: firstSaveError));
             return;
-        }
-
-        using var lazyModel = new LazyCatalogDetector<YuNetFaceDetector>(() => new());
-        if (preferences.ActiveCatalogPath is { } catalogPath)
-        {
-            var catalog = CatalogConnectionViewModel.OpenForOperation(catalogPath, migrate: !preferences.DryRun);
-            var root = catalog.ResolveRoot(request.Directory, create: !preferences.DryRun, preferences.ActiveStorageRoot);
-            if (root is not null)
-            {
-                if (!preferences.DryRun)
-                    await new CatalogIndexer(catalog, root, preferences.Naming == "append")
-                        .RunAsync(request.Files, token, diagnostic);
-                indexing = new CatalogIndexer(catalog, root, preferences.Naming == "append",
-                    preferences.DetectFaces ? YuNetFaceDetector.Identity() : null,
-                    preferences.DetectFaces ? lazyModel : null, new FacePreviewExtractor());
-                if (preferences.DetectFaces && !preferences.DryRun)
-                    faces = new FaceDetectionService(indexing.ForAnalysis(diagnostic, preferences.ForceFaceDetection ? detector : null));
-            }
         }
 
         var url = preferences.Validate();
@@ -142,6 +161,16 @@ public sealed class AnalysisRunner(
             preferences.DryRun, token, progress);
         progress.Report(new(AnalysisPhase.Complete, request.Files.Count, request.Files.Count, request.Files.Count,
             null, 100, Outcome: outcome));
+    }
+
+    /// <summary>Reuses persistent results during simulation before falling back to independent inference.</summary>
+    private sealed class PassiveThenInfer(FaceDetectionRestoreService reader, FaceCatalogContext catalog, bool append,
+        IFaceDetector detector) : IFaceDetector
+    {
+        /// <inheritdoc />
+        public async Task<PhotoFaceDetection> DetectAsync(string path, CancellationToken token) =>
+            (await reader.RestoreAsync(path, SourceStamp.Read(path), catalog, append, token))?.Detection ??
+            await detector.DetectAsync(path, token);
     }
 
     /// <summary>Rejects results invalidated between an individual detection and the end of the batch.</summary>

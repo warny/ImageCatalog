@@ -47,6 +47,14 @@ public sealed class SettingsViewModel : ViewModel
         Notify(nameof(Current));
     }
 
+    /// <summary>Saves the presentation toggle independently of the face detection options.</summary>
+    public async Task ToggleFaceRegionsAsync()
+    {
+        var updated = Current with { ShowFaceRegions = !Current.ShowFaceRegions };
+        await store.SaveAsync(updated);
+        SetCurrent(updated);
+    }
+
     public string? Error { get; private set; }
     public Command Edit { get; }
 
@@ -78,11 +86,13 @@ public sealed class SettingsEditor : ViewModel
 {
     private readonly IPreferencesStore store;
     private bool saving;
+    private readonly bool showFaceRegions;
 
     /// <summary>Copies the active settings into editable fields.</summary>
     public SettingsEditor(CatalogPreferences preferences, IPreferencesStore store, IErrorPresenter? errors = null)
     {
         this.store = store;
+        showFaceRegions = preferences.ShowFaceRegions;
         Url = preferences.Url;
         Model = preferences.Model;
         Readers = preferences.Readers.ToString();
@@ -135,7 +145,7 @@ public sealed class SettingsEditor : ViewModel
         Parse(Readers, "Lecteurs parallèles"), Parse(AiWorkers, "Traitements IA parallèles"),
         Parse(QueueCapacity, "Capacité de la file"), Parse(ContextWindow, "Fenêtre de contexte"),
         Parse(ContextBatchChars, "Taille des lots"), Parse(TimeoutSeconds, "Délai HTTP"),
-        Naming, StatePath.Trim(), DryRun, DetectFaces, SaveFaceCache, ForceFaceDetection);
+        Naming, StatePath.Trim(), DryRun, DetectFaces, SaveFaceCache, ForceFaceDetection, ShowFaceRegions: showFaceRegions);
 
     /// <summary>Converts an integer field or identifies the invalid field.</summary>
     private static int Parse(string value, string label) =>

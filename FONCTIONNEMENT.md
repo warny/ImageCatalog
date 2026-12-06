@@ -641,33 +641,49 @@ sur des fichiers locaux Linux.
 
 ### Régions de visage dans WPF
 
-**Afficher les visages détectés** est une bascule de la barre d’outils, désactivée
-au démarrage et conservée pendant la session. La galerie et la vue détaillée
-utilisent la même tuile. Elle dessine une bordure orange de deux unités WPF
-sur le rectangle occupé par l’image en mode Uniform. La surcouche est
-transparente à la souris. Son activation réutilise les pixels déjà affichés.
+**Afficher les visages détectés** mémorise `ShowFaceRegions` dans les
+préférences, avec la valeur vraie par défaut. La galerie et la vue détaillée
+utilisent la même tuile. Elle dessine une bordure orange sur la miniature
+finale de l’original, si l’empreinte et le rapport des dimensions orientées
+concordent. Les aperçus externes ne portent aucune surcouche.
 
-Les deux modes de détection transmettent un lot de résultats structurés
-au Dispatcher après la vérification des résultats, avant Ollama en analyse complète. Une réussite sans visage reste un
-résultat valide. Une erreur autonome reste distincte et les résultats des
-autres photos sont conservés. Un lot annulé ou remplacé est ignoré. Le
-cache LRU transitoire conserve la dernière identité de détecteur et la
-dernière empreinte par chemin, avec un budget estimé de 4 Mio. Seules les
-miniatures définitives issues de l’original et de même empreinte affichent
-les régions. Le cache survit au recyclage, à la navigation et à l’actualisation
-automatique de fin d’analyse.
+Une détection autonome WPF capture le catalogue sélectionné pour le traitement
+et réutilise l’indexeur, qui sauvegarde les détections, leurs occurrences
+et les portraits absents. Elle signale les erreurs par photographie et
+n’ouvre ni session Ollama ni checkpoint sémantique. Les écritures XMP restent
+conditionnées à `SaveFaceCache`. En simulation, les résultats compatibles sont
+consultés et l’inférence indépendante reste disponible. SQLite et les XMP
+restent en lecture seule pendant cette simulation.
 
-Les notifications concernant un original invalident ses régions et ses
-pixels, même si sa taille et sa date sont identiques. Une actualisation
-manuelle invalide toutes les détections du dossier. Les notifications XMP
-restent distinctes et invalident les régions relues dans le compagnon. Les
-tuiles visibles relisent leur XMP en arrière-plan lorsque la surcouche est
-active et que la miniature finale est disponible. La notification XMP
-invalide les résultats concernés dès son arrivée sur le Dispatcher, avant
-la réindexation différée. Elle écarte aussi une publication XMP déjà en attente
-pour ce compagnon, tout en conservant les inférences locales indépendantes.
-L’empreinte persistante reste
-sensible aux modifications qui conservent la taille et la date UTC.
+Les tuiles réalisées consultent le cache mémoire, puis le catalogue connecté
+et enfin le XMP compatible, y compris si aucun compagnon n’était annoncé
+par la fiche de métadonnées. Une détection réussie sans visage est valide.
+La consultation de la géométrie s’effectue hors Dispatcher
+avec au plus deux lecteurs. Elle réutilise le catalogue validé, sans
+`quick_check` par vignette, ni accès aux portraits, ni nouveau décodage,
+ni chargement du modèle d’inférence. Une connexion tardive relance la
+consultation des tuiles déjà réalisées.
+
+Le cache LRU, estimé à 4 Mio, distingue l’inférence, la restauration SQLite
+indépendante, la restauration SQLite liée à un XMP et la restauration XMP.
+La connexion et sa génération accompagnent les résultats réconciliés.
+Les publications et déplacements invalident les chemins concernés.
+Une reconnexion, une actualisation manuelle ou un recyclage écarte les
+réponses obsolètes. Les notifications XMP invalident les entrées dépendantes
+et préservent les inférences et les géométries SQLite indépendantes.
+La vérification taille/date de l’original peut manquer une modification
+hors surveillance qui conserve ces deux attributs.
+
+Le benchmark portable `dotnet run --project ImageCatalog.Wpf.Tests -c Release
+-- --face-restore-benchmark` réalise 24 tuiles avec un chargeur de vignettes
+simulé et des catalogues SQLite locaux réels. Sur des dossiers de 100 et
+500 photos, les régions du premier écran ont été restituées en environ
+46 et 31 ms, pour 24 connexions par écran. Le chemin mesuré représente
+192 instructions SQL explicites, hors gestion des transactions. Le cache a retenu environ 15 Kio.
+Les compteurs XMP, inférence et écriture étaient à zéro. Les miniatures
+étaient publiées avant les régions. Ce test isole la consultation de
+la géométrie, avec des miniatures simulées. Les mesures d’affichage WPF
+et du stockage SMB réel restent à effectuer.
 
 ## Catalogue photographique SQLite
 

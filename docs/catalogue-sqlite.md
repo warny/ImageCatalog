@@ -284,3 +284,22 @@ Voir aussi [types et affinité](https://www.sqlite.org/datatype3.html),
 [WITHOUT ROWID](https://www.sqlite.org/withoutrowid.html),
 [format SQLite](https://www.sqlite.org/fileformat2.html) et
 [dbstat](https://www.sqlite.org/dbstat.html).
+
+
+## Consultation passive des régions
+
+Le catalogue déjà validé résout le chemin complet selon l’ordre des racines
+existantes. La fiche de la photo, la détection courante et ses occurrences sont
+lues dans la même transaction SQLite en lecture seule. La disponibilité,
+l’empreinte de l’original et l’identité du détecteur bornent la recherche.
+La consultation lit uniquement la géométrie et les éléments de provenance.
+Une détection vide valide interrompt la recherche.
+
+Une détection liée au XMP exige un compagnon unique, son empreinte taille/date
+et le SHA-256 qui lie les octets à la version courante. Si le catalogue ne
+fournit aucun résultat, le lecteur XMP applique les règles habituelles et
+écarte les versions marquées dans `ReplacedDetection`. Quand le catalogue est
+inaccessible, un XMP indépendant valide reste affichable. La connexion à un
+autre catalogue et les notifications ciblées invalident les résultats
+affichés sans sonder toute la base. Le contrôle de l’original par taille/date
+peut manquer une modification hors surveillance qui conserve ces attributs.

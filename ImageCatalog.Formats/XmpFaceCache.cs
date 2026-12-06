@@ -41,11 +41,17 @@ public sealed class XmpFaceCache(bool appendExtension = false)
     public static async Task<PhotoFaceDetection?> ReadResolvedAsync(string image, string path, SourceStamp stamp,
         string detector, CancellationToken token)
     {
-        EnsureNoLinks(image, path);
-        var bytes = await XmpSidecarWriter.ReadBytesAsync(path, token);
+        var bytes = await ReadResolvedBytesAsync(image, path, token);
         var detection = ReadSnapshot(image, path, stamp, detector, bytes);
         if (detection is not null) VerifySource(detection);
         return detection;
+    }
+
+    /// <summary>Reads bounded companion bytes after checking that neither source is a link.</summary>
+    public static async Task<byte[]> ReadResolvedBytesAsync(string image, string companion, CancellationToken token)
+    {
+        EnsureNoLinks(image, companion);
+        return await XmpSidecarWriter.ReadBytesAsync(companion, token);
     }
 
     /// <summary>Reads face geometry from the same bounded byte snapshot used for metadata and hashing.</summary>

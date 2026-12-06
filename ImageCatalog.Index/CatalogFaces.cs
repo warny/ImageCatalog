@@ -17,8 +17,12 @@ public sealed partial class CatalogStore
     internal const string PortraitVersion = "png-256-v1";
 
     /// <summary>Imports an order-independent detection version and retains earlier associated occurrences.</summary>
-    public IReadOnlyList<IndexedOccurrence> ImportDetection(Guid photographId, PhotoFaceDetection detection) =>
-        ImportDetection(photographId, detection, ReadRevision(photographId), allowHistorical: true);
+    public IReadOnlyList<IndexedOccurrence> ImportDetection(Guid photographId, PhotoFaceDetection detection)
+    {
+        var result = ImportDetection(photographId, detection, ReadRevision(photographId), allowHistorical: true);
+        NotifyFaceRegionsChanged(detection.Path);
+        return result;
+    }
 
     /// <summary>Publishes a detection only for the row observed before detection work started.</summary>
     internal IReadOnlyList<IndexedOccurrence> ImportDetection(Guid photographId, PhotoFaceDetection detection, long expectedRevision, bool allowHistorical = false, byte[]? xmpHash = null,
@@ -172,11 +176,18 @@ public sealed partial class CatalogStore
     {
         using var db = Connect(readOnly: true);
         using var tx = db.BeginTransaction(deferred: true);
+        return ReadCurrentDetection(db, tx, photographId, imagePath, stamp, identity, permitDependent);
+    }
+
+    /// <summary>Reads the current detection and geometry inside the caller’s catalog snapshot.</summary>
+    private static PhotoFaceDetection? ReadCurrentDetection(SqliteConnection db, SqliteTransaction tx,
+        Guid photographId, string imagePath, SourceStamp stamp, string identity, bool permitDependent)
+    {
         using var cmd = Command(db, tx, """
             SELECT d.DetectionId,d.Width,d.Height,d.InferenceVersion,p.CurrentDetectionDependsOnXmp FROM Photograph p
                 JOIN Detection d ON d.DetectionId=p.CurrentDetectionId
             WHERE p.PhotographId=$id AND d.DetectorIdentity=$name AND p.Availability=0 AND p.FileLength=$length AND p.LastWriteUtc=$stamp
-                AND (p.CurrentDetectionDependsOnXmp=0 OR $dependent=1)
+                AND p.ContentVerificationPending=0 AND (p.CurrentDetectionDependsOnXmp=0 OR $dependent=1)
             """, [("$id", Bytes(photographId)), ("$name", identity), ("$length", stamp.Length), ("$stamp", stamp.ModifiedTicks), ("$dependent", permitDependent ? 1 : 0)]);
         byte[] id;
         uint width, height;
@@ -199,7 +210,7 @@ public sealed partial class CatalogStore
         while (rows.Read())
         {
             FaceLandmarks? points = rows.IsDBNull(6) ? null : new(Point(rows, 6), Point(rows, 8), Point(rows, 10), Point(rows, 12), Point(rows, 14));
-            result.Add(new(rows.GetString(0), new(new(rows.GetFloat(1), rows.GetFloat(2), rows.GetFloat(3), rows.GetFloat(4)),
+            result.Add(new(rows.IsDBNull(0) ? $"catalog-{result.Count}" : rows.GetString(0), new(new(rows.GetFloat(1), rows.GetFloat(2), rows.GetFloat(3), rows.GetFloat(4)),
                 rows.GetFloat(5), points)));
         }
         return new(imagePath, stamp, width, height, identity, result) { Origin = FaceDetectionOrigin.Catalog, InferenceVersion = version, XmpDependent = dependent };

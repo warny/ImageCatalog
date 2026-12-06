@@ -101,7 +101,7 @@ public sealed class AnalysisViewModel : ViewModel, IDisposable
             StatePath = path;
             Notify(nameof(StatePath));
         });
-        long? faceTicket = request.FacesOnly || request.Preferences.DetectFaces ? faceCache?.Begin(request.Directory) : null;
+        long? faceTicket = request.FacesOnly || request.Preferences.DetectFaces ? faceCache?.Begin(request.Directory, request.Preferences.ActiveCatalogPath is not null) : null;
         bool hasUiContext = SynchronizationContext.Current is not null;
         var faces = new Progress<IReadOnlyList<FaceDetectionOutcome>>(batch =>
         {

@@ -12,6 +12,10 @@ public sealed partial class CatalogStore : IPhotographCatalog
     public const int ApplicationId = 0x494D4341;
     public string Path { get; }
     public Guid CatalogId { get; private set; }
+    public event Action<string?>? FaceRegionsChanged;
+
+    /// <summary>Reports a committed change to the current geometry or its dependencies.</summary>
+    internal void NotifyFaceRegionsChanged(string? path) => FaceRegionsChanged?.Invoke(path);
     private long writeTicks;
     private long writes;
     public long WriteCount => Interlocked.Read(ref writes);

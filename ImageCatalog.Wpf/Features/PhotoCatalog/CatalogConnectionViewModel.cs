@@ -3,6 +3,7 @@ using System.Security;
 using ImageCatalog.Core;
 using ImageCatalog.Index;
 using ImageCatalog.Wpf.Features.Settings;
+using ImageCatalog.Wpf.Features.FaceRegions;
 using ImageCatalog.Wpf.Infrastructure;
 using Microsoft.Data.Sqlite;
 
@@ -12,10 +13,11 @@ namespace ImageCatalog.Wpf.Features.PhotoCatalog;
 public enum CatalogConnectionState { Unconfigured, Validating, Connected, Unavailable }
 
 /// <summary>Identifies a failed connection check for the catalog captured by an operation.</summary>
-internal sealed class CatalogConnectionException(string path, Exception cause) :
+internal sealed class CatalogConnectionException(string path, Exception cause, CatalogStore? expectedStore = null) :
     IOException($"Catalogue indisponible : {path}. {cause.Message}", cause)
 {
     public string CatalogPath { get; } = path;
+    public CatalogStore? ExpectedStore { get; } = expectedStore;
 }
 
 /// <summary>Owns the active catalog and options shared by the toolbar and new analysis requests.</summary>
@@ -25,6 +27,8 @@ public sealed class CatalogConnectionViewModel(ICatalogLocation location, Settin
     private string? configuredPath;
     private bool useInAnalysis;
     private bool indexFaces;
+    private long generation;
+    internal FaceCatalogContext? FaceCatalog { get; private set; }
 
     public SettingsViewModel Settings { get; } = settings;
     public CatalogConnectionState State { get; private set; }
@@ -67,14 +71,18 @@ public sealed class CatalogConnectionViewModel(ICatalogLocation location, Settin
     public CatalogPreferences CapturePreferences(string? root = null) => Settings.Current with
     {
         ActiveCatalogPath = UseInAnalysis ? ActivePath : null,
+        ActiveCatalog = UseInAnalysis ? FaceCatalog?.Store : null,
         ActiveStorageRoot = root
     };
 
     /// <summary>Records a failed recheck of the active database without disabling standalone face detection.</summary>
     internal void ReportUnavailable(CatalogConnectionException error)
     {
-        if (!string.Equals(ActivePath, error.CatalogPath, StringComparison.Ordinal)) return;
+        if (!string.Equals(ActivePath, error.CatalogPath, StringComparison.Ordinal) ||
+            (error.ExpectedStore is not null && FaceCatalog?.Store != error.ExpectedStore)) return;
         ActivePath = null;
+        FaceCatalog = null;
+        Notify(nameof(FaceCatalog));
         UseInAnalysis = false;
         if (!IsValidating) SetState(CatalogConnectionState.Unavailable, error.Message);
     }
@@ -107,6 +115,8 @@ public sealed class CatalogConnectionViewModel(ICatalogLocation location, Settin
             }
 
             ActivePath = configuredPath = result.Path;
+            FaceCatalog = new(result, ++generation);
+            Notify(nameof(FaceCatalog));
             Settings.DetectFaces = true;
             IndexFaces = true;
             UseInAnalysis = true;

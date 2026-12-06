@@ -78,6 +78,7 @@ public sealed partial class CatalogStore
             Execute(db, tx, "UPDATE Photograph SET Availability=2,Revision=Revision+1 WHERE StorageRootId=$root", ("$root", Bytes(storageRootId)));
             return true;
         });
+        NotifyFaceRegionsChanged(null);
     }
 
     /// <summary>Finds photos whose whole-image confirmations require proof when changing root.</summary>
@@ -153,6 +154,8 @@ public sealed partial class CatalogStore
             RefreshSearch(db, tx, photographId);
             return true;
         });
+        NotifyFaceRegionsChanged(source.AbsolutePath);
+        NotifyFaceRegionsChanged(destination);
     }
 
     /// <summary>Reads the permanent source location and evidence used to verify an explicit move.</summary>
