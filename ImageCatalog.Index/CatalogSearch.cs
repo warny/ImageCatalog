@@ -34,7 +34,7 @@ public sealed partial class CatalogStore
             clauses.Add("p.PhotographRowId IN (SELECT rowid FROM PhotographSearch WHERE PhotographSearch MATCH $fts)");
             parameters.Add(("$fts", string.Join(" AND ", text)));
         }
-        Apply("p.StorageRootId=$filter", query.StorageRootId);
+        Apply("p.StorageRootId=$filter", query.StorageRootId is { } rootId ? Bytes(rootId) : null);
         Apply("p.Availability=$filter", query.Availability is { } availability ? (int)availability : null);
         Apply("p.CaptureDate >= $filter", query.FromDate);
         Apply("substr(p.CaptureDate,1,10) <= $filter", query.ToDate);
@@ -60,9 +60,9 @@ public sealed partial class CatalogStore
         using var rows = cmd.ExecuteReader();
         var result = new List<IndexedPhotograph>();
         while (rows.Read())
-            result.Add(new(Id((byte[])rows[0]), rows.GetInt64(1), rows.GetInt64(2), rows.GetString(3),
+            result.Add(new(Id((byte[])rows[0]), rows.GetInt64(1), Id((byte[])rows[2]), rows.GetString(3),
                 Text(rows, 4), Text(rows, 5), Text(rows, 6), (PhotographAvailability)rows.GetInt32(7),
-                (CatalogMetadataState)rows.GetInt32(8), Integer(rows, 9)));
+                (CatalogMetadataState)rows.GetInt32(8), OptionalId(rows, 9)));
         return result;
 
         /// <summary>Converts user text to literal FTS tokens and a trusted optional column qualifier.</summary>

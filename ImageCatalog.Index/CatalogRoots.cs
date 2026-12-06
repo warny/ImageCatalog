@@ -31,7 +31,7 @@ public sealed partial class CatalogStore
         using var cmd = Command(db, tx, "SELECT StorageRootId,RootPath FROM StorageRoot ORDER BY length(RootPath) DESC,StorageRootId", []);
         using var rows = cmd.ExecuteReader();
         var roots = new List<StorageRoot>();
-        while (rows.Read()) roots.Add(new(rows.GetInt64(0), rows.GetString(1)));
+        while (rows.Read()) roots.Add(new(Id((byte[])rows[0]), rows.GetString(1)));
         return roots;
     }
 
@@ -48,7 +48,7 @@ public sealed partial class CatalogStore
         Write((db, tx) => Execute(db, tx, """
             UPDATE StorageRoot SET LastAvailableUtc=max(coalesce(LastAvailableUtc,0),$now)
             WHERE StorageRootId=$root AND PathKey=$key
-            """, ("$root", root.StorageRootId), ("$key", PathKey(root.RootPath)), ("$now", Now())));
+            """, ("$root", Bytes(root.StorageRootId)), ("$key", PathKey(root.RootPath)), ("$now", Now())));
 
     /// <summary>Rejects results prepared for a relocated root or a changed photograph row.</summary>
     private static IOException StaleObservation() => new("Observation du catalogue obsolète. Relancer l’indexation.");

@@ -135,7 +135,7 @@ internal static class PhotoCatalogBenchmark
                     SELECT randomblob(16),$root,'photo-'||i,'photo-'||i,'photo-'||i,0,0,
                         CASE WHEN i%3=0 THEN 'Montagne enneigée' ELSE 'Vallée' END,'Photographie de synthèse',1,2,0 FROM seq
                     """;
-                cmd.Parameters.AddWithValue("$root", root.StorageRootId);
+                cmd.Parameters.AddWithValue("$root", root.StorageRootId.ToByteArray(bigEndian: true));
                 cmd.ExecuteNonQuery();
             }
             var watch = Stopwatch.StartNew();

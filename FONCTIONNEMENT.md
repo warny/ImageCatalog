@@ -682,14 +682,21 @@ accompagnent le [script SQL versionné](ImageCatalog.Index/Migrations/001.sql).
 La création explicite réserve un nouveau fichier et installe le schéma initial
 dans une transaction. La base contient une seule ligne `CatalogInfo` avec
 `CatalogId` permanent. `application_id` identifie ImageCatalog et `user_version` correspond à la
-version enregistrée dans `CatalogInfo`. Le schéma courant est la version 4.
+version enregistrée dans `CatalogInfo`. Le schéma courant est la version 5.
 La [migration 002](ImageCatalog.Index/Migrations/002.sql) ajoute la révision
 relationnelle, l’état technique et la dépendance au compagnon. La
 [migration 003](ImageCatalog.Index/Migrations/003.sql) ajoute l’empreinte du
 compagnon liée au résultat courant et les clés des détections remplacées.
 La [migration 004](ImageCatalog.Index/Migrations/004.sql) rattache les
 confirmations sans occurrence à une version de contenu et réactualise le champ
-des personnes dans FTS5.
+des personnes dans FTS5. La [migration 005](ImageCatalog.Index/Migrations/005.sql)
+emploie `UUID_BLOB` pour les identifiants binaires. Elle conserve les UUID
+historiques et convertit les anciennes clés entières de racine, détection et
+mot-clé en UUIDv7 reproductibles à partir de l’identifiant du catalogue, de sa
+date de création, de l’entité et de l’ancienne clé. Elle préserve le
+`PhotographRowId` et le compteur AUTOINCREMENT, FTS5, les identifiants XMP et
+les relations. Le contrôle `foreign_key_check` est exécuté avant et après
+la reconstruction, avant validation de la transaction.
 La mise à niveau est transactionnelle et conserve les identifiants, les lignes
 et les BLOB du brouillon v1. Une simulation
 requiert une base déjà migrée. L’ouverture refuse un fichier absent, étranger,
@@ -698,7 +705,7 @@ concordance des versions avant toute migration, puis vérifie la structure cible
 et l’intégrité dans la transaction avant de la valider. Les contrôles incluent
 `quick_check` et les clés étrangères.
 
-L’extension officielle est `.imc` et le contenu reste SQLite v4. WPF
+L’extension officielle est `.imc` et le contenu reste SQLite v5. WPF
 complète l’extension dans le dialogue de création. Le CLI la complète pour
 une nouvelle destination de création, de sauvegarde ou de restauration.
 L’ouverture accepte aussi `.sqlite`, `.sqlite3` et `.db`, sans tenir compte
@@ -740,6 +747,23 @@ valide la source et crée une nouvelle destination, réactive WAL et conserve
 refusées. La sauvegarde en ligne peut bloquer les écritures concurrentes pendant la copie.
 Les connexions sont libérées en fin d’opération. Arrêter les traitements
 avant de déplacer le fichier actif.
+
+### Types et organisation des tables
+
+`UUID_BLOB` désigne un type déclaré à affinité BLOB dans SQLite. Les UUID
+occupent 16 octets en ordre réseau et transitent comme tableaux d’octets.
+Les tables contenant ce type personnalisé quittent le mode STRICT. Des
+`CHECK` vérifient le type effectivement stocké après conversion d’affinité,
+ainsi que les longueurs et les contraintes métier. Les empreintes et les
+portraits conservent le type BLOB. Les UUIDv7 favorisent la localité des
+insertions. Les dates métier restent la source de l’ordre chronologique.
+
+Les tables `Detection`, `Person`, `PhotographKeyword` et
+`ReplacedDetection` utilisent `WITHOUT ROWID`. Les autres conservent une
+organisation classique, y compris les portraits pour permettre l’accès
+incrémental aux BLOB et les photographies pour FTS5 et la pagination.
+Les [plans, index et mesures comparatives](docs/catalogue-sqlite.md#mesures-de-structure)
+détaillent les compromis.
 
 ### Indexation, déplacements et disponibilité
 
@@ -919,9 +943,11 @@ Reproduction avec `dotnet run --project ImageCatalog.Tests -c Release -- --photo
 Des JPEG synthétiques locaux de 4 000 × 3 000 pixels étaient accompagnés
 d’un XMP structuré. Les tableaux proviennent d’un passage Linux sur le schéma
 v3. Un nouveau passage sur le schéma v4 a confirmé les mêmes compteurs sur
-100 photos inchangées avec portraits, en 257 ms. La suite couvre aussi la
-réindexation inchangée d’une photo portant une confirmation active. Les
-mesures concernent le stockage local Linux.
+100 photos inchangées avec portraits, en 257 ms. Le schéma v5 a reproduit
+ces compteurs sur le même scénario en 209 ms, avec une seule transaction
+pour la racine. Un compagnon modifié a déclenché une seule lecture XMP.
+La suite couvre aussi la réindexation d’une photo portant une confirmation
+active. Les mesures concernent le stockage local Linux.
 
 | Photos | Création | Première indexation | Transactions SQL cumulées | Réindexation | 20 recherches | Base indexée |
 | ---: | ---: | ---: | ---: | ---: | ---: | ---: |

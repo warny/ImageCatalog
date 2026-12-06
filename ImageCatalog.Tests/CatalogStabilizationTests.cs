@@ -545,9 +545,11 @@ internal static class CatalogStabilizationTests
                 INSERT INTO Photograph(PhotographRowId,PhotographId,StorageRootId,RelativePath,PathKey,
                     FileName,FileLength,LastWriteUtc,Width,Height,Orientation,Title,Description,MetadataState,Availability,IndexedUtc)
                 VALUES(17,$photo,5,'été.jpg','été.jpg','été.jpg',100,20,800,600,1,'Été','Au jardin',2,0,30);
-                INSERT INTO Detection VALUES(21,$photo,zeroblob(32),NULL,'fixture',100,20,800,600,30,1,1);
-                INSERT INTO FaceOccurrence(FaceOccurrenceId,DetectionId,PhotographId,SortOrder,X,Y,Width,Height,Confidence)
-                VALUES($face,21,$photo,0,0.2,0.3,0.4,0.5,0.9);
+                INSERT INTO Detection VALUES(21,$photo,zeroblob(32),$inference,'fixture',100,20,800,600,30,1,1);
+                INSERT INTO Detection VALUES(22,$photo,CAST(hex(zeroblob(16)) AS BLOB),NULL,'older',100,20,800,600,29,0,0);
+                INSERT INTO FaceOccurrence(FaceOccurrenceId,DetectionId,PhotographId,XmpOccurrenceId,SortOrder,X,Y,Width,Height,Confidence)
+                VALUES($face,21,$photo,'portable-xmp-42',0,0.2,0.3,0.4,0.5,0.9);
+                UPDATE sqlite_sequence SET seq=77 WHERE name='Photograph';
                 INSERT INTO FacePortrait VALUES($face,$png,8,8,'PNG',30,'fixture');
                 INSERT INTO Person(PersonId,CreatedUtc,ModifiedUtc) VALUES($id,0,0);
                 INSERT INTO PersonName(PersonNameId,PersonId,DisplayName,NormalizedName,IsPrimary,NameType,CreatedUtc)
@@ -567,6 +569,7 @@ internal static class CatalogStabilizationTests
             cmd.Parameters.AddWithValue("$id", id.ToByteArray(bigEndian: true));
             cmd.Parameters.AddWithValue("$photo", photo.ToByteArray(bigEndian: true));
             cmd.Parameters.AddWithValue("$face", face.ToByteArray(bigEndian: true));
+            cmd.Parameters.AddWithValue("$inference", face.ToByteArray(bigEndian: true));
             cmd.Parameters.AddWithValue("$primary", primary.ToByteArray(bigEndian: true));
             cmd.Parameters.AddWithValue("$alias", alias.ToByteArray(bigEndian: true));
             cmd.Parameters.AddWithValue("$association", association.ToByteArray(bigEndian: true));
@@ -596,7 +599,7 @@ internal static class CatalogStabilizationTests
                 assert((long)cmd.ExecuteScalar()! == 1, "An interrupted migration retains the old schema version");
             }
         }
-        foreach (int version in (int[])[1, 2, 3])
+        foreach (int version in (int[])[1, 2, 3, 4])
         {
             string candidate = Path.Combine(work, $"upgrade-v{version}.sqlite");
             CopySchemaVersion(version, candidate);
@@ -606,9 +609,9 @@ internal static class CatalogStabilizationTests
                 RejectInvalid(candidate, "ALTER TABLE Photograph DROP COLUMN CurrentDetectionXmpHash", "A v3 file requires its companion binding");
             }
             RejectInvalid(candidate, "ALTER TABLE Photograph DROP COLUMN DescriptionLanguage", "An incomplete prior schema is rejected");
-            RejectInvalid(candidate, "UPDATE CatalogInfo SET SchemaVersion=4", "CatalogInfo must agree with user_version");
+            RejectInvalid(candidate, "UPDATE CatalogInfo SET SchemaVersion=5", "CatalogInfo must agree with user_version");
             var migrated = CatalogStore.Open(candidate);
-            assert(migrated.CatalogId == id && migrated.ListPeople().Any(person => person.PersonId == id) && CatalogStore.SchemaVersion == 4,
+            assert(migrated.CatalogId == id && migrated.ListPeople().Any(person => person.PersonId == id) && CatalogStore.SchemaVersion == 5,
                 "The transactional upgrade preserves existing draft catalog data");
             using var verified = new SqliteConnection("Data Source=" + candidate + ";Pooling=False");
             verified.Open();
@@ -634,10 +637,11 @@ internal static class CatalogStabilizationTests
             using (var row = check.ExecuteReader())
             {
                 assert(row.Read(), "Migrated v1 entities are still linked");
-                assert(new Guid((byte[])row[0], bigEndian: true) == photo && row.GetInt64(1) == 5 && row.GetInt64(2) == 21
+                assert(new Guid((byte[])row[0], bigEndian: true) == photo && ((byte[])row[1]).SequenceEqual(CatalogStore.MigratedIdentifier(id, "StorageRoot", 5, 0)) &&
+                    ((byte[])row[2]).SequenceEqual(CatalogStore.MigratedIdentifier(id, "Detection", 21, 0))
                     && new Guid((byte[])row[3], bigEndian: true) == face && new Guid((byte[])row[4], bigEndian: true) == association
                     && new Guid((byte[])row[5], bigEndian: true) == id && new Guid((byte[])row[6], bigEndian: true) == primary
-                    && new Guid((byte[])row[7], bigEndian: true) == alias && row.GetInt64(8) == 9
+                    && new Guid((byte[])row[7], bigEndian: true) == alias && ((byte[])row[8]).SequenceEqual(CatalogStore.MigratedIdentifier(id, "Keyword", 9, 0))
                     && new Guid((byte[])row[16], bigEndian: true) == face, "Migration preserves identities and associations");
                 assert(((byte[])row[9]).SequenceEqual(png) && row.GetString(10) == "Été" && row.GetString(11) == "Au jardin",
                     "Migration preserves original PNG bytes and Unicode metadata");
@@ -650,6 +654,18 @@ internal static class CatalogStabilizationTests
             assert((string?)check.ExecuteScalar() == "ok", "The migrated SQLite database passes integrity checking");
             check.CommandText = "PRAGMA foreign_key_check";
             assert(check.ExecuteScalar() is null, "The migrated database keeps referential integrity");
+            check.CommandText = """
+                SELECT p.PhotographRowId,s.seq,d.InferenceVersion,f.XmpOccurrenceId,
+                    (SELECT count(*) FROM ReplacedDetection), (SELECT count(*) FROM Detection)
+                FROM Photograph p JOIN Detection d ON d.DetectionId=p.CurrentDetectionId
+                JOIN FaceOccurrence f ON f.DetectionId=d.DetectionId
+                JOIN sqlite_sequence s ON s.name='Photograph'
+                """;
+            using (var state = check.ExecuteReader())
+                assert(state.Read() && state.GetInt64(0) == 17 && state.GetInt64(1) == 77 &&
+                    ((byte[])state[2]).SequenceEqual(face.ToByteArray(bigEndian: true)) && state.GetString(3) == "portable-xmp-42" &&
+                    state.GetInt64(4) == 1 && state.GetInt64(5) == 2,
+                    "Migration preserves the FTS rowid, sequence watermark, portable IDs and detection history");
             var legacy = migrated.ReadAsync(photo, default).GetAwaiter().GetResult().Single(item => item.PersonAssociationId == wholePhoto);
             assert(!legacy.AppliesToCurrentContent && legacy.PersonId == wholePerson &&
                 migrated.Search(new(Text: "étranger")).Count == 0 && migrated.Search(new(PersonIds: [wholePerson])).Count == 0,
@@ -668,7 +684,45 @@ internal static class CatalogStabilizationTests
             cmd.CommandText = "SELECT ContentVerificationPending FROM Photograph";
             assert((long?)cmd.ExecuteScalar() == 1, "An indexed v3 move with a reference hash remains pending after migration");
         }
-        string current = Path.Combine(work, "upgrade-v3.sqlite");
+        string current = Path.Combine(work, "unmigrated-v4.sqlite");
+        CopySchemaVersion(4, current);
+        string confirmedV4 = Path.Combine(work, "confirmed-v4.sqlite");
+        File.Copy(current, confirmedV4);
+        using (var confirmedDb = new SqliteConnection("Data Source=" + confirmedV4 + ";Pooling=False"))
+        {
+            confirmedDb.Open();
+            using var cmd = confirmedDb.CreateCommand();
+            cmd.CommandText = """
+                UPDATE Photograph SET ContentVersion=7,Revision=8,TechnicalState=1;
+                UPDATE PersonAssociation SET ConfirmedContentVersion=7 WHERE FaceOccurrenceId IS NULL
+                """;
+            cmd.ExecuteNonQuery();
+            var migrated = CatalogStore.Open(confirmedV4);
+            var active = migrated.ReadAsync(photo, default).GetAwaiter().GetResult().Single(item => item.PersonAssociationId == wholePhoto);
+            cmd.CommandText = "SELECT Revision FROM Photograph WHERE ContentVersion=7 AND TechnicalState=1";
+            assert(active.AppliesToCurrentContent && (long?)cmd.ExecuteScalar() == 8,
+                "The v5 migration preserves an applicable v4 confirmation and all content counters");
+        }
+
+        string failedV5 = Path.Combine(work, "blocked-v5.sqlite");
+        File.Copy(current, failedV5);
+        using (var failureDb = new SqliteConnection("Data Source=" + failedV5 + ";Pooling=False"))
+        {
+            failureDb.Open();
+            using var cmd = failureDb.CreateCommand();
+            cmd.CommandText = "CREATE TABLE LegacyPerson(InjectedFailure INTEGER)";
+            cmd.ExecuteNonQuery();
+            try { CatalogStore.Open(failedV5); assert(false, "A collision in the v5 rebuild must fail"); }
+            catch (SqliteException)
+            {
+                cmd.CommandText = """
+                    SELECT p.PhotographRowId FROM Photograph p, CatalogInfo
+                    WHERE SchemaVersion=4 AND typeof(p.StorageRootId)='integer'
+                      AND EXISTS(SELECT 1 FROM sqlite_schema WHERE name='ApplicablePersonAssociation')
+                    """;
+                assert((long?)cmd.ExecuteScalar() == 17, "The v5 rebuild rolls back renames, schema version and view deletion");
+            }
+        }
         RejectInvalid(current, "DROP VIEW ApplicablePersonAssociation", "A v4 file requires its applicability projection");
         RejectInvalid(current, "DROP VIEW ApplicablePersonAssociation; ALTER TABLE PersonAssociation DROP COLUMN ConfirmedContentVersion",
             "A v4 file requires its confirmation version");

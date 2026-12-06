@@ -9,7 +9,7 @@ public sealed partial class CatalogStore : IPersonAssociationReader, IPersonAsso
     /// <summary>Creates a person independently of their optional names.</summary>
     public Guid CreatePerson(string? birthDate = null, string? notes = null) => Write((db, tx) =>
     {
-        var personId = Guid.NewGuid();
+        var personId = Guid.CreateVersion7();
         Execute(db, tx, "INSERT INTO Person(PersonId,BirthDate,Notes,CreatedUtc,ModifiedUtc) VALUES($id,$birth,$notes,$now,$now)",
             ("$id", Bytes(personId)), ("$birth", birthDate), ("$notes", notes), ("$now", Now()));
         return personId;
@@ -22,7 +22,7 @@ public sealed partial class CatalogStore : IPersonAssociationReader, IPersonAsso
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
         return Write((db, tx) =>
         {
-            var id = Guid.NewGuid();
+            var id = Guid.CreateVersion7();
             if (primary)
             {
                 var known = Scalar(db, tx, """

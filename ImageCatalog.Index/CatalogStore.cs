@@ -7,7 +7,7 @@ namespace ImageCatalog.Index;
 /// <summary>Opens short-lived, independently configured SQLite connections for a validated catalog.</summary>
 public sealed partial class CatalogStore : IPhotographCatalog
 {
-    public const int SchemaVersion = 4;
+    public const int SchemaVersion = 5;
     public const string FileExtension = ".imc";
     public const int ApplicationId = 0x494D4341;
     public string Path { get; }
@@ -30,11 +30,13 @@ public sealed partial class CatalogStore : IPhotographCatalog
         {
             var store = new CatalogStore(path);
             using var db = store.Connect();
-            store.CatalogId = Guid.NewGuid();
+            store.CatalogId = Guid.CreateVersion7();
             if ((string?)Scalar(db, null, "PRAGMA journal_mode=WAL") != "wal")
                 throw new InvalidDataException("Le journal WAL du catalogue n’a pas pu être activé.");
             using var tx = db.BeginTransaction();
-            for (int version = 1; version <= SchemaVersion; version++) ApplyScript(db, tx, version);
+            Execute(db, tx, MigrationSql("005"));
+            Execute(db, tx, CreateSearch);
+            Execute(db, tx, MigrationSql("005-objects"));
             Execute(db, tx, $"PRAGMA application_id={ApplicationId}; PRAGMA user_version={SchemaVersion};");
             Execute(db, tx, "INSERT INTO CatalogInfo VALUES($id,1,$name,$version,$utc,$utc)",
                 ("$id", Bytes(store.CatalogId)), ("$name", name), ("$version", SchemaVersion), ("$utc", Now()));
@@ -71,14 +73,18 @@ public sealed partial class CatalogStore : IPhotographCatalog
     private void Upgrade(Guid expectedId)
     {
         using var db = Connect();
+        // Rebuild mutually referencing tables with FK actions disabled on this private connection.
+        // Foreign keys are checked against both schemas in the same transaction before committing.
+        Execute(db, null, "PRAGMA foreign_keys=OFF");
         using var tx = db.BeginTransaction();
         var (version, id) = ValidateSchema(db, tx);
         if (id != expectedId) throw new InvalidDataException("Le catalogue a changé avant sa migration.");
         ValidateIntegrity(db, tx);
         if (version == SchemaVersion) return;
-        for (int next = (int)version + 1; next <= SchemaVersion; next++) ApplyScript(db, tx, next);
+        for (int next = version + 1; next <= 4; next++) ApplyScript(db, tx, next);
         Execute(db, tx, "UPDATE CatalogInfo SET SchemaVersion=$version,ModifiedUtc=$utc",
             ("$version", SchemaVersion), ("$utc", Now()));
+        MigrateUuidSchema(db, tx, id);
         Execute(db, tx, $"PRAGMA user_version={SchemaVersion}");
         if (ValidateSchema(db, tx) != (SchemaVersion, expectedId))
             throw new InvalidDataException("Informations de catalogue incohérentes après migration.");
@@ -89,9 +95,7 @@ public sealed partial class CatalogStore : IPhotographCatalog
     /// <summary>Executes an embedded, versioned schema script inside the caller’s transaction.</summary>
     private static void ApplyScript(SqliteConnection db, SqliteTransaction tx, int version)
     {
-        using var script = typeof(CatalogStore).Assembly.GetManifestResourceStream($"ImageCatalog.Index.Migrations.{version:D3}.sql")!;
-        using var reader = new StreamReader(script);
-        string sql = reader.ReadToEnd();
+        string sql = MigrationSql($"{version:D3}");
         if (version == 1) Execute(db, tx, sql);
         else
             // Additive migration scripts contain simple statements. Execute each one separately

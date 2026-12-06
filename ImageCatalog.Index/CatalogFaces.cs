@@ -41,7 +41,7 @@ public sealed partial class CatalogStore
                     AND p.FileLength=$length AND p.LastWriteUtc=$stamp AND p.Revision=$revision
                     AND ($hash IS NULL OR p.CurrentDetectionXmpHash IS $hash)
                 """, ("$photo", photo), ("$key", key), ("$length", detection.Stamp.Length),
-                ("$stamp", detection.Stamp.ModifiedTicks), ("$revision", expectedRevision), ("$hash", xmpHash)) is long existing)
+                ("$stamp", detection.Stamp.ModifiedTicks), ("$revision", expectedRevision), ("$hash", xmpHash)) is byte[] existing)
                 return ReadOccurrences(db, tx, existing);
         }
 
@@ -54,8 +54,8 @@ public sealed partial class CatalogStore
             if (Scalar(db, tx, "SELECT 1 FROM Photograph WHERE PhotographId=$id AND FileLength=$length AND LastWriteUtc=$stamp",
                 ("$id", photo), ("$length", detection.Stamp.Length), ("$stamp", detection.Stamp.ModifiedTicks)) is null)
                 throw new IOException("Détection périmée pour la photographie indexée.");
-            long? current = Scalar(db, tx, "SELECT CurrentDetectionId FROM Photograph WHERE PhotographId=$id",
-                ("$id", photo)) as long?;
+            var current = Scalar(db, tx, "SELECT CurrentDetectionId FROM Photograph WHERE PhotographId=$id",
+                ("$id", photo)) as byte[];
             if (current is { } currentId && Scalar(db, tx, "SELECT VersionKey FROM Detection WHERE DetectionId=$d",
                 ("$d", currentId)) is byte[] activeKey && activeKey.AsSpan().SequenceEqual(key))
             {
@@ -66,17 +66,18 @@ public sealed partial class CatalogStore
             }
             if (!allowHistorical && IsReplaced(db, tx, photo, key))
                 throw new IOException("Cette version de détection est historique et a été remplacée.");
-            long detectionId;
+            byte[] detectionId;
             if (Scalar(db, tx, "SELECT DetectionId FROM Detection WHERE PhotographId=$photo AND VersionKey=$key",
-                ("$photo", photo), ("$key", key)) is long known)
+                ("$photo", photo), ("$key", key)) is byte[] known)
                 detectionId = known;
             else
             {
-                detectionId = Long(db, tx, """
-                    INSERT INTO Detection(PhotographId,VersionKey,InferenceVersion,DetectorIdentity,SourceLength,SourceLastWriteUtc,Width,Height,
+                detectionId = Bytes(Guid.CreateVersion7());
+                Execute(db, tx, """
+                    INSERT INTO Detection(DetectionId,PhotographId,VersionKey,InferenceVersion,DetectorIdentity,SourceLength,SourceLastWriteUtc,Width,Height,
                         CreatedUtc,Origin,OccurrenceCount)
-                    VALUES($id,$key,$inference,$detector,$length,$stamp,$width,$height,$now,$origin,$count) RETURNING DetectionId
-                    """, ("$id", photo), ("$key", key), ("$inference", detection.InferenceVersion is { } version ? Bytes(version) : null), ("$detector", detection.Detector), ("$length", detection.Stamp.Length),
+                    VALUES($versionId,$id,$key,$inference,$detector,$length,$stamp,$width,$height,$now,$origin,$count)
+                    """, ("$versionId", detectionId), ("$id", photo), ("$key", key), ("$inference", detection.InferenceVersion is { } version ? Bytes(version) : null), ("$detector", detection.Detector), ("$length", detection.Stamp.Length),
                     ("$stamp", detection.Stamp.ModifiedTicks), ("$width", (long)detection.Width), ("$height", (long)detection.Height),
                     ("$now", Now()), ("$origin", detection.Origin == FaceDetectionOrigin.Xmp ? 1 : 0), ("$count", detection.Occurrences.Count));
                 for (int i = 0; i < detection.Occurrences.Count; i++)
@@ -85,7 +86,7 @@ public sealed partial class CatalogStore
             if (replacedXmpVersion is not null && !key.AsSpan().SequenceEqual(replacedXmpVersion))
                 Execute(db, tx, "INSERT INTO ReplacedDetection VALUES($id,$key) ON CONFLICT DO NOTHING",
                     ("$id", photo), ("$key", replacedXmpVersion));
-            if (current is { } previous && previous != detectionId)
+            if (current is { } previous && !previous.AsSpan().SequenceEqual(detectionId))
                 Execute(db, tx, """
                     INSERT INTO ReplacedDetection SELECT PhotographId,VersionKey FROM Detection WHERE DetectionId=$d
                     ON CONFLICT DO NOTHING
@@ -100,9 +101,9 @@ public sealed partial class CatalogStore
     }
 
     /// <summary>Validates restored geometry against its immutable detection version, including after a proven move.</summary>
-    private static byte[] RestoredVersionKey(SqliteConnection db, SqliteTransaction tx, long id, PhotoFaceDetection detection)
+    private static byte[] RestoredVersionKey(SqliteConnection db, SqliteTransaction tx, Guid id, PhotoFaceDetection detection)
     {
-        using var cmd = Command(db, tx, "SELECT SourceLength,SourceLastWriteUtc,VersionKey FROM Detection WHERE DetectionId=$id", [("$id", id)]);
+        using var cmd = Command(db, tx, "SELECT SourceLength,SourceLastWriteUtc,VersionKey FROM Detection WHERE DetectionId=$id", [("$id", Bytes(id))]);
         using var row = cmd.ExecuteReader();
         if (!row.Read()) throw StaleObservation();
         var key = DetectionKey(detection with { Stamp = new(row.GetInt64(0), row.GetInt64(1)) });
@@ -177,14 +178,14 @@ public sealed partial class CatalogStore
             WHERE p.PhotographId=$id AND d.DetectorIdentity=$name AND p.Availability=0 AND p.FileLength=$length AND p.LastWriteUtc=$stamp
                 AND (p.CurrentDetectionDependsOnXmp=0 OR $dependent=1)
             """, [("$id", Bytes(photographId)), ("$name", identity), ("$length", stamp.Length), ("$stamp", stamp.ModifiedTicks), ("$dependent", permitDependent ? 1 : 0)]);
-        long id;
+        byte[] id;
         uint width, height;
         Guid? version;
         bool dependent;
         using (var row = cmd.ExecuteReader())
         {
             if (!row.Read()) return null;
-            id = row.GetInt64(0); width = (uint)row.GetInt64(1); height = (uint)row.GetInt64(2);
+            id = (byte[])row[0]; width = (uint)row.GetInt64(1); height = (uint)row.GetInt64(2);
             version = row.IsDBNull(3) ? null : Id((byte[])row[3]);
             dependent = row.GetBoolean(4);
         }
@@ -210,8 +211,8 @@ public sealed partial class CatalogStore
         if (offset < 0 || limit is < 1 or > 1000) throw new ArgumentOutOfRangeException(nameof(limit));
         using var db = Connect(readOnly: true);
         using var cmd = Command(db, null, """
-            SELECT o.FaceOccurrenceId FROM FaceOccurrence o JOIN FacePortrait p USING(FaceOccurrenceId)
-            WHERE o.PhotographId=$id ORDER BY o.DetectionId,o.SortOrder LIMIT $limit OFFSET $offset
+            SELECT o.FaceOccurrenceId FROM FaceOccurrence o JOIN FacePortrait p USING(FaceOccurrenceId) JOIN Detection d USING(DetectionId)
+            WHERE o.PhotographId=$id ORDER BY d.CreatedUtc,o.DetectionId,o.SortOrder LIMIT $limit OFFSET $offset
             """, [("$id", Bytes(photographId)), ("$offset", offset), ("$limit", limit)]);
         using var rows = cmd.ExecuteReader();
         var result = new List<Guid>();
@@ -277,7 +278,7 @@ public sealed partial class CatalogStore
     private static FacePoint Point(SqliteDataReader row, int field) => new(row.GetFloat(field), row.GetFloat(field + 1));
 
     /// <summary>Reads portable-to-internal mappings and current portrait availability.</summary>
-    private static IReadOnlyList<IndexedOccurrence> ReadOccurrences(SqliteConnection db, SqliteTransaction? tx, long id)
+    private static IReadOnlyList<IndexedOccurrence> ReadOccurrences(SqliteConnection db, SqliteTransaction? tx, byte[] id)
     {
         using var cmd = Command(db, tx, """
             SELECT o.FaceOccurrenceId,o.XmpOccurrenceId,(p.FaceOccurrenceId IS NOT NULL)
@@ -291,14 +292,14 @@ public sealed partial class CatalogStore
     }
 
     /// <summary>Stores all normalized coordinates of one occurrence without serializing image bytes.</summary>
-    private static void InsertOccurrence(SqliteConnection db, SqliteTransaction tx, long id, byte[] photo, int position, FaceOccurrence occurrence)
+    private static void InsertOccurrence(SqliteConnection db, SqliteTransaction tx, byte[] id, byte[] photo, int position, FaceOccurrence occurrence)
     {
         var face = occurrence.Face;
         var points = face.Landmarks;
         Execute(db, tx, """
             INSERT INTO FaceOccurrence VALUES($face,$d,$photo,$portable,$position,$x,$y,$w,$h,$score,
                 $rex,$rey,$lex,$ley,$nx,$ny,$rmx,$rmy,$lmx,$lmy,0)
-            """, ("$face", Bytes(Guid.NewGuid())), ("$d", id), ("$photo", photo), ("$portable", occurrence.Id), ("$position", position),
+            """, ("$face", Bytes(Guid.CreateVersion7())), ("$d", id), ("$photo", photo), ("$portable", occurrence.Id), ("$position", position),
             ("$x", face.Rectangle.X), ("$y", face.Rectangle.Y), ("$w", face.Rectangle.Width), ("$h", face.Rectangle.Height),
             ("$score", face.Confidence), ("$rex", points?.RightEye.X), ("$rey", points?.RightEye.Y),
             ("$lex", points?.LeftEye.X), ("$ley", points?.LeftEye.Y), ("$nx", points?.Nose.X), ("$ny", points?.Nose.Y),

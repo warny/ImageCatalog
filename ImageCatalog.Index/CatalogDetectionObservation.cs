@@ -5,7 +5,7 @@ namespace ImageCatalog.Index;
 
 /// <summary>Binds deferred detection work to one original and one catalog row version.</summary>
 public sealed record CatalogDetectionObservation(Guid PhotographId, long Revision, SourceStamp SourceStamp,
-    StorageRoot Root, string RelativePath, long? CurrentDetectionId);
+    StorageRoot Root, string RelativePath, Guid? CurrentDetectionId);
 
 public sealed partial class CatalogStore
 {
@@ -18,7 +18,7 @@ public sealed partial class CatalogStore
                 AND p.StorageRootId=$root AND p.PathKey=$relative AND r.PathKey=$rootPath
             """, ("$id", Bytes(observation.PhotographId)), ("$revision", observation.Revision),
             ("$length", observation.SourceStamp.Length), ("$stamp", observation.SourceStamp.ModifiedTicks),
-            ("$root", observation.Root.StorageRootId), ("$relative", PathKey(observation.RelativePath)),
+            ("$root", Bytes(observation.Root.StorageRootId)), ("$relative", PathKey(observation.RelativePath)),
             ("$rootPath", PathKey(observation.Root.RootPath))) is null)
             throw StaleObservation();
     }

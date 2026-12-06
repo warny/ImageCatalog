@@ -14,7 +14,7 @@ public sealed partial class CatalogStore : ICatalogPeopleReader
             """, [("$limit", limit), ("$offset", offset)]);
         using var rows = cmd.ExecuteReader();
         var result = new List<CatalogStorageRoot>();
-        while (rows.Read()) result.Add(new(rows.GetInt64(0), rows.GetString(1), Integer(rows, 2)));
+        while (rows.Read()) result.Add(new(Id((byte[])rows[0]), rows.GetString(1), Integer(rows, 2)));
         return result;
     }
 
@@ -27,7 +27,7 @@ public sealed partial class CatalogStore : ICatalogPeopleReader
             FROM Photograph p JOIN StorageRoot r USING(StorageRootId) WHERE p.PhotographId=$id
             """, [("$id", Bytes(photographId))]);
         using var row = cmd.ExecuteReader();
-        return !row.Read() ? null : new(photographId, row.GetInt64(0), row.GetString(2),
+        return !row.Read() ? null : new(photographId, Id((byte[])row[0]), row.GetString(2),
             System.IO.Path.Combine(row.GetString(1), row.GetString(2)), (uint?)Integer(row, 3), (uint?)Integer(row, 4),
             (PhotographAvailability)row.GetInt32(5));
     }
@@ -59,14 +59,14 @@ public sealed partial class CatalogStore : ICatalogPeopleReader
             SELECT o.FaceOccurrenceId,o.PhotographId,o.DetectionId,o.XmpOccurrenceId,p.CurrentDetectionId IS o.DetectionId,
                    o.IsIgnored,a.PersonId,b.FaceOccurrenceId IS NOT NULL,o.X,o.Y,o.Width,o.Height,o.Confidence,
                    CASE WHEN b.ExtractorVersion=$version THEN 0 WHEN p.Availability=0 THEN 1 ELSE 2 END
-            FROM FaceOccurrence o JOIN Photograph p USING(PhotographId)
+            FROM FaceOccurrence o JOIN Photograph p USING(PhotographId) JOIN Detection d ON d.DetectionId=o.DetectionId
             LEFT JOIN PersonAssociation a ON a.FaceOccurrenceId=o.FaceOccurrenceId
             LEFT JOIN FacePortrait b ON b.FaceOccurrenceId=o.FaceOccurrenceId
             WHERE ($photo IS NULL OR o.PhotographId=$photo) AND ($person IS NULL OR a.PersonId=$person)
             AND ($current IS NULL OR (p.CurrentDetectionId IS o.DetectionId)=$current)
             AND ($anonymous IS NULL OR (a.PersonId IS NULL)=$anonymous)
             AND ($ignored IS NULL OR o.IsIgnored=$ignored)
-            ORDER BY p.PhotographRowId,o.DetectionId,o.SortOrder LIMIT $limit OFFSET $offset
+            ORDER BY p.PhotographRowId,d.CreatedUtc,o.DetectionId,o.SortOrder LIMIT $limit OFFSET $offset
             """, [("$photo", query.PhotographId is { } photo ? Bytes(photo) : null),
                 ("$person", query.PersonId is { } person ? Bytes(person) : null), ("$current", Flag(query.Current)),
                 ("$anonymous", Flag(query.Anonymous)), ("$ignored", Flag(query.Ignored)),
@@ -74,7 +74,7 @@ public sealed partial class CatalogStore : ICatalogPeopleReader
         using var rows = cmd.ExecuteReader();
         var result = new List<CatalogOccurrenceSummary>();
         while (rows.Read())
-            result.Add(new(Id((byte[])rows[0]), Id((byte[])rows[1]), rows.GetInt64(2), Text(rows, 3),
+            result.Add(new(Id((byte[])rows[0]), Id((byte[])rows[1]), Id((byte[])rows[2]), Text(rows, 3),
                 rows.GetBoolean(4), rows.GetBoolean(5), rows.IsDBNull(6) ? null : Id((byte[])rows[6]), rows.GetBoolean(7),
                 new(rows.GetFloat(8), rows.GetFloat(9), rows.GetFloat(10), rows.GetFloat(11)), rows.GetFloat(12),
                 (PortraitAvailability)rows.GetInt32(13)));

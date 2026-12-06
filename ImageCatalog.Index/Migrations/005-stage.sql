@@ -1,0 +1,18 @@
+DROP VIEW ApplicablePersonAssociation;
+DROP TRIGGER Person_Representative;
+DROP TRIGGER Person_RepresentativeInsert;
+DROP TRIGGER PersonAssociation_RepresentativeDelete;
+DROP TRIGGER PersonAssociation_RepresentativeUpdate;
+DROP TRIGGER Photograph_SearchDelete;
+ALTER TABLE CatalogInfo RENAME TO LegacyCatalogInfo;
+ALTER TABLE StorageRoot RENAME TO LegacyStorageRoot;
+ALTER TABLE Photograph RENAME TO LegacyPhotograph;
+ALTER TABLE Detection RENAME TO LegacyDetection;
+ALTER TABLE FaceOccurrence RENAME TO LegacyFaceOccurrence;
+ALTER TABLE FacePortrait RENAME TO LegacyFacePortrait;
+ALTER TABLE Person RENAME TO LegacyPerson;
+ALTER TABLE PersonName RENAME TO LegacyPersonName;
+ALTER TABLE PersonAssociation RENAME TO LegacyPersonAssociation;
+ALTER TABLE Keyword RENAME TO LegacyKeyword;
+ALTER TABLE PhotographKeyword RENAME TO LegacyPhotographKeyword;
+ALTER TABLE ReplacedDetection RENAME TO LegacyReplacedDetection;

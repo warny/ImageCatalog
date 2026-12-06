@@ -4,11 +4,11 @@ using Microsoft.Data.Sqlite;
 namespace ImageCatalog.Index;
 
 /// <summary>A logical root whose path can be explicitly relocated without changing image identities.</summary>
-public sealed record StorageRoot(long StorageRootId, string RootPath);
+public sealed record StorageRoot(Guid StorageRootId, string RootPath);
 
 /// <summary>Technical state used for incremental comparison.</summary>
 internal sealed record IndexedSource(Guid PhotographId, SourceStamp Stamp, string? XmpPath, SourceStamp? XmpStamp,
-    CatalogMetadataState MetadataState, PhotographAvailability Availability, long? CurrentDetectionId, long Revision, bool DependsOnXmp, int TechnicalState, byte[]? XmpHash, byte[]? BoundXmpHash, byte[]? ContentHash, bool ContentVerificationPending);
+    CatalogMetadataState MetadataState, PhotographAvailability Availability, Guid? CurrentDetectionId, long Revision, bool DependsOnXmp, int TechnicalState, byte[]? XmpHash, byte[]? BoundXmpHash, byte[]? ContentHash, bool ContentVerificationPending);
 
 /// <summary>Displays independent original and companion observations prepared outside the database.</summary>
 internal sealed record PhotographUpdate(SourceStamp Stamp, CatalogMetadataState MetadataState, string? CompanionPath,
@@ -24,13 +24,13 @@ public sealed partial class CatalogStore
         path = System.IO.Path.TrimEndingDirectorySeparator(System.IO.Path.GetFullPath(path));
         var key = PathKey(path);
         using (var db = Connect(readOnly: true))
-            if (Scalar(db, null, "SELECT StorageRootId FROM StorageRoot WHERE PathKey=$key", ("$key", key)) is long existing)
-                return new(existing, path);
+            if (Scalar(db, null, "SELECT StorageRootId FROM StorageRoot WHERE PathKey=$key", ("$key", key)) is byte[] existing)
+                return new(Id(existing), path);
         return Write((db, tx) =>
         {
-            Execute(db, tx, "INSERT INTO StorageRoot(Name,RootPath,PathKey) VALUES($path,$path,$key) ON CONFLICT(PathKey) DO NOTHING",
-                ("$path", path), ("$key", key));
-            return new StorageRoot(Long(db, tx, "SELECT StorageRootId FROM StorageRoot WHERE PathKey=$key", ("$key", key)), path);
+            Execute(db, tx, "INSERT INTO StorageRoot(StorageRootId,Name,RootPath,PathKey) VALUES($id,$path,$path,$key) ON CONFLICT(PathKey) DO NOTHING",
+                ("$id", Bytes(Guid.CreateVersion7())), ("$path", path), ("$key", key));
+            return new StorageRoot(Id((byte[])Scalar(db, tx, "SELECT StorageRootId FROM StorageRoot WHERE PathKey=$key", ("$key", key))!), path);
         });
     }
 
@@ -40,11 +40,11 @@ public sealed partial class CatalogStore
         path = System.IO.Path.TrimEndingDirectorySeparator(System.IO.Path.GetFullPath(path));
         using var db = Connect(readOnly: true);
         return Scalar(db, null, "SELECT StorageRootId FROM StorageRoot WHERE PathKey=$key",
-            ("$key", PathKey(path))) is long id ? new(id, path) : null;
+            ("$key", PathKey(path))) is byte[] id ? new(Id(id), path) : null;
     }
 
     /// <summary>Changes the absolute path while leaving relative paths and identifiers intact.</summary>
-    public void RelocateRoot(long storageRootId, string newPath)
+    public void RelocateRoot(Guid storageRootId, string newPath)
     {
         newPath = System.IO.Path.TrimEndingDirectorySeparator(System.IO.Path.GetFullPath(newPath));
         var original = Roots().FirstOrDefault(root => root.StorageRootId == storageRootId)
@@ -60,7 +60,7 @@ public sealed partial class CatalogStore
         Write((db, tx) =>
         {
             if (Execute(db, tx, "UPDATE StorageRoot SET RootPath=$path,PathKey=$key,LastAvailableUtc=NULL WHERE StorageRootId=$root AND PathKey=$old",
-                ("$path", newPath), ("$key", PathKey(newPath)), ("$root", storageRootId), ("$old", PathKey(original.RootPath))) != 1)
+                ("$path", newPath), ("$key", PathKey(newPath)), ("$root", Bytes(storageRootId)), ("$old", PathKey(original.RootPath))) != 1)
                 throw StaleObservation();
             // Recheck the affected rows in case an association or source changed while reading files.
             var latest = ReadRootContinuityCandidates(storageRootId, db, tx);
@@ -75,13 +75,13 @@ public sealed partial class CatalogStore
                     """, ("$pending", proof.Hash is null ? 0 : 1), ("$hash", proof.Hash), ("$id", Bytes(proof.Id)));
                 RefreshSearch(db, tx, proof.Id);
             }
-            Execute(db, tx, "UPDATE Photograph SET Availability=2,Revision=Revision+1 WHERE StorageRootId=$root", ("$root", storageRootId));
+            Execute(db, tx, "UPDATE Photograph SET Availability=2,Revision=Revision+1 WHERE StorageRootId=$root", ("$root", Bytes(storageRootId)));
             return true;
         });
     }
 
     /// <summary>Finds photos whose whole-image confirmations require proof when changing root.</summary>
-    private IReadOnlyList<(Guid Id, string RelativePath, long Revision, SourceStamp Stamp, byte[]? Hash)> ReadRootContinuityCandidates(long rootId)
+    private IReadOnlyList<(Guid Id, string RelativePath, long Revision, SourceStamp Stamp, byte[]? Hash)> ReadRootContinuityCandidates(Guid rootId)
     {
         using var db = Connect(readOnly: true);
         return ReadRootContinuityCandidates(rootId, db, null);
@@ -89,7 +89,7 @@ public sealed partial class CatalogStore
 
     /// <summary>Reads root continuity candidates from the caller's SQLite snapshot.</summary>
     private static IReadOnlyList<(Guid Id, string RelativePath, long Revision, SourceStamp Stamp, byte[]? Hash)> ReadRootContinuityCandidates(
-        long rootId, SqliteConnection db, SqliteTransaction? tx)
+        Guid rootId, SqliteConnection db, SqliteTransaction? tx)
     {
         using var cmd = Command(db, tx, """
             SELECT p.PhotographId,p.RelativePath,p.Revision,p.FileLength,p.LastWriteUtc,p.ContentHash
@@ -97,7 +97,7 @@ public sealed partial class CatalogStore
                 SELECT 1 FROM PersonAssociation a WHERE a.PhotographId=p.PhotographId
                 AND a.ConfirmedContentVersion=p.ContentVersion
             ) ORDER BY p.PhotographId
-            """, [("$root", rootId)]);
+            """, [("$root", Bytes(rootId))]);
         using var rows = cmd.ExecuteReader();
         var result = new List<(Guid, string, long, SourceStamp, byte[]?)>();
         while (rows.Read())
@@ -125,11 +125,11 @@ public sealed partial class CatalogStore
         {
             RequireRevision(db, tx, photographId, revision);
             if (Scalar(db, tx, "SELECT PathKey FROM StorageRoot WHERE StorageRootId=$root",
-                ("$root", newRoot.StorageRootId)) as string != PathKey(newRoot.RootPath)) throw StaleObservation();
+                ("$root", Bytes(newRoot.StorageRootId))) as string != PathKey(newRoot.RootPath)) throw StaleObservation();
             var absolute = System.IO.Path.Combine(newRoot.RootPath, newRelativePath);
             foreach (var candidate in ReadRoots(db, tx).Where(item => ContainsPath(item.RootPath, absolute)))
                 if (Scalar(db, tx, "SELECT 1 FROM Photograph WHERE StorageRootId=$root AND PathKey=$key AND PhotographId<>$photo",
-                    ("$root", candidate.StorageRootId), ("$key", PathKey(RelativePath(candidate, absolute))),
+                    ("$root", Bytes(candidate.StorageRootId)), ("$key", PathKey(RelativePath(candidate, absolute))),
                     ("$photo", Bytes(photographId))) is not null)
                     throw new IOException("Une autre photographie occupe déjà ce chemin dans le catalogue.");
             if (!keepIndependent && !verified && !pending)
@@ -145,7 +145,7 @@ public sealed partial class CatalogStore
                     ContentVersion=ContentVersion+CASE WHEN $pending OR $verified THEN 0 ELSE 1 END,
                     FileLength=coalesce($length,FileLength),LastWriteUtc=coalesce($stamp,LastWriteUtc)
                 WHERE PhotographId=$id
-                """, ("$root", newRoot.StorageRootId), ("$relative", newRelativePath), ("$key", PathKey(newRelativePath)),
+                """, ("$root", Bytes(newRoot.StorageRootId)), ("$relative", newRelativePath), ("$key", PathKey(newRelativePath)),
                 ("$name", System.IO.Path.GetFileName(newRelativePath)), ("$id", Bytes(photographId)),
                 ("$keep", keepIndependent ? 1 : 0), ("$verified", verified ? 1 : 0), ("$pending", pending ? 1 : 0), ("$hash", hash),
                 ("$length", verified ? target!.Value.Stamp.Length : null), ("$stamp", verified ? target!.Value.Stamp.ModifiedTicks : null)) != 1)
@@ -233,11 +233,11 @@ public sealed partial class CatalogStore
         using var cmd = Command(db, tx, """
             SELECT PhotographId,FileLength,LastWriteUtc,XmpRelativePath,XmpFileLength,XmpLastWriteUtc,MetadataState,Availability,CurrentDetectionId,Revision,CurrentDetectionDependsOnXmp,TechnicalState,XmpContentHash,CurrentDetectionXmpHash,ContentHash,ContentVerificationPending
             FROM Photograph WHERE StorageRootId=$root AND PathKey=$key
-            """, [("$root", root.StorageRootId), ("$key", PathKey(relative))]);
+            """, [("$root", Bytes(root.StorageRootId)), ("$key", PathKey(relative))]);
         using var row = cmd.ExecuteReader();
         return !row.Read() ? null : new(Id((byte[])row[0]), new(row.GetInt64(1), row.GetInt64(2)),
             Text(row, 3), row.IsDBNull(4) ? null : new(row.GetInt64(4), row.GetInt64(5)),
-            (CatalogMetadataState)row.GetInt32(6), (PhotographAvailability)row.GetInt32(7), Integer(row, 8), row.GetInt64(9), row.GetBoolean(10), row.GetInt32(11),
+            (CatalogMetadataState)row.GetInt32(6), (PhotographAvailability)row.GetInt32(7), OptionalId(row, 8), row.GetInt64(9), row.GetBoolean(10), row.GetInt32(11),
             row.IsDBNull(12) ? null : (byte[])row[12], row.IsDBNull(13) ? null : (byte[])row[13], row.IsDBNull(14) ? null : (byte[])row[14], row.GetBoolean(15));
     }
 
@@ -247,7 +247,7 @@ public sealed partial class CatalogStore
         return Write((db, tx) =>
         {
             VerifyObservedLocation(db, tx, root, relative, expected);
-            byte[] generated = Bytes(Guid.NewGuid());
+            byte[] generated = Bytes(Guid.CreateVersion7());
             var key = PathKey(relative);
             if (expected is not null && data.ContinuesMovedOriginal == false)
                 MarkCurrentReplaced(db, tx, Bytes(expected.PhotographId));
@@ -276,7 +276,7 @@ public sealed partial class CatalogStore
                     Orientation=CASE WHEN $technical=1 THEN excluded.Orientation ELSE Orientation END,
                     CaptureDate=CASE WHEN $technical=1 THEN excluded.CaptureDate ELSE CaptureDate END
                 RETURNING PhotographId
-                """, ("$id", generated), ("$root", root.StorageRootId), ("$relative", relative), ("$key", key),
+                """, ("$id", generated), ("$root", Bytes(root.StorageRootId)), ("$relative", relative), ("$key", key),
                 ("$name", System.IO.Path.GetFileName(relative)), ("$length", data.Stamp.Length), ("$stamp", data.Stamp.ModifiedTicks),
                 ("$state", (int)data.MetadataState), ("$continuity", data.ContinuesMovedOriginal is { } proof ? (proof ? 1 : 0) : null), ("$technical", data.TechnicalState), ("$width", (long?)data.Width),
                 ("$height", (long?)data.Height), ("$orientation", data.Orientation), ("$capture", data.CaptureDate), ("$utc", Now()))!);
@@ -318,7 +318,7 @@ public sealed partial class CatalogStore
         string relative, IndexedSource? expected)
     {
         if (Scalar(db, tx, "SELECT PathKey FROM StorageRoot WHERE StorageRootId=$id",
-            ("$id", root.StorageRootId)) is not string key || key != PathKey(root.RootPath)) throw StaleObservation();
+            ("$id", Bytes(root.StorageRootId))) is not string key || key != PathKey(root.RootPath)) throw StaleObservation();
         if (expected is not null)
         {
             RequireRevision(db, tx, expected.PhotographId, expected.Revision);
@@ -327,7 +327,7 @@ public sealed partial class CatalogStore
         var absolute = System.IO.Path.Combine(root.RootPath, relative);
         foreach (var candidate in ReadRoots(db, tx).Where(item => ContainsPath(item.RootPath, absolute)))
             if (Scalar(db, tx, "SELECT 1 FROM Photograph WHERE StorageRootId=$root AND PathKey=$key",
-                ("$root", candidate.StorageRootId), ("$key", PathKey(RelativePath(candidate, absolute)))) is not null)
+                ("$root", Bytes(candidate.StorageRootId)), ("$key", PathKey(RelativePath(candidate, absolute)))) is not null)
                 throw StaleObservation();
     }
 
@@ -342,9 +342,9 @@ public sealed partial class CatalogStore
             var key = KeywordKey(name);
             if (key.Length == 0 || !seen.Add(key)) continue;
             Execute(db, tx, """
-                INSERT INTO Keyword(Name,NormalizedName,CreatedUtc) VALUES($name,$key,$utc)
+                INSERT INTO Keyword(KeywordId,Name,NormalizedName,CreatedUtc) VALUES($keyword,$name,$key,$utc)
                 ON CONFLICT(NormalizedName) DO NOTHING
-                """, ("$name", name), ("$key", key), ("$utc", Now()));
+                """, ("$keyword", Bytes(Guid.CreateVersion7())), ("$name", name), ("$key", key), ("$utc", Now()));
             Execute(db, tx, """
                 INSERT INTO PhotographKeyword SELECT $id,KeywordId,$name,$position FROM Keyword WHERE NormalizedName=$key
                 """, ("$id", id), ("$name", name), ("$key", key), ("$position", position++));
@@ -390,6 +390,9 @@ public sealed partial class CatalogStore
 
     /// <summary>Reads an optional string column.</summary>
     private static string? Text(SqliteDataReader row, int field) => row.IsDBNull(field) ? null : row.GetString(field);
+
+    /// <summary>Reads an optional binary identifier in network order.</summary>
+    private static Guid? OptionalId(SqliteDataReader row, int field) => row.IsDBNull(field) ? null : Id((byte[])row[field]);
 
     /// <summary>Reads an optional integer column.</summary>
     private static long? Integer(SqliteDataReader row, int field) => row.IsDBNull(field) ? null : row.GetInt64(field);

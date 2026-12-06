@@ -1,10 +1,10 @@
 # Modèle du catalogue SQLite
 
-Le [script initial](../ImageCatalog.Index/Migrations/001.sql) et la
-[migration 002](../ImageCatalog.Index/Migrations/002.sql), puis la
-[migration 003](../ImageCatalog.Index/Migrations/003.sql) et la
-[migration 004](../ImageCatalog.Index/Migrations/004.sql) définissent le schéma v4. Les identifiants métier (`BLOB` de 16 octets) sont encodés en ordre réseau
-RFC 9562. Les identifiants techniques entiers sont propres à la base. Les chemins
+Les migrations [001](../ImageCatalog.Index/Migrations/001.sql) à
+[004](../ImageCatalog.Index/Migrations/004.sql) restent les définitions
+historiques. La [migration 005](../ImageCatalog.Index/Migrations/005.sql)
+définit le schéma courant. Les identifiants UUID occupent 16 octets en ordre
+réseau RFC 9562. Les chemins
 relatifs suivent la casse native de l’OS. Les ticks de l’original et du XMP sont
 stockés indépendamment. Les dates de prise de vue EXIF n’acquièrent pas de fuseau.
 
@@ -17,20 +17,20 @@ conventions habituelles.
 ```mermaid
 erDiagram
     CatalogInfo {
-        blob CatalogId PK
+        UUID_BLOB CatalogId PK
         integer Singleton UK
         integer SchemaVersion
     }
     StorageRoot {
-        integer StorageRootId PK
+        UUID_BLOB StorageRootId PK
         text RootPath
         text PathKey UK
     }
     Photograph {
         integer PhotographRowId PK
-        blob PhotographId UK
-        integer StorageRootId FK
-        integer CurrentDetectionId FK
+        UUID_BLOB PhotographId UK
+        UUID_BLOB StorageRootId FK
+        UUID_BLOB CurrentDetectionId FK
         text RelativePath
         integer Availability
         integer Revision
@@ -41,50 +41,51 @@ erDiagram
         integer ContentVerificationPending
     }
     ReplacedDetection {
-        blob PhotographId PK,FK
+        UUID_BLOB PhotographId PK,FK
         blob VersionKey PK
     }
     Detection {
-        integer DetectionId PK
-        blob PhotographId FK
+        UUID_BLOB DetectionId PK
+        UUID_BLOB PhotographId FK
         blob VersionKey
+        UUID_BLOB InferenceVersion
         text DetectorIdentity
     }
     FaceOccurrence {
-        blob FaceOccurrenceId PK
-        integer DetectionId FK
-        blob PhotographId FK
+        UUID_BLOB FaceOccurrenceId PK
+        UUID_BLOB DetectionId FK
+        UUID_BLOB PhotographId FK
         text XmpOccurrenceId
     }
     FacePortrait {
-        blob FaceOccurrenceId PK,FK
+        UUID_BLOB FaceOccurrenceId PK,FK
         blob Image
         text ExtractorVersion
     }
     Person {
-        blob PersonId PK
-        blob RepresentativeFaceOccurrenceId FK
+        UUID_BLOB PersonId PK
+        UUID_BLOB RepresentativeFaceOccurrenceId FK
     }
     PersonName {
-        blob PersonNameId PK
-        blob PersonId FK
+        UUID_BLOB PersonNameId PK
+        UUID_BLOB PersonId FK
         text DisplayName
         integer IsPrimary
     }
     PersonAssociation {
-        blob PersonAssociationId PK
-        blob PersonId FK
-        blob PhotographId FK
-        blob FaceOccurrenceId FK
+        UUID_BLOB PersonAssociationId PK
+        UUID_BLOB PersonId FK
+        UUID_BLOB PhotographId FK
+        UUID_BLOB FaceOccurrenceId FK
         integer ConfirmedContentVersion
     }
     Keyword {
-        integer KeywordId PK
+        UUID_BLOB KeywordId PK
         text NormalizedName UK
     }
     PhotographKeyword {
-        blob PhotographId PK,FK
-        integer KeywordId PK,FK
+        UUID_BLOB PhotographId PK,FK
+        UUID_BLOB KeywordId PK,FK
         text OriginalName
     }
     PhotographSearch {
@@ -173,3 +174,113 @@ L’ouverture valide les structures requises par la version déclarée et compar
 `CatalogInfo.SchemaVersion` à `user_version`. La transaction de migration
 revérifie la structure avant et après transformation et contrôle son intégrité
 avant validation. Une base invalide reste sur disque pour diagnostic.
+
+
+## Types, migration et index du schéma v5
+
+SQLite attribue l’affinité BLOB au type déclaré `UUID_BLOB` en raison du
+nom. Les outils SQLite standards peuvent lire et écrire ce type. La
+différence avec `BLOB` est documentaire dans la déclaration et explicite
+dans les contraintes. Les UUID exigent la classe stockée `blob` et
+16 octets, avec NULL pour les références facultatives. Les types personnalisés
+ne sont pas admis dans les tables STRICT. Toutes les tables relationnelles
+du catalogue v5 portent des UUID et compensent la suppression de STRICT par
+des `CHECK(typeof(...))` sur les classes stockées. Les contrôles suivent
+les conversions d’affinité SQLite. Un texte numérique convertible peut
+donc être stocké en entier. La table virtuelle FTS5 garde son organisation.
+La longueur des empreintes et les bornes, valeurs autorisées et références
+composites reprennent les contraintes métier.
+
+Les nouveaux identifiants internes sont générés en UUIDv7. Les valeurs
+historiques ou fournies par un autre catalogue sont acceptées et gardent
+leurs octets, quelle que soit leur version. La migration 005 reproduit les
+UUIDv7 des anciennes clés entières de racine, détection et mot-clé à
+partir du catalogue d’origine et de la clé ancienne. Le timestamp des
+identifiants migrés reflète la création du catalogue. Les UUIDv7 ne
+garantissent aucun ordre strict dans une même milliseconde. Les vues
+historiques des détections emploient `CreatedUtc`, avec l’UUID comme
+départage stable. Les paramètres et les jointures restent binaires.
+
+La migration reconstruit les relations en une seule transaction. Le contrôle
+des clés étrangères précède la reconstruction et est rejoué avant le commit.
+Les données, déclencheurs et vues du catalogue sont rétablis avec les
+mêmes règles d’applicabilité. FTS5 garde ses lignes et la correspondance
+avec `PhotographRowId`, y compris la borne haute du compteur AUTOINCREMENT.
+Le validateur compare le DDL des structures attendues à celui de chaque
+version et contrôle leur disposition avec `table_list`. Les contraintes,
+index explicites et références sont inclus dans la comparaison. Les fichiers
+en échec restent disponibles dans leur version initiale.
+
+Les index existants couvrent notamment les clés uniques de version par photo,
+la détection et l’ordre des occurrences, les mots-clés et les associations.
+Les nouveaux index ciblent trois vérifications qui parcourraient autrement la
+table enfant. `IX_Photograph_CurrentDetection` sert au nettoyage des versions,
+`IX_Person_Representative` à la protection des portraits représentatifs et
+`IX_FaceOccurrence_Photograph` à la consultation des occurrences d’une photo.
+Les premiers restent partiels pour exclure les références NULL.
+
+Les plans vérifiés cherchent les photos par leur index unique, les détections
+par clé primaire, les occurrences ordonnées par l’index composite de détection
+et les associations de photo par leur index relationnel. FTS5 utilise son
+index virtuel. Aucun appel de production n’utilise `last_insert_rowid()`
+pour les tables converties. La pagination et les relations FTS5 restent sur
+la table classique `Photograph`. La table classique `FacePortrait` conserve
+la possibilité d’accès incrémental aux BLOB. Les consultations ordinaires
+ne chargent pas ces BLOB.
+
+## Mesures de structure
+
+Reproduction avec [benchmark-catalog-layout.py](../tools/benchmark-catalog-layout.py).
+Trois passages locaux Linux, SQLite Python 3.53.1, pages de 4 096 octets,
+WAL, `synchronous=FULL`, cache SQLite de 8 Mio et transactions identiques.
+Les variantes utilisent les mêmes UUID, les mêmes données et les mêmes
+index fonctionnels. Jusqu’à 500 photos portent une détection courante,
+une détection historique, trois occurrences avec portraits et trois
+personnes avec chacune deux noms. La première série commence après
+réouverture de la connexion. Les séries suivantes peuvent bénéficier de
+pages déjà consultées et le cache du système reste actif.
+Les temps ci-dessous sont des médianes en millisecondes.
+
+| Disposition | 100 photos, Kio | 500, Kio | 5 000, Kio | 50 000, Kio | Insertion, 5 000 | Import des détections, 5 000 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| A · BLOB STRICT classique | 620 | 2 252 | 3 972 | 21 720 | 48,52 | 65,19 |
+| B · UUID_BLOB classique | 632 | 2 264 | 3 984 | 21 732 | 56,30 | 69,37 |
+| C · UUID_BLOB, toutes les candidates | 588 | 2 276 | 3 952 | 21 180 | 53,64 | 70,37 |
+| D · UUID_BLOB, disposition retenue | 592 | 2 164 | 3 840 | 21 068 | 54,15 | 71,09 |
+
+| Disposition à 5 000 photos | Pages / libres | Tables / index, Kio | Mise à jour | Clé primaire, froid / chaud | Clé étrangère | Jointure | FTS5 | Personnes | Occurrences | Nettoyage | Lecture des empreintes | Copie de structure |
+| --- | --- | --- | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| A | 993 / 0 | 1 972 / 2 000 | 2,54 | 0,66 / 0,59 | 0,66 | 0,78 | 3,05 | 1,29 | 1,04 | 4,25 | 2,83 | 49,94 |
+| B | 996 / 0 | 1 984 / 2 000 | 2,62 | 0,66 / 0,60 | 0,63 | 0,76 | 3,13 | 1,29 | 1,05 | 4,86 | 2,87 | 51,30 |
+| C | 988 / 0 | 2 048 / 1 904 | 2,48 | 0,66 / 0,60 | 0,72 | 0,72 | 3,05 | 1,38 | 1,22 | 5,25 | 3,63 | 55,58 |
+| D | 960 / 0 | 2 012 / 1 828 | 2,38 | 0,66 / 0,60 | 0,64 | 0,82 | 3,23 | 1,28 | 1,03 | 4,95 | 3,13 | 47,93 |
+
+Les lectures portent sur 200 répétitions par opération. Les octets de
+tables et d’index proviennent de `dbstat`. Le pic résident cumulé du
+processus de mesure est d’environ 47 Mio à 5 000 photos. Ce compteur
+n’isole pas la mémoire d’une variante. Les copies de structure incluent la
+création des tables, le chargement, l’indexation et le contrôle de clés.
+Une mesure distincte avec le CLI natif, incluant le démarrage du processus,
+donne environ 282, 372, 421 et 1 237 ms pour migrer respectivement 100,
+500, 5 000 et 50 000 photos depuis v4. SQLite peut réutiliser les pages
+libérées par la migration. Celle-ci ne compacte pas le fichier.
+
+La configuration D utilise `WITHOUT ROWID` pour `Detection`, `Person`,
+`PhotographKeyword` et `ReplacedDetection`. À 5 000 photos, les tables
+`Person` et `ReplacedDetection` économisent environ 44 et 32 Kio en
+incluant leur ancienne clé primaire, et `Detection` gagne environ 12 Kio.
+La table de jonction des mots-clés réduit le total malgré un index
+secondaire plus large. Les occurrences, noms et associations restent
+classiques. Dans C, l’index de recherche des associations par photo
+augmente de 44 à 68 Kio, la lecture des occurrences ralentit et le
+nettoyage augmente de 4,86 à 5,25 ms au volume de 5 000 photos. Le gain
+de quelques pages sur les racines et les mots-clés isolés ne justifie
+pas leur conversion. `Photograph`, `FacePortrait` et `CatalogInfo`
+restent classiques.
+
+Ces mesures isolent la structure SQLite et concernent le stockage local.
+Voir aussi [types et affinité](https://www.sqlite.org/datatype3.html),
+[tables STRICT](https://www.sqlite.org/stricttables.html),
+[WITHOUT ROWID](https://www.sqlite.org/withoutrowid.html),
+[format SQLite](https://www.sqlite.org/fileformat2.html) et
+[dbstat](https://www.sqlite.org/dbstat.html).

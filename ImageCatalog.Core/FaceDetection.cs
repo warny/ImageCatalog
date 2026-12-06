@@ -72,7 +72,7 @@ public sealed record PhotoFaceDetection
         string detector, IReadOnlyList<DetectedFace> faces) =>
         new(path, stamp, width, height, detector,
             faces.Select(face => new FaceOccurrence(Guid.NewGuid().ToString("N"), face)).ToArray())
-        { InferenceVersion = Guid.NewGuid() };
+        { InferenceVersion = Guid.CreateVersion7() };
 
     public string Path { get; init; }
     public SourceStamp Stamp { get; init; }

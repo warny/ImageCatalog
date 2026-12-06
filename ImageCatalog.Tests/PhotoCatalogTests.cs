@@ -13,6 +13,7 @@ internal static class PhotoCatalogTests
     internal static async Task RunAsync(string temp, Action<bool, string> assert)
     {
         CheckFileExtensions(temp, assert);
+        CatalogUuidTests.Run(temp, assert);
         var folder = Directory.CreateDirectory(Path.Combine(temp, "catalog-data")).FullName;
         var path = Path.Combine(temp, "main.sqlite");
         var missing = Path.Combine(temp, "absent.sqlite");
@@ -138,7 +139,7 @@ internal static class PhotoCatalogTests
         catalog.ImportDetection(result.PhotographId, local);
         assert(catalog.FindLocalDetection(result, first, stamp, "new-model") is { Occurrences.Count: 0 } &&
             (await catalog.ReadAsync(result.PhotographId, default)).Count == 2, "Empty detection is valid and historical associations survive a new version");
-        long firstEmpty = catalog.Search(new(Text: "montagne")).Single().CurrentDetectionId!.Value;
+        var firstEmpty = catalog.Search(new(Text: "montagne")).Single().CurrentDetectionId!.Value;
         var secondEmpty = PhotoFaceDetection.FromInference(first, stamp, 320, 320, "new-model", []);
         catalog.ImportDetection(result.PhotographId, secondEmpty);
         var nextId = catalog.Search(new(Text: "montagne")).Single().CurrentDetectionId;
@@ -378,7 +379,7 @@ internal static class PhotoCatalogTests
         string basePath = Path.Combine(temp, "official");
         var catalog = CatalogStore.Create(basePath);
         assert(catalog.Path == basePath + ".imc" && CatalogStore.Open(catalog.Path).CatalogId == catalog.CatalogId &&
-            CatalogStore.SchemaVersion == 4, "A new catalog defaults to .imc and retains its validated v4 identity");
+            CatalogStore.SchemaVersion == 5, "A new catalog defaults to .imc and retains its validated v5 identity");
         foreach (string extension in (string[])[".IMC", ".sqlite", ".SQLITE3", ".db"])
         {
             string copy = Path.Combine(temp, "legacy" + extension);
