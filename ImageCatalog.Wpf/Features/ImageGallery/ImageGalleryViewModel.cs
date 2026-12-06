@@ -15,6 +15,8 @@ public sealed class ImageGalleryViewModel : ViewModel, IDisposable
     private readonly IErrorPresenter? errors;
     private readonly MetadataDirectory? metadata;
     private readonly FaceDetectionCache? faceCache;
+    private readonly FaceDetectionRestoreService? faceRestore;
+    private readonly Func<bool>? preferAppend;
     private DirectorySelection? selection;
     private ImageThumbnailViewModel<BitmapSource>[] images = [];
     private int columns;
@@ -22,13 +24,16 @@ public sealed class ImageGalleryViewModel : ViewModel, IDisposable
 
     /// <summary>Observes the selection and zoom independently of the gallery view.</summary>
     public ImageGalleryViewModel(DirectorySession directory, GalleryZoom zoom, IThumbnailLoader<BitmapSource> loader,
-        IErrorPresenter? errors = null, MetadataDirectory? metadata = null, ImageViewModeViewModel? viewMode = null, FaceDetectionCache? faceCache = null)
+        IErrorPresenter? errors = null, MetadataDirectory? metadata = null, ImageViewModeViewModel? viewMode = null, FaceDetectionCache? faceCache = null,
+        FaceDetectionRestoreService? faceRestore = null, Func<bool>? preferAppend = null)
     {
         this.directory = directory;
         this.loader = loader;
         this.errors = errors;
         this.metadata = metadata;
         this.faceCache = faceCache;
+        this.faceRestore = faceRestore;
+        this.preferAppend = preferAppend;
         if (faceCache is not null) faceCache.SourcesInvalidated += RefreshOriginals;
         ViewMode = viewMode ?? new(null, errors);
         Zoom = zoom;
@@ -101,7 +106,7 @@ public sealed class ImageGalleryViewModel : ViewModel, IDisposable
             if (directory.IsRefresh && !directory.IsAnalysisRefresh && selection is not null)
                 faceCache?.Invalidate(selection.Path);
             metadata?.Open(selection);
-            images = selection?.Files.Select(path => new ImageThumbnailViewModel<BitmapSource>(path, loader, errors, metadata?.For(path), faceCache)).ToArray() ?? [];
+            images = selection?.Files.Select(path => new ImageThumbnailViewModel<BitmapSource>(path, loader, errors, metadata?.For(path), faceCache, faceRestore, preferAppend)).ToArray() ?? [];
             Notify(nameof(Images));
             Reflow(force: true);
             Notify(nameof(ImageCount));

@@ -169,5 +169,55 @@ mémoire figurent dans [FONCTIONNEMENT.md](FONCTIONNEMENT.md#stabilisation-sur-l
 
 Dans la barre d’outils WPF, **Afficher les visages détectés** affiche les
 rectangles sur les miniatures définitives de la galerie et de la vue détaillée.
-La bascule est désactivée au démarrage. Elle réutilise les détections de la
-session et relit les régions XMP des tuiles visibles, sans inférence ni nouveau décodage.
+La bascule est activée par défaut et mémorise le choix de l’utilisateur.
+Les tuiles visibles consultent la mémoire, le catalogue connecté puis les
+XMP, sans inférence ni nouveau décodage. La consultation du catalogue est
+indépendante de son activation pour les analyses. Avec cette activation,
+**Détecter les visages** réutilise les résultats compatibles et enregistre
+les détections et portraits manquants dans SQLite.
+
+## Catalogue photographique SQLite
+
+Le catalogue permanent est facultatif. Placez la base sur un disque local et
+laissez vos originaux sur leur support habituel. Dans WPF, le menu **Catalogue**
+permet de choisir ou de créer la base, d’indexer le dossier courant et
+d’activer l’intégration à l’analyse. Les métadonnées et les portraits
+indexés restent consultables quand le dossier d’origine est indisponible.
+
+```powershell
+ImageCatalog.Cli --catalog photos.imc --create-catalog
+ImageCatalog.Cli --catalog photos.imc --storage-root "P:\Photos" --directory "P:\Photos\2026" --index-only --recursive
+ImageCatalog.Cli --catalog photos.imc --directory "P:\2026" --index-only --import-face-cache
+ImageCatalog.Cli --catalog photos.imc --directory "P:\2026" --index-only --detect-faces
+ImageCatalog.Cli --catalog photos.imc --search "montagne neige"
+ImageCatalog.Cli --catalog photos.imc --backup-catalog sauvegarde.imc
+ImageCatalog.Cli --catalog restaure.imc --restore-catalog sauvegarde.imc
+```
+
+Les nouveaux catalogues utilisent l’extension `.imc` et le format SQLite v5.
+Le CLI complète l’extension pour les nouvelles destinations de création,
+de sauvegarde et de restauration. Les fichiers `.sqlite`, `.sqlite3` et
+`.db` restent ouvrables sous leur nom d’origine. WPF valide le chemin
+mémorisé avant de connecter le catalogue. Une connexion réussie active les
+options de catalogue et de détection de visages proposées dans le menu.
+Les choix manuels s’appliquent aux analyses suivantes dans la session.
+
+
+L’indexation autonome fonctionne sans Ollama et n’écrit pas de XMP.
+`--import-face-cache` réutilise les détections sans lancer YuNet.
+`--refresh-index` relit les métadonnées même si la taille et la date du XMP
+n’ont pas changé. Utilisez `--rebuild-catalog-search` pour reconstruire FTS5.
+Les dossiers imbriqués réutilisent les identifiants déjà enregistrés.
+La commande `--estimate-detection-cleanup` estime l’historique supprimable
+avant l’action explicite `--prune-detections`. Une ouverture normale migre
+les catalogues SQLite v1 à v4 vers le schéma v5 en conservant leurs données.
+Les identifiants sont des UUID binaires de 16 octets en ordre réseau.
+Le type déclaré SQLite `UUID_BLOB` a l’affinité BLOB. Les nouveaux identifiants
+générés sont des UUIDv7 et les UUID existants conservent leurs octets.
+Les associations à une photo entière suivent la version de son contenu.
+Une association héritée sans occurrence reste consultable et demande une
+confirmation explicite avant d’alimenter les recherches et le contexte Ollama.
+Un cache XMP déjà remplacé reste historique lors de la réindexation.
+L’import explicite permet de sélectionner à nouveau cette version.
+Le [schéma](docs/catalogue-sqlite.md) et les
+[mesures](FONCTIONNEMENT.md#mesures-locales) détaillent le stockage et la reprise.

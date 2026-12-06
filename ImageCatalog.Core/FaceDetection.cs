@@ -71,7 +71,8 @@ public sealed record PhotoFaceDetection
     public static PhotoFaceDetection FromInference(string path, SourceStamp stamp, uint width, uint height,
         string detector, IReadOnlyList<DetectedFace> faces) =>
         new(path, stamp, width, height, detector,
-            faces.Select(face => new FaceOccurrence(Guid.NewGuid().ToString("N"), face)).ToArray());
+            faces.Select(face => new FaceOccurrence(Guid.NewGuid().ToString("N"), face)).ToArray())
+        { InferenceVersion = Guid.CreateVersion7() };
 
     public string Path { get; init; }
     public SourceStamp Stamp { get; init; }
@@ -79,6 +80,8 @@ public sealed record PhotoFaceDetection
     public uint Height { get; init; }
     public string Detector { get; init; }
     public FaceDetectionOrigin Origin { get; init; }
+    public bool XmpDependent { get; init; }
+    public Guid? InferenceVersion { get; init; }
     public IReadOnlyList<FaceOccurrence> Occurrences
     {
         get => occurrences;
@@ -99,7 +102,7 @@ public sealed record PhotoFaceDetection
 }
 
 /// <summary>Indicates whether the result depends on the current companion XMP.</summary>
-public enum FaceDetectionOrigin { Inference, Xmp }
+public enum FaceDetectionOrigin { Inference, Xmp, Catalog }
 
 /// <summary>Associates an opaque persistent identifier with one anonymous detection.</summary>
 public sealed record FaceOccurrence
@@ -119,13 +122,19 @@ public sealed record FaceOccurrence
 }
 
 /// <summary>Identifies a photo independently of its mutable path.</summary>
-public sealed record CatalogPhotograph(Guid Id, string Path);
+public sealed record CatalogPhotograph([property: System.Text.Json.Serialization.JsonPropertyName("Id")] Guid PhotographId, string Path);
 
 /// <summary>Identifies a person independently of their mutable, potentially shared name.</summary>
-public sealed record CatalogPerson(Guid Id, string DisplayName);
+public sealed record CatalogPerson([property: System.Text.Json.Serialization.JsonPropertyName("Id")] Guid PersonId, string DisplayName);
 
 /// <summary>A confirmed photo annotation, optionally attached to a particular persistent occurrence.</summary>
-public sealed record ConfirmedPersonAssociation(Guid Id, Guid PhotographId, Guid PersonId, string? OccurrenceId);
+public sealed record ConfirmedPersonAssociation([property: System.Text.Json.Serialization.JsonPropertyName("Id")] Guid PersonAssociationId,
+    Guid PhotographId, Guid PersonId,
+    [property: System.Text.Json.Serialization.JsonPropertyName("OccurrenceId")] string? FaceOccurrenceId)
+{
+    /// <summary>Indicates whether the confirmation applies to the current indexed content.</summary>
+    public bool AppliesToCurrentContent { get; init; } = true;
+}
 
 /// <summary>Reads confirmed annotations for a photo independently of the persistence technology.</summary>
 public interface IPersonAssociationReader

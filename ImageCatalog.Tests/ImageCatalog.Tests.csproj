@@ -7,6 +7,7 @@
 		<ProjectReference Include="../ImageCatalog.Formats/ImageCatalog.Formats.csproj" />
 		<ProjectReference Include="../ImageCatalog.Ollama/ImageCatalog.Ollama.csproj" />
 		<ProjectReference Include="..\ImageCatalog.Faces\ImageCatalog.Faces.csproj" />
+		<ProjectReference Include="..\ImageCatalog.Index\ImageCatalog.Index.csproj" />
 	</ItemGroup>
   <ItemGroup>
     <None Update="FaceFixtures/*.jpg" CopyToOutputDirectory="PreserveNewest" />

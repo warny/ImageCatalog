@@ -37,6 +37,12 @@ if (args is ["--face-cache-benchmark", var reuseSample, "--reuse-with-save-only"
     return;
 }
 
+if (args is ["--photo-catalog-benchmark"])
+{
+    await ImageCatalog.Tests.PhotoCatalogBenchmark.RunAsync();
+    return;
+}
+
 if (args is ["--exit-during-write", var folder])
 {
     await ImageCatalog.Tests.RecoveryTests.ExitDuringWriteAsync(folder);
@@ -364,6 +370,8 @@ try
     await ImageCatalog.Tests.StateStoreRetryTests.RunAsync(root, Assert);
     await ImageCatalog.Tests.FaceTests.RunAsync(root, Assert);
     await ImageCatalog.Tests.FaceCacheTests.RunAsync(root, Assert);
+    await ImageCatalog.Tests.PhotoCatalogTests.RunAsync(root, Assert);
+    await ImageCatalog.Tests.CatalogStabilizationTests.RunAsync(root, Assert);
     if (args.Contains("--checkpoint-benchmark", StringComparer.Ordinal))
         foreach (var size in (int[])[50, 200, 500])
             await ImageCatalog.Tests.RecoveryTests.BenchmarkAsync(root, exifPath, size, Assert);

@@ -1,5 +1,6 @@
 using System.IO;
 using ImageCatalog.Core;
+using ImageCatalog.Index;
 
 namespace ImageCatalog.Wpf.Features.Settings;
 
@@ -15,8 +16,12 @@ public sealed record CatalogPreferences(
     int TimeoutSeconds = AnalysisDefaults.TimeoutSeconds,
     string Naming = AnalysisDefaults.Naming,
     string StatePath = AnalysisDefaults.State,
-    bool DryRun = false, bool DetectFaces = false, bool SaveFaceCache = false, bool ForceFaceDetection = false)
+    bool DryRun = false, bool DetectFaces = false, bool SaveFaceCache = false, bool ForceFaceDetection = false, string? ActiveCatalogPath = null, string? ActiveStorageRoot = null, bool ShowFaceRegions = true)
 {
+    /// <summary>Holds the validated store captured at command invocation, independently of saved preferences.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public CatalogStore? ActiveCatalog { get; init; }
+
     /// <summary>Builds the core pipeline settings with the supplied instruction snapshot.</summary>
     public RunSettings PipelineSettings(string instruction) => new(Readers, AiWorkers, QueueCapacity, ContextBatchChars, instruction);
 

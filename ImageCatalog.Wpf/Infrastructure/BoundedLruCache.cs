@@ -7,6 +7,12 @@ public sealed class BoundedLruCache<TKey, TValue>(long capacity) where TKey : no
     private readonly LinkedList<(TKey Key, TValue Value, long Size)> order = [];
     private long size;
 
+    /// <summary>Returns the estimated size of currently retained entries.</summary>
+    internal long EstimatedBytes
+    {
+        get { lock (entries) return size; }
+    }
+
     /// <summary>Returns a cached entry and promotes it to the most recently used position.</summary>
     public bool TryGet(TKey key, out TValue? value)
     {

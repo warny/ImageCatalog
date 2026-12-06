@@ -5,6 +5,29 @@
         <DockPanel>
             <Button DockPanel.Dock="Right" Style="{StaticResource IconButton}" Content="&#xE713;"
                     ToolTip="Paramètres" AutomationProperties.Name="Paramètres" Command="{Binding Settings}"/>
+            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                <Menu VerticalAlignment="Center">
+                    <MenuItem Header="{Binding Catalog.Connection.Caption}" ToolTip="{Binding Catalog.Connection.Hint}">
+                        <MenuItem Header="Ouvrir un catalogue…" Command="{Binding Catalog.Open}"/>
+                        <MenuItem Header="Créer un catalogue…" Command="{Binding Catalog.Create}"/>
+                        <Separator/>
+                        <MenuItem Header="Utiliser le catalogue pendant l’analyse" IsCheckable="True"
+                                  IsEnabled="{Binding Catalog.Connection.IsConnected}"
+                                  IsChecked="{Binding Catalog.Connection.UseInAnalysis, Mode=TwoWay}"/>
+                        <MenuItem Header="Détecter les visages pendant l’analyse" IsCheckable="True"
+                                  IsChecked="{Binding Catalog.Connection.Settings.DetectFaces, Mode=TwoWay}"/>
+                        <MenuItem Header="Choisir la racine permanente…" ToolTip="{Binding Catalog.RootHint}" Command="{Binding Catalog.ChooseRoot}"/>
+                        <MenuItem Header="Résoudre la racine automatiquement" Command="{Binding Catalog.ResetRoot}"/>
+                        <MenuItem Header="Inclure les sous-dossiers" IsCheckable="True"
+                                  IsChecked="{Binding Catalog.Recursive, Mode=TwoWay}"/>
+                        <MenuItem Header="Indexer aussi les visages" IsCheckable="True"
+                                  IsChecked="{Binding Catalog.Connection.IndexFaces, Mode=TwoWay}"/>
+                        <MenuItem Header="Indexer le dossier courant" Command="{Binding Catalog.Index}"/>
+                        <MenuItem Header="Annuler l’indexation" Command="{Binding Catalog.Cancel}"/>
+                    </MenuItem>
+                </Menu>
+                <TextBlock Text="{Binding Catalog.Status}" ToolTip="{Binding Catalog.Status}" MaxWidth="260" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+            </StackPanel>
             <StackPanel Orientation="Horizontal">
                 <Button Style="{StaticResource IconButton}" Content="&#xE8B7;" ToolTip="Ouvrir un dossier"
                         AutomationProperties.Name="Ouvrir un dossier" Command="{Binding Browse}"/>

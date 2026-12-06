@@ -10,7 +10,10 @@ public sealed class FaceDetectionCache(long capacity = 4L * 1024 * 1024) : ViewM
 {
     private readonly BoundedLruCache<string, Entry> entries = new(capacity);
     /// <summary>Distinguishes restored results from an in-memory detection.</summary>
-    private sealed record Entry(PhotoFaceDetection Photo, bool Persisted);
+    private sealed record Entry(PhotoFaceDetection Photo, FaceRegionSource Source, FaceCatalogContext? Catalog)
+    {
+        public bool DependsOnCompanion => Source is FaceRegionSource.Xmp or FaceRegionSource.CatalogWithXmp;
+    }
     private readonly HashSet<string> changedDuringRun = new(OperatingSystem.IsWindows()
         ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
     private readonly HashSet<string> changedCompanions = new(StringComparer.OrdinalIgnoreCase);
@@ -19,21 +22,51 @@ public sealed class FaceDetectionCache(long capacity = 4L * 1024 * 1024) : ViewM
     internal long CompanionVersion { get; private set; }
     private string? runningDirectory;
     public bool IsVisible { get; private set; }
+    internal long EstimatedBytes => entries.EstimatedBytes;
+    internal FaceCatalogContext? Catalog { get; private set; }
+    private FaceCatalogContext? runCatalog;
+    private bool runUsesCatalog;
     public event Action? Changed;
+    internal event Action<string?>? CatalogInvalidated;
+
+    /// <summary>Invalidates all results reconciled against an old catalog connection.</summary>
+    internal void SetCatalog(FaceCatalogContext? context)
+    {
+        if (Catalog == context) return;
+        Catalog = context;
+        entries.RemoveWhere((_, item) => item.Catalog is not null || item.Source != FaceRegionSource.Inference);
+        CatalogInvalidated?.Invoke(null);
+    }
+
+    /// <summary>Invalidates only the path whose current SQLite result was modified.</summary>
+    internal void InvalidateCatalogPath(string? path)
+    {
+        entries.RemoveWhere((candidate, item) => (path is null || SameDirectory(candidate, path)) && (item.Catalog is not null || item.Source != FaceRegionSource.Inference));
+        CatalogInvalidated?.Invoke(path);
+    }
     internal event Action<string, IReadOnlySet<string>?>? SourcesInvalidated;
 
     /// <summary>Changes presentation without discarding results or accessing files.</summary>
     public void Toggle()
     {
-        IsVisible = !IsVisible;
+        SetVisible(!IsVisible);
+    }
+
+    /// <summary>Applies the saved display choice without touching detection results.</summary>
+    public void SetVisible(bool visible)
+    {
+        if (IsVisible == visible) return;
+        IsVisible = visible;
         Notify(nameof(IsVisible));
         Changed?.Invoke();
     }
 
     /// <summary>Starts a result generation for one physical directory.</summary>
-    internal long Begin(string directory)
+    internal long Begin(string directory, bool useCatalog = false)
     {
         runningDirectory = directory;
+        runCatalog = Catalog;
+        runUsesCatalog = useCatalog;
         changedDuringRun.Clear();
         changedCompanions.Clear();
         allCompanionsChanged = false;
@@ -45,13 +78,20 @@ public sealed class FaceDetectionCache(long capacity = 4L * 1024 * 1024) : ViewM
     {
         if (ticket != generation || runningDirectory is null) return;
         var eligible = batch.Where(item => !changedDuringRun.Contains(item.Path) &&
-            (item.Detection?.Origin != FaceDetectionOrigin.Xmp || (!allCompanionsChanged && !Affected(item.Path, changedCompanions))))
+            (runCatalog == Catalog || (!runUsesCatalog && item.Detection is { Origin: FaceDetectionOrigin.Inference, XmpDependent: false })) &&
+            (item.Detection is not { Origin: FaceDetectionOrigin.Xmp } and not { XmpDependent: true } || (!allCompanionsChanged && !Affected(item.Path, changedCompanions))))
             .ToArray();
         var updated = eligible.Select(item => item.Path).ToHashSet(StringComparer.Ordinal);
         entries.RemoveWhere(updated.Contains);
         foreach (var item in eligible)
             if (item.Detection is { } photo && string.Equals(photo.Path, item.Path, StringComparison.Ordinal))
-                Add(photo, persisted: photo.Origin == FaceDetectionOrigin.Xmp);
+            {
+                var source = photo.Origin == FaceDetectionOrigin.Catalog
+                    ? photo.XmpDependent ? FaceRegionSource.CatalogWithXmp : FaceRegionSource.CatalogIndependent
+                    : photo.Origin == FaceDetectionOrigin.Xmp ? FaceRegionSource.Xmp : FaceRegionSource.Inference;
+                if (source == FaceRegionSource.Inference || runCatalog == Catalog)
+                    Add(photo, source, source == FaceRegionSource.Inference && !runUsesCatalog ? null : runCatalog);
+            }
         runningDirectory = null;
         changedDuringRun.Clear();
         changedCompanions.Clear();
@@ -61,19 +101,27 @@ public sealed class FaceDetectionCache(long capacity = 4L * 1024 * 1024) : ViewM
 
     /// <summary>Returns the latest detector result only for the same path and source version.</summary>
     internal PhotoFaceDetection? Find(string path, SourceStamp stamp, string? detector = null) =>
-        entries.TryGet(path, out var item) && item!.Photo.Stamp == stamp && (detector is null || item.Photo.Detector == detector)
+        entries.TryGet(path, out var item) && item!.Photo.Stamp == stamp && (item.Catalog is null || item.Catalog == Catalog) && (detector is null || item.Photo.Detector == detector)
             ? item.Photo : null;
 
     /// <summary>Restores a disk result without replacing a current in-memory detection.</summary>
     internal void Restore(PhotoFaceDetection photo)
     {
-        if (Find(photo.Path, photo.Stamp) is null) Add(photo, persisted: true);
+        Restore(new RestoredFaceRegions(photo, FaceRegionSource.Xmp, Catalog));
+    }
+
+    /// <summary>Installs a matching restoration only if a newer result has not already arrived.</summary>
+    internal void Restore(RestoredFaceRegions result)
+    {
+        var photo = result.Detection;
+        if (result.Catalog == Catalog && Find(photo.Path, photo.Stamp) is null)
+            Add(photo, result.Source, result.Catalog);
     }
 
     /// <summary>Evicts a disk result when its XMP changes, leaving a live inference result available.</summary>
     internal void InvalidateCompanion(string path)
     {
-        if (entries.TryGet(path, out var entry) && entry!.Persisted)
+        if (entries.TryGet(path, out var entry) && entry!.DependsOnCompanion)
             entries.RemoveWhere(candidate => candidate == path);
     }
 
@@ -87,7 +135,7 @@ public sealed class FaceDetectionCache(long capacity = 4L * 1024 * 1024) : ViewM
             allCompanionsChanged = paths is null || changedCompanions.Count > 1024;
             if (allCompanionsChanged) changedCompanions.Clear();
         }
-        entries.RemoveWhere((path, item) => item.Persisted && SameDirectory(Path.GetDirectoryName(path), directory) &&
+        entries.RemoveWhere((path, item) => item.DependsOnCompanion && SameDirectory(Path.GetDirectoryName(path), directory) &&
             (paths is null || Affected(path, paths)));
         Changed?.Invoke();
     }
@@ -97,8 +145,8 @@ public sealed class FaceDetectionCache(long capacity = 4L * 1024 * 1024) : ViewM
         paths.Contains(XmpSidecarResolver.PathFor(photo, false)) || paths.Contains(XmpSidecarResolver.PathFor(photo, true));
 
     /// <summary>Inserts a result with an estimate for its strings and geometry.</summary>
-    private void Add(PhotoFaceDetection photo, bool persisted) =>
-        entries.Add(photo.Path, new(photo, persisted), 256L + 2L * (photo.Path.Length + photo.Detector.Length) + 256L * photo.Faces.Count);
+    private void Add(PhotoFaceDetection photo, FaceRegionSource source, FaceCatalogContext? context) =>
+        entries.Add(photo.Path, new(photo, source, context), 256L + 2L * (photo.Path.Length + photo.Detector.Length) + 256L * photo.Faces.Count);
 
     /// <summary>Expels reported originals, or the whole folder when its identity is uncertain.</summary>
     internal void Invalidate(string directory, IReadOnlySet<string>? paths = null)
