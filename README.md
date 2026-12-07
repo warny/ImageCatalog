@@ -194,7 +194,7 @@ ImageCatalog.Cli --catalog photos.imc --backup-catalog sauvegarde.imc
 ImageCatalog.Cli --catalog restaure.imc --restore-catalog sauvegarde.imc
 ```
 
-Les nouveaux catalogues utilisent l’extension `.imc` et le format SQLite v5.
+Les nouveaux catalogues utilisent l’extension `.imc` et le format SQLite v7.
 Le CLI complète l’extension pour les nouvelles destinations de création,
 de sauvegarde et de restauration. Les fichiers `.sqlite`, `.sqlite3` et
 `.db` restent ouvrables sous leur nom d’origine. WPF valide le chemin
@@ -210,7 +210,7 @@ n’ont pas changé. Utilisez `--rebuild-catalog-search` pour reconstruire FTS5.
 Les dossiers imbriqués réutilisent les identifiants déjà enregistrés.
 La commande `--estimate-detection-cleanup` estime l’historique supprimable
 avant l’action explicite `--prune-detections`. Une ouverture normale migre
-les catalogues SQLite v1 à v4 vers le schéma v5 en conservant leurs données.
+les catalogues SQLite v1 à v6 vers le schéma v7 en conservant leurs données.
 Les identifiants sont des UUID binaires de 16 octets en ordre réseau.
 Le type déclaré SQLite `UUID_BLOB` a l’affinité BLOB. Les nouveaux identifiants
 générés sont des UUIDv7 et les UUID existants conservent leurs octets.
@@ -221,3 +221,27 @@ Un cache XMP déjà remplacé reste historique lors de la réindexation.
 L’import explicite permet de sélectionner à nouveau cette version.
 Le [schéma](docs/catalogue-sqlite.md) et les
 [mesures](FONCTIONNEMENT.md#mesures-locales) détaillent le stockage et la reprise.
+
+
+## Espace Personnes
+
+Ouvrez un catalogue, puis choisissez **Gérer les personnes** dans l’onglet **Accueil** du ruban. Le ruban de la
+fenêtre Personnes regroupe les commandes d’identité, d’association et d’indexation.
+Le répertoire affiche les portraits représentatifs, les noms et le nombre de
+photos distinctes. La recherche inclut les alias. Sélectionnez les visages avec
+Ctrl ou Maj pour les associer à une personne existante ou en créer une. Le
+répertoire permet également le renommage, la fusion, la scission et la
+réaffectation. Un clic droit sur une miniature ouvre les associations de cette
+photo, y compris les confirmations portant sur la photo entière.
+
+**Indexer les personnes du dossier** lance une détection locale avec suivi et
+annulation. Le réglage **Détecter les visages pendant l’analyse** réutilise le
+même indexeur avant la phase sémantique. Les modifications d’identité sont
+enregistrées dans SQLite. Les portraits déjà stockés restent accessibles
+lorsqu’un original se trouve sur un NAS indisponible.
+
+Dans la fiche photo, le zoom et les barres de défilement aident à examiner les
+visages. Les régions interactives apparaissent après vérification de l’aperçu
+de l’original. La liste des régions permet de sélectionner un visage lorsque
+des rectangles se chevauchent. Les miniatures NAS configurées sont utilisées
+pour les photos de différentes racines.

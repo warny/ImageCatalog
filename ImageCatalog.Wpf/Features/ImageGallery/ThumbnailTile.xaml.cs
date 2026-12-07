@@ -39,6 +39,14 @@ public partial class ThumbnailTile : UserControl
         if (ReferenceEquals(current, next)) return;
         current?.Unrealize();
         current = next;
+        ContextMenu = null;
+        if (next?.EditPeople is { } edit)
+        {
+            var command = new MenuItem { Header = "Gérer les personnes de cette photo…" };
+            command.Click += (_, _) => edit(next.FullPath);
+            ContextMenu = new ContextMenu();
+            ContextMenu.Items.Add(command);
+        }
         current?.Realize();
     }
 }

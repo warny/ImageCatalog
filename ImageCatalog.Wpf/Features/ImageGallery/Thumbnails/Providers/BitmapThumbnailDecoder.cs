@@ -20,12 +20,12 @@ internal static class BitmapThumbnailDecoder
     }
 
     /// <summary>Reads the current original through a read-only stream and verifies its stamp around decoding.</summary>
-    internal static ThumbnailResult<BitmapSource> ReadOriginal(ThumbnailRequest request, CancellationToken token)
+    internal static ThumbnailResult<BitmapSource> ReadOriginal(ThumbnailRequest request, CancellationToken token, int longEdge = LongEdge)
     {
         if (SourceStamp.Read(request.Path) != request.Stamp) throw new ThumbnailSourceChangedException(request.Path);
         using var stream = File.OpenRead(request.Path);
         BitmapSource bitmap;
-        try { bitmap = Decode(stream, Path.GetExtension(request.Path), token); }
+        try { bitmap = Decode(stream, Path.GetExtension(request.Path), token, longEdge: longEdge); }
         catch (FileFormatException ex) { throw new InvalidDataException(ex.Message, ex); }
         if (SourceStamp.Read(request.Path) != request.Stamp) throw new ThumbnailSourceChangedException(request.Path);
         return Result(bitmap, request, ThumbnailSource.Original, ThumbnailQuality.Final);
@@ -40,7 +40,7 @@ internal static class BitmapThumbnailDecoder
     }
 
     /// <summary>Reads frame dimensions before decoding to a bounded size and detaches the image from its stream.</summary>
-    private static BitmapSource Decode(Stream stream, string extension, CancellationToken token, bool external = false)
+    private static BitmapSource Decode(Stream stream, string extension, CancellationToken token, bool external = false, int longEdge = LongEdge)
     {
         int orientation = PhotoOrientation.Read(stream, extension);
         token.ThrowIfCancellationRequested();
@@ -58,8 +58,8 @@ internal static class BitmapThumbnailDecoder
         bitmap.BeginInit();
         bitmap.StreamSource = stream;
         bitmap.CacheOption = BitmapCacheOption.OnLoad;
-        if (width >= height) bitmap.DecodePixelWidth = int.Min(width, LongEdge);
-        else bitmap.DecodePixelHeight = int.Min(height, LongEdge);
+        if (width >= height) bitmap.DecodePixelWidth = int.Min(width, longEdge);
+        else bitmap.DecodePixelHeight = int.Min(height, longEdge);
         bitmap.EndInit();
         token.ThrowIfCancellationRequested();
         BitmapSource result = orientation == 1 ? bitmap : Orient(bitmap, orientation);

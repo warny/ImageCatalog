@@ -1,4 +1,5 @@
 using ImageCatalog.Core;
+using Microsoft.Data.Sqlite;
 
 namespace ImageCatalog.Index;
 
@@ -22,68 +23,174 @@ public sealed partial class CatalogStore : ICatalogPeopleReader
     public CatalogPhotographLocation? PhotographLocation(Guid photographId)
     {
         using var db = Connect(readOnly: true);
-        using var cmd = Command(db, null, """
-            SELECT p.StorageRootId,r.RootPath,p.RelativePath,p.Width,p.Height,p.Availability
+        return PhotographLocation(db, null, photographId);
+    }
+
+    /// <summary>Reads PhotographLocation within the supplied SQLite snapshot.</summary>
+    private CatalogPhotographLocation? PhotographLocation(SqliteConnection db, SqliteTransaction? tx, Guid photographId)
+    {
+        using var cmd = Command(db, tx, """
+            SELECT p.StorageRootId,r.RootPath,p.RelativePath,p.Width,p.Height,p.Availability,p.ContentVersion
             FROM Photograph p JOIN StorageRoot r USING(StorageRootId) WHERE p.PhotographId=$id
             """, [("$id", Bytes(photographId))]);
         using var row = cmd.ExecuteReader();
         return !row.Read() ? null : new(photographId, Id((byte[])row[0]), row.GetString(2),
             System.IO.Path.Combine(row.GetString(1), row.GetString(2)), (uint?)Integer(row, 3), (uint?)Integer(row, 4),
-            (PhotographAvailability)row.GetInt32(5));
+            (PhotographAvailability)row.GetInt32(5), ContentVersion: row.GetInt64(6));
     }
 
     /// <inheritdoc />
-    public IReadOnlyList<CatalogPersonSummary> ListPeople(int offset = 0, int limit = 100)
+    public IReadOnlyList<CatalogPersonSummary> ListPeople(int offset = 0, int limit = 100) => SearchPeople(null, null, offset, limit);
+
+    /// <summary>Counts the review categories entirely in SQLite.</summary>
+    public (long People, long Unnamed, long AnonymousFaces, long IgnoredFaces) PeopleCounts()
+    {
+        using var db = Connect(readOnly: true);
+        using var command = Command(db, null, """
+            SELECT
+              (SELECT count(*) FROM Person p WHERE NOT EXISTS(SELECT 1 FROM PersonMerge WHERE SourcePersonId=p.PersonId)),
+              (SELECT count(*) FROM Person p WHERE NOT EXISTS(SELECT 1 FROM PersonMerge WHERE SourcePersonId=p.PersonId)
+                 AND NOT EXISTS(SELECT 1 FROM PersonName n WHERE n.PersonId=p.PersonId AND n.IsPrimary=1)),
+              (SELECT count(*) FROM Photograph p
+                CROSS JOIN FaceOccurrence f ON f.DetectionId=p.CurrentDetectionId AND f.PhotographId=p.PhotographId
+                WHERE p.ContentVerificationPending=0 AND f.IsIgnored=0
+                  AND NOT EXISTS(SELECT 1 FROM PersonAssociation a WHERE a.FaceOccurrenceId=f.FaceOccurrenceId)),
+              (SELECT count(*) FROM FaceOccurrence f WHERE f.IsIgnored=1)
+            """, []);
+        using var row = command.ExecuteReader();
+        row.Read();
+        return (row.GetInt64(0), row.GetInt64(1), row.GetInt64(2), row.GetInt64(3));
+    }
+
+    /// <summary>Finds primary names and aliases while retaining distinct identities.</summary>
+    public IReadOnlyList<CatalogPersonSummary> SearchPeople(string? text, bool? named, int offset = 0, int limit = 100)
+    {
+        using var db = Connect(readOnly: true);
+        return SearchPeople(db, null, text, named, offset, limit);
+    }
+
+    /// <summary>Reads SearchPeople within the supplied SQLite snapshot.</summary>
+    private IReadOnlyList<CatalogPersonSummary> SearchPeople(SqliteConnection db, SqliteTransaction? tx, string? text, bool? named, int offset, int limit)
     {
         ValidatePage(offset, limit);
-        using var db = Connect(readOnly: true);
-        using var cmd = Command(db, null, """
-            SELECT p.PersonId,n.DisplayName,p.RepresentativeFaceOccurrenceId,
-              (SELECT count(DISTINCT a.PhotographId) FROM PersonAssociation a WHERE a.PersonId=p.PersonId)
+        using var cmd = Command(db, tx, """
+            SELECT p.PersonId,n.DisplayName,coalesce(p.RepresentativeFaceOccurrenceId,(
+                SELECT a.FaceOccurrenceId FROM PersonAssociation a JOIN FacePortrait b USING(FaceOccurrenceId)
+                WHERE a.PersonId=p.PersonId ORDER BY a.CreatedUtc,a.FaceOccurrenceId LIMIT 1)),
+              (SELECT count(DISTINCT a.PhotographId) FROM ApplicablePersonAssociation a WHERE a.PersonId=p.PersonId),
+              (SELECT count(DISTINCT a.PhotographId) FROM PersonAssociation a WHERE a.PersonId=p.PersonId AND NOT EXISTS (
+                 SELECT 1 FROM ApplicablePersonAssociation current WHERE current.PersonId=p.PersonId AND current.PhotographId=a.PhotographId)),
+              p.RepresentativeFaceOccurrenceId,
+              (SELECT count(*) FROM PersonAssociation a WHERE a.PersonId=p.PersonId AND a.FaceOccurrenceId IS NOT NULL)
             FROM Person p LEFT JOIN PersonName n ON n.PersonId=p.PersonId AND n.IsPrimary=1
+            WHERE NOT EXISTS(SELECT 1 FROM PersonMerge WHERE SourcePersonId=p.PersonId)
+            AND ($named IS NULL OR (n.PersonNameId IS NOT NULL)=$named)
+            AND ($text IS NULL OR EXISTS (SELECT 1 FROM PersonName alias
+                WHERE alias.PersonId=p.PersonId AND (instr(alias.NormalizedName,$text)>0
+                  OR instr(upper(alias.FirstName),$text)>0 OR instr(upper(alias.LastName),$text)>0)))
             ORDER BY n.NormalizedName,p.PersonId LIMIT $limit OFFSET $offset
-            """, [("$limit", limit), ("$offset", offset)]);
+            """, [("$limit", limit), ("$offset", offset), ("$named", Flag(named)),
+                ("$text", string.IsNullOrWhiteSpace(text) ? null : PersonKey(text))]);
         using var rows = cmd.ExecuteReader();
         var result = new List<CatalogPersonSummary>();
         while (rows.Read())
-            result.Add(new(Id((byte[])rows[0]), Text(rows, 1), rows.IsDBNull(2) ? null : Id((byte[])rows[2]), rows.GetInt64(3)));
+            result.Add(new(Id((byte[])rows[0]), Text(rows, 1), rows.IsDBNull(2) ? null : Id((byte[])rows[2]), rows.GetInt64(3), rows.GetInt64(4), OptionalId(rows, 5), rows.GetInt64(6)));
         return result;
     }
 
     /// <inheritdoc />
     public IReadOnlyList<CatalogOccurrenceSummary> ListOccurrences(CatalogOccurrenceQuery query)
     {
-        ValidatePage(query.Offset, query.Limit);
         using var db = Connect(readOnly: true);
-        using var cmd = Command(db, null, """
+        return ListOccurrences(db, null, query);
+    }
+
+    /// <summary>Reads ListOccurrences within the supplied SQLite snapshot.</summary>
+    private IReadOnlyList<CatalogOccurrenceSummary> ListOccurrences(SqliteConnection db, SqliteTransaction? tx, CatalogOccurrenceQuery query)
+    {
+        ValidatePage(query.Offset, query.Limit);
+        bool queue = query is { Current: true, Anonymous: true, Ignored: false, VerificationPending: false };
+        const string ordinary = "FaceOccurrence o JOIN Photograph p USING(PhotographId)";
+        const string reviewQueue = "Photograph p CROSS JOIN FaceOccurrence o ON o.DetectionId=p.CurrentDetectionId AND o.PhotographId=p.PhotographId";
+        string from = queue ? reviewQueue : ordinary;
+        string order = queue ? "p.PhotographRowId,o.SortOrder" : "p.PhotographRowId,d.CreatedUtc,o.DetectionId,o.SortOrder";
+        using var cmd = Command(db, tx, $"""
             SELECT o.FaceOccurrenceId,o.PhotographId,o.DetectionId,o.XmpOccurrenceId,p.CurrentDetectionId IS o.DetectionId,
                    o.IsIgnored,a.PersonId,b.FaceOccurrenceId IS NOT NULL,o.X,o.Y,o.Width,o.Height,o.Confidence,
-                   CASE WHEN b.ExtractorVersion=$version THEN 0 WHEN p.Availability=0 THEN 1 ELSE 2 END
-            FROM FaceOccurrence o JOIN Photograph p USING(PhotographId) JOIN Detection d ON d.DetectionId=o.DetectionId
+                   CASE WHEN b.ExtractorVersion=$version THEN 0 WHEN b.FaceOccurrenceId IS NOT NULL THEN 4
+                        WHEN p.CurrentDetectionId IS NOT d.DetectionId AND
+                             (p.FileLength<>d.SourceLength OR p.LastWriteUtc<>d.SourceLastWriteUtc) THEN 3
+                        WHEN p.Availability=0 AND p.ContentVerificationPending=0 THEN 1 ELSE 2 END,a.PersonAssociationId,p.RelativePath,
+                   applicable.PersonAssociationId IS NOT NULL,p.ContentVersion,p.CurrentDetectionId,n.DisplayName,p.ContentVerificationPending
+            FROM {from} JOIN Detection d ON d.DetectionId=o.DetectionId
             LEFT JOIN PersonAssociation a ON a.FaceOccurrenceId=o.FaceOccurrenceId
             LEFT JOIN FacePortrait b ON b.FaceOccurrenceId=o.FaceOccurrenceId
+            LEFT JOIN ApplicablePersonAssociation applicable ON applicable.PersonAssociationId=a.PersonAssociationId
+            LEFT JOIN PersonName n ON n.PersonId=a.PersonId AND n.IsPrimary=1
             WHERE ($photo IS NULL OR o.PhotographId=$photo) AND ($person IS NULL OR a.PersonId=$person)
             AND ($current IS NULL OR (p.CurrentDetectionId IS o.DetectionId)=$current)
             AND ($anonymous IS NULL OR (a.PersonId IS NULL)=$anonymous)
             AND ($ignored IS NULL OR o.IsIgnored=$ignored)
-            ORDER BY p.PhotographRowId,d.CreatedUtc,o.DetectionId,o.SortOrder LIMIT $limit OFFSET $offset
+            AND ($pending IS NULL OR p.ContentVerificationPending=$pending)
+            AND ($root IS NULL OR p.StorageRootId=$root)
+            AND ($file IS NULL OR instr(lower(p.RelativePath),lower($file))>0)
+            AND ($from IS NULL OR p.CaptureDate >= $from)
+            AND ($to IS NULL OR substr(p.CaptureDate,1,10) <= $to)
+            ORDER BY {order} LIMIT $limit OFFSET $offset
             """, [("$photo", query.PhotographId is { } photo ? Bytes(photo) : null),
                 ("$person", query.PersonId is { } person ? Bytes(person) : null), ("$current", Flag(query.Current)),
-                ("$anonymous", Flag(query.Anonymous)), ("$ignored", Flag(query.Ignored)),
+                ("$anonymous", Flag(query.Anonymous)), ("$ignored", Flag(query.Ignored)), ("$pending", Flag(query.VerificationPending)),
+                ("$root", query.StorageRootId is { } root ? Bytes(root) : null), ("$file", query.FileName), ("$from", query.FromDate), ("$to", query.ToDate),
                 ("$limit", query.Limit), ("$offset", query.Offset), ("$version", PortraitVersion)]);
         using var rows = cmd.ExecuteReader();
         var result = new List<CatalogOccurrenceSummary>();
         while (rows.Read())
+        {
+            var expectation = OptionalId(rows, 14) is { } association ? new PersonAssociationExpectation(association,
+                Id((byte[])rows[6]), Id((byte[])rows[1]), Id((byte[])rows[0]), Id((byte[])rows[2]), rows.GetBoolean(5),
+                rows.GetBoolean(16), rows.GetInt64(17), OptionalId(rows, 18)) : null;
             result.Add(new(Id((byte[])rows[0]), Id((byte[])rows[1]), Id((byte[])rows[2]), Text(rows, 3),
                 rows.GetBoolean(4), rows.GetBoolean(5), rows.IsDBNull(6) ? null : Id((byte[])rows[6]), rows.GetBoolean(7),
                 new(rows.GetFloat(8), rows.GetFloat(9), rows.GetFloat(10), rows.GetFloat(11)), rows.GetFloat(12),
-                (PortraitAvailability)rows.GetInt32(13)));
+                (PortraitAvailability)rows.GetInt32(13), OptionalId(rows, 14), rows.GetString(15), expectation, Text(rows, 19), rows.GetBoolean(20), rows.GetInt64(17)));
+        }
         return result;
     }
 
     /// <inheritdoc />
     public IReadOnlyList<IndexedPhotograph> PersonPhotographs(Guid personId, long afterRowId = 0, int limit = 100) =>
         Search(new(PersonIds: [personId], AfterRowId: afterRowId, Limit: limit), includeHistoricalAssociations: true);
+
+    /// <summary>Pages photo locations across all roots without loading metadata or creating per-photo connections.</summary>
+    public IReadOnlyList<(long Cursor, CatalogPhotographLocation Location)> PersonPhotographLocations(Guid personId, long cursor, int limit, bool includeHistorical = false, string? fromDate = null, string? toDate = null)
+    {
+        using var db = Connect(readOnly: true);
+        return PersonPhotographLocations(db, null, personId, cursor, limit, includeHistorical, fromDate, toDate);
+    }
+
+    /// <summary>Reads PersonPhotographLocations within the supplied SQLite snapshot.</summary>
+    private IReadOnlyList<(long Cursor, CatalogPhotographLocation Location)> PersonPhotographLocations(SqliteConnection db, SqliteTransaction? tx, Guid personId, long cursor, int limit, bool includeHistorical, string? fromDate, string? toDate)
+    {
+        ValidatePage(0, limit);
+        using var cmd = Command(db, tx, """
+            SELECT p.PhotographRowId,p.PhotographId,p.StorageRootId,r.RootPath,p.RelativePath,p.Width,p.Height,p.Availability,
+                CASE WHEN EXISTS (SELECT 1 FROM ApplicablePersonAssociation a WHERE a.PersonId=$id AND a.PhotographId=p.PhotographId) THEN 0
+                     WHEN p.ContentVerificationPending=1 THEN 2 ELSE 1 END
+            FROM Photograph p JOIN StorageRoot r USING(StorageRootId)
+            WHERE p.PhotographRowId>$cursor AND ($from IS NULL OR p.CaptureDate >= $from)
+                AND ($to IS NULL OR substr(p.CaptureDate,1,10) <= $to) AND (
+                p.PhotographId IN (SELECT a.PhotographId FROM ApplicablePersonAssociation a WHERE a.PersonId=$id)
+                OR ($historical=1 AND p.PhotographId IN (SELECT a.PhotographId FROM PersonAssociation a WHERE a.PersonId=$id)))
+            ORDER BY p.PhotographRowId LIMIT $limit
+            """, [("$id", Bytes(personId)), ("$cursor", cursor), ("$limit", limit), ("$historical", includeHistorical ? 1 : 0), ("$from", fromDate), ("$to", toDate)]);
+        using var rows = cmd.ExecuteReader();
+        var result = new List<(long, CatalogPhotographLocation)>();
+        while (rows.Read())
+            result.Add((rows.GetInt64(0), new(Id((byte[])rows[1]), Id((byte[])rows[2]), rows.GetString(4),
+                System.IO.Path.Combine(rows.GetString(3), rows.GetString(4)), (uint?)Integer(rows, 5),
+                (uint?)Integer(rows, 6), (PhotographAvailability)rows.GetInt32(7), (PersonPhotoAssociationState)rows.GetInt32(8))));
+        return result;
+    }
 
     /// <summary>Validates an offset page.</summary>
     private static void ValidatePage(int offset, int limit)

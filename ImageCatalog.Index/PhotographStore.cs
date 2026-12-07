@@ -29,7 +29,7 @@ public sealed partial class CatalogStore
         return Write((db, tx) =>
         {
             Execute(db, tx, "INSERT INTO StorageRoot(StorageRootId,Name,RootPath,PathKey) VALUES($id,$path,$path,$key) ON CONFLICT(PathKey) DO NOTHING",
-                ("$id", Bytes(Guid.CreateVersion7())), ("$path", path), ("$key", key));
+                ("$id", Bytes(identifiers.Next())), ("$path", path), ("$key", key));
             return new StorageRoot(Id((byte[])Scalar(db, tx, "SELECT StorageRootId FROM StorageRoot WHERE PathKey=$key", ("$key", key))!), path);
         });
     }
@@ -250,7 +250,7 @@ public sealed partial class CatalogStore
         return Write((db, tx) =>
         {
             VerifyObservedLocation(db, tx, root, relative, expected);
-            byte[] generated = Bytes(Guid.CreateVersion7());
+            byte[] generated = Bytes(identifiers.Next());
             var key = PathKey(relative);
             if (expected is not null && data.ContinuesMovedOriginal == false)
                 MarkCurrentReplaced(db, tx, Bytes(expected.PhotographId));
@@ -335,7 +335,7 @@ public sealed partial class CatalogStore
     }
 
     /// <summary>Updates ordered keyword links while retaining each photograph's spelling.</summary>
-    private static void ReplaceKeywords(SqliteConnection db, SqliteTransaction tx, byte[] id, IReadOnlyList<string> keywords)
+    private void ReplaceKeywords(SqliteConnection db, SqliteTransaction tx, byte[] id, IReadOnlyList<string> keywords)
     {
         Execute(db, tx, "DELETE FROM PhotographKeyword WHERE PhotographId=$id", ("$id", id));
         int position = 0;
@@ -347,7 +347,7 @@ public sealed partial class CatalogStore
             Execute(db, tx, """
                 INSERT INTO Keyword(KeywordId,Name,NormalizedName,CreatedUtc) VALUES($keyword,$name,$key,$utc)
                 ON CONFLICT(NormalizedName) DO NOTHING
-                """, ("$keyword", Bytes(Guid.CreateVersion7())), ("$name", name), ("$key", key), ("$utc", Now()));
+                """, ("$keyword", Bytes(identifiers.Next())), ("$name", name), ("$key", key), ("$utc", Now()));
             Execute(db, tx, """
                 INSERT INTO PhotographKeyword SELECT $id,KeywordId,$name,$position FROM Keyword WHERE NormalizedName=$key
                 """, ("$id", id), ("$name", name), ("$key", key), ("$position", position++));

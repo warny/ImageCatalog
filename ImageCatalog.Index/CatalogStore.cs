@@ -7,15 +7,21 @@ namespace ImageCatalog.Index;
 /// <summary>Opens short-lived, independently configured SQLite connections for a validated catalog.</summary>
 public sealed partial class CatalogStore : IPhotographCatalog
 {
-    public const int SchemaVersion = 5;
+    public const int SchemaVersion = 7;
     public const string FileExtension = ".imc";
     public const int ApplicationId = 0x494D4341;
     public string Path { get; }
     public Guid CatalogId { get; private set; }
+    public int CatalogPrefix => identifiers.Prefix;
+    private CatalogIdGenerator identifiers = null!;
     public event Action<string?>? FaceRegionsChanged;
 
     /// <summary>Reports a committed change to the current geometry or its dependencies.</summary>
-    internal void NotifyFaceRegionsChanged(string? path) => FaceRegionsChanged?.Invoke(path);
+    internal void NotifyFaceRegionsChanged(string? path)
+    {
+        FaceRegionsChanged?.Invoke(path);
+        NotifyPeopleChanged(new(CatalogPeopleChangeKind.Detection, [], [], [], path));
+    }
     private long writeTicks;
     private long writes;
     public long WriteCount => Interlocked.Read(ref writes);
@@ -34,16 +40,19 @@ public sealed partial class CatalogStore : IPhotographCatalog
         {
             var store = new CatalogStore(path);
             using var db = store.Connect();
-            store.CatalogId = Guid.CreateVersion7();
+            store.identifiers = CatalogIdGenerator.Random();
+            store.CatalogId = store.identifiers.Next();
             if ((string?)Scalar(db, null, "PRAGMA journal_mode=WAL") != "wal")
                 throw new InvalidDataException("Le journal WAL du catalogue n’a pas pu être activé.");
             using var tx = db.BeginTransaction();
             Execute(db, tx, MigrationSql("005"));
             Execute(db, tx, CreateSearch);
             Execute(db, tx, MigrationSql("005-objects"));
+            ApplyScript(db, tx, 6);
+            ApplyScript(db, tx, 7);
             Execute(db, tx, $"PRAGMA application_id={ApplicationId}; PRAGMA user_version={SchemaVersion};");
-            Execute(db, tx, "INSERT INTO CatalogInfo VALUES($id,1,$name,$version,$utc,$utc)",
-                ("$id", Bytes(store.CatalogId)), ("$name", name), ("$version", SchemaVersion), ("$utc", Now()));
+            Execute(db, tx, "INSERT INTO CatalogInfo VALUES($id,1,$name,$version,$utc,$utc,$prefix)",
+                ("$id", Bytes(store.CatalogId)), ("$name", name), ("$version", SchemaVersion), ("$utc", Now()), ("$prefix", store.CatalogPrefix));
             tx.Commit();
             return store;
         }
@@ -62,19 +71,21 @@ public sealed partial class CatalogStore : IPhotographCatalog
         using var tx = db.BeginTransaction(deferred: true);
         var (version, id) = ValidateSchema(db, tx);
         if (integrityCheck || version < SchemaVersion) ValidateIntegrity(db, tx);
+        int? prefix = version >= 6 ? ReadPrefix(db, tx) : null;
         tx.Commit();
         if (version < SchemaVersion)
         {
             if (!migrate) throw new InvalidDataException("Le catalogue doit être ouvert hors simulation pour être migré.");
             db.Close();
-            store.Upgrade(id);
+            prefix = store.Upgrade(id);
         }
+        store.identifiers = new(prefix!.Value);
         store.CatalogId = id;
         return store;
     }
 
     /// <summary>Applies an additive migration atomically, retaining data from the draft schema.</summary>
-    private void Upgrade(Guid expectedId)
+    private int Upgrade(Guid expectedId)
     {
         using var db = Connect();
         // Rebuild mutually referencing tables with FK actions disabled on this private connection.
@@ -84,16 +95,58 @@ public sealed partial class CatalogStore : IPhotographCatalog
         var (version, id) = ValidateSchema(db, tx);
         if (id != expectedId) throw new InvalidDataException("Le catalogue a changé avant sa migration.");
         ValidateIntegrity(db, tx);
-        if (version == SchemaVersion) return;
+        if (version == SchemaVersion) return ReadPrefix(db, tx);
+        // BEGIN IMMEDIATE already holds the writer slot; the backup connection reads the exact
+        // committed state this transaction is about to migrate, including committed WAL pages.
+        BackupBeforeMigration(version, id);
         for (int next = version + 1; next <= 4; next++) ApplyScript(db, tx, next);
         Execute(db, tx, "UPDATE CatalogInfo SET SchemaVersion=$version,ModifiedUtc=$utc",
             ("$version", SchemaVersion), ("$utc", Now()));
-        MigrateUuidSchema(db, tx, id);
+        if (version < 5) MigrateUuidSchema(db, tx, id);
+        if (version < 6)
+        {
+            ApplyScript(db, tx, 6);
+            Execute(db, tx, "UPDATE CatalogInfo SET CatalogPrefix=$prefix WHERE Singleton=1",
+                ("$prefix", CatalogIdGenerator.HistoricalPrefix(id)));
+        }
+        if (version < 7) ApplyScript(db, tx, 7);
         Execute(db, tx, $"PRAGMA user_version={SchemaVersion}");
         if (ValidateSchema(db, tx) != (SchemaVersion, expectedId))
             throw new InvalidDataException("Informations de catalogue incohérentes après migration.");
         ValidateIntegrity(db, tx);
+        var prefix = ReadPrefix(db, tx);
         tx.Commit();
+        return prefix;
+    }
+
+    /// <summary>Reads and validates the permanent prefix in the caller's snapshot.</summary>
+    private static int ReadPrefix(SqliteConnection db, SqliteTransaction? tx) =>
+        Scalar(db, tx, "SELECT CatalogPrefix FROM CatalogInfo WHERE Singleton=1") is long prefix
+            && prefix is >= 0 and <= CatalogIdGenerator.MaximumPrefix
+            ? (int)prefix : throw new InvalidDataException("Préfixe de catalogue invalide.");
+
+    /// <summary>Preserves the original schema with SQLite online backup before applying structural changes.</summary>
+    private void BackupBeforeMigration(int version, Guid expectedId)
+    {
+        var path = Path + $".avant-v{version}-{Guid.NewGuid():N}.sqlite";
+        using (File.Open(path, FileMode.CreateNew, FileAccess.Write, FileShare.None)) { }
+        try
+        {
+            var backup = new CatalogStore(path);
+            using (var source = Connect(readOnly: true))
+            using (var destination = backup.Connect())
+                source.BackupDatabase(destination);
+            using var check = backup.Connect(readOnly: true);
+            using var snapshot = check.BeginTransaction(deferred: true);
+            if (ValidateSchema(check, snapshot) != (version, expectedId))
+                throw new InvalidDataException("La sauvegarde préalable ne correspond pas au catalogue historique.");
+            ValidateIntegrity(check, snapshot);
+        }
+        catch
+        {
+            File.Delete(path);
+            throw;
+        }
     }
 
     /// <summary>Executes an embedded, versioned schema script inside the caller’s transaction.</summary>
@@ -131,12 +184,24 @@ public sealed partial class CatalogStore : IPhotographCatalog
     public static CatalogStore Restore(string backup, string destination)
     {
         destination = ValidatePath(destination, newFile: true);
-        Open(backup).BackupTo(destination);
-        var restored = Open(destination);
-        using var db = restored.Connect();
-        if ((string?)Scalar(db, null, "PRAGMA journal_mode=WAL") != "wal")
-            throw new InvalidDataException("Le journal WAL du catalogue restauré n’a pas pu être activé.");
-        return restored;
+        var source = new CatalogStore(ValidatePath(backup));
+        using (File.Open(destination, FileMode.CreateNew, FileAccess.Write, FileShare.None)) { }
+        try
+        {
+            using (var original = source.Connect(readOnly: true))
+            using (var copy = new CatalogStore(destination).Connect())
+                original.BackupDatabase(copy);
+            var restored = Open(destination);
+            using var db = restored.Connect();
+            if ((string?)Scalar(db, null, "PRAGMA journal_mode=WAL") != "wal")
+                throw new InvalidDataException("Le journal WAL du catalogue restauré n’a pas pu être activé.");
+            return restored;
+        }
+        catch
+        {
+            File.Delete(destination);
+            throw;
+        }
     }
 
     /// <summary>Creates a non-pooled connection with bounded waiting and foreign keys enabled.</summary>
@@ -156,7 +221,7 @@ public sealed partial class CatalogStore : IPhotographCatalog
                 (Long(db, null, "PRAGMA application_id") != ApplicationId ||
                  Long(db, null, "PRAGMA user_version") != SchemaVersion ||
                  Scalar(db, null, "SELECT CatalogId FROM CatalogInfo WHERE Singleton=1") is not byte[] id ||
-                 Id(id) != CatalogId))
+                 Id(id) != CatalogId || ReadPrefix(db, null) != CatalogPrefix))
                 throw new InvalidDataException("Le fichier du catalogue a été remplacé ou modifié.");
             if (!readOnly) Execute(db, null, "PRAGMA synchronous=FULL");
             return db;
@@ -189,13 +254,18 @@ public sealed partial class CatalogStore : IPhotographCatalog
     }
 
     /// <summary>Runs a short write transaction after all external data has been prepared.</summary>
-    private T Write<T>(Func<SqliteConnection, SqliteTransaction, T> operation)
+    private T Write<T>(Func<SqliteConnection, SqliteTransaction, T> operation,
+        CancellationToken token = default, Func<T, bool>? changed = null)
     {
         using var db = Connect();
         long started = Stopwatch.GetTimestamp();
         using var tx = db.BeginTransaction();
+        token.ThrowIfCancellationRequested();
         var result = operation(db, tx);
+        token.ThrowIfCancellationRequested();
+        if (changed is not null && !changed(result)) return result;
         Execute(db, tx, "UPDATE CatalogInfo SET ModifiedUtc=$utc", ("$utc", Now()));
+        token.ThrowIfCancellationRequested();
         tx.Commit();
         Interlocked.Add(ref writeTicks, Stopwatch.GetTimestamp() - started);
         Interlocked.Increment(ref writes);

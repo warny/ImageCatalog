@@ -1,0 +1,45 @@
+<UserControl x:Class="ImageCatalog.Wpf.Features.Ribbon.RibbonView"
+ xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+ xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" x:Name="Host">
+ <DockPanel>
+  <ToggleButton DockPanel.Dock="Right" IsChecked="{Binding IsCollapsed, ElementName=Host}"
+    VerticalAlignment="Top" Margin="4" ToolTip="Replier ou développer le ruban" AutomationProperties.Name="{Binding Content, RelativeSource={RelativeSource Self}}">
+   <ToggleButton.Style><Style TargetType="ToggleButton">
+    <Setter Property="Content" Value="Replier"/>
+    <Style.Triggers><Trigger Property="IsChecked" Value="True"><Setter Property="Content" Value="Développer"/></Trigger></Style.Triggers>
+   </Style></ToggleButton.Style>
+  </ToggleButton>
+  <TabControl ItemsSource="{Binding VisibleTabs, ElementName=Host}" Padding="0" BorderThickness="0">
+   <TabControl.ItemTemplate><DataTemplate><TextBlock Text="{Binding Title}"/></DataTemplate></TabControl.ItemTemplate>
+   <TabControl.ContentTemplate><DataTemplate>
+    <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
+     <ScrollViewer.Style><Style TargetType="ScrollViewer"><Setter Property="Visibility" Value="Visible"/>
+      <Style.Triggers><DataTrigger Binding="{Binding IsCollapsed, RelativeSource={RelativeSource AncestorType=UserControl}}" Value="True">
+       <Setter Property="Visibility" Value="Collapsed"/>
+      </DataTrigger></Style.Triggers>
+     </Style></ScrollViewer.Style>
+     <ItemsControl ItemsSource="{Binding Groups}">
+      <ItemsControl.ItemsPanel><ItemsPanelTemplate><StackPanel Orientation="Horizontal"/></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+      <ItemsControl.ItemTemplate><DataTemplate>
+       <Border Padding="5,2" BorderBrush="#CBD5E1" BorderThickness="0,0,1,0">
+        <StackPanel>
+         <ItemsControl ItemsSource="{Binding Items}">
+          <ItemsControl.ItemsPanel><ItemsPanelTemplate><StackPanel Orientation="Horizontal"/></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+          <ItemsControl.ItemTemplate><DataTemplate>
+           <Button Command="{Binding Command}" ToolTip="{Binding Description}" ToolTipService.ShowOnDisabled="True" Margin="2,1" Padding="7,3" MinHeight="44"
+              AutomationProperties.Name="{Binding Label}" AutomationProperties.HelpText="{Binding Description}" AutomationProperties.AutomationId="{Binding CommandId}">
+            <StackPanel><Path Data="{Binding IconPath}" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.6" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" Width="21" Height="21" Stretch="Uniform" HorizontalAlignment="Center"/>
+             <TextBlock Text="{Binding Label}" HorizontalAlignment="Center"/></StackPanel>
+           </Button>
+          </DataTemplate></ItemsControl.ItemTemplate>
+         </ItemsControl>
+         <TextBlock Text="{Binding Title}" HorizontalAlignment="Center" FontSize="11" Foreground="#475569" Margin="0,2,0,0"/>
+        </StackPanel>
+       </Border>
+      </DataTemplate></ItemsControl.ItemTemplate>
+     </ItemsControl>
+    </ScrollViewer>
+   </DataTemplate></TabControl.ContentTemplate>
+  </TabControl>
+ </DockPanel>
+</UserControl>

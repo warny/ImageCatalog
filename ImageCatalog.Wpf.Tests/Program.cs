@@ -8,6 +8,8 @@ using ImageCatalog.Wpf.Features.Analysis;
 using ImageCatalog.Wpf.Features.DirectoryNavigation;
 using ImageCatalog.Wpf.Features.ImageGallery;
 using ImageCatalog.Wpf.Features.Settings;
+using ImageCatalog.Wpf.Features.People;
+using ImageCatalog.Wpf.Features.Ribbon;
 using ImageCatalog.Wpf.Infrastructure;
 
 namespace ImageCatalog.Wpf.Tests;
@@ -67,12 +69,163 @@ internal static partial class Program
             CheckGpsCoherence();
             await CheckLanguageVariantsAndWarningCacheAsync(root.FullName);
             await CheckMetadataScaleAsync(root.FullName);
+            CheckPeopleReadGenerations();
+            await CheckDelayedNavigationAsync();
+            await CheckGlobalPeopleCountsAsync();
+            await CheckPortraitConsumersAsync();
+            CheckPeopleNavigationAndIcons();
+            await CheckPortraitInvalidationAsync();
             await ProgressiveThumbnailTests.RunAsync(root.FullName, Assert);
             if (args.Contains("--thumbnail-benchmark", StringComparer.Ordinal))
                 await ProgressiveThumbnailTests.MeasureAsync();
             Console.WriteLine($"PASS : {assertions} vérifications WPF sans interface graphique.");
         }
         finally { root.Delete(recursive: true); }
+    }
+
+    private static void CheckPeopleReadGenerations()
+    {
+        using var session = new CancellationTokenSource();
+        using var coordinator = new ImageCatalog.Wpf.Features.People.PeopleReadCoordinator();
+        using var first = coordinator.Begin(session.Token);
+        using var second = coordinator.Begin(session.Token);
+        coordinator.Finish(first);
+        Assert(first.IsCancellationRequested && coordinator.IsCurrent(second),
+            "An obsolete completion cannot remove the latest people query.");
+        session.Cancel();
+        Assert(second.IsCancellationRequested && !coordinator.IsCurrent(second),
+            "A closed catalog session cannot publish a pending page.");
+        coordinator.Finish(second);
+    }
+
+    /// <summary>Forces an old page to arrive between request and publication of a new navigation.</summary>
+    private static async Task CheckDelayedNavigationAsync()
+    {
+        using var coordinator = new PeopleReadCoordinator();
+        using var first = coordinator.Begin(default);
+        coordinator.Publish(first);
+        using var refresh = coordinator.Begin(default);
+        Assert(coordinator.SelectionIsCurrent, "Refreshing the same navigation preserves its published selection.");
+        var releaseOld = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        async Task PublishDelayedAsync()
+        {
+            await releaseOld.Task;
+            coordinator.Publish(refresh);
+        }
+        var late = PublishDelayedAsync();
+        coordinator.Navigate();
+        using var current = coordinator.Begin(default);
+        releaseOld.SetResult();
+        await late;
+        Assert(!coordinator.SelectionIsCurrent && refresh.IsCancellationRequested,
+            "An old generation cannot reenable a selection while a new navigation is loading.");
+        coordinator.Publish(current);
+        Assert(coordinator.SelectionIsCurrent, "Only the published navigation re-enables editing.");
+        coordinator.Finish(current);
+    }
+
+    /// <summary>Counts genuine calls while reusing valid counters and collapsing invalidations.</summary>
+    private static async Task CheckGlobalPeopleCountsAsync()
+    {
+        int calls = 0;
+        var counters = new PeopleCountsService<int>(() => Interlocked.Increment(ref calls));
+        await counters.RefreshAsync((_, _) => { }, default);
+        for (int page = 0; page < 10; page++) await counters.RefreshAsync((_, _) => { }, default);
+        Assert(calls == 1 && counters.Last == 1, "Paging can reuse the last valid global counters.");
+        for (int write = 0; write < 10; write++) counters.Invalidate();
+        await counters.RefreshAsync((_, _) => { }, default);
+        Assert(calls == 2 && counters.Last == 2, "A burst of invalidations results in one real counts query.");
+    }
+
+    /// <summary>Verifies consumer cancellation and that native work keeps its reader slot until completion.</summary>
+    private static async Task CheckPortraitConsumersAsync()
+    {
+        using var firstConsumer = new CancellationTokenSource();
+        using var lastConsumer = new CancellationTokenSource();
+        var retired = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var readAgain = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        int reads = 0;
+        using var cache = new PortraitReadCache<string>(32 * 1024 * 1024, async (_, token) =>
+        {
+            int number = Interlocked.Increment(ref reads);
+            if (number == 3) readAgain.TrySetResult();
+            using var observer = token.Register(() => retired.TrySetResult());
+            return await release.Task;
+        }, value => value.Length);
+        Guid firstId = Guid.NewGuid(), secondId = Guid.NewGuid();
+        var first = cache.ReadAsync(firstId, firstConsumer.Token);
+        var last = cache.ReadAsync(firstId, lastConsumer.Token);
+        var occupied = cache.ReadAsync(secondId, default);
+        firstConsumer.Cancel();
+        await ExpectCancellation(first);
+        Assert(reads == 2 && !retired.Task.IsCompleted, "Cancelling one observer preserves shared portrait work.");
+        lastConsumer.Cancel();
+        await ExpectCancellation(last);
+        await retired.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        var queued = cache.ReadAsync(firstId, default);
+        for (int i = 0; i < 32; i++)
+        {
+            using var abandoned = new CancellationTokenSource();
+            var pending = cache.ReadAsync(Guid.NewGuid(), abandoned.Token);
+            abandoned.Cancel();
+            await ExpectCancellation(pending);
+        }
+        Assert(!readAgain.Task.IsCompleted && reads == 2, "Abandoned requests never steal a slot from native decodes still returning.");
+        release.SetResult("pixels");
+        Assert(await occupied == "pixels" && await queued == "pixels" && reads == 3,
+            "New generations run once a native reader slot is actually available.");
+        var closedRead = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var closing = new PortraitReadCache<string>(1024, async (_, token) =>
+        {
+            using var observer = token.Register(() => closedRead.TrySetResult());
+            await closedRead.Task;
+            return "obsolete";
+        }, value => value.Length);
+        var pendingClose = closing.ReadAsync(Guid.NewGuid(), default);
+        closing.Dispose();
+        Assert(await pendingClose is null && closedRead.Task.IsCompleted, "Closing the cache cancels live reads and releases their consumers.");
+        Assert(cache.EstimatedBytes == 12, "Only the two completed, current generations retain simulated payloads.");
+        Console.WriteLine($"Portraits simulation | cancelled_consumers=34 executed_reads={reads} peak_active_reads=2 retained_bytes={cache.EstimatedBytes} cache_budget_bytes=33554432");
+
+        static async Task ExpectCancellation(Task<string?> pending)
+        {
+            try { await pending; }
+            catch (OperationCanceledException) { return; }
+            throw new InvalidOperationException("The portrait consumer should have been cancelled.");
+        }
+    }
+
+    /// <summary>Verifies category presets and a distinct vector definition for every icon.</summary>
+    private static void CheckPeopleNavigationAndIcons()
+    {
+        Assert(PeopleNavigation.ToFaces(FaceCategory.Anonymous) is { Tab: WorkspaceTab.Faces, Current: true, Ignored: false } &&
+            PeopleNavigation.ToFaces(FaceCategory.Ignored) is { Tab: WorkspaceTab.Faces, Current: null, Ignored: true } &&
+            PeopleNavigation.ToFaces(FaceCategory.Person) is { Tab: WorkspaceTab.Faces, Current: null, Ignored: false },
+            "Face navigation opens its gallery and resets review, ignored and person filters correctly.");
+        var paths = Enum.GetValues<RibbonIcon>().Select(RibbonIconPaths.For).ToArray();
+        Assert(paths.All(path => path.StartsWith('M')) && paths.Distinct().Count() == paths.Length,
+            "Every ribbon icon has a distinct vector definition.");
+    }
+
+    /// <summary>Controls completion order to reproduce invalidation during a shared portrait read.</summary>
+    private static async Task CheckPortraitInvalidationAsync()
+    {
+        var old = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var fresh = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        int reads = 0;
+        var id = Guid.NewGuid();
+        var cache = new ImageCatalog.Wpf.Features.People.PortraitReadCache<string>(1024,
+            (_, _) => ++reads == 1 ? old.Task : fresh.Task, value => value.Length);
+        var first = cache.ReadAsync(id, default);
+        var second = cache.ReadAsync(id, default);
+        Assert(reads == 1, "Concurrent readers share one portrait decode.");
+        cache.Invalidate(id);
+        var third = cache.ReadAsync(id, default);
+        fresh.SetResult("new");
+        old.SetResult("old");
+        Assert(await first is null && await second is null && await third == "new" &&
+            await cache.ReadAsync(id, default) == "new" && reads == 2, "A late portrait cannot replace a fresh cache generation.");
     }
 
     /// <summary>Checks path validation, immediate selection, CLI filters and preservation of valid state.</summary>

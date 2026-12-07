@@ -164,7 +164,7 @@ internal static class CatalogStabilizationTests
         assert(catalog.Search(new()).Single().CurrentDetectionId is null &&
             catalog.FindLocalDetection(photo, path, stamp, "same") is null,
             "Removing an XMP-dependent version does not reactivate an older inference");
-        assert(catalog.ListPeople().Single() is { PhotographCount: 1, PrimaryName: "Zoé" } &&
+        assert(catalog.ListPeople().Single() is { PhotographCount: 0, HistoricalPhotographCount: 1, PrimaryName: "Zoé" } &&
             catalog.ListOccurrences(new(PersonId: person, Current: false)).Single().FaceOccurrenceId == old.FaceOccurrenceId,
             "Consultation retains historical named occurrences and counts distinct photographs");
         var estimate = catalog.EstimateDetectionCleanup();
@@ -376,6 +376,11 @@ internal static class CatalogStabilizationTests
         assert(catalog.ListOccurrences(new(Current: true)).Single().FaceOccurrenceId == occurrence.FaceOccurrenceId &&
             catalog.PhotographLocation(photo.PhotographId)?.Availability == PhotographAvailability.Unavailable,
             "A move to a temporarily unavailable destination retains the independent geometry pending verification");
+        assert(catalog.ListOccurrences(new(Current: true, VerificationPending: true)).Single() is
+            { VerificationPending: true, CanAssociate: false } &&
+            catalog.ListOccurrences(new(Current: true, VerificationPending: false)).Count == 0 &&
+            catalog.PeopleCounts().AnonymousFaces == 0,
+            "Pending continuity is reviewable explicitly and excluded from the ordinary association queue.");
         File.Move(original, moved);
         File.SetLastWriteTimeUtc(moved, File.GetLastWriteTimeUtc(moved).AddMinutes(1));
         var indexer = new CatalogIndexer(catalog, second, detectorIdentity: "model");
@@ -611,7 +616,7 @@ internal static class CatalogStabilizationTests
             RejectInvalid(candidate, "ALTER TABLE Photograph DROP COLUMN DescriptionLanguage", "An incomplete prior schema is rejected");
             RejectInvalid(candidate, "UPDATE CatalogInfo SET SchemaVersion=5", "CatalogInfo must agree with user_version");
             var migrated = CatalogStore.Open(candidate);
-            assert(migrated.CatalogId == id && migrated.ListPeople().Any(person => person.PersonId == id) && CatalogStore.SchemaVersion == 5,
+            assert(migrated.CatalogId == id && migrated.ListPeople().Any(person => person.PersonId == id) && CatalogStore.SchemaVersion == 7,
                 "The transactional upgrade preserves existing draft catalog data");
             using var verified = new SqliteConnection("Data Source=" + candidate + ";Pooling=False");
             verified.Open();

@@ -9,7 +9,7 @@ public sealed partial class CatalogStore : IPersonAssociationReader, IPersonAsso
     /// <summary>Creates a person independently of their optional names.</summary>
     public Guid CreatePerson(string? birthDate = null, string? notes = null) => Write((db, tx) =>
     {
-        var personId = Guid.CreateVersion7();
+        var personId = identifiers.Next();
         Execute(db, tx, "INSERT INTO Person(PersonId,BirthDate,Notes,CreatedUtc,ModifiedUtc) VALUES($id,$birth,$notes,$now,$now)",
             ("$id", Bytes(personId)), ("$birth", birthDate), ("$notes", notes), ("$now", Now()));
         return personId;
@@ -17,12 +17,16 @@ public sealed partial class CatalogStore : IPersonAssociationReader, IPersonAsso
 
     /// <summary>Adds a variant or replaces the primary name while retaining its predecessor.</summary>
     public Guid AddPersonName(Guid personId, string name, PersonNameType kind = PersonNameType.Alias, bool primary = false,
-        string? firstName = null, string? lastName = null, string? validFrom = null, string? validTo = null)
+        string? firstName = null, string? lastName = null, string? validFrom = null, string? validTo = null,
+        PersonIdentity? observedIdentity = null, CancellationToken token = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
-        return Write((db, tx) =>
+        return WritePeople((db, tx) =>
         {
-            var id = Guid.CreateVersion7();
+            RequirePerson(db, tx, personId);
+            if (observedIdentity is not null && ReadIdentity(db, tx, personId) != observedIdentity)
+                throw StaleObservation();
+            var id = identifiers.Next();
             if (primary)
             {
                 var known = Scalar(db, tx, """
@@ -48,14 +52,20 @@ public sealed partial class CatalogStore : IPersonAssociationReader, IPersonAsso
             TouchPerson(db, tx, personId);
             RefreshPersonSearch(db, tx, personId);
             return id;
-        });
+        }, _ => new(CatalogPeopleChangeKind.Name, [personId], [], []), token);
     }
 
     /// <summary>Lists all names in stable order without merging namesakes.</summary>
     public IReadOnlyList<CatalogPersonName> PersonNames(Guid personId)
     {
         using var db = Connect(readOnly: true);
-        using var cmd = Command(db, null, """
+        return PersonNames(db, null, personId);
+    }
+
+    /// <summary>Reads PersonNames within the supplied SQLite snapshot.</summary>
+    private IReadOnlyList<CatalogPersonName> PersonNames(SqliteConnection db, SqliteTransaction? tx, Guid personId)
+    {
+        using var cmd = Command(db, tx, """
             SELECT PersonNameId,DisplayName,FirstName,LastName,IsPrimary,NameType,ValidFrom,ValidTo FROM PersonName
             WHERE PersonId=$id ORDER BY IsPrimary DESC,CreatedUtc,PersonNameId
             """, [("$id", Bytes(personId))]);
@@ -119,8 +129,9 @@ public sealed partial class CatalogStore : IPersonAssociationReader, IPersonAsso
         if (annotation.ExplicitPersonId is { } explicitId &&
             Scalar(db, null, "SELECT 1 FROM Person WHERE PersonId=$id", ("$id", Bytes(explicitId))) is not null)
         {
-            var known = PersonNames(explicitId).FirstOrDefault();
-            return [new(explicitId, known?.DisplayName ?? annotation.Name, known?.NameType ?? PersonNameType.Preferred, true)];
+            var resolved = ResolvePersonId(explicitId);
+            var known = PersonNames(resolved).FirstOrDefault();
+            return [new(resolved, known?.DisplayName ?? annotation.Name, known?.NameType ?? PersonNameType.Preferred, true)];
         }
         using var cmd = Command(db, null, """
             SELECT PersonId,DisplayName,NameType FROM PersonName WHERE NormalizedName=$key
@@ -141,32 +152,47 @@ public sealed partial class CatalogStore : IPersonAssociationReader, IPersonAsso
     {
         token.ThrowIfCancellationRequested();
         using var db = Connect(readOnly: true);
-        using var cmd = Command(db, null, """
-            SELECT a.PersonAssociationId,a.PersonId,a.FaceOccurrenceId,current.PersonAssociationId IS NOT NULL
-            FROM PersonAssociation a LEFT JOIN ApplicablePersonAssociation current USING(PersonAssociationId)
-            WHERE a.PhotographId=$photo ORDER BY a.PersonAssociationId
-            """, [("$photo", Bytes(photographId))]);
+        using var cmd = Command(db, null, AssociationExpectationSql +
+            " WHERE a.PhotographId=$photo ORDER BY a.PersonAssociationId", [("$photo", Bytes(photographId))]);
         using var rows = cmd.ExecuteReader();
         var result = new List<ConfirmedPersonAssociation>();
         while (rows.Read())
         {
             token.ThrowIfCancellationRequested();
-            result.Add(new(Id((byte[])rows[0]), photographId, Id((byte[])rows[1]),
-                rows.IsDBNull(2) ? null : Id((byte[])rows[2]).ToString("N")) { AppliesToCurrentContent = rows.GetBoolean(3) });
+            var expected = ReadAssociationExpectation(rows);
+            result.Add(new(expected.PersonAssociationId, photographId, expected.PersonId, expected.FaceOccurrenceId?.ToString("N"))
+            { AppliesToCurrentContent = expected.AppliesToCurrentContent, Expectation = expected });
         }
         return Task.FromResult<IReadOnlyList<ConfirmedPersonAssociation>>(result);
     }
 
+    /// <summary>Confirms a whole photograph using a catalog-generated identifier for a new association.</summary>
+    public Task ConfirmWholePhotographAsync(Guid photographId, Guid personId, CancellationToken token) =>
+        ConfirmWholePhotographAsync(photographId, personId, null, token);
+
+    /// <summary>Confirms the photograph only if the displayed content version is unchanged.</summary>
+    public async Task ConfirmWholePhotographAsync(Guid photographId, Guid personId, long? observedContentVersion, CancellationToken token)
+    {
+        var entries = await ReadAsync(photographId, token);
+        var existing = entries.FirstOrDefault(entry => entry.PersonId == personId && entry.FaceOccurrenceId is null);
+        if (existing?.AppliesToCurrentContent == true && (observedContentVersion is null || existing.Expectation?.ContentVersion == observedContentVersion)) return;
+        await ConfirmAsync(existing ?? new(identifiers.Next(), photographId, personId, null), observedContentVersion, token);
+    }
+
     /// <inheritdoc />
-    public Task ConfirmAsync(ConfirmedPersonAssociation association, CancellationToken token)
+    public Task ConfirmAsync(ConfirmedPersonAssociation association, CancellationToken token) => ConfirmAsync(association, null, token);
+
+    /// <summary>Confirms an association against the original version captured by the editor when supplied.</summary>
+    private Task ConfirmAsync(ConfirmedPersonAssociation association, long? observedContentVersion, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
         var face = association.FaceOccurrenceId is { } occurrence ? Bytes(Guid.Parse(occurrence)) : null;
         var location = face is null ? GetMoveSource(association.PhotographId) : default;
         if (face is null && SourceStamp.Read(location.AbsolutePath) != location.Stamp)
             throw StaleObservation();
-        Write((db, tx) =>
+        WritePeople((db, tx) =>
         {
+            RequirePerson(db, tx, association.PersonId);
             var id = Bytes(association.PersonAssociationId);
             var person = Bytes(association.PersonId);
             var photo = Bytes(association.PhotographId);
@@ -178,6 +204,7 @@ public sealed partial class CatalogStore : IPersonAssociationReader, IPersonAsso
                 contentVersion = Scalar(db, tx, """
                     SELECT ContentVersion FROM Photograph WHERE PhotographId=$photo AND Availability=0 AND ContentVerificationPending=0
                     """, ("$photo", photo)) as long? ?? throw StaleObservation();
+                if (observedContentVersion is { } version && contentVersion != version) throw StaleObservation();
                 if (Execute(db, tx, """
                     UPDATE PersonAssociation SET ConfirmedContentVersion=$version,ConfirmedUtc=$now,ModifiedUtc=$now
                     WHERE PersonAssociationId=$id AND PersonId=$person AND PhotographId=$photo AND FaceOccurrenceId IS NULL
@@ -195,7 +222,8 @@ public sealed partial class CatalogStore : IPersonAssociationReader, IPersonAsso
                 """, ("$id", id), ("$person", person), ("$photo", photo), ("$face", face), ("$stamp", now), ("$version", contentVersion));
             RefreshSearch(db, tx, association.PhotographId);
             return true;
-        });
+        }, _ => new(CatalogPeopleChangeKind.Association, [association.PersonId], [association.PhotographId],
+            face is null ? [] : [Id(face)]), token);
         return Task.CompletedTask;
     }
 
@@ -210,39 +238,56 @@ public sealed partial class CatalogStore : IPersonAssociationReader, IPersonAsso
     }
 
     /// <summary>Sets or clears the representative occurrence with SQLite ownership enforcement.</summary>
-    public void SetRepresentative(Guid personId, Guid? faceOccurrenceId) => Write((db, tx) => Execute(db, tx,
-        "UPDATE Person SET RepresentativeFaceOccurrenceId=$face,ModifiedUtc=$now WHERE PersonId=$person",
-        ("$face", faceOccurrenceId is { } id ? Bytes(id) : null), ("$now", Now()), ("$person", Bytes(personId))));
+    public void SetRepresentative(Guid personId, Guid? faceOccurrenceId) =>
+        SetRepresentative(personId, faceOccurrenceId, null, false, default);
+
+    /// <summary>Changes the representative only if the explicit choice still matches the displayed record.</summary>
+    public void SetRepresentative(Guid personId, Guid? faceOccurrenceId, Guid? expected, bool checkExpected, CancellationToken token) => WritePeople((db, tx) =>
+    {
+        RequirePerson(db, tx, personId);
+        if (checkExpected)
+        {
+            var current = Scalar(db, tx, "SELECT RepresentativeFaceOccurrenceId FROM Person WHERE PersonId=$id", ("$id", Bytes(personId)));
+            if ((current is byte[] key ? Id(key) : (Guid?)null) != expected) throw StaleObservation();
+        }
+        return Execute(db, tx, "UPDATE Person SET RepresentativeFaceOccurrenceId=$face,ModifiedUtc=$now WHERE PersonId=$person",
+            ("$face", faceOccurrenceId is { } id ? Bytes(id) : null), ("$now", Now()), ("$person", Bytes(personId)));
+    }, _ => new(CatalogPeopleChangeKind.Portrait, [personId], [], faceOccurrenceId is { } face ? [face] : []), token);
 
     /// <summary>Changes only explicitly supplied associations and refreshes the affected photos atomically.</summary>
-    private void ChangeAssociations(Guid? from, Guid? to, IReadOnlyList<Guid> ids, CancellationToken token)
+    private void ChangeAssociations(Guid? from, Guid? to, IReadOnlyList<Guid> ids, CancellationToken token) =>
+        Write((db, tx) => { EditAssociations(db, tx, from, to, ids, token); return true; });
+
+    /// <summary>Applies selected association changes inside the caller’s transaction.</summary>
+    private static void EditAssociations(SqliteConnection db, SqliteTransaction tx, Guid? from, Guid? to,
+        IReadOnlyList<Guid> ids, CancellationToken token)
     {
-        Write((db, tx) =>
+        if (to is { } receivingPerson) RequirePerson(db, tx, receivingPerson);
+        if (from is { } sendingPerson) RequirePerson(db, tx, sendingPerson);
+        var affected = new HashSet<Guid>();
+        foreach (var id in ids.Distinct())
         {
-            var affected = new HashSet<Guid>();
-            foreach (var id in ids.Distinct())
-            {
-                token.ThrowIfCancellationRequested();
-                var key = Bytes(id);
-                if (Scalar(db, tx, """
-                    SELECT PhotographId FROM PersonAssociation WHERE PersonAssociationId=$id AND ($from IS NULL OR PersonId=$from)
-                    """, ("$id", key), ("$from", from is { } former ? Bytes(former) : null)) is not byte[] photo)
-                    throw new InvalidOperationException("Association confirmée introuvable.");
-                Execute(db, tx, """
-                    UPDATE Person SET RepresentativeFaceOccurrenceId=NULL,ModifiedUtc=$now
-                    WHERE (PersonId,RepresentativeFaceOccurrenceId) IN
-                        (SELECT PersonId,FaceOccurrenceId FROM PersonAssociation WHERE PersonAssociationId=$id)
-                    """, ("$now", Now()), ("$id", key));
-                if (to is { } target)
-                    Execute(db, tx, "UPDATE PersonAssociation SET PersonId=$person,ModifiedUtc=$now WHERE PersonAssociationId=$id",
-                        ("$person", Bytes(target)), ("$now", Now()), ("$id", key));
-                else Execute(db, tx, "DELETE FROM PersonAssociation WHERE PersonAssociationId=$id", ("$id", key));
-                affected.Add(Id(photo));
-            }
-            foreach (var photo in affected) RefreshSearch(db, tx, photo);
             token.ThrowIfCancellationRequested();
-            return true;
-        });
+            var key = Bytes(id);
+            if (Scalar(db, tx, """
+                SELECT PhotographId FROM PersonAssociation WHERE PersonAssociationId=$id AND ($from IS NULL OR PersonId=$from)
+                """, ("$id", key), ("$from", from is { } former ? Bytes(former) : null)) is not byte[] photo)
+                throw new InvalidOperationException("Association confirmée introuvable.");
+            if (to is { } currentTarget && Scalar(db, tx, "SELECT 1 FROM PersonAssociation WHERE PersonAssociationId=$id AND PersonId=$target",
+                ("$id", key), ("$target", Bytes(currentTarget))) is not null) continue;
+            Execute(db, tx, """
+                UPDATE Person SET RepresentativeFaceOccurrenceId=NULL,ModifiedUtc=$now
+                WHERE (PersonId,RepresentativeFaceOccurrenceId) IN
+                    (SELECT PersonId,FaceOccurrenceId FROM PersonAssociation WHERE PersonAssociationId=$id)
+                """, ("$now", Now()), ("$id", key));
+            if (to is { } target)
+                Execute(db, tx, "UPDATE PersonAssociation SET PersonId=$person,ModifiedUtc=$now WHERE PersonAssociationId=$id",
+                    ("$person", Bytes(target)), ("$now", Now()), ("$id", key));
+            else Execute(db, tx, "DELETE FROM PersonAssociation WHERE PersonAssociationId=$id", ("$id", key));
+            affected.Add(Id(photo));
+        }
+        foreach (var photo in affected) RefreshSearch(db, tx, photo);
+        token.ThrowIfCancellationRequested();
     }
 
     /// <summary>Marks a person as modified after an editorial name change.</summary>

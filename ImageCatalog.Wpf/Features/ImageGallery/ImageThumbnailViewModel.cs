@@ -28,11 +28,17 @@ public sealed class ImageThumbnailViewModel<TThumbnail>(string path, IThumbnailL
     private readonly string fullPath = path;
     public ImageMetadataViewModel? Metadata { get; } = metadata;
     internal string FullPath => fullPath;
+    internal Action<string>? EditPeople { get; init; }
     public string Name => Path.GetFileName(fullPath);
     public TThumbnail? Preview { get; private set; }
     public IReadOnlyList<DetectedFace>? FaceRegions =>
         faceCache is { IsVisible: true } && originalPreviewStamp is { } stamp ?
             faceCache.Find(fullPath, stamp) is { } detection && FitsPreview(detection) ? detection.Faces : null : null;
+
+    internal SourceStamp? VerifiedPreviewStamp => originalPreviewStamp;
+
+    internal bool MatchesOriginalPreview(PhotoFaceDetection detection) =>
+        originalPreviewStamp == detection.Stamp && FitsPreview(detection);
 
     /// <summary>Checks oriented aspect agreement within one pixel of thumbnail rounding.</summary>
     private bool FitsPreview(PhotoFaceDetection detection) =>

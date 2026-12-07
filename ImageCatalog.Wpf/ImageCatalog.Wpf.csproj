@@ -6,6 +6,7 @@
     <EnableWindowsTargeting>true</EnableWindowsTargeting>
   </PropertyGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="ImageCatalog.Wpf.WindowsTests" />
     <ProjectReference Include="../ImageCatalog.Formats/ImageCatalog.Formats.csproj" />
     <ProjectReference Include="../ImageCatalog.Ollama/ImageCatalog.Ollama.csproj" />
     <ProjectReference Include="..\ImageCatalog.Faces\ImageCatalog.Faces.csproj" />

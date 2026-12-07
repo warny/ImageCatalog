@@ -698,7 +698,7 @@ accompagnent le [script SQL versionné](ImageCatalog.Index/Migrations/001.sql).
 La création explicite réserve un nouveau fichier et installe le schéma initial
 dans une transaction. La base contient une seule ligne `CatalogInfo` avec
 `CatalogId` permanent. `application_id` identifie ImageCatalog et `user_version` correspond à la
-version enregistrée dans `CatalogInfo`. Le schéma courant est la version 5.
+version enregistrée dans `CatalogInfo`. Le schéma courant est la version 7.
 La [migration 002](ImageCatalog.Index/Migrations/002.sql) ajoute la révision
 relationnelle, l’état technique et la dépendance au compagnon. La
 [migration 003](ImageCatalog.Index/Migrations/003.sql) ajoute l’empreinte du
@@ -713,6 +713,15 @@ date de création, de l’entité et de l’ancienne clé. Elle préserve le
 `PhotographRowId` et le compteur AUTOINCREMENT, FTS5, les identifiants XMP et
 les relations. Le contrôle `foreign_key_check` est exécuté avant et après
 la reconstruction, avant validation de la transaction.
+La migration 006 ajoute le préfixe permanent de 24 bits. Les nouveaux UUIDv7 du
+catalogue portent ce préfixe aux bits 66 à 89. Il est aléatoire à la création.
+Pour les catalogues historiques, il provient du SHA-256 du domaine ASCII
+`ImageCatalog/catalog-prefix/v1` suivi d’un octet nul et de l’UUID du catalogue
+en ordre réseau. Les anciens UUID, les versions d’inférence et les identifiants
+XMP sont conservés. Une collision de préfixe est possible et ne prouve aucune
+égalité entre catalogues. Avant de modifier le schéma, SQLite sauvegarde la
+version historique (WAL compris). La transaction de migration détient déjà
+le verrou d’écriture et la sauvegarde est validée sans migration.
 La mise à niveau est transactionnelle et conserve les identifiants, les lignes
 et les BLOB du brouillon v1. Une simulation
 requiert une base déjà migrée. L’ouverture refuse un fichier absent, étranger,
@@ -721,7 +730,7 @@ concordance des versions avant toute migration, puis vérifie la structure cible
 et l’intégrité dans la transaction avant de la valider. Les contrôles incluent
 `quick_check` et les clés étrangères.
 
-L’extension officielle est `.imc` et le contenu reste SQLite v5. WPF
+L’extension officielle est `.imc` et le contenu reste SQLite v7. WPF
 complète l’extension dans le dialogue de création. Le CLI la complète pour
 une nouvelle destination de création, de sauvegarde ou de restauration.
 L’ouverture accepte aussi `.sqlite`, `.sqlite3` et `.db`, sans tenir compte
@@ -916,6 +925,123 @@ aussi aux associations suspendues après remplacement. La dissociation
 ou la réaffectation explicite retire, si nécessaire, le choix du portrait
 représentatif. L’import complet du vocabulaire des annotations nominatives
 tierces et les retouches de ces annotations restent distincts de cette étape.
+
+### Espace de travail Personnes
+
+La commande **Accueil > Gérer les personnes** du ruban principal ouvre une fenêtre
+indépendante liée à la connexion SQLite courante. Les deux fenêtres partagent
+le composant de ruban, des icônes vectorielles et un identifiant stable par
+commande. Les infobulles décrivent le périmètre et les effets, y compris
+lorsque la commande n’est pas disponible. Le ruban Personnes organise les commandes en Accueil,
+Personnes, Associations, Traitements et Affichage. Un onglet d’outils s’ajoute
+pour la personne, le visage ou la photographie sélectionnée dans la vue active.
+Le ruban principal et celui de l’espace Personnes mémorisent séparément leur
+état replié dans les préférences Windows.
+Un changement de catalogue ferme l’espace associé à l’ancienne connexion.
+Le menu contextuel des miniatures ouvre directement la fiche d’une photo.
+Le répertoire recherche les noms et alias normalisés, distingue les personnes
+nommées et anonymes, et montre le nombre de photos distinctes associées.
+L’écran des visages filtre les résultats par racine, chemin, historique et
+statut ignoré. Une période de prise de vue peut filtrer les visages ou les
+photographies associées. Les éléments sans date restent disponibles quand
+aucune borne n’est renseignée. La galerie transversale affiche les photos associées depuis
+toutes les racines, avec la distinction entre original disponible et indisponible.
+Elle propose des rangées virtualisées et une vue détaillée. Le zoom redimensionne
+les miniatures de la galerie. La sélection est commune aux deux modes.
+
+Les listes paginent leurs requêtes et recyclent les conteneurs. La galerie
+des visages virtualise des lignes de portraits carrés. Le zoom règle leur
+taille de 64 à 256 unités WPF. Ctrl+A s’applique à la page affichée et les
+sélections survivent au redimensionnement par identifiant d’occurrence.
+Les lectures se font en arrière-plan. Une transition invalide immédiatement
+la sélection éditable et annule la consultation précédente. Seule la génération
+qui publie la nouvelle navigation réactive les commandes dépendantes de la
+sélection. Une actualisation du même contexte conserve les identifiants
+encore présents dans la page.
+
+Le répertoire et la vue active partagent un instantané transactionnel SQLite.
+La fiche photo récupère les libellés des associations par jointure. La
+transaction prend fin avant la création des modèles de miniatures ou leur
+publication. Les compteurs globaux se chargent séparément par catalogue.
+Ils conservent leur dernière valeur pendant un recalcul, déclenché par une
+actualisation explicite ou par un groupe de notifications pertinentes.
+Les commandes de catégorie sélectionnent aussi leur onglet. Une nouvelle
+recherche ou page du répertoire désactive les modifications de la personne
+précédemment sélectionnée.
+Les portraits sont lus à la réalisation, avec deux lecteurs et un cache LRU
+de 32 Mio. Les lectures simultanées d’un même portrait partagent un décodage.
+L’annulation d’un consommateur laisse la lecture partagée aux autres
+consommateurs. Le dernier départ, l’invalidation ou la fermeture annule la
+génération. Un décodage déjà engagé conserve son emplacement jusqu’à son
+retour effectif, et une lecture invalidée ne peut réinsérer ses pixels.
+La réparation explicite d’un portrait vérifie que l’empreinte de l’original concorde avec celle de la détection, y compris pour une
+occurrence historique. La consultation passive utilise les PNG enregistrés.
+Les changements en mémoire après commit rafraîchissent la page visible
+avec temporisation. Une modification depuis un autre processus reste
+détectable par actualisation explicite. Les photographies utilisent les
+miniatures progressives et la restitution des régions du reste de l’application.
+Les aperçus des sous-répertoires configurés sont recherchés par chemin de
+l’original dans la galerie transversale. Chaque convention conserve au plus
+douze index de dossiers, sans observateur par dossier. Les index accessibles
+sont relus après quinze secondes lorsqu’ils sont sollicités de nouveau.
+Un original indisponible conserve sa fiche et ses portraits déjà enregistrés.
+
+Le visualiseur de la fiche photo réutilise le chargement progressif. Les cadres
+interactifs exigent un aperçu final issu de l’original avec la même empreinte
+que la détection et un rapport de dimensions compatible. Le défilement permet
+d’examiner l’image zoomée. À partir du zoom 2×, le visualiseur demande une
+image de l’original limitée à 1 920 pixels sur son grand côté. Cette lecture
+vérifie l’empreinte avant et après le décodage. Une seule lecture agrandie est
+active et revenir au zoom normal libère ses pixels. Les boutons de région et la liste sélectionnent le
+même identifiant d’occurrence. Les liens historiques restent consultables
+dans la liste des associations.
+
+Les corrections d’associations vérifient en transaction le propriétaire,
+l’occurrence, la détection et l’applicabilité de la sélection. Une observation
+périmée est rejetée. Répéter une confirmation identique ne crée aucun doublon.
+La file ordinaire des visages anonymes utilise le même critère de continuité
+vérifiée que son compteur et la commande d’association. La file parcourt
+les photographies dans l’ordre du catalogue et cherche leurs occurrences
+courantes par identifiant de détection. Les visages en attente
+restent consultables dans les autres vues. L’association, la création avec
+visages et le changement de statut ignoré vérifient l’état des visages affichés
+dans la transaction d’écriture. Le renommage, la promotion et la suppression
+d’un nom, le choix du portrait et la confirmation de la photographie entière
+vérifient également leurs observations respectives. L’en-tête rappelle la
+personne sélectionnée, son portrait et ses compteurs. L’annulation d’une fusion publie ses identités,
+ses redirections et les éléments concernés après validation de la transaction.
+Les compteurs séparent les photos applicables de l’historique. Une photo hors
+ligne peut conserver une confirmation applicable au contenu indexé.
+
+Les commandes éditoriales modifient seulement SQLite. La création avec une
+sélection, la fusion, la scission, la réaffectation, la dissociation et l’ignorance
+sont transactionnelles. L’interface confirme les opérations de masse et
+les suppressions. La fiche d’identité enregistre ensemble le prénom, le nom, le nom d’affichage,
+la date de naissance et les notes après confirmation. La comparaison des
+champs observés refuse un enregistrement obsolète. Le renommage conserve
+l’ancien nom. Les variantes distinguent ancien nom, alias, surnom et variante
+orthographique avec des dates de validité facultatives. Un nom secondaire
+peut être promu. Retirer une association corrige une confirmation erronée.
+La migration 007 ajoute les redirections permanentes et le journal des
+fusions et scissions. La fusion conserve l’identité de destination, ses noms et
+ses liens existants. L’ancienne identité reste résoluble depuis le journal.
+La prévisualisation capture un instantané transactionnel. L’annulation d’une
+fusion compare son état résultant avant de restaurer les lignes d’origine.
+Elle transfère les autres liens, supprime les doublons de présence sur photo
+entière et privilégie la confirmation applicable à l’original courant.
+La scission crée une nouvelle identité et transfère uniquement les associations
+sélectionnées. Un portrait représentatif doit appartenir à la personne.
+L’ignorance d’un visage le masque de la file de revue sans effacer sa géométrie.
+Un visage associé doit être dissocié avant d’être ignoré et peut être rétabli.
+La fiche photo distingue les liens courants ou historiques et permet de confirmer
+ou de reconfirmer une présence sur la photo entière.
+
+L’indexation autonome des personnes a sa propre progression et annulation.
+Elle réutilise la détection et la persistance du catalogue. Une analyse complète
+avec détection activée réutilise ce parcours avant la phase sémantique. Les
+modifications des noms et des associations sont intégrées à FTS5 dans la
+transaction éditoriale. Les écritures XMP nominatives et la reconnaissance
+automatique des personnes relèvent des étapes suivantes.
 
 ### Recherche et reprise sémantique
 

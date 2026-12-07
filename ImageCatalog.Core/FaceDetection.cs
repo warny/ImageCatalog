@@ -133,6 +133,7 @@ public sealed record ConfirmedPersonAssociation([property: System.Text.Json.Seri
     [property: System.Text.Json.Serialization.JsonPropertyName("OccurrenceId")] string? FaceOccurrenceId)
 {
     /// <summary>Indicates whether the confirmation applies to the current indexed content.</summary>
+    public PersonAssociationExpectation? Expectation { get; init; }
     public bool AppliesToCurrentContent { get; init; } = true;
 }
 

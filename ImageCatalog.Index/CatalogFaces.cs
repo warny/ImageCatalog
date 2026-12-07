@@ -76,7 +76,7 @@ public sealed partial class CatalogStore
                 detectionId = known;
             else
             {
-                detectionId = Bytes(Guid.CreateVersion7());
+                detectionId = Bytes(identifiers.Next());
                 Execute(db, tx, """
                     INSERT INTO Detection(DetectionId,PhotographId,VersionKey,InferenceVersion,DetectorIdentity,SourceLength,SourceLastWriteUtc,Width,Height,
                         CreatedUtc,Origin,OccurrenceCount)
@@ -236,9 +236,11 @@ public sealed partial class CatalogStore
     {
         using var db = Connect(readOnly: true);
         return Scalar(db, null, """
-            SELECT CASE WHEN b.FaceOccurrenceId IS NOT NULL THEN 0 WHEN p.Availability=0 THEN 1 ELSE 2 END
-            FROM FaceOccurrence o JOIN Photograph p USING(PhotographId)
-            LEFT JOIN FacePortrait b ON b.FaceOccurrenceId=o.FaceOccurrenceId AND b.ExtractorVersion=$version
+            SELECT CASE WHEN b.ExtractorVersion=$version THEN 0 WHEN b.FaceOccurrenceId IS NOT NULL THEN 4
+                   WHEN p.FileLength<>d.SourceLength OR p.LastWriteUtc<>d.SourceLastWriteUtc THEN 3
+                   WHEN p.Availability=0 AND p.ContentVerificationPending=0 THEN 1 ELSE 2 END
+            FROM FaceOccurrence o JOIN Photograph p USING(PhotographId) JOIN Detection d USING(DetectionId)
+            LEFT JOIN FacePortrait b ON b.FaceOccurrenceId=o.FaceOccurrenceId
             WHERE o.FaceOccurrenceId=$id
             """, ("$version", PortraitVersion), ("$id", Bytes(faceOccurrenceId))) is long value
             ? (PortraitAvailability)value : null;
@@ -303,14 +305,14 @@ public sealed partial class CatalogStore
     }
 
     /// <summary>Stores all normalized coordinates of one occurrence without serializing image bytes.</summary>
-    private static void InsertOccurrence(SqliteConnection db, SqliteTransaction tx, byte[] id, byte[] photo, int position, FaceOccurrence occurrence)
+    private void InsertOccurrence(SqliteConnection db, SqliteTransaction tx, byte[] id, byte[] photo, int position, FaceOccurrence occurrence)
     {
         var face = occurrence.Face;
         var points = face.Landmarks;
         Execute(db, tx, """
             INSERT INTO FaceOccurrence VALUES($face,$d,$photo,$portable,$position,$x,$y,$w,$h,$score,
                 $rex,$rey,$lex,$ley,$nx,$ny,$rmx,$rmy,$lmx,$lmy,0)
-            """, ("$face", Bytes(Guid.CreateVersion7())), ("$d", id), ("$photo", photo), ("$portable", occurrence.Id), ("$position", position),
+            """, ("$face", Bytes(identifiers.Next())), ("$d", id), ("$photo", photo), ("$portable", occurrence.Id), ("$position", position),
             ("$x", face.Rectangle.X), ("$y", face.Rectangle.Y), ("$w", face.Rectangle.Width), ("$h", face.Rectangle.Height),
             ("$score", face.Confidence), ("$rex", points?.RightEye.X), ("$rey", points?.RightEye.Y),
             ("$lex", points?.LeftEye.X), ("$ley", points?.LeftEye.Y), ("$nx", points?.Nose.X), ("$ny", points?.Nose.Y),

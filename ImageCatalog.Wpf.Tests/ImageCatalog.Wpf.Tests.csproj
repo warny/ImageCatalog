@@ -19,7 +19,13 @@
     <Compile Include="../ImageCatalog.Wpf/Features/ImageGallery/ImageViewModeViewModel.cs" Link="Desktop/ImageViewModeViewModel.cs" />
     <Compile Include="../ImageCatalog.Wpf/Features/ImageMetadata/*.cs" Exclude="../ImageCatalog.Wpf/Features/ImageMetadata/*.xaml.cs" Link="Desktop/%(Filename)%(Extension)" />
     <Compile Include="../ImageCatalog.Wpf/Features/ImageGallery/GalleryZoom.cs" Link="Desktop/GalleryZoom.cs" />
+    <Compile Include="../ImageCatalog.Wpf/Features/People/PeopleCountsService.cs" Link="Desktop/PeopleCountsService.cs" />
+    <Compile Include="../ImageCatalog.Wpf/Features/People/PortraitReadCache.cs" Link="Desktop/PortraitReadCache.cs" />
+    <Compile Include="../ImageCatalog.Wpf/Features/People/PeopleNavigation.cs" Link="Desktop/PeopleNavigation.cs" />
+    <Compile Include="../ImageCatalog.Wpf/Features/Ribbon/RibbonIcon.cs" Link="Desktop/RibbonIcon.cs" />
+    <Compile Include="../ImageCatalog.Wpf/Features/People/PeopleReadCoordinator.cs" Link="Desktop/PeopleReadCoordinator.cs" />
     <Compile Include="../ImageCatalog.Wpf/Features/ImageGallery/Thumbnails/*.cs" Link="Desktop/%(Filename)%(Extension)" />
+    <Compile Include="../ImageCatalog.Wpf/Features/ImageGallery/Thumbnails/Providers/CrossDirectoryThumbnailProvider.cs" Link="Desktop/CrossDirectoryThumbnailProvider.cs" />
     <Compile Include="../ImageCatalog.Wpf/Features/ImageGallery/Thumbnails/Providers/SubDirectoryThumbnail*.cs" Link="Desktop/%(Filename)%(Extension)" />
     <Compile Include="../ImageCatalog.Wpf/Features/ImageGallery/IThumbnailLoader.cs" Link="Desktop/IThumbnailLoader.cs" />
     <Compile Include="../ImageCatalog.Wpf/Features/ImageGallery/ImageThumbnailViewModel.cs" Link="Desktop/ImageThumbnailViewModel.cs" />

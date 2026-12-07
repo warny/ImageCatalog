@@ -7,7 +7,7 @@ namespace ImageCatalog.Wpf.Features.ImageGallery.Thumbnails.Providers;
 public sealed class SubDirectoryThumbnailProvider<T>(
     string directory, ThumbnailSubDirectory definition,
     Func<Stream, string, ThumbnailRequest, SourceStamp, CancellationToken, ThumbnailResult<T>> decode,
-    IReadOnlyList<string>? originals = null, TimeProvider? timeProvider = null)
+    IReadOnlyList<string>? originals = null, TimeProvider? timeProvider = null, bool watchChanges = true)
     : IThumbnailProvider<T>, IThumbnailPreviewValidator<T>, IDisposable where T : class
 {
     private const int MaxBytes = 2 * 1024 * 1024;
@@ -48,7 +48,8 @@ public sealed class SubDirectoryThumbnailProvider<T>(
             var now = clock.GetUtcNow();
             if (disposed || now < quietUntil) return (null, revision);
             if (index is null || (index.Build.IsValueCreated && index.Build.Value is null &&
-                now - index.Started >= TimeSpan.FromSeconds(1)))
+                now - index.Started >= TimeSpan.FromSeconds(1)) ||
+                !watchChanges && now - index.Started >= TimeSpan.FromSeconds(15))
                 index = new(new(BuildIndex), now, revision);
             current = index;
         }
@@ -60,14 +61,14 @@ public sealed class SubDirectoryThumbnailProvider<T>(
     /// <summary>Enumerates immediate entries and watches the configured cache when possible.</summary>
     private SubDirectoryThumbnailIndex? BuildIndex()
     {
-        StartWatching(directory, parent: true);
+        if (watchChanges) StartWatching(directory, parent: true);
         var folder = Path.Combine(directory, definition.Name);
         try
         {
             var attributes = File.GetAttributes(folder);
             if ((attributes & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != FileAttributes.Directory)
                 return null;
-            StartWatching(folder);
+            if (watchChanges) StartWatching(folder);
             return new(Directory.EnumerateFiles(folder, "*", new EnumerationOptions
             {
                 AttributesToSkip = FileAttributes.ReparsePoint, IgnoreInaccessible = false

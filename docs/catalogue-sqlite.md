@@ -3,7 +3,9 @@
 Les migrations [001](../ImageCatalog.Index/Migrations/001.sql) à
 [004](../ImageCatalog.Index/Migrations/004.sql) restent les définitions
 historiques. La [migration 005](../ImageCatalog.Index/Migrations/005.sql)
-définit le schéma courant. Les identifiants UUID occupent 16 octets en ordre
+définit les tables à clés UUID. Les migrations [006](../ImageCatalog.Index/Migrations/006.sql)
+et [007](../ImageCatalog.Index/Migrations/007.sql) portent le schéma courant à la
+version 7. Les identifiants UUID occupent 16 octets en ordre
 réseau RFC 9562. Les chemins
 relatifs suivent la casse native de l’OS. Les ticks de l’original et du XMP sont
 stockés indépendamment. Les dates de prise de vue EXIF n’acquièrent pas de fuseau.
@@ -20,6 +22,7 @@ erDiagram
         UUID_BLOB CatalogId PK
         integer Singleton UK
         integer SchemaVersion
+        integer CatalogPrefix
     }
     StorageRoot {
         UUID_BLOB StorageRootId PK
@@ -79,6 +82,17 @@ erDiagram
         UUID_BLOB FaceOccurrenceId FK
         integer ConfirmedContentVersion
     }
+    PersonMerge {
+        UUID_BLOB SourcePersonId PK,FK
+        UUID_BLOB TargetPersonId FK
+    }
+    PersonOperation {
+        UUID_BLOB OperationId PK
+        UUID_BLOB SourcePersonId FK
+        UUID_BLOB TargetPersonId FK
+        text BeforeJson
+        blob AfterHash
+    }
     Keyword {
         UUID_BLOB KeywordId PK
         text NormalizedName UK
@@ -95,6 +109,10 @@ erDiagram
         text Keywords
         text Persons
     }
+    Person ||--o| PersonMerge : "absorbée"
+    Person ||--o{ PersonMerge : "destination"
+    Person ||--o{ PersonOperation : "source"
+    Person ||--o{ PersonOperation : "destination"
     StorageRoot ||--o{ Photograph : contient
     Photograph ||--o{ Detection : versionne
     Detection o|--o| Photograph : "résultat courant"
@@ -303,3 +321,63 @@ inaccessible, un XMP indépendant valide reste affichable. La connexion à un
 autre catalogue et les notifications ciblées invalident les résultats
 affichés sans sonder toute la base. Le contrôle de l’original par taille/date
 peut manquer une modification hors surveillance qui conserve ces attributs.
+
+
+## Préfixe et sauvegarde en v6
+
+Le préfixe couvre les bits 66 à 89 des UUIDv7 générés par une instance du
+catalogue. Pour une base historique, ses 24 bits sont les trois premiers
+octets du SHA-256 du domaine ASCII `ImageCatalog/catalog-prefix/v1` suivi
+d’un octet nul et de `CatalogId` en ordre réseau. Cette dérivation conserve
+les mêmes préfixes lors de migrations indépendantes d’une même base.
+Les UUID existants conservent leurs octets, même sans ce préfixe.
+
+La migration sauvegarde la version source avec l’API native SQLite alors
+qu’une transaction d’écriture bloque les modifications concurrentes.
+Le fichier voisin `*.avant-v*-*.sqlite` garde son ancien schéma. L’échec
+de la sauvegarde empêche la migration, et une erreur SQL entraîne son
+rollback.
+
+
+## Redirections et journal des personnes
+
+La migration 007 conserve les identités absorbées dans `Person`. La relation
+`PersonMerge` les redirige vers leur destination active. Une fusion ultérieure
+aplatit les références vers la destination nouvellement absorbée.
+`PersonOperation` retient l’état antérieur des identités, noms, associations
+et redirections, ainsi que l’empreinte de l’état résultant. Cette empreinte
+inclut l’applicabilité des confirmations. Une annulation exacte est autorisée
+tant que cet état correspond. L’historique conserve les valeurs des notes
+et dates avant tout choix et les confirmations redondantes.
+
+### Revue des visages et modifications depuis WPF
+
+La file d’identification et son compteur portent sur les occurrences de la
+détection courante dont la continuité est établie, sans association et sans
+statut ignoré. Une consultation générale peut afficher explicitement les
+occurrences en attente de vérification. La file d’identification parcourt les
+photographies dans l’ordre des lignes et utilise l’index de détection existant.
+Les associations sont recherchées par l’index unique de l’occurrence.
+
+Les modifications WPF transmettent la référence observée de la sélection.
+Elle porte selon l’action sur l’état de l’occurrence, le nom sélectionné, le
+portrait explicite ou la version du contenu affichée. Les méthodes historiques
+utilisables sans observation contrôlent leurs préconditions dans la transaction
+sur l’état alors disponible. Après annulation d’une fusion, les observateurs
+reçoivent les identités rétablies, les redirections sources et les photos et
+occurrences liées. La notification intervient après le commit.
+
+Le benchmark `--people-workspace-benchmark --large-only` crée un catalogue
+local de 50 000 photographies, 150 000 occurrences et 5 000 personnes. Le
+peuplement de ce scénario est relationnel et ne nécessite ni originaux ni
+XMP. Le test mesure ensuite les consultations et transactions publiques du
+catalogue et affiche le plan de la file de revue représentative.
+
+### Instantanés de l’espace Personnes
+
+Chaque page combine le répertoire et la seule projection active dans une
+transaction de lecture courte. Les associations de la fiche photo joignent
+le nom principal dans cette même transaction. Les compteurs globaux disposent
+d’une consultation indépendante et les données de portrait ne font pas partie
+de cet instantané. Le benchmark Personnes mesure séparément les pages groupées
+et le calcul des compteurs.

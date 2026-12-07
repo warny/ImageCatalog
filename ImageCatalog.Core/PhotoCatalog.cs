@@ -14,7 +14,7 @@ public interface ICatalogLocation
 public enum PhotographAvailability { Available, Missing, Unavailable }
 
 /// <summary>Distinguishes a stored portrait from a pending or currently unavailable extraction.</summary>
-public enum PortraitAvailability { Stored, Missing, Unavailable }
+public enum PortraitAvailability { Stored, Missing, Unavailable, OriginalVersionUnavailable, ExtractorOutdated }
 
 /// <summary>Describes the last observation of a photographic companion.</summary>
 public enum CatalogMetadataState { Absent, Valid, Invalid, Ambiguous, Inaccessible, Changed }
@@ -57,23 +57,26 @@ public sealed record ConfirmedPhotographContext(SourceStamp SourceStamp, IReadOn
 
 /// <summary>Summarizes a person without loading the representative image bytes.</summary>
 public sealed record CatalogPersonSummary(Guid PersonId, string? PrimaryName, Guid? RepresentativeFaceOccurrenceId,
-    long PhotographCount);
+    long PhotographCount, long HistoricalPhotographCount = 0, Guid? ExplicitRepresentativeFaceId = null, long OccurrenceCount = 0);
 
 /// <summary>Projects a face record with typed internal IDs and its separate portable XMP identifier.</summary>
 public sealed record CatalogOccurrenceSummary(Guid FaceOccurrenceId, Guid PhotographId, Guid DetectionId,
     string? XmpOccurrenceId, bool IsCurrent, bool IsIgnored, Guid? PersonId, bool HasPortrait,
-    FaceRectangle Rectangle, float Confidence, PortraitAvailability PortraitAvailability);
+    FaceRectangle Rectangle, float Confidence, PortraitAvailability PortraitAvailability, Guid? AssociationId = null, string? RelativePath = null, PersonAssociationExpectation? Expectation = null, string? PersonName = null, bool VerificationPending = false, long ContentVersion = 0)
+{
+    public bool CanAssociate => IsCurrent && !VerificationPending && !IsIgnored && PersonId is null;
+}
 
 /// <summary>Filters face consultation independently by lifecycle and confirmed annotations.</summary>
 public sealed record CatalogOccurrenceQuery(Guid? PhotographId = null, Guid? PersonId = null,
-    bool? Current = null, bool? Anonymous = null, bool? Ignored = null, int Offset = 0, int Limit = 100);
+    bool? Current = null, bool? Anonymous = null, bool? Ignored = null, int Offset = 0, int Limit = 100, Guid? StorageRootId = null, string? FileName = null, bool? VerificationPending = null, string? FromDate = null, string? ToDate = null);
 
 /// <summary>Describes a storage root without probing the original filesystem.</summary>
 public sealed record CatalogStorageRoot(Guid StorageRootId, string RootPath, long? LastAvailableUtc);
 
 /// <summary>Resolves the indexed location and visual dimensions without accessing the original.</summary>
 public sealed record CatalogPhotographLocation(Guid PhotographId, Guid StorageRootId, string RelativePath,
-    string AbsolutePath, uint? Width, uint? Height, PhotographAvailability Availability);
+    string AbsolutePath, uint? Width, uint? Height, PhotographAvailability Availability, PersonPhotoAssociationState? AssociationState = null, long ContentVersion = 0);
 
 /// <summary>Provides bounded read models for person and face interfaces without image data.</summary>
 public interface ICatalogPeopleReader
@@ -96,3 +99,7 @@ public interface ICatalogPeopleReader
     /// <summary>Pages distinct photos associated with a person, including historical associations.</summary>
     IReadOnlyList<IndexedPhotograph> PersonPhotographs(Guid personId, long afterRowId = 0, int limit = 100);
 }
+
+
+/// <summary>Describes applicability independently of whether the original file is online.</summary>
+public enum PersonPhotoAssociationState { Current, Historical, PendingVerification }

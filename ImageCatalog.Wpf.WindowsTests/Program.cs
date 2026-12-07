@@ -37,6 +37,7 @@ internal static partial class Program
             {
                 await CheckControlsAsync();
                 await CheckMetadataControlsAsync();
+                await CheckPeopleWorkspaceAsync();
                 await CheckThumbnailProvidersAsync();
                 CheckFaceOverlayRendering();
                 await CheckWorkerLifetimeAsync();

@@ -37,6 +37,12 @@ if (args is ["--face-cache-benchmark", var reuseSample, "--reuse-with-save-only"
     return;
 }
 
+if (args is ["--people-workspace-benchmark"] or ["--people-workspace-benchmark", "--large-only"])
+{
+    await ImageCatalog.Tests.PeopleWorkspaceBenchmark.RunAsync(largeOnly: args.Length == 2);
+    return;
+}
+
 if (args is ["--photo-catalog-benchmark"])
 {
     await ImageCatalog.Tests.PhotoCatalogBenchmark.RunAsync();
@@ -371,6 +377,8 @@ try
     await ImageCatalog.Tests.FaceTests.RunAsync(root, Assert);
     await ImageCatalog.Tests.FaceCacheTests.RunAsync(root, Assert);
     await ImageCatalog.Tests.PhotoCatalogTests.RunAsync(root, Assert);
+    await ImageCatalog.Tests.PeopleWorkspaceTests.RunAsync(root, Assert);
+    ImageCatalog.Tests.CatalogPrefixTests.Run(root, Assert);
     await ImageCatalog.Tests.CatalogStabilizationTests.RunAsync(root, Assert);
     if (args.Contains("--checkpoint-benchmark", StringComparer.Ordinal))
         foreach (var size in (int[])[50, 200, 500])
