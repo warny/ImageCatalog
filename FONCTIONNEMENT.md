@@ -928,7 +928,10 @@ tierces et les retouches de ces annotations restent distincts de cette étape.
 
 ### Espace de travail Personnes
 
-La barre d’outils ouvre une fenêtre liée à la connexion SQLite courante.
+La commande **Accueil > Personnes** du ruban principal ouvre une fenêtre
+indépendante liée à la connexion SQLite courante. Les deux fenêtres partagent
+le composant de ruban. Le ruban Personnes organise les commandes en Accueil,
+Personnes, Associations, Traitements et Affichage.
 Un changement de catalogue ferme l’espace associé à l’ancienne connexion.
 Le menu contextuel des miniatures ouvre directement la fiche d’une photo.
 Le répertoire recherche les noms et alias normalisés, distingue les personnes
@@ -946,7 +949,18 @@ Les changements en mémoire après commit rafraîchissent la page visible
 avec temporisation. Une modification depuis un autre processus reste
 détectable par actualisation explicite. Les photographies utilisent les
 miniatures progressives et la restitution des régions du reste de l’application.
+Les aperçus des sous-répertoires configurés sont recherchés par chemin de
+l’original dans la galerie transversale. Chaque convention conserve au plus
+douze index de dossiers, sans observateur par dossier. Les index accessibles
+sont relus après quinze secondes lorsqu’ils sont sollicités de nouveau.
 Un original indisponible conserve sa fiche et ses portraits déjà enregistrés.
+
+Le visualiseur de la fiche photo réutilise le chargement progressif. Les cadres
+interactifs exigent un aperçu final issu de l’original avec la même empreinte
+que la détection et un rapport de dimensions compatible. Le défilement permet
+d’examiner l’image zoomée. Les boutons de région et la liste sélectionnent le
+même identifiant d’occurrence. Les liens historiques restent consultables
+dans la liste des associations.
 
 Les corrections d’associations vérifient en transaction le propriétaire,
 l’occurrence, la détection et l’applicabilité de la sélection. Une observation
@@ -957,7 +971,10 @@ ligne peut conserver une confirmation applicable au contenu indexé.
 Les commandes éditoriales modifient seulement SQLite. La création avec une
 sélection, la fusion, la scission, la réaffectation, la dissociation et l’ignorance
 sont transactionnelles. L’interface confirme les opérations de masse et
-les suppressions. Le renommage conserve l’ancien nom, un alias peut être
+les suppressions. La fiche d’identité enregistre ensemble le prénom, le nom, le nom d’affichage,
+la date de naissance et les notes après confirmation. La comparaison des
+champs observés refuse un enregistrement obsolète. Le renommage conserve
+l’ancien nom, un alias peut être
 promu et retirer une association corrige une confirmation erronée.
 La migration 007 ajoute les redirections permanentes et le journal des
 fusions et scissions. La fusion conserve l’identité de destination, ses noms et

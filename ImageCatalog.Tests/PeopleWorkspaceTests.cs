@@ -41,7 +41,11 @@ internal static class PeopleWorkspaceTests
         store.SavePersonIdentity(unnamed, originalIdentity, editedIdentity, default);
         assert(store.ReadPersonIdentity(unnamed) == editedIdentity && store.SearchPeople("Élodie", null).Single().PersonId == unnamed,
             "The identity form saves structured Unicode fields and updates search.");
-        Reject(() => store.SavePersonIdentity(unnamed, originalIdentity, editedIdentity with { Notes = null }, default));
+        bool staleIdentityRejected = false;
+        try { store.SavePersonIdentity(unnamed, originalIdentity, editedIdentity with { Notes = null }, default); }
+        catch (IOException) { staleIdentityRejected = true; }
+        assert(staleIdentityRejected && store.ReadPersonIdentity(unnamed) == editedIdentity,
+            "A stale identity update cannot overwrite the saved fields.");
         store.SavePersonIdentity(unnamed, editedIdentity, originalIdentity, default);
         assert(store.ReadPersonIdentity(unnamed) == originalIdentity &&
             store.PersonNames(unnamed).Single().NameType == PersonNameType.Former,

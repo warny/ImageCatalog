@@ -3,7 +3,9 @@
 Les migrations [001](../ImageCatalog.Index/Migrations/001.sql) à
 [004](../ImageCatalog.Index/Migrations/004.sql) restent les définitions
 historiques. La [migration 005](../ImageCatalog.Index/Migrations/005.sql)
-définit le schéma courant. Les identifiants UUID occupent 16 octets en ordre
+définit les tables à clés UUID. Les migrations [006](../ImageCatalog.Index/Migrations/006.sql)
+et [007](../ImageCatalog.Index/Migrations/007.sql) portent le schéma courant à la
+version 7. Les identifiants UUID occupent 16 octets en ordre
 réseau RFC 9562. Les chemins
 relatifs suivent la casse native de l’OS. Les ticks de l’original et du XMP sont
 stockés indépendamment. Les dates de prise de vue EXIF n’acquièrent pas de fuseau.
@@ -20,6 +22,7 @@ erDiagram
         UUID_BLOB CatalogId PK
         integer Singleton UK
         integer SchemaVersion
+        integer CatalogPrefix
     }
     StorageRoot {
         UUID_BLOB StorageRootId PK
@@ -79,6 +82,17 @@ erDiagram
         UUID_BLOB FaceOccurrenceId FK
         integer ConfirmedContentVersion
     }
+    PersonMerge {
+        UUID_BLOB SourcePersonId PK,FK
+        UUID_BLOB TargetPersonId FK
+    }
+    PersonOperation {
+        UUID_BLOB OperationId PK
+        UUID_BLOB SourcePersonId FK
+        UUID_BLOB TargetPersonId FK
+        text BeforeJson
+        blob AfterHash
+    }
     Keyword {
         UUID_BLOB KeywordId PK
         text NormalizedName UK
@@ -95,6 +109,10 @@ erDiagram
         text Keywords
         text Persons
     }
+    Person ||--o| PersonMerge : "absorbée"
+    Person ||--o{ PersonMerge : "destination"
+    Person ||--o{ PersonOperation : "source"
+    Person ||--o{ PersonOperation : "destination"
     StorageRoot ||--o{ Photograph : contient
     Photograph ||--o{ Detection : versionne
     Detection o|--o| Photograph : "résultat courant"

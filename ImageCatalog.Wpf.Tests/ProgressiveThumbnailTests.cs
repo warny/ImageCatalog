@@ -14,6 +14,7 @@ internal static class ProgressiveThumbnailTests
     internal static async Task RunAsync(string root, Action<bool, string> assert)
     {
         CheckNas(root, assert);
+        CheckCrossDirectoryPreviews(root, assert);
         await CheckSharingAsync(assert);
         await CheckFallbackAsync(assert);
         await CheckStampAsync(assert);
@@ -31,6 +32,35 @@ internal static class ProgressiveThumbnailTests
         await CheckWindowsReevaluationAsync(assert);
         CheckCalculatedNames(assert);
         await CheckIndexWorkLimitAsync(assert);
+    }
+
+    /// <summary>Checks directory scoping and bounded index reuse with identical filenames.</summary>
+    private static void CheckCrossDirectoryPreviews(string root, Action<bool, string> assert)
+    {
+        using var provider = new CrossDirectoryThumbnailProvider<string>(ThumbnailProvidersConfiguration.Default.SubDirectories[0],
+            (stream, _, request, stamp, _) =>
+            {
+                using var reader = new StreamReader(stream);
+                return Result(request, reader.ReadToEnd(), ThumbnailSource.SubDirectoryCache) with { ExternalStamp = stamp };
+            });
+        ThumbnailRequest Create(int index)
+        {
+            string folder = Path.Combine(root, "cross-directory-preview", index.ToString());
+            string thumbnails = Directory.CreateDirectory(Path.Combine(folder, ".thumb")).FullName;
+            string original = Path.Combine(folder, "Café.JPG");
+            File.WriteAllText(original, "original");
+            File.SetLastWriteTimeUtc(original, DateTime.UtcNow.AddMinutes(-2));
+            File.WriteAllText(Path.Combine(thumbnails, "Café.JPG.jpg"), $"preview {index}");
+            return new(original, SourceStamp.Read(original));
+        }
+        var first = Create(0);
+        var second = Create(1);
+        var observed = provider.Read(first, default);
+        assert(observed?.Pixels == "preview 0" && provider.Read(second, default)?.Pixels == "preview 1" &&
+            provider.IsCurrent(observed), "Identical names resolve within their own catalog photograph folders");
+        foreach (var index in Enumerable.Range(2, 12)) provider.Read(Create(index), default);
+        assert(!provider.IsCurrent(observed!) && provider.Read(first, default)?.Pixels == "preview 0",
+            "The least-recent directory index can be replaced without serving previews from other folders");
     }
 
     /// <summary>Checks exact names, case collisions, staleness and bounded read-only disk access.</summary>

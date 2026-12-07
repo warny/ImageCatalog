@@ -225,7 +225,8 @@ Le [schéma](docs/catalogue-sqlite.md) et les
 
 ## Espace Personnes
 
-Ouvrez un catalogue, puis choisissez **Personnes** dans la barre d’outils.
+Ouvrez un catalogue, puis choisissez **Personnes** dans l’onglet **Accueil** du ruban. Le ruban de la
+fenêtre Personnes regroupe les commandes d’identité, d’association et d’indexation.
 Le répertoire affiche les portraits représentatifs, les noms et le nombre de
 photos distinctes. La recherche inclut les alias. Sélectionnez les visages avec
 Ctrl ou Maj pour les associer à une personne existante ou en créer une. Le
@@ -238,3 +239,9 @@ annulation. Le réglage **Détecter les visages pendant l’analyse** réutilise
 même indexeur avant la phase sémantique. Les modifications d’identité sont
 enregistrées dans SQLite. Les portraits déjà stockés restent accessibles
 lorsqu’un original se trouve sur un NAS indisponible.
+
+Dans la fiche photo, le zoom et les barres de défilement aident à examiner les
+visages. Les régions interactives apparaissent après vérification de l’aperçu
+de l’original. La liste des régions permet de sélectionner un visage lorsque
+des rectangles se chevauchent. Les miniatures NAS configurées sont utilisées
+pour les photos de différentes racines.
