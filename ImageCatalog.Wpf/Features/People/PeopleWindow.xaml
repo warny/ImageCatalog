@@ -72,7 +72,10 @@
       </WrapPanel>
      </StackPanel>
      <StackPanel DockPanel.Dock="Bottom" Margin="0,7,0,0">
-      <TextBlock x:Name="ActivePerson" FontWeight="SemiBold" Foreground="#334155"/>
+      <DockPanel>
+       <ContentControl x:Name="ActivePortrait" DockPanel.Dock="Left" ContentTemplate="{StaticResource Portrait}"/>
+       <TextBlock x:Name="ActivePerson" FontWeight="SemiBold" Foreground="#334155" VerticalAlignment="Center"/>
+      </DockPanel>
       <TextBlock Text="Ctrl et Maj étendent la sélection." Foreground="#475569"/>
      </StackPanel>
      <TabControl x:Name="Details" SelectionChanged="OnTabChanged">
@@ -90,7 +93,37 @@
         <WrapPanel DockPanel.Dock="Bottom"><CheckBox x:Name="HistoricalPhotos" Content="Inclure les associations historiques" Click="Refresh" VerticalAlignment="Center"/>
          <Button Content="‹ Précédentes" Tag="photos-" Click="Page"/><Button Content="Suivantes ›" Tag="photos+" Click="Page"/>
          <Button Content="Gérer les associations de cette photo" Tag="selected-photo" Click="SwitchScope"/></WrapPanel>
-        <ListBox x:Name="Photos" AutomationProperties.Name="Photographies associées" MouseDoubleClick="OpenAssociatedPhoto">
+        <WrapPanel DockPanel.Dock="Top">
+         <CheckBox x:Name="PhotoDetailsMode" Content="Vue détaillée" Checked="ChangePhotoMode" Unchecked="ChangePhotoMode" VerticalAlignment="Center"/>
+         <Label Content="Taille des miniatures" Target="{Binding ElementName=PhotoZoom}"/>
+         <Slider x:Name="PhotoZoom" Minimum="100" Maximum="300" Value="168" Width="140" ValueChanged="ChangePhotoLayout"
+                 AutomationProperties.Name="Zoom des photographies associées" VerticalAlignment="Center"/>
+         <TextBlock x:Name="SelectedPhotoLabel" Margin="6" VerticalAlignment="Center"/>
+        </WrapPanel>
+        <Grid>
+        <ListBox x:Name="PhotoGridRows" SizeChanged="ChangePhotoLayout" ScrollViewer.VerticalScrollBarVisibility="Visible"
+                 VirtualizingPanel.CacheLength="0" AutomationProperties.Name="Galerie des photographies associées">
+         <ListBox.ItemContainerStyle><Style TargetType="ListBoxItem">
+          <Setter Property="Focusable" Value="False"/><Setter Property="Padding" Value="0"/>
+          <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ListBoxItem"><ContentPresenter/></ControlTemplate></Setter.Value></Setter>
+         </Style></ListBox.ItemContainerStyle>
+         <ListBox.ItemTemplate><DataTemplate>
+          <ItemsControl ItemsSource="{Binding}">
+           <ItemsControl.ItemsPanel><ItemsPanelTemplate><StackPanel Orientation="Horizontal"/></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+           <ItemsControl.ItemTemplate><DataTemplate>
+            <Button Click="SelectPhotoTile" MouseDoubleClick="OpenPhotoTile" ToolTip="{Binding Location.AbsolutePath}"
+                    AutomationProperties.Name="{Binding Location.RelativePath}">
+             <StackPanel Width="{Binding PhotoTileWidth, RelativeSource={RelativeSource AncestorType=Window}, FallbackValue=150}">
+              <gallery:ThumbnailTile DataContext="{Binding Thumbnail}" Width="{Binding PhotoTileWidth, RelativeSource={RelativeSource AncestorType=Window}, FallbackValue=150}" PreviewHeight="{Binding PhotoTileHeight, RelativeSource={RelativeSource AncestorType=Window}, FallbackValue=112}"/>
+              <TextBlock Text="{Binding Location.RelativePath}" TextTrimming="CharacterEllipsis" MaxWidth="140"/>
+              <TextBlock Text="{Binding Label}" Foreground="#475569" TextWrapping="Wrap" MaxWidth="140"/>
+             </StackPanel>
+            </Button>
+           </DataTemplate></ItemsControl.ItemTemplate>
+          </ItemsControl>
+         </DataTemplate></ListBox.ItemTemplate>
+        </ListBox>
+        <ListBox x:Name="Photos" Visibility="Collapsed" SelectionChanged="SelectDetailedPhoto" AutomationProperties.Name="Photographies associées" MouseDoubleClick="OpenAssociatedPhoto">
          <ListBox.ItemTemplate><DataTemplate>
           <DockPanel Margin="4" ToolTip="{Binding Thumbnail.Hint}"><gallery:ThumbnailTile DockPanel.Dock="Left" DataContext="{Binding Thumbnail}" Width="126" PreviewHeight="80"/>
            <StackPanel VerticalAlignment="Center"><TextBlock Text="{Binding Location.RelativePath}" FontWeight="SemiBold"/>
@@ -99,6 +132,7 @@
           </DockPanel>
          </DataTemplate></ListBox.ItemTemplate>
         </ListBox>
+        </Grid>
        </DockPanel>
       </TabItem>
       <TabItem Header="Noms et alias">

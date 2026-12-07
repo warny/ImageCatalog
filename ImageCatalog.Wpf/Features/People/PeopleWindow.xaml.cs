@@ -37,6 +37,16 @@ public partial class PeopleWindow : Window
     private readonly List<Command> editCommands = [];
     private RibbonTab? personTools, faceTools, photoTools;
 
+    private PhotoRow? selectedPhoto;
+    private IReadOnlyList<PhotoRow> photoPage = [];
+    public static readonly DependencyProperty PhotoTileWidthProperty = DependencyProperty.Register(
+        nameof(PhotoTileWidth), typeof(double), typeof(PeopleWindow), new PropertyMetadata(168d));
+    public static readonly DependencyProperty PhotoTileHeightProperty = DependencyProperty.Register(
+        nameof(PhotoTileHeight), typeof(double), typeof(PeopleWindow), new PropertyMetadata(112d));
+
+    public double PhotoTileWidth => (double)GetValue(PhotoTileWidthProperty);
+    public double PhotoTileHeight => (double)GetValue(PhotoTileHeightProperty);
+
     /// <summary>Composes presentation with the validated store and starts an independent read session.</summary>
     internal PeopleWindow(CatalogWorkspaceViewModel catalog, CatalogStore store, FaceDetectionCache faces,
         FaceDetectionRestoreService restore, IErrorPresenter errors)
@@ -174,6 +184,9 @@ public partial class PeopleWindow : Window
             People.SelectedItem = null;
             Names.ItemsSource = null;
             Photos.ItemsSource = null;
+            photoPage = [];
+            SetSelectedPhoto(null);
+            ChangePhotoLayout(this, new RoutedEventArgs());
             if (category == FaceCategory.Person) Faces.SetPage([]);
             photoCursors.Clear();
             photoCursors.Add(0);
@@ -192,7 +205,7 @@ public partial class PeopleWindow : Window
             case "faces-": faceOffset = int.Max(0, faceOffset - PageSize); break;
             case "faces+": if (Faces.Count == PageSize) faceOffset += PageSize; break;
             case "photos-": if (photoCursors.Count > 1) photoCursors.RemoveAt(photoCursors.Count - 1); break;
-            case "photos+": if (Photos.Items.Count == PageSize) photoCursors.Add(nextPhotoCursor); break;
+            case "photos+": if (photoPage.Count == PageSize) photoCursors.Add(nextPhotoCursor); break;
         }
         UiTasks.Start(ReloadAsync, errors);
     }
@@ -203,7 +216,7 @@ public partial class PeopleWindow : Window
         string requested = (sender as Button)?.Tag as string ?? "anonymous";
         if (requested is "photo" or "selected-photo")
         {
-            Guid? chosen = requested == "selected-photo" ? (Photos.SelectedItem as PhotoRow)?.Location.PhotographId :
+            Guid? chosen = requested == "selected-photo" ? selectedPhoto?.Location.PhotographId :
                 Faces.SelectedFace?.Summary.PhotographId ?? photo;
             if (chosen is { } id) UiTasks.Start(() => ShowPhotoAsync(id), errors);
             else Status.Text = "Sélectionnez un visage ou une photographie.";
@@ -247,6 +260,53 @@ public partial class PeopleWindow : Window
         if (Photos.SelectedItem is PhotoRow row) UiTasks.Start(() => ShowPhotoAsync(row.Location.PhotographId), errors);
     }
 
+    /// <summary>Switches between the virtualized tile and detailed presentations.</summary>
+    private void ChangePhotoMode(object sender, RoutedEventArgs e)
+    {
+        if (Photos is null || PhotoGridRows is null) return;
+        bool detailed = PhotoDetailsMode.IsChecked == true;
+        Photos.Visibility = detailed ? Visibility.Visible : Visibility.Collapsed;
+        PhotoGridRows.Visibility = detailed ? Visibility.Collapsed : Visibility.Visible;
+        if (detailed) Photos.SelectedItem = selectedPhoto;
+    }
+
+    /// <summary>Reflows the photo page into bounded virtualized rows based on viewport and zoom.</summary>
+    private void ChangePhotoLayout(object sender, RoutedEventArgs e)
+    {
+        if (PhotoGridRows is null || PhotoZoom is null) return;
+        SetValue(PhotoTileWidthProperty, PhotoZoom.Value);
+        SetValue(PhotoTileHeightProperty, PhotoZoom.Value * 2 / 3);
+        double width = PhotoGridRows.ActualWidth - SystemParameters.VerticalScrollBarWidth - 10;
+        int columns = int.Max(1, (int)(width / (PhotoTileWidth + 26)));
+        PhotoGridRows.ItemsSource = photoPage.Chunk(columns).ToArray();
+    }
+
+    /// <summary>Captures the photograph selected in the detailed presentation.</summary>
+    private void SelectDetailedPhoto(object sender, SelectionChangedEventArgs e)
+    {
+        if (!publishing && VisibleTab == WorkspaceTab.Photos) SetSelectedPhoto(Photos.SelectedItem as PhotoRow);
+    }
+
+    /// <summary>Captures the photograph selected in the gallery before any edit.</summary>
+    private void SelectPhotoTile(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button { DataContext: PhotoRow chosen }) SetSelectedPhoto(chosen);
+    }
+
+    /// <summary>Opens the selected gallery tile in the photograph viewer.</summary>
+    private void OpenPhotoTile(object sender, MouseButtonEventArgs e)
+    {
+        if (sender is Button { DataContext: PhotoRow row }) UiTasks.Start(() => ShowPhotoAsync(row.Location.PhotographId), errors);
+    }
+
+    /// <summary>Keeps one stable photo selection across presentations and exposes it beside the zoom control.</summary>
+    private void SetSelectedPhoto(PhotoRow? row)
+    {
+        selectedPhoto = row;
+        SelectedPhotoLabel.Text = row?.Location.RelativePath ?? "";
+        RefreshEdits();
+    }
+
     /// <summary>Captures filters on the dispatcher and publishes only the latest asynchronous page.</summary>
     private async Task ReloadAsync()
     {
@@ -279,12 +339,19 @@ public partial class PeopleWindow : Window
                 People.ItemsSource = result.People;
                 People.SelectedItem = result.People.FirstOrDefault(row => row.Summary.PersonId == owner);
                 person = (People.SelectedItem as PersonRow)?.Summary;
-                ActivePerson.Text = person is null ? "Aucune personne sélectionnée" : $"Personne active · {new PersonRow(person).Label}";
+                ActivePortrait.Content = People.SelectedItem;
+                ActivePerson.Text = person is null ? "Aucune personne sélectionnée" :
+                    $"{new PersonRow(person).Label} · {person.PhotographCount} photo(s) courante(s) · {person.HistoricalPhotographCount} historique(s)";
                 if (tab == WorkspaceTab.Faces) Faces.SetPage(result.Faces);
                 CountPanel.Text = $"Personnes {result.Counts.People}  ·  Sans nom {result.Counts.Unnamed}\n" +
                     $"À identifier {result.Counts.AnonymousFaces}  ·  Ignorés {result.Counts.IgnoredFaces}";
                 Names.ItemsSource = result.Names;
-                Photos.ItemsSource = result.Photos;
+                var photoSelection = selectedPhoto?.Location.PhotographId;
+                photoPage = result.Photos;
+                Photos.ItemsSource = photoPage;
+                SetSelectedPhoto(photoPage.FirstOrDefault(row => row.Location.PhotographId == photoSelection));
+                Photos.SelectedItem = selectedPhoto;
+                ChangePhotoLayout(this, new RoutedEventArgs());
                 PhotoAssociations.ItemsSource = result.Associations;
                 var selectedRegions = ViewerFaces.SelectedItems.OfType<FaceRow>().Select(face => face.Summary.FaceOccurrenceId).ToHashSet();
                 ViewerFaces.ItemsSource = tab == WorkspaceTab.Viewer ? result.Faces : [];
@@ -391,7 +458,7 @@ public partial class PeopleWindow : Window
     private void RefreshEdits()
     {
         foreach (var command in editCommands) command.Refresh();
-        var context = VisibleTab == WorkspaceTab.Photos && Photos.SelectedItem is PhotoRow ||
+        var context = VisibleTab == WorkspaceTab.Photos && selectedPhoto is not null ||
             VisibleTab == WorkspaceTab.Viewer && photo.HasValue ? photoTools :
             VisibleTab == WorkspaceTab.Faces && Faces.SelectedFace is not null ? faceTools :
             People.SelectedItem is PersonRow ? personTools : null;

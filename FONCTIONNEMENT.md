@@ -944,6 +944,8 @@ nommées et anonymes, et montre le nombre de photos distinctes associées.
 L’écran des visages filtre les résultats par racine, chemin, historique et
 statut ignoré. La galerie transversale affiche les photos associées depuis
 toutes les racines, avec la distinction entre original disponible et indisponible.
+Elle propose des rangées virtualisées et une vue détaillée. Le zoom redimensionne
+les miniatures de la galerie. La sélection est commune aux deux modes.
 
 Les listes paginent leurs requêtes et recyclent les conteneurs. La galerie
 des visages virtualise des lignes de portraits carrés. Le zoom règle leur
