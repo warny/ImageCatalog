@@ -698,7 +698,7 @@ accompagnent le [script SQL versionné](ImageCatalog.Index/Migrations/001.sql).
 La création explicite réserve un nouveau fichier et installe le schéma initial
 dans une transaction. La base contient une seule ligne `CatalogInfo` avec
 `CatalogId` permanent. `application_id` identifie ImageCatalog et `user_version` correspond à la
-version enregistrée dans `CatalogInfo`. Le schéma courant est la version 6.
+version enregistrée dans `CatalogInfo`. Le schéma courant est la version 7.
 La [migration 002](ImageCatalog.Index/Migrations/002.sql) ajoute la révision
 relationnelle, l’état technique et la dépendance au compagnon. La
 [migration 003](ImageCatalog.Index/Migrations/003.sql) ajoute l’empreinte du
@@ -730,7 +730,7 @@ concordance des versions avant toute migration, puis vérifie la structure cible
 et l’intégrité dans la transaction avant de la valider. Les contrôles incluent
 `quick_check` et les clés étrangères.
 
-L’extension officielle est `.imc` et le contenu reste SQLite v6. WPF
+L’extension officielle est `.imc` et le contenu reste SQLite v7. WPF
 complète l’extension dans le dialogue de création. Le CLI la complète pour
 une nouvelle destination de création, de sauvegarde ou de restauration.
 L’ouverture accepte aussi `.sqlite`, `.sqlite3` et `.db`, sans tenir compte
@@ -951,7 +951,11 @@ sélection, la fusion, la scission, la réaffectation, la dissociation et l’ig
 sont transactionnelles. L’interface confirme les opérations de masse et
 les suppressions. Le renommage conserve l’ancien nom, un alias peut être
 promu et retirer une association corrige une confirmation erronée.
-La fusion conserve l’identité de destination, ses noms et ses liens existants.
+La migration 007 ajoute les redirections permanentes et le journal des
+fusions et scissions. La fusion conserve l’identité de destination, ses noms et
+ses liens existants. L’ancienne identité reste résoluble depuis le journal.
+La prévisualisation capture un instantané transactionnel. L’annulation d’une
+fusion compare son état résultant avant de restaurer les lignes d’origine.
 Elle transfère les autres liens, supprime les doublons de présence sur photo
 entière et privilégie la confirmation applicable à l’original courant.
 La scission crée une nouvelle identité et transfère uniquement les associations

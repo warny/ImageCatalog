@@ -33,3 +33,27 @@ public interface ICatalogPeopleEditor
     /// <summary>Sets or clears the representative occurrence of one person.</summary>
     void SetRepresentative(Guid personId, Guid? faceOccurrenceId);
 }
+
+/// <summary>Identifies an active person's editable profile and saved name history.</summary>
+public sealed record PersonMergeProfile(Guid PersonId, string? PrimaryName, string? BirthDate, string? Notes,
+    Guid? RepresentativeFaceOccurrenceId, IReadOnlyList<string> Names, int Photos, int Occurrences, int HistoricalAssociations);
+
+/// <summary>Captures a read-only decision sheet and optimistic token for a proposed merge.</summary>
+public sealed record PersonMergePreview(Guid CatalogId, int CatalogPrefix, PersonMergeProfile Source, PersonMergeProfile Target,
+    int SharedPhotos, int DistinctPhotos, int RedundantWholePhotos, string Reference)
+{
+    public bool BirthDateConflict => Source.BirthDate is not null && Target.BirthDate is not null && Source.BirthDate != Target.BirthDate;
+    public bool NotesConflict => Source.Notes is not null && Target.Notes is not null && Source.Notes != Target.Notes;
+    public bool PortraitConflict => Source.RepresentativeFaceOccurrenceId.HasValue && Target.RepresentativeFaceOccurrenceId.HasValue;
+}
+
+/// <summary>Lists the meaningful explicit choices for conflicting profile fields.</summary>
+public enum PersonMergeChoice { Source, Target, Combine }
+
+/// <summary>Groups the explicit decisions made from one preview.</summary>
+public sealed record PersonMergeDecisions(PersonMergeChoice? BirthDate = null, PersonMergeChoice? Notes = null,
+    PersonMergeChoice? Portrait = null);
+
+/// <summary>Lists a merge or split recorded in the catalog journal.</summary>
+public sealed record PersonOperationSummary(Guid OperationId, Guid SourcePersonId, Guid TargetPersonId,
+    bool IsSplit, long CreatedUtc, bool IsUndone);

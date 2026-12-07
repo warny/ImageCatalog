@@ -22,6 +22,7 @@ public sealed partial class CatalogStore : IPersonAssociationReader, IPersonAsso
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
         return Write((db, tx) =>
         {
+            RequirePerson(db, tx, personId);
             var id = identifiers.Next();
             if (primary)
             {
@@ -119,8 +120,9 @@ public sealed partial class CatalogStore : IPersonAssociationReader, IPersonAsso
         if (annotation.ExplicitPersonId is { } explicitId &&
             Scalar(db, null, "SELECT 1 FROM Person WHERE PersonId=$id", ("$id", Bytes(explicitId))) is not null)
         {
-            var known = PersonNames(explicitId).FirstOrDefault();
-            return [new(explicitId, known?.DisplayName ?? annotation.Name, known?.NameType ?? PersonNameType.Preferred, true)];
+            var resolved = ResolvePersonId(explicitId);
+            var known = PersonNames(resolved).FirstOrDefault();
+            return [new(resolved, known?.DisplayName ?? annotation.Name, known?.NameType ?? PersonNameType.Preferred, true)];
         }
         using var cmd = Command(db, null, """
             SELECT PersonId,DisplayName,NameType FROM PersonName WHERE NormalizedName=$key
@@ -176,6 +178,7 @@ public sealed partial class CatalogStore : IPersonAssociationReader, IPersonAsso
             throw StaleObservation();
         Write((db, tx) =>
         {
+            RequirePerson(db, tx, association.PersonId);
             var id = Bytes(association.PersonAssociationId);
             var person = Bytes(association.PersonId);
             var photo = Bytes(association.PhotographId);
@@ -219,9 +222,12 @@ public sealed partial class CatalogStore : IPersonAssociationReader, IPersonAsso
     }
 
     /// <summary>Sets or clears the representative occurrence with SQLite ownership enforcement.</summary>
-    public void SetRepresentative(Guid personId, Guid? faceOccurrenceId) => Write((db, tx) => Execute(db, tx,
-        "UPDATE Person SET RepresentativeFaceOccurrenceId=$face,ModifiedUtc=$now WHERE PersonId=$person",
-        ("$face", faceOccurrenceId is { } id ? Bytes(id) : null), ("$now", Now()), ("$person", Bytes(personId))));
+    public void SetRepresentative(Guid personId, Guid? faceOccurrenceId) => Write((db, tx) =>
+    {
+        RequirePerson(db, tx, personId);
+        return Execute(db, tx, "UPDATE Person SET RepresentativeFaceOccurrenceId=$face,ModifiedUtc=$now WHERE PersonId=$person",
+            ("$face", faceOccurrenceId is { } id ? Bytes(id) : null), ("$now", Now()), ("$person", Bytes(personId)));
+    });
 
     /// <summary>Changes only explicitly supplied associations and refreshes the affected photos atomically.</summary>
     private void ChangeAssociations(Guid? from, Guid? to, IReadOnlyList<Guid> ids, CancellationToken token) =>
@@ -231,6 +237,8 @@ public sealed partial class CatalogStore : IPersonAssociationReader, IPersonAsso
     private static void EditAssociations(SqliteConnection db, SqliteTransaction tx, Guid? from, Guid? to,
         IReadOnlyList<Guid> ids, CancellationToken token)
     {
+        if (to is { } receivingPerson) RequirePerson(db, tx, receivingPerson);
+        if (from is { } sendingPerson) RequirePerson(db, tx, sendingPerson);
         var affected = new HashSet<Guid>();
         foreach (var id in ids.Distinct())
         {

@@ -84,6 +84,31 @@ internal static class PeopleWorkspaceTests
             reopened.ListOccurrences(new(Anonymous: true)).Single().FaceOccurrenceId == left[0].FaceOccurrenceId,
             "Alias promotion, reassignment and dissociation persist without deleting the occurrence.");
 
+        var original = reopened.CreatePerson("1970-01-01", "Source");
+        var survivor = reopened.CreatePerson("1980-01-01", "Destination");
+        var final = reopened.CreatePersonWithFaces("Dernière identité", []);
+        reopened.AddPersonName(original, "Nom source", primary: true);
+        reopened.AddPersonName(survivor, "Nom destination", primary: true);
+        var preview = reopened.PreviewPersonMerge(original, survivor);
+        assert(preview.BirthDateConflict && preview.NotesConflict, "A merge preview exposes personal information conflicts.");
+        Reject(() => reopened.MergePeople(preview, new(), default));
+        var operation = reopened.MergePeople(preview, new(PersonMergeChoice.Source, PersonMergeChoice.Combine), default);
+        assert(reopened.ResolvePersonId(original) == survivor && !reopened.ListPeople().Any(row => row.PersonId == original) &&
+            reopened.PersonOperations(original).Single().OperationId == operation,
+            "An absorbed identity remains resolvable and visible through its journal.");
+        reopened.UndoPersonMerge(operation);
+        var restored = reopened.PreviewPersonMerge(original, survivor);
+        assert(restored.Source.Notes == "Source" && restored.Target.Notes == "Destination" &&
+            restored.Source.BirthDate == "1970-01-01" && reopened.ResolvePersonId(original) == original,
+            "An exact undo restores both original records.");
+        var committed = reopened.MergePeople(restored, new(PersonMergeChoice.Target, PersonMergeChoice.Combine), default);
+        reopened.AddPersonName(survivor, "Modifié après fusion");
+        Reject(() => reopened.UndoPersonMerge(committed));
+        var onward = reopened.PreviewPersonMerge(survivor, final);
+        reopened.MergePeople(onward, new(), default);
+        assert(reopened.ResolvePersonId(original) == final && reopened.ResolvePersonId(survivor) == final,
+            "Successive fusions resolve the two absorbed identities to the surviving identity.");
+
         /// <summary>Requires a rejected transactional request.</summary>
         static void Reject(Action operation)
         {

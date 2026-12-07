@@ -44,7 +44,8 @@ public sealed partial class CatalogStore : ICatalogPeopleReader
             SELECT p.PersonId,n.DisplayName,p.RepresentativeFaceOccurrenceId,
               (SELECT count(DISTINCT a.PhotographId) FROM PersonAssociation a WHERE a.PersonId=p.PersonId)
             FROM Person p LEFT JOIN PersonName n ON n.PersonId=p.PersonId AND n.IsPrimary=1
-            WHERE ($named IS NULL OR (n.PersonNameId IS NOT NULL)=$named)
+            WHERE NOT EXISTS(SELECT 1 FROM PersonMerge WHERE SourcePersonId=p.PersonId)
+            AND ($named IS NULL OR (n.PersonNameId IS NOT NULL)=$named)
             AND ($text IS NULL OR EXISTS (SELECT 1 FROM PersonName alias
                 WHERE alias.PersonId=p.PersonId AND instr(alias.NormalizedName,$text)>0))
             ORDER BY n.NormalizedName,p.PersonId LIMIT $limit OFFSET $offset

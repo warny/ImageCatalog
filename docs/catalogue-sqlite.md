@@ -319,3 +319,15 @@ qu’une transaction d’écriture bloque les modifications concurrentes.
 Le fichier voisin `*.avant-v*-*.sqlite` garde son ancien schéma. L’échec
 de la sauvegarde empêche la migration, et une erreur SQL entraîne son
 rollback.
+
+
+## Redirections et journal des personnes
+
+La migration 007 conserve les identités absorbées dans `Person`. La relation
+`PersonMerge` les redirige vers leur destination active. Une fusion ultérieure
+aplatit les références vers la destination nouvellement absorbée.
+`PersonOperation` retient l’état antérieur des identités, noms, associations
+et redirections, ainsi que l’empreinte de l’état résultant. Cette empreinte
+inclut l’applicabilité des confirmations. Une annulation exacte est autorisée
+tant que cet état correspond. L’historique conserve les valeurs des notes
+et dates avant tout choix et les confirmations redondantes.

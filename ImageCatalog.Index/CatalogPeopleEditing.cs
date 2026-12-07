@@ -49,70 +49,19 @@ public sealed partial class CatalogStore : ICatalogPeopleEditor
         if (associations.Count == 0) throw new InvalidOperationException("Sélectionnez les associations à déplacer.");
         RequirePerson(db, tx, source);
         var target = InsertPerson(db, tx, name);
+        var before = CaptureRelationship(db, tx, source, target);
         EditAssociations(db, tx, source, target, associations, default);
+        RecordRelationshipOperation(db, tx, source, target, split: true, before);
         return target;
     });
 
-    /// <summary>Merges a source into the surviving identity while retaining applicable whole-photo confirmations.</summary>
-    public void MergePeople(Guid source, Guid target) => Write((db, tx) =>
-    {
-        if (source == target) throw new InvalidOperationException("Choisissez deux personnes distinctes.");
-        RequirePerson(db, tx, source);
-        RequirePerson(db, tx, target);
-        var from = Bytes(source);
-        var to = Bytes(target);
-        var photos = new List<Guid>();
-        using (var command = Command(db, tx, "SELECT DISTINCT PhotographId FROM PersonAssociation WHERE PersonId IN ($from,$to)", [("$from", from), ("$to", to)]))
-        using (var rows = command.ExecuteReader())
-            while (rows.Read()) photos.Add(Id((byte[])rows[0]));
-        var representative = Scalar(db, tx, "SELECT RepresentativeFaceOccurrenceId FROM Person WHERE PersonId=$from", ("$from", from)) as byte[];
-        Execute(db, tx, "UPDATE Person SET RepresentativeFaceOccurrenceId=NULL WHERE PersonId=$from", ("$from", from));
-        Execute(db, tx, """
-            UPDATE PersonAssociation AS target SET ConfirmedContentVersion=(
-                SELECT source.ConfirmedContentVersion FROM PersonAssociation source
-                WHERE source.PersonId=$from AND source.PhotographId=target.PhotographId AND source.FaceOccurrenceId IS NULL
-            ),ModifiedUtc=$now
-            WHERE target.PersonId=$to AND target.FaceOccurrenceId IS NULL AND EXISTS(
-                SELECT 1 FROM PersonAssociation source JOIN Photograph p USING(PhotographId)
-                WHERE source.PersonId=$from AND source.PhotographId=target.PhotographId AND source.FaceOccurrenceId IS NULL
-                  AND source.ConfirmedContentVersion=p.ContentVersion
-            )
-            """, ("$from", from), ("$to", to), ("$now", Now()));
-        Execute(db, tx, """
-            DELETE FROM PersonAssociation AS source WHERE source.PersonId=$from AND source.FaceOccurrenceId IS NULL
-            AND EXISTS (SELECT 1 FROM PersonAssociation target WHERE target.PersonId=$to
-                AND target.PhotographId=source.PhotographId AND target.FaceOccurrenceId IS NULL)
-            """, ("$from", from), ("$to", to));
-        Execute(db, tx, "UPDATE PersonAssociation SET PersonId=$to,ModifiedUtc=$now WHERE PersonId=$from",
-            ("$from", from), ("$to", to), ("$now", Now()));
-        Execute(db, tx, """
-            UPDATE PersonName SET IsPrimary=0,NameType=1 WHERE PersonId=$from AND IsPrimary=1
-            AND EXISTS(SELECT 1 FROM PersonName WHERE PersonId=$to AND IsPrimary=1)
-            """, ("$from", from), ("$to", to));
-        Execute(db, tx, """
-            DELETE FROM PersonName AS source WHERE source.PersonId=$from AND source.IsPrimary=0
-            AND EXISTS (SELECT 1 FROM PersonName target WHERE target.PersonId=$to
-                AND target.DisplayName=source.DisplayName AND target.NameType=source.NameType
-                AND target.FirstName IS source.FirstName AND target.LastName IS source.LastName
-                AND target.ValidFrom IS source.ValidFrom AND target.ValidTo IS source.ValidTo)
-            """, ("$from", from), ("$to", to));
-        Execute(db, tx, "UPDATE PersonName SET PersonId=$to WHERE PersonId=$from", ("$from", from), ("$to", to));
-        Execute(db, tx, """
-            UPDATE Person SET RepresentativeFaceOccurrenceId=coalesce(RepresentativeFaceOccurrenceId,$face),
-                BirthDate=coalesce(BirthDate,(SELECT BirthDate FROM Person WHERE PersonId=$from)),
-                Notes=CASE WHEN Notes IS NULL THEN (SELECT Notes FROM Person WHERE PersonId=$from)
-                    WHEN (SELECT Notes FROM Person WHERE PersonId=$from) IS NULL THEN Notes
-                    ELSE Notes || char(10) || (SELECT Notes FROM Person WHERE PersonId=$from) END,ModifiedUtc=$now
-            WHERE PersonId=$to
-            """, ("$to", to), ("$from", from), ("$face", representative), ("$now", Now()));
-        Execute(db, tx, "DELETE FROM Person WHERE PersonId=$from", ("$from", from));
-        foreach (var photo in photos) RefreshSearch(db, tx, photo);
-        return true;
-    });
+    /// <summary>Convenience entry point for a merge with no ambiguous personal information.</summary>
+    public void MergePeople(Guid source, Guid target) => MergePeople(PreviewPersonMerge(source, target), new(), default);
 
     /// <summary>Promotes an existing name in place or removes an explicitly selected non-primary alias.</summary>
     public void EditPersonName(Guid person, Guid name, bool remove) => Write((db, tx) =>
     {
+        RequirePerson(db, tx, person);
         var owner = Bytes(person);
         var id = Bytes(name);
         if (remove)
@@ -139,6 +88,7 @@ public sealed partial class CatalogStore : ICatalogPeopleEditor
         ArgumentException.ThrowIfNullOrWhiteSpace(displayName);
         Write((db, tx) =>
         {
+            RequirePerson(db, tx, person);
             if (Execute(db, tx, """
                 UPDATE PersonName SET DisplayName=$name,NormalizedName=$key
                 WHERE PersonNameId=$id AND PersonId=$person AND IsPrimary=0
@@ -192,7 +142,7 @@ public sealed partial class CatalogStore : ICatalogPeopleEditor
     /// <summary>Rejects a missing person even when an operation has no associations.</summary>
     private static void RequirePerson(SqliteConnection db, SqliteTransaction tx, Guid person)
     {
-        if (Scalar(db, tx, "SELECT 1 FROM Person WHERE PersonId=$id", ("$id", Bytes(person))) is null)
+        if (Scalar(db, tx, "SELECT 1 FROM Person WHERE PersonId=$id AND NOT EXISTS(SELECT 1 FROM PersonMerge WHERE SourcePersonId=$id)", ("$id", Bytes(person))) is null)
             throw new InvalidOperationException("Personne introuvable.");
     }
 
