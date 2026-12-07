@@ -143,11 +143,21 @@ public sealed partial class CatalogStore : ICatalogPeopleEditor
     public void MergePeople(Guid source, Guid target) => MergePeople(PreviewPersonMerge(source, target), new(), default);
 
     /// <summary>Promotes an existing name in place or removes an explicitly selected non-primary alias.</summary>
-    public void EditPersonName(Guid person, Guid name, bool remove) => WritePeople((db, tx) =>
+    public void EditPersonName(Guid person, Guid name, bool remove) => EditPersonName(person, name, remove, null, default);
+
+    /// <summary>Promotes or removes a secondary name only if the selected fields are unchanged.</summary>
+    public void EditPersonName(Guid person, Guid name, bool remove, CatalogPersonName? observed, CancellationToken token) => WritePeople((db, tx) =>
     {
         RequirePerson(db, tx, person);
         var owner = Bytes(person);
         var id = Bytes(name);
+        if (observed is not null && Scalar(db, tx, """
+            SELECT 1 FROM PersonName WHERE PersonNameId=$id AND PersonId=$person
+            AND DisplayName=$name AND NameType=$kind AND IsPrimary=$primary
+            AND FirstName IS $first AND LastName IS $last AND ValidFrom IS $from AND ValidTo IS $to
+            """, ("$id", id), ("$person", owner), ("$name", observed.DisplayName), ("$kind", (int)observed.NameType),
+            ("$primary", observed.IsPrimary ? 1 : 0), ("$first", observed.FirstName), ("$last", observed.LastName),
+            ("$from", observed.ValidFrom), ("$to", observed.ValidTo)) is null) throw StaleObservation();
         if (remove)
         {
             if (Execute(db, tx, "DELETE FROM PersonName WHERE PersonId=$owner AND PersonNameId=$id AND IsPrimary=0",
@@ -164,7 +174,7 @@ public sealed partial class CatalogStore : ICatalogPeopleEditor
         TouchPerson(db, tx, person);
         RefreshPersonSearch(db, tx, person);
         return true;
-    }, _ => new(CatalogPeopleChangeKind.Name, [person], [], []));
+    }, _ => new(CatalogPeopleChangeKind.Name, [person], [], []), token);
 
     /// <inheritdoc />
     public void RenamePersonAlias(Guid person, Guid name, string displayName)

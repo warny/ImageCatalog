@@ -57,7 +57,7 @@ public sealed record ConfirmedPhotographContext(SourceStamp SourceStamp, IReadOn
 
 /// <summary>Summarizes a person without loading the representative image bytes.</summary>
 public sealed record CatalogPersonSummary(Guid PersonId, string? PrimaryName, Guid? RepresentativeFaceOccurrenceId,
-    long PhotographCount, long HistoricalPhotographCount = 0);
+    long PhotographCount, long HistoricalPhotographCount = 0, Guid? ExplicitRepresentativeFaceId = null, long OccurrenceCount = 0);
 
 /// <summary>Projects a face record with typed internal IDs and its separate portable XMP identifier.</summary>
 public sealed record CatalogOccurrenceSummary(Guid FaceOccurrenceId, Guid PhotographId, Guid DetectionId,
@@ -76,7 +76,7 @@ public sealed record CatalogStorageRoot(Guid StorageRootId, string RootPath, lon
 
 /// <summary>Resolves the indexed location and visual dimensions without accessing the original.</summary>
 public sealed record CatalogPhotographLocation(Guid PhotographId, Guid StorageRootId, string RelativePath,
-    string AbsolutePath, uint? Width, uint? Height, PhotographAvailability Availability, PersonPhotoAssociationState? AssociationState = null);
+    string AbsolutePath, uint? Width, uint? Height, PhotographAvailability Availability, PersonPhotoAssociationState? AssociationState = null, long ContentVersion = 0);
 
 /// <summary>Provides bounded read models for person and face interfaces without image data.</summary>
 public interface ICatalogPeopleReader

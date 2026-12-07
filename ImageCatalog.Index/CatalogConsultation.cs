@@ -23,13 +23,13 @@ public sealed partial class CatalogStore : ICatalogPeopleReader
     {
         using var db = Connect(readOnly: true);
         using var cmd = Command(db, null, """
-            SELECT p.StorageRootId,r.RootPath,p.RelativePath,p.Width,p.Height,p.Availability
+            SELECT p.StorageRootId,r.RootPath,p.RelativePath,p.Width,p.Height,p.Availability,p.ContentVersion
             FROM Photograph p JOIN StorageRoot r USING(StorageRootId) WHERE p.PhotographId=$id
             """, [("$id", Bytes(photographId))]);
         using var row = cmd.ExecuteReader();
         return !row.Read() ? null : new(photographId, Id((byte[])row[0]), row.GetString(2),
             System.IO.Path.Combine(row.GetString(1), row.GetString(2)), (uint?)Integer(row, 3), (uint?)Integer(row, 4),
-            (PhotographAvailability)row.GetInt32(5));
+            (PhotographAvailability)row.GetInt32(5), ContentVersion: row.GetInt64(6));
     }
 
     /// <inheritdoc />
@@ -65,7 +65,9 @@ public sealed partial class CatalogStore : ICatalogPeopleReader
                 WHERE a.PersonId=p.PersonId ORDER BY a.CreatedUtc,a.FaceOccurrenceId LIMIT 1)),
               (SELECT count(DISTINCT a.PhotographId) FROM ApplicablePersonAssociation a WHERE a.PersonId=p.PersonId),
               (SELECT count(DISTINCT a.PhotographId) FROM PersonAssociation a WHERE a.PersonId=p.PersonId AND NOT EXISTS (
-                 SELECT 1 FROM ApplicablePersonAssociation current WHERE current.PersonId=p.PersonId AND current.PhotographId=a.PhotographId))
+                 SELECT 1 FROM ApplicablePersonAssociation current WHERE current.PersonId=p.PersonId AND current.PhotographId=a.PhotographId)),
+              p.RepresentativeFaceOccurrenceId,
+              (SELECT count(*) FROM PersonAssociation a WHERE a.PersonId=p.PersonId AND a.FaceOccurrenceId IS NOT NULL)
             FROM Person p LEFT JOIN PersonName n ON n.PersonId=p.PersonId AND n.IsPrimary=1
             WHERE NOT EXISTS(SELECT 1 FROM PersonMerge WHERE SourcePersonId=p.PersonId)
             AND ($named IS NULL OR (n.PersonNameId IS NOT NULL)=$named)
@@ -78,7 +80,7 @@ public sealed partial class CatalogStore : ICatalogPeopleReader
         using var rows = cmd.ExecuteReader();
         var result = new List<CatalogPersonSummary>();
         while (rows.Read())
-            result.Add(new(Id((byte[])rows[0]), Text(rows, 1), rows.IsDBNull(2) ? null : Id((byte[])rows[2]), rows.GetInt64(3), rows.GetInt64(4)));
+            result.Add(new(Id((byte[])rows[0]), Text(rows, 1), rows.IsDBNull(2) ? null : Id((byte[])rows[2]), rows.GetInt64(3), rows.GetInt64(4), OptionalId(rows, 5), rows.GetInt64(6)));
         return result;
     }
 

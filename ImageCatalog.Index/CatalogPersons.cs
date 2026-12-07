@@ -17,12 +17,15 @@ public sealed partial class CatalogStore : IPersonAssociationReader, IPersonAsso
 
     /// <summary>Adds a variant or replaces the primary name while retaining its predecessor.</summary>
     public Guid AddPersonName(Guid personId, string name, PersonNameType kind = PersonNameType.Alias, bool primary = false,
-        string? firstName = null, string? lastName = null, string? validFrom = null, string? validTo = null)
+        string? firstName = null, string? lastName = null, string? validFrom = null, string? validTo = null,
+        PersonIdentity? observedIdentity = null, CancellationToken token = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
         return WritePeople((db, tx) =>
         {
             RequirePerson(db, tx, personId);
+            if (observedIdentity is not null && ReadIdentity(db, tx, personId) != observedIdentity)
+                throw StaleObservation();
             var id = identifiers.Next();
             if (primary)
             {
@@ -49,7 +52,7 @@ public sealed partial class CatalogStore : IPersonAssociationReader, IPersonAsso
             TouchPerson(db, tx, personId);
             RefreshPersonSearch(db, tx, personId);
             return id;
-        }, _ => new(CatalogPeopleChangeKind.Name, [personId], [], []));
+        }, _ => new(CatalogPeopleChangeKind.Name, [personId], [], []), token);
     }
 
     /// <summary>Lists all names in stable order without merging namesakes.</summary>
@@ -158,16 +161,23 @@ public sealed partial class CatalogStore : IPersonAssociationReader, IPersonAsso
     }
 
     /// <summary>Confirms a whole photograph using a catalog-generated identifier for a new association.</summary>
-    public async Task ConfirmWholePhotographAsync(Guid photographId, Guid personId, CancellationToken token)
+    public Task ConfirmWholePhotographAsync(Guid photographId, Guid personId, CancellationToken token) =>
+        ConfirmWholePhotographAsync(photographId, personId, null, token);
+
+    /// <summary>Confirms the photograph only if the displayed content version is unchanged.</summary>
+    public async Task ConfirmWholePhotographAsync(Guid photographId, Guid personId, long? observedContentVersion, CancellationToken token)
     {
         var entries = await ReadAsync(photographId, token);
         var existing = entries.FirstOrDefault(entry => entry.PersonId == personId && entry.FaceOccurrenceId is null);
-        if (existing?.AppliesToCurrentContent == true) return;
-        await ConfirmAsync(existing ?? new(identifiers.Next(), photographId, personId, null), token);
+        if (existing?.AppliesToCurrentContent == true && (observedContentVersion is null || existing.Expectation?.ContentVersion == observedContentVersion)) return;
+        await ConfirmAsync(existing ?? new(identifiers.Next(), photographId, personId, null), observedContentVersion, token);
     }
 
     /// <inheritdoc />
-    public Task ConfirmAsync(ConfirmedPersonAssociation association, CancellationToken token)
+    public Task ConfirmAsync(ConfirmedPersonAssociation association, CancellationToken token) => ConfirmAsync(association, null, token);
+
+    /// <summary>Confirms an association against the original version captured by the editor when supplied.</summary>
+    private Task ConfirmAsync(ConfirmedPersonAssociation association, long? observedContentVersion, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
         var face = association.FaceOccurrenceId is { } occurrence ? Bytes(Guid.Parse(occurrence)) : null;
@@ -188,6 +198,7 @@ public sealed partial class CatalogStore : IPersonAssociationReader, IPersonAsso
                 contentVersion = Scalar(db, tx, """
                     SELECT ContentVersion FROM Photograph WHERE PhotographId=$photo AND Availability=0 AND ContentVerificationPending=0
                     """, ("$photo", photo)) as long? ?? throw StaleObservation();
+                if (observedContentVersion is { } version && contentVersion != version) throw StaleObservation();
                 if (Execute(db, tx, """
                     UPDATE PersonAssociation SET ConfirmedContentVersion=$version,ConfirmedUtc=$now,ModifiedUtc=$now
                     WHERE PersonAssociationId=$id AND PersonId=$person AND PhotographId=$photo AND FaceOccurrenceId IS NULL
@@ -221,12 +232,21 @@ public sealed partial class CatalogStore : IPersonAssociationReader, IPersonAsso
     }
 
     /// <summary>Sets or clears the representative occurrence with SQLite ownership enforcement.</summary>
-    public void SetRepresentative(Guid personId, Guid? faceOccurrenceId) => WritePeople((db, tx) =>
+    public void SetRepresentative(Guid personId, Guid? faceOccurrenceId) =>
+        SetRepresentative(personId, faceOccurrenceId, null, false, default);
+
+    /// <summary>Changes the representative only if the explicit choice still matches the displayed record.</summary>
+    public void SetRepresentative(Guid personId, Guid? faceOccurrenceId, Guid? expected, bool checkExpected, CancellationToken token) => WritePeople((db, tx) =>
     {
         RequirePerson(db, tx, personId);
+        if (checkExpected)
+        {
+            var current = Scalar(db, tx, "SELECT RepresentativeFaceOccurrenceId FROM Person WHERE PersonId=$id", ("$id", Bytes(personId)));
+            if ((current is byte[] key ? Id(key) : (Guid?)null) != expected) throw StaleObservation();
+        }
         return Execute(db, tx, "UPDATE Person SET RepresentativeFaceOccurrenceId=$face,ModifiedUtc=$now WHERE PersonId=$person",
             ("$face", faceOccurrenceId is { } id ? Bytes(id) : null), ("$now", Now()), ("$person", Bytes(personId)));
-    }, _ => new(CatalogPeopleChangeKind.Portrait, [personId], [], faceOccurrenceId is { } face ? [face] : []));
+    }, _ => new(CatalogPeopleChangeKind.Portrait, [personId], [], faceOccurrenceId is { } face ? [face] : []), token);
 
     /// <summary>Changes only explicitly supplied associations and refreshes the affected photos atomically.</summary>
     private void ChangeAssociations(Guid? from, Guid? to, IReadOnlyList<Guid> ids, CancellationToken token) =>

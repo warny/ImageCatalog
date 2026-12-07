@@ -38,6 +38,7 @@ public partial class PeopleWindow : Window
     private RibbonTab? personTools, faceTools, photoTools;
 
     private PhotoRow? selectedPhoto;
+    private long? viewedContentVersion;
     private IReadOnlyList<PhotoRow> photoPage = [];
     public static readonly DependencyProperty PhotoTileWidthProperty = DependencyProperty.Register(
         nameof(PhotoTileWidth), typeof(double), typeof(PeopleWindow), new PropertyMetadata(168d));
@@ -113,6 +114,7 @@ public partial class PeopleWindow : Window
     private Task ShowPhotoAsync(Guid id)
     {
         photo = id;
+        viewedContentVersion = null;
         faceOffset = 0;
         HistoryFilter.SelectedIndex = 2;
         IgnoredFilter.SelectedIndex = 2;
@@ -120,14 +122,17 @@ public partial class PeopleWindow : Window
     }
 
     /// <summary>Coalesces committed edits and index updates into one refresh of the current page.</summary>
-    private void OnPeopleChanged(CatalogPeopleChange change) => Dispatcher.BeginInvoke(() =>
+    private void OnPeopleChanged(CatalogPeopleChange change)
     {
-        if (lifetime.IsCancellationRequested) return;
         if (change.Kind == CatalogPeopleChangeKind.Portrait)
             foreach (var face in change.FaceOccurrenceIds) workspace.Portraits.Invalidate(face);
-        refreshTimer.Stop();
-        refreshTimer.Start();
-    });
+        Dispatcher.BeginInvoke(() =>
+        {
+            if (lifetime.IsCancellationRequested) return;
+            refreshTimer.Stop();
+            refreshTimer.Start();
+        });
+    }
 
     /// <summary>Loads newly visible projections only for a deliberate tab change.</summary>
     private void OnTabChanged(object sender, SelectionChangedEventArgs e)
@@ -341,7 +346,7 @@ public partial class PeopleWindow : Window
                 person = (People.SelectedItem as PersonRow)?.Summary;
                 ActivePortrait.Content = People.SelectedItem;
                 ActivePerson.Text = person is null ? "Aucune personne sélectionnée" :
-                    $"{new PersonRow(person).Label} · {person.PhotographCount} photo(s) courante(s) · {person.HistoricalPhotographCount} historique(s)";
+                    $"{new PersonRow(person).Label} · {person.PhotographCount} photo(s) courante(s) · {person.HistoricalPhotographCount} historique(s) · {person.OccurrenceCount} visage(s)";
                 if (tab == WorkspaceTab.Faces) Faces.SetPage(result.Faces);
                 CountPanel.Text = $"Personnes {result.Counts.People}  ·  Sans nom {result.Counts.Unnamed}\n" +
                     $"À identifier {result.Counts.AnonymousFaces}  ·  Ignorés {result.Counts.IgnoredFaces}";
@@ -357,6 +362,7 @@ public partial class PeopleWindow : Window
                 ViewerFaces.ItemsSource = tab == WorkspaceTab.Viewer ? result.Faces : [];
                 foreach (var face in result.Faces.Where(face => selectedRegions.Contains(face.Summary.FaceOccurrenceId)))
                     ViewerFaces.SelectedItems.Add(face);
+                viewedContentVersion = result.FocusedPhoto?.Location.ContentVersion;
                 AssociationPreview.SetPhoto(result.FocusedPhoto, result.ViewerGeometry, tab == WorkspaceTab.Viewer ? result.Faces : []);
                 nextPhotoCursor = result.NextCursor;
                 ScopeTitle.Text = tab == WorkspaceTab.Viewer ? result.FocusedPhoto?.Location.RelativePath ?? "Photographie" :
@@ -474,12 +480,13 @@ public partial class PeopleWindow : Window
             "create" => true,
             "rename" or "identity" or "merge" or "merge-history" or "alias" or "clear-portrait" => personSelected,
             "promote" or "remove-name" or "edit-alias" => VisibleTab == WorkspaceTab.Names && Names.SelectedItem is CatalogPersonName { IsPrimary: false },
-            "whole" => VisibleTab == WorkspaceTab.Viewer && photo.HasValue && personSelected,
+            "whole" => VisibleTab == WorkspaceTab.Viewer && photo.HasValue && viewedContentVersion.HasValue && personSelected,
             "photo-dissociate" or "photo-reassign" => VisibleTab == WorkspaceTab.Viewer && PhotoAssociations.SelectedItems.Count > 0,
             "create-attach" or "attach" => faces.Length > 0 && faces.All(face => face.Summary.CanAssociate),
             "ignore" => faces.Length > 0 && faces.All(face => face.Summary is { IsIgnored: false, PersonId: null }),
             "restore" => faces.Length > 0 && faces.All(face => face.Summary.IsIgnored),
-            "representative" => faces is [{ Summary.PersonId: not null }],
+            "representative" => People.SelectedItem is PersonRow selectedPerson && faces is [var representative] &&
+                                representative.Summary.PersonId == selectedPerson.Summary.PersonId,
             "repair-portrait" => faces.Length == 1,
             "dissociate" or "reassign" => faces.Length > 0 && faces.All(face => face.Summary.Expectation is not null),
             "split" => personSelected && People.SelectedItem is PersonRow owner && faces.Length > 0 &&
@@ -550,10 +557,12 @@ public partial class PeopleWindow : Window
         var links = operation.StartsWith("photo-", StringComparison.Ordinal)
             ? PhotoAssociations.SelectedItems.OfType<AssociationRow>().Select(row => row.Association.Expectation).OfType<PersonAssociationExpectation>().ToArray()
             : selected.Select(face => face.Expectation).OfType<PersonAssociationExpectation>().ToArray();
-        Guid? owner = (People.SelectedItem as PersonRow)?.Summary.PersonId;
+        var selectedOwner = (People.SelectedItem as PersonRow)?.Summary;
+        Guid? owner = selectedOwner?.PersonId;
         Guid? target = null;
         var name = Names.SelectedItem as CatalogPersonName;
         var currentPhoto = photo;
+        var observedPhoto = viewedContentVersion;
         if (operation is "attach" or "reassign" or "photo-reassign" or "merge")
         {
             if (operation == "merge" && owner is null) { Status.Text = "Sélectionnez la personne source."; return; }
@@ -604,12 +613,25 @@ public partial class PeopleWindow : Window
         if (operation is "create-attach" or "attach" or "ignore" or "restore" && faces.Length == 0 ||
             operation is "split" or "reassign" or "dissociate" or "photo-dissociate" or "photo-reassign" && links.Length == 0)
         { Status.Text = "Sélectionnez au moins un élément compatible."; return; }
+        PersonIdentity? observedIdentity = null;
+        if (operation == "rename" && owner is { } renameOwner)
+        {
+            var token = lifetime.Token;
+            observedIdentity = await Task.Run(() => workspace.Store.ReadPersonIdentity(renameOwner), token);
+            if (token.IsCancellationRequested) return;
+            if (observedIdentity.DisplayName != selectedOwner?.PrimaryName)
+            {
+                await ReloadAsync();
+                Status.Text = "Le nom principal a changé. Vérifiez la personne puis relancez le renommage.";
+                return;
+            }
+        }
         string? text = null;
         if (operation is "create" or "create-attach" or "split" or "rename")
         {
             var input = new PersonNameDialog("Nom de la personne",
                 operation is "create" or "create-attach" or "split",
-                operation == "rename" ? person?.PrimaryName : null) { Owner = this };
+                observedIdentity?.DisplayName) { Owner = this };
             if (input.ShowDialog() != true) return;
             text = input.Value;
         }
@@ -618,7 +640,7 @@ public partial class PeopleWindow : Window
             await Task.Run(() => workspace.Store.RepairPortraitAsync(faces[0], new ImageCatalog.Faces.FacePreviewExtractor(), lifetime.Token), lifetime.Token);
             return;
         }
-        var changes = workspace.PrepareEdit(operation, operation == "attach" ? target : owner, target, currentPhoto, name, text, faces, links, selected, lifetime.Token);
+        var changes = workspace.PrepareEdit(operation, operation == "attach" ? target : owner, target, currentPhoto, name, text, faces, links, selected, selectedOwner?.ExplicitRepresentativeFaceId, observedPhoto, observedIdentity, lifetime.Token);
         if (changes is null) { Status.Text = "Complétez la sélection et choisissez une personne si nécessaire."; return; }
         if (operation is "merge" or "split" or "dissociate" or "photo-dissociate" or "remove-name" or "ignore" or "reassign" or "photo-reassign" ||
             faces.Length > 1 && operation is "attach" or "create-attach" or "restore")

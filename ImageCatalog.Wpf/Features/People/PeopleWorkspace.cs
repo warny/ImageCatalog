@@ -133,7 +133,7 @@ internal sealed class PeopleWorkspace : ViewModel, IDisposable
 
     /// <summary>Builds a transaction request only when its required selections are present.</summary>
     internal Func<Guid?>? PrepareEdit(string operation, Guid? owner, Guid? target, Guid? photo,
-        CatalogPersonName? name, string? text, Guid[] faces, PersonAssociationExpectation[] links, CatalogOccurrenceSummary[] selected, CancellationToken token)
+        CatalogPersonName? name, string? text, Guid[] faces, PersonAssociationExpectation[] links, CatalogOccurrenceSummary[] selected, Guid? observedPortrait, long? observedPhoto, PersonIdentity? observedIdentity, CancellationToken token)
     {
         return operation switch
         {
@@ -141,37 +141,32 @@ internal sealed class PeopleWorkspace : ViewModel, IDisposable
             "create-attach" => () => Store.CreatePersonWithFaces(text, faces, selected, token),
             "attach" when owner is { } id => Wrap(() => Store.AssociateFaces(id, faces, selected, token)),
             "rename" when owner is { } id && !string.IsNullOrWhiteSpace(text) =>
-                Wrap(() => Store.AddPersonName(id, text, primary: true)),
+                Wrap(() => Store.AddPersonName(id, text, primary: true, observedIdentity: observedIdentity, token: token)),
             "promote" or "remove-name" when name is not null =>
-                Wrap(() => Editor.EditPersonName(name.PersonId, name.PersonNameId, operation == "remove-name")),
+                Wrap(() => Store.EditPersonName(name.PersonId, name.PersonNameId, operation == "remove-name", name, token)),
             "ignore" or "restore" => Wrap(() => Store.SetFacesIgnored(faces, operation == "ignore", selected, token)),
-            _ => PrepareRelationshipEdit(operation, owner, target, photo, text, links, selected, token)
+            _ => PrepareRelationshipEdit(operation, owner, target, photo, text, links, selected, observedPortrait, observedPhoto, token)
         };
     }
 
     /// <summary>Builds edits for ownership, representatives and confirmations.</summary>
     private Func<Guid?>? PrepareRelationshipEdit(string operation, Guid? owner, Guid? target, Guid? photo,
-        string? text, PersonAssociationExpectation[] links, CatalogOccurrenceSummary[] selected, CancellationToken token) => operation switch
+        string? text, PersonAssociationExpectation[] links, CatalogOccurrenceSummary[] selected, Guid? observedPortrait, long? observedPhoto, CancellationToken token) => operation switch
     {
         "merge" when owner is { } from && target is { } to && from != to => () => { Editor.MergePeople(from, to); return to; },
         "split" when owner is { } from => () => Store.SplitPerson(from, text, NewChange(links, null), token),
         "reassign" or "photo-reassign" when target is { } to => Wrap(() => Store.ChangePeopleAssociations(NewChange(links, to), token)),
         "dissociate" or "photo-dissociate" => Wrap(() => Store.ChangePeopleAssociations(NewChange(links, null), token)),
-        "clear-portrait" when owner is { } id => Wrap(() => Editor.SetRepresentative(id, null)),
-        "representative" when selected is [{ PersonId: { } id } face] => Wrap(() => Editor.SetRepresentative(id, face.FaceOccurrenceId)),
-        "whole" when photo is { } photograph && owner is { } id => Wrap(() => ConfirmPhotograph(photograph, id)),
+        "clear-portrait" when owner is { } id => Wrap(() => Store.SetRepresentative(id, null, observedPortrait, true, token)),
+        "representative" when selected is [{ PersonId: { } id } face] => Wrap(() => Store.SetRepresentative(id, face.FaceOccurrenceId, observedPortrait, true, token)),
+        "whole" when photo is { } photograph && owner is { } id && observedPhoto is { } version =>
+            Wrap(() => Store.ConfirmWholePhotographAsync(photograph, id, version, token).GetAwaiter().GetResult()),
         _ => null
     };
 
     /// <summary>Associates selected baselines with this window’s validated database identity.</summary>
     private PersonAssociationChange NewChange(PersonAssociationExpectation[] links, Guid? target) =>
         new(new(Store.CatalogId, Store.CatalogPrefix), links, target);
-
-    /// <summary>Reconfirms a suspended whole-photo association using its existing identity.</summary>
-    private void ConfirmPhotograph(Guid photo, Guid person)
-    {
-        Store.ConfirmWholePhotographAsync(photo, person, default).GetAwaiter().GetResult();
-    }
 
     /// <summary>Adapts a write that does not change the selected identity.</summary>
     private static Func<Guid?> Wrap(Action action) => () => { action(); return null; };

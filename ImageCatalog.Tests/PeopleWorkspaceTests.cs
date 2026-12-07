@@ -59,6 +59,15 @@ internal static class PeopleWorkspaceTests
             store.SearchPeople("Lili", null).Single().PersonId == unnamed,
             "An edited name variant preserves its ID, searchable Unicode and optional validity.");
 
+        var seen = store.ListOccurrences(new(Anonymous: true)).Single();
+        store.SetFacesIgnored([seen.FaceOccurrenceId], true);
+        bool staleFaceRejected = false;
+        try { store.CreatePersonWithFaces("Sélection périmée", [seen.FaceOccurrenceId], [seen], default); }
+        catch (IOException) { staleFaceRejected = true; }
+        assert(staleFaceRejected && store.SearchPeople("Sélection périmée", null).Count == 0,
+            "Stale face selection cannot create a person after another operation changes review status.");
+        store.SetFacesIgnored([seen.FaceOccurrenceId], false);
+
         Reject(() => store.CreatePersonWithFaces("À annuler", [left[1].FaceOccurrenceId, left[0].FaceOccurrenceId]));
         assert(store.SearchPeople("À annuler", null).Count == 0 &&
             store.ListOccurrences(new(Anonymous: true)).Single().FaceOccurrenceId == left[1].FaceOccurrenceId,
