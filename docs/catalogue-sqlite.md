@@ -349,3 +349,26 @@ et redirections, ainsi que l’empreinte de l’état résultant. Cette empreint
 inclut l’applicabilité des confirmations. Une annulation exacte est autorisée
 tant que cet état correspond. L’historique conserve les valeurs des notes
 et dates avant tout choix et les confirmations redondantes.
+
+### Revue des visages et modifications depuis WPF
+
+La file d’identification et son compteur portent sur les occurrences de la
+détection courante dont la continuité est établie, sans association et sans
+statut ignoré. Une consultation générale peut afficher explicitement les
+occurrences en attente de vérification. La file d’identification parcourt les
+photographies dans l’ordre des lignes et utilise l’index de détection existant.
+Les associations sont recherchées par l’index unique de l’occurrence.
+
+Les modifications WPF transmettent la référence observée de la sélection.
+Elle porte selon l’action sur l’état de l’occurrence, le nom sélectionné, le
+portrait explicite ou la version du contenu affichée. Les méthodes historiques
+utilisables sans observation contrôlent leurs préconditions dans la transaction
+sur l’état alors disponible. Après annulation d’une fusion, les observateurs
+reçoivent les identités rétablies, les redirections sources et les photos et
+occurrences liées. La notification intervient après le commit.
+
+Le benchmark `--people-workspace-benchmark --large-only` crée un catalogue
+local de 50 000 photographies, 150 000 occurrences et 5 000 personnes. Le
+peuplement de ce scénario est relationnel et ne nécessite ni originaux ni
+XMP. Le test mesure ensuite les consultations et transactions publiques du
+catalogue et affiche le plan de la file de revue représentative.
