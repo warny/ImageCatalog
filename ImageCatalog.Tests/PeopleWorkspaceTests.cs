@@ -137,11 +137,11 @@ internal static class PeopleWorkspaceTests
         {
             if (change.Kind != CatalogPeopleChangeKind.MergeUndone) return;
             undoNotice = change;
-            restoredAtNotification = reopened.ResolvePersonId(source) == source;
+            restoredAtNotification = reopened.ResolvePersonId(original) == original;
         };
         reopened.UndoPersonMerge(operation);
         assert(restoredAtNotification && undoNotice is not null &&
-            undoNotice.PersonIds.Contains(source) && undoNotice.PersonIds.Contains(destination),
+            undoNotice.PersonIds.Contains(original) && undoNotice.PersonIds.Contains(survivor),
             "Undo notifies both identities only after the redirects have been restored.");
         var restored = reopened.PreviewPersonMerge(original, survivor);
         assert(restored.Source.Notes == "Source" && restored.Target.Notes == "Destination" &&
