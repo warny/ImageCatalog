@@ -33,6 +33,8 @@ public partial class PeopleWindow : Window
     private bool publishing;
     private bool editing;
     private readonly List<Command> editCommands = [];
+    private readonly PeopleCountsService<(long People, long Unnamed, long AnonymousFaces, long IgnoredFaces)> counts;
+    private readonly System.Windows.Threading.DispatcherTimer countTimer = new() { Interval = TimeSpan.FromMilliseconds(350) };
     private RibbonTab? personTools, faceTools, photoTools;
 
     private PhotoRow? selectedPhoto;
@@ -52,6 +54,7 @@ public partial class PeopleWindow : Window
     {
         this.errors = errors;
         workspace = new(store, catalog, faces, restore);
+        counts = new(store.PeopleCounts);
         InitializeComponent();
         DataContext = workspace;
         ConfigureRibbon();
@@ -66,11 +69,18 @@ public partial class PeopleWindow : Window
             refreshTimer.Stop();
             if (Workspace.IsEnabled) UiTasks.Start(ReloadAsync, errors);
         };
+        countTimer.Tick += (_, _) =>
+        {
+            if (workspace.IsIndexing) return;
+            countTimer.Stop();
+            UiTasks.Start(RefreshCountsAsync, errors);
+        };
         store.PeopleChanged += OnPeopleChanged;
         Loaded += (_, _) => UiTasks.Start(InitializeAsync, errors);
         Closed += (_, _) =>
         {
             refreshTimer.Stop();
+            countTimer.Stop();
             store.PeopleChanged -= OnPeopleChanged;
             reads.Dispose();
             lifetime.Cancel();
@@ -83,6 +93,7 @@ public partial class PeopleWindow : Window
     /// <summary>Reads registered roots and shows the initial page.</summary>
     private async Task InitializeAsync()
     {
+        UiTasks.Start(RefreshCountsAsync, errors);
         var roots = await Task.Run(() => workspace.Store.ListStorageRoots(limit: 1000), lifetime.Token);
         if (lifetime.IsCancellationRequested) return;
         RootFilter.ItemsSource = new[] { new RootRow(null, "Toutes les racines") }
@@ -91,15 +102,28 @@ public partial class PeopleWindow : Window
         await ReloadAsync();
     }
 
+    /// <summary>Shows pending counts separately and retains the last valid values while refreshing.</summary>
+    private Task RefreshCountsAsync() => counts.RefreshAsync((value, loading) =>
+    {
+        string summary = value is { } known
+            ? $"Personnes {known.People}  ·  Sans nom {known.Unnamed}\nÀ identifier {known.AnonymousFaces}  ·  Ignorés {known.IgnoredFaces}"
+            : "Compteurs indisponibles";
+        CountPanel.Text = loading ? value.HasValue ? summary + "\nActualisation…" : "Calcul des compteurs…" : summary;
+    }, lifetime.Token);
+
     /// <summary>Opens the association scope for an image already available in the main gallery.</summary>
     internal async Task OpenPhotoAsync(string path)
     {
+        refreshTimer.Stop();
+        InvalidateNavigation();
+        long navigation = reads.NavigationGeneration;
         try
         {
             var id = await Task.Run(() => workspace.Store.FindPhotographId(path), lifetime.Token);
-            if (lifetime.IsCancellationRequested) return;
+            if (lifetime.IsCancellationRequested || reads.NavigationGeneration != navigation) return;
             if (id is null)
             {
+                await ReloadAsync();
                 Status.Text = "Cette photo doit d’abord être indexée dans le catalogue.";
                 return;
             }
@@ -129,6 +153,12 @@ public partial class PeopleWindow : Window
             if (lifetime.IsCancellationRequested) return;
             refreshTimer.Stop();
             refreshTimer.Start();
+            if (change.Kind is not CatalogPeopleChangeKind.Portrait)
+            {
+                counts.Invalidate();
+                countTimer.Stop();
+                countTimer.Start();
+            }
         });
     }
 
@@ -136,7 +166,10 @@ public partial class PeopleWindow : Window
     private void OnTabChanged(object sender, SelectionChangedEventArgs e)
     {
         if (IsLoaded && ReferenceEquals(e.OriginalSource, Details) && !publishing)
+        {
+            InvalidateNavigation();
             UiTasks.Start(ReloadAsync, errors);
+        }
     }
 
     /// <summary>Debounces the name search and invalidates the preceding query immediately.</summary>
@@ -144,8 +177,8 @@ public partial class PeopleWindow : Window
     {
         if (!IsLoaded) return;
         peopleOffset = 0;
+        InvalidateNavigation();
         ClearDirectorySelection();
-        reads.Cancel();
         refreshTimer.Stop();
         refreshTimer.Start();
     }
@@ -154,6 +187,13 @@ public partial class PeopleWindow : Window
     private void Refresh(object sender, RoutedEventArgs e)
     {
         refreshTimer.Stop();
+        if (sender == this)
+        {
+            counts.Invalidate();
+            UiTasks.Start(RefreshCountsAsync, errors);
+        }
+        if (peopleOffset != 0 || faceOffset != 0 || photoCursors.Count > 1 || sender != this)
+            InvalidateNavigation();
         peopleOffset = faceOffset = 0;
         photoCursors.Clear();
         photoCursors.Add(0);
@@ -170,6 +210,7 @@ public partial class PeopleWindow : Window
     private void SelectPerson(object sender, SelectionChangedEventArgs e)
     {
         if (publishing) return;
+        InvalidateNavigation();
         person = (People.SelectedItem as PersonRow)?.Summary;
         faceOffset = 0;
         photoCursors.Clear();
@@ -198,15 +239,37 @@ public partial class PeopleWindow : Window
         RefreshEdits();
     }
 
+    /// <summary>Discards selection tied to the previous projection and disables dependent commands.</summary>
+    private void InvalidateNavigation()
+    {
+        reads.Navigate();
+        bool wasPublishing = publishing;
+        publishing = true;
+        try
+        {
+            Faces.SetPage([]);
+            Names.ItemsSource = null;
+            ViewerFaces.ItemsSource = null;
+            PhotoAssociations.ItemsSource = null;
+            SetSelectedPhoto(null);
+            Photos.SelectedItem = null;
+            viewedContentVersion = null;
+        }
+        finally { publishing = wasPublishing; }
+        RefreshEdits();
+    }
+
     /// <summary>Pages the relevant list without materializing the full catalog.</summary>
     private void Page(object sender, RoutedEventArgs e)
     {
+        int visibleFaces = Faces.Count;
+        InvalidateNavigation();
         switch ((sender as Button)?.Tag)
         {
             case "people-": if (peopleOffset > 0) { peopleOffset -= PageSize; ClearDirectorySelection(); } break;
             case "people+": if (People.Items.Count == PageSize) { peopleOffset += PageSize; ClearDirectorySelection(); } break;
             case "faces-": faceOffset = int.Max(0, faceOffset - PageSize); break;
-            case "faces+": if (Faces.Count == PageSize) faceOffset += PageSize; break;
+            case "faces+": if (visibleFaces == PageSize) faceOffset += PageSize; break;
             case "photos-": if (photoCursors.Count > 1) photoCursors.RemoveAt(photoCursors.Count - 1); break;
             case "photos+": if (photoPage.Count == PageSize) photoCursors.Add(nextPhotoCursor); break;
         }
@@ -219,6 +282,7 @@ public partial class PeopleWindow : Window
         string requested = (sender as Button)?.Tag as string ?? "anonymous";
         if (requested is "photo" or "selected-photo")
         {
+            if (!reads.SelectionIsCurrent) return;
             Guid? chosen = requested == "selected-photo" && VisibleTab == WorkspaceTab.Photos
                 ? selectedPhoto?.Location.PhotographId : VisibleTab switch
                 {
@@ -237,7 +301,7 @@ public partial class PeopleWindow : Window
     /// <summary>Updates the tab and resets face filters as one navigation transition.</summary>
     private Task NavigateAsync(WorkspaceTab tab, FaceCategory? faces = null)
     {
-        reads.Cancel();
+        InvalidateNavigation();
         publishing = true;
         try
         {
@@ -262,13 +326,14 @@ public partial class PeopleWindow : Window
     /// <summary>Opens the photograph behind the selected face.</summary>
     private void OpenFacePhoto()
     {
+        if (!reads.SelectionIsCurrent) return;
         if (Faces.SelectedFace is FaceRow face) UiTasks.Start(() => ShowPhotoAsync(face.Summary.PhotographId), errors);
     }
 
     /// <summary>Opens the selected associated photo in the same workspace.</summary>
     private void OpenAssociatedPhoto(object sender, MouseButtonEventArgs e)
     {
-        if (Photos.SelectedItem is PhotoRow row) UiTasks.Start(() => ShowPhotoAsync(row.Location.PhotographId), errors);
+        if (reads.SelectionIsCurrent && Photos.SelectedItem is PhotoRow row) UiTasks.Start(() => ShowPhotoAsync(row.Location.PhotographId), errors);
     }
 
     /// <summary>Switches between the virtualized tile and detailed presentations.</summary>
@@ -301,13 +366,13 @@ public partial class PeopleWindow : Window
     /// <summary>Captures the photograph selected in the gallery before any edit.</summary>
     private void SelectPhotoTile(object sender, RoutedEventArgs e)
     {
-        if (sender is Button { DataContext: PhotoRow chosen }) SetSelectedPhoto(chosen);
+        if (reads.SelectionIsCurrent && sender is Button { DataContext: PhotoRow chosen }) SetSelectedPhoto(chosen);
     }
 
     /// <summary>Opens the selected gallery tile in the photograph viewer.</summary>
     private void OpenPhotoTile(object sender, MouseButtonEventArgs e)
     {
-        if (sender is Button { DataContext: PhotoRow row }) UiTasks.Start(() => ShowPhotoAsync(row.Location.PhotographId), errors);
+        if (reads.SelectionIsCurrent && sender is Button { DataContext: PhotoRow row }) UiTasks.Start(() => ShowPhotoAsync(row.Location.PhotographId), errors);
     }
 
     /// <summary>Keeps one stable photo selection across presentations and exposes it beside the zoom control.</summary>
@@ -356,8 +421,6 @@ public partial class PeopleWindow : Window
                 ActivePerson.Text = person is null ? "Aucune personne sélectionnée" :
                     $"{new PersonRow(person).Label} · {person.PhotographCount} photo(s) courante(s) · {person.HistoricalPhotographCount} historique(s) · {person.OccurrenceCount} visage(s)";
                 if (tab == WorkspaceTab.Faces) Faces.SetPage(result.Faces);
-                CountPanel.Text = $"Personnes {result.Counts.People}  ·  Sans nom {result.Counts.Unnamed}\n" +
-                    $"À identifier {result.Counts.AnonymousFaces}  ·  Ignorés {result.Counts.IgnoredFaces}";
                 Names.ItemsSource = result.Names;
                 var photoSelection = selectedPhoto?.Location.PhotographId;
                 photoPage = result.Photos;
@@ -377,9 +440,13 @@ public partial class PeopleWindow : Window
                     current == FaceCategory.Person ? person is null ? "Sélectionnez une personne" : new PersonRow(person).Label :
                     current == FaceCategory.Ignored ? "Visages ignorés" : "Visages à identifier";
                 Status.Text = $"{result.Faces.Count} visage(s) sur cette page";
+                reads.Publish(request);
+            }
+            finally
+            {
+                publishing = false;
                 RefreshEdits();
             }
-            finally { publishing = false; }
         }
         catch (OperationCanceledException) when (request.IsCancellationRequested) { }
         finally { reads.Finish(request); }
@@ -472,6 +539,7 @@ public partial class PeopleWindow : Window
     private void RefreshEdits()
     {
         foreach (var command in editCommands) command.Refresh();
+        if (publishing || !reads.SelectionIsCurrent) { Actions.SetContext(null); return; }
         var context = VisibleTab == WorkspaceTab.Photos && selectedPhoto is not null ||
             VisibleTab == WorkspaceTab.Viewer && photo.HasValue ? photoTools :
             VisibleTab == WorkspaceTab.Faces && Faces.SelectedFace is not null ? faceTools :
@@ -481,6 +549,7 @@ public partial class PeopleWindow : Window
 
     private bool CanEdit(string operation)
     {
+        if (operation != "create" && (publishing || !reads.SelectionIsCurrent)) return false;
         bool personSelected = People.SelectedItem is PersonRow;
         var faces = (VisibleTab switch { WorkspaceTab.Faces => Faces.SelectedFaces, WorkspaceTab.Viewer => ViewerFaces.SelectedItems.OfType<FaceRow>(), _ => Enumerable.Empty<FaceRow>() }).ToArray();
         return operation switch
@@ -505,6 +574,7 @@ public partial class PeopleWindow : Window
 
     private async Task ExecuteEditAsync(string operation)
     {
+        if (!CanEdit(operation)) return;
         editing = true;
         RefreshEdits();
         try { await EditAsync(operation); }

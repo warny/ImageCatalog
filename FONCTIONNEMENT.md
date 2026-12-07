@@ -953,14 +953,27 @@ Les listes paginent leurs requêtes et recyclent les conteneurs. La galerie
 des visages virtualise des lignes de portraits carrés. Le zoom règle leur
 taille de 64 à 256 unités WPF. Ctrl+A s’applique à la page affichée et les
 sélections survivent au redimensionnement par identifiant d’occurrence.
-Les lectures
-se font en arrière-plan et une nouvelle navigation annule le chargement précédent.
+Les lectures se font en arrière-plan. Une transition invalide immédiatement
+la sélection éditable et annule la consultation précédente. Seule la génération
+qui publie la nouvelle navigation réactive les commandes dépendantes de la
+sélection. Une actualisation du même contexte conserve les identifiants
+encore présents dans la page.
+
+Le répertoire et la vue active partagent un instantané transactionnel SQLite.
+La fiche photo récupère les libellés des associations par jointure. La
+transaction prend fin avant la création des modèles de miniatures ou leur
+publication. Les compteurs globaux se chargent séparément par catalogue.
+Ils conservent leur dernière valeur pendant un recalcul, déclenché par une
+actualisation explicite ou par un groupe de notifications pertinentes.
 Les commandes de catégorie sélectionnent aussi leur onglet. Une nouvelle
 recherche ou page du répertoire désactive les modifications de la personne
 précédemment sélectionnée.
 Les portraits sont lus à la réalisation, avec deux lecteurs et un cache LRU
 de 32 Mio. Les lectures simultanées d’un même portrait partagent un décodage.
-L’invalidation retire la lecture en cours et bloque sa publication tardive.
+L’annulation d’un consommateur laisse la lecture partagée aux autres
+consommateurs. Le dernier départ, l’invalidation ou la fermeture annule la
+génération. Un décodage déjà engagé conserve son emplacement jusqu’à son
+retour effectif, et une lecture invalidée ne peut réinsérer ses pixels.
 La réparation explicite d’un portrait vérifie que l’empreinte de l’original concorde avec celle de la détection, y compris pour une
 occurrence historique. La consultation passive utilise les PNG enregistrés.
 Les changements en mémoire après commit rafraîchissent la page visible

@@ -1,4 +1,5 @@
 using ImageCatalog.Core;
+using Microsoft.Data.Sqlite;
 
 namespace ImageCatalog.Index;
 
@@ -22,7 +23,13 @@ public sealed partial class CatalogStore : ICatalogPeopleReader
     public CatalogPhotographLocation? PhotographLocation(Guid photographId)
     {
         using var db = Connect(readOnly: true);
-        using var cmd = Command(db, null, """
+        return PhotographLocation(db, null, photographId);
+    }
+
+    /// <summary>Reads PhotographLocation within the supplied SQLite snapshot.</summary>
+    private CatalogPhotographLocation? PhotographLocation(SqliteConnection db, SqliteTransaction? tx, Guid photographId)
+    {
+        using var cmd = Command(db, tx, """
             SELECT p.StorageRootId,r.RootPath,p.RelativePath,p.Width,p.Height,p.Availability,p.ContentVersion
             FROM Photograph p JOIN StorageRoot r USING(StorageRootId) WHERE p.PhotographId=$id
             """, [("$id", Bytes(photographId))]);
@@ -58,9 +65,15 @@ public sealed partial class CatalogStore : ICatalogPeopleReader
     /// <summary>Finds primary names and aliases while retaining distinct identities.</summary>
     public IReadOnlyList<CatalogPersonSummary> SearchPeople(string? text, bool? named, int offset = 0, int limit = 100)
     {
-        ValidatePage(offset, limit);
         using var db = Connect(readOnly: true);
-        using var cmd = Command(db, null, """
+        return SearchPeople(db, null, text, named, offset, limit);
+    }
+
+    /// <summary>Reads SearchPeople within the supplied SQLite snapshot.</summary>
+    private IReadOnlyList<CatalogPersonSummary> SearchPeople(SqliteConnection db, SqliteTransaction? tx, string? text, bool? named, int offset, int limit)
+    {
+        ValidatePage(offset, limit);
+        using var cmd = Command(db, tx, """
             SELECT p.PersonId,n.DisplayName,coalesce(p.RepresentativeFaceOccurrenceId,(
                 SELECT a.FaceOccurrenceId FROM PersonAssociation a JOIN FacePortrait b USING(FaceOccurrenceId)
                 WHERE a.PersonId=p.PersonId ORDER BY a.CreatedUtc,a.FaceOccurrenceId LIMIT 1)),
@@ -88,14 +101,20 @@ public sealed partial class CatalogStore : ICatalogPeopleReader
     /// <inheritdoc />
     public IReadOnlyList<CatalogOccurrenceSummary> ListOccurrences(CatalogOccurrenceQuery query)
     {
-        ValidatePage(query.Offset, query.Limit);
         using var db = Connect(readOnly: true);
+        return ListOccurrences(db, null, query);
+    }
+
+    /// <summary>Reads ListOccurrences within the supplied SQLite snapshot.</summary>
+    private IReadOnlyList<CatalogOccurrenceSummary> ListOccurrences(SqliteConnection db, SqliteTransaction? tx, CatalogOccurrenceQuery query)
+    {
+        ValidatePage(query.Offset, query.Limit);
         bool queue = query is { Current: true, Anonymous: true, Ignored: false, VerificationPending: false };
         const string ordinary = "FaceOccurrence o JOIN Photograph p USING(PhotographId)";
         const string reviewQueue = "Photograph p CROSS JOIN FaceOccurrence o ON o.DetectionId=p.CurrentDetectionId AND o.PhotographId=p.PhotographId";
         string from = queue ? reviewQueue : ordinary;
         string order = queue ? "p.PhotographRowId,o.SortOrder" : "p.PhotographRowId,d.CreatedUtc,o.DetectionId,o.SortOrder";
-        using var cmd = Command(db, null, $"""
+        using var cmd = Command(db, tx, $"""
             SELECT o.FaceOccurrenceId,o.PhotographId,o.DetectionId,o.XmpOccurrenceId,p.CurrentDetectionId IS o.DetectionId,
                    o.IsIgnored,a.PersonId,b.FaceOccurrenceId IS NOT NULL,o.X,o.Y,o.Width,o.Height,o.Confidence,
                    CASE WHEN b.ExtractorVersion=$version THEN 0 WHEN b.FaceOccurrenceId IS NOT NULL THEN 4
@@ -143,12 +162,17 @@ public sealed partial class CatalogStore : ICatalogPeopleReader
         Search(new(PersonIds: [personId], AfterRowId: afterRowId, Limit: limit), includeHistoricalAssociations: true);
 
     /// <summary>Pages photo locations across all roots without loading metadata or creating per-photo connections.</summary>
-    public IReadOnlyList<(long Cursor, CatalogPhotographLocation Location)> PersonPhotographLocations(
-        Guid personId, long cursor, int limit, bool includeHistorical = false, string? fromDate = null, string? toDate = null)
+    public IReadOnlyList<(long Cursor, CatalogPhotographLocation Location)> PersonPhotographLocations(Guid personId, long cursor, int limit, bool includeHistorical = false, string? fromDate = null, string? toDate = null)
+    {
+        using var db = Connect(readOnly: true);
+        return PersonPhotographLocations(db, null, personId, cursor, limit, includeHistorical, fromDate, toDate);
+    }
+
+    /// <summary>Reads PersonPhotographLocations within the supplied SQLite snapshot.</summary>
+    private IReadOnlyList<(long Cursor, CatalogPhotographLocation Location)> PersonPhotographLocations(SqliteConnection db, SqliteTransaction? tx, Guid personId, long cursor, int limit, bool includeHistorical, string? fromDate, string? toDate)
     {
         ValidatePage(0, limit);
-        using var db = Connect(readOnly: true);
-        using var cmd = Command(db, null, """
+        using var cmd = Command(db, tx, """
             SELECT p.PhotographRowId,p.PhotographId,p.StorageRootId,r.RootPath,p.RelativePath,p.Width,p.Height,p.Availability,
                 CASE WHEN EXISTS (SELECT 1 FROM ApplicablePersonAssociation a WHERE a.PersonId=$id AND a.PhotographId=p.PhotographId) THEN 0
                      WHEN p.ContentVerificationPending=1 THEN 2 ELSE 1 END

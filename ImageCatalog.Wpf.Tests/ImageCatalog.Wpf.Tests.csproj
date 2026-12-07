@@ -19,6 +19,7 @@
     <Compile Include="../ImageCatalog.Wpf/Features/ImageGallery/ImageViewModeViewModel.cs" Link="Desktop/ImageViewModeViewModel.cs" />
     <Compile Include="../ImageCatalog.Wpf/Features/ImageMetadata/*.cs" Exclude="../ImageCatalog.Wpf/Features/ImageMetadata/*.xaml.cs" Link="Desktop/%(Filename)%(Extension)" />
     <Compile Include="../ImageCatalog.Wpf/Features/ImageGallery/GalleryZoom.cs" Link="Desktop/GalleryZoom.cs" />
+    <Compile Include="../ImageCatalog.Wpf/Features/People/PeopleCountsService.cs" Link="Desktop/PeopleCountsService.cs" />
     <Compile Include="../ImageCatalog.Wpf/Features/People/PortraitReadCache.cs" Link="Desktop/PortraitReadCache.cs" />
     <Compile Include="../ImageCatalog.Wpf/Features/People/PeopleNavigation.cs" Link="Desktop/PeopleNavigation.cs" />
     <Compile Include="../ImageCatalog.Wpf/Features/Ribbon/RibbonIcon.cs" Link="Desktop/RibbonIcon.cs" />

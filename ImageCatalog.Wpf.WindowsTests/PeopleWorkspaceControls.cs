@@ -38,6 +38,7 @@ internal static partial class Program
                 var rows = (ListBox)faces.FindName("Rows");
                 await WaitAsync(() => people.Items.Count == 2);
                 people.SelectedIndex = 0;
+                await WaitAsync(() => ((RibbonView)window.FindName("Actions")).VisibleTabs.Count > 5);
                 Check(VirtualizingPanel.GetIsVirtualizing(rows) &&
                     VirtualizingPanel.GetVirtualizationMode(rows) == VirtualizationMode.Recycling,
                     "People workspace uses native multi-selection and virtualized recycling.");

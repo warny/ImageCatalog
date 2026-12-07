@@ -2,8 +2,13 @@
  xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
  xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" x:Name="Host">
  <DockPanel>
-  <ToggleButton DockPanel.Dock="Right" Content="Replier" IsChecked="{Binding IsCollapsed, ElementName=Host}"
-    VerticalAlignment="Top" Margin="4" ToolTip="Replier ou développer le ruban" AutomationProperties.Name="Replier le ruban"/>
+  <ToggleButton DockPanel.Dock="Right" IsChecked="{Binding IsCollapsed, ElementName=Host}"
+    VerticalAlignment="Top" Margin="4" ToolTip="Replier ou développer le ruban" AutomationProperties.Name="{Binding Content, RelativeSource={RelativeSource Self}}">
+   <ToggleButton.Style><Style TargetType="ToggleButton">
+    <Setter Property="Content" Value="Replier"/>
+    <Style.Triggers><Trigger Property="IsChecked" Value="True"><Setter Property="Content" Value="Développer"/></Trigger></Style.Triggers>
+   </Style></ToggleButton.Style>
+  </ToggleButton>
   <TabControl ItemsSource="{Binding VisibleTabs, ElementName=Host}" Padding="0" BorderThickness="0">
    <TabControl.ItemTemplate><DataTemplate><TextBlock Text="{Binding Title}"/></DataTemplate></TabControl.ItemTemplate>
    <TabControl.ContentTemplate><DataTemplate>

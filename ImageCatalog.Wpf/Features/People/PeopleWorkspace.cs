@@ -55,7 +55,7 @@ internal sealed record AssociationRow(ConfirmedPersonAssociation Association, st
 /// <summary>Contains one bounded snapshot of workspace projections.</summary>
 internal sealed record PeoplePage(IReadOnlyList<PersonRow> People, IReadOnlyList<FaceRow> Faces,
     IReadOnlyList<CatalogPersonName> Names, IReadOnlyList<PhotoRow> Photos, long NextCursor,
-    IReadOnlyList<AssociationRow> Associations, PhotoRow? FocusedPhoto, PhotoFaceDetection? ViewerGeometry, (long People, long Unnamed, long AnonymousFaces, long IgnoredFaces) Counts);
+    IReadOnlyList<AssociationRow> Associations, PhotoRow? FocusedPhoto, PhotoFaceDetection? ViewerGeometry);
 
 /// <summary>Adapts catalog operations and bounded image loading to one people window.</summary>
 internal sealed class PeopleWorkspace : ViewModel, IDisposable
@@ -68,6 +68,7 @@ internal sealed class PeopleWorkspace : ViewModel, IDisposable
     public CatalogStore Store { get; }
     private ICatalogPeopleEditor Editor => Store;
     public Command IndexPeople => catalog.IndexPeople;
+    internal bool IsIndexing => catalog.IsIndexing;
     public Command CancelIndex => catalog.Cancel;
     public string IndexStatus => catalog.Status;
 
@@ -93,35 +94,19 @@ internal sealed class PeopleWorkspace : ViewModel, IDisposable
     internal PeoplePage ReadPage(string search, bool? named, int offset, Guid? person, bool personFaces,
         CatalogOccurrenceQuery occurrences, long cursor, Guid? photo, int limit, bool includeHistorical, int tab, CancellationToken token)
     {
-        var people = Store.SearchPeople(search, named, offset, limit).Select(item => new PersonRow(item)).ToArray();
+        var result = Store.ReadPeopleProjection(new(search, named, offset, person, personFaces, occurrences,
+            cursor, photo, limit, includeHistorical, (PeopleProjectionView)tab), token);
         token.ThrowIfCancellationRequested();
-        if (person is { } chosen && !people.Any(row => row.Summary.PersonId == chosen)) person = null;
-        var names = tab == 2 && person is { } owner ? Store.PersonNames(owner) : [];
-        var viewingPhoto = tab == 3 && photo.HasValue;
-        var rawFaces = viewingPhoto ? Store.ListOccurrences(new(PhotographId: photo, Current: true, Limit: limit))
-            : tab != 0 || personFaces && person is null ? [] : Store.ListOccurrences(occurrences);
-        var geometry = viewingPhoto && rawFaces.FirstOrDefault() is { } first ? Store.PortraitSource(first.FaceOccurrenceId) : null;
-        var rawPhotos = tab == 1 && person is { } selected ? Store.PersonPhotographLocations(selected, cursor, limit, includeHistorical, occurrences.FromDate, occurrences.ToDate) : [];
-        var links = tab == 3 && photo is { } selectedPhoto ? Store.ReadAsync(selectedPhoto, token).GetAwaiter().GetResult() : [];
-        var personNames = people.ToDictionary(row => row.Summary.PersonId, row => row.Label);
-        foreach (var id in links.Select(link => link.PersonId).Distinct())
-        {
-            token.ThrowIfCancellationRequested();
-            if (!personNames.ContainsKey(id)) personNames[id] = new PersonRow(new(id,
-                Store.PersonNames(id).FirstOrDefault(name => name.IsPrimary)?.DisplayName, null, 0)).Label;
-        }
-        var photoRows = new List<PhotoRow>();
-        foreach (var item in rawPhotos)
-        {
-            token.ThrowIfCancellationRequested();
-            photoRows.Add(CreatePhotoRow(item.Location));
-        }
-        var locationForPhoto = photo is { } idForPhoto ? Store.PhotographLocation(idForPhoto) : null;
-        return new(people, rawFaces.Select(face => new FaceRow(face, face.PersonName ?? (face.PersonId.HasValue ? "Sans nom" : null))).ToArray(),
-            names, photoRows, rawPhotos.Count == 0 ? cursor : rawPhotos[^1].Cursor,
-            links.Select(link => new AssociationRow(link, $"{personNames[link.PersonId]} · " +
-                $"{(link.FaceOccurrenceId is null ? "Photo entière" : "Visage")}" +
-                (link.AppliesToCurrentContent ? "" : " · Historique"))).ToArray(), locationForPhoto is null ? null : CreatePhotoRow(locationForPhoto), geometry, Store.PeopleCounts());
+        var location = result.Photograph;
+        return new(result.Directory.Select(item => new PersonRow(item)).ToArray(),
+            result.Faces.Select(face => new FaceRow(face, face.PersonName ?? (face.PersonId.HasValue ? "Sans nom" : null))).ToArray(),
+            result.Names, result.Photos.Select(item => CreatePhotoRow(item.Location)).ToArray(),
+            result.Photos.Count == 0 ? cursor : result.Photos[^1].Cursor,
+            result.Associations.Select(item => new AssociationRow(item.Association,
+                $"{new PersonRow(new(item.Association.PersonId, item.Name, null, 0)).Label} · " +
+                $"{(item.Association.FaceOccurrenceId is null ? "Photo entière" : "Visage")}" +
+                (item.Association.AppliesToCurrentContent ? "" : " · Historique"))).ToArray(),
+            location is null ? null : CreatePhotoRow(location), result.Geometry);
     }
 
     /// <summary>Uses the shared original-aware gallery tile for an indexed path.</summary>
@@ -175,6 +160,7 @@ internal sealed class PeopleWorkspace : ViewModel, IDisposable
     public void Dispose()
     {
         catalog.PropertyChanged -= OnCatalogStatus;
+        Portraits.Dispose();
         _ = thumbnails.CloseDirectoryAsync();
     }
 }

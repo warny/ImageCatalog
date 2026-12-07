@@ -80,13 +80,18 @@ public sealed partial class CatalogStore : ICatalogPeopleEditor
         }
     }
 
-    private const string AssociationExpectationSql = """
-        SELECT a.PersonAssociationId,a.PersonId,a.PhotographId,a.FaceOccurrenceId,f.DetectionId,f.IsIgnored,
-            current.PersonAssociationId IS NOT NULL,p.ContentVersion,p.CurrentDetectionId
-        FROM PersonAssociation a JOIN Photograph p USING(PhotographId)
+    private const string AssociationExpectationColumns = """
+        a.PersonAssociationId,a.PersonId,a.PhotographId,a.FaceOccurrenceId,f.DetectionId,f.IsIgnored,
+        current.PersonAssociationId IS NOT NULL,p.ContentVersion,p.CurrentDetectionId
+        """;
+
+    private const string AssociationExpectationFrom = """
+         FROM PersonAssociation a JOIN Photograph p USING(PhotographId)
         LEFT JOIN FaceOccurrence f USING(FaceOccurrenceId)
         LEFT JOIN ApplicablePersonAssociation current USING(PersonAssociationId)
         """;
+
+    private const string AssociationExpectationSql = "SELECT " + AssociationExpectationColumns + AssociationExpectationFrom;
 
     /// <summary>Decodes the immutable baseline used by manual link commands.</summary>
     private static PersonAssociationExpectation ReadAssociationExpectation(SqliteDataReader row) =>
@@ -111,7 +116,13 @@ public sealed partial class CatalogStore : ICatalogPeopleEditor
     public PhotoFaceDetection? PortraitSource(Guid occurrence)
     {
         using var db = Connect(readOnly: true);
-        using var command = Command(db, null, """
+        return PortraitSource(db, null, occurrence);
+    }
+
+    /// <summary>Reads PortraitSource within the supplied SQLite snapshot.</summary>
+    private PhotoFaceDetection? PortraitSource(SqliteConnection db, SqliteTransaction? tx, Guid occurrence)
+    {
+        using var command = Command(db, tx, """
             SELECT r.RootPath,p.RelativePath,d.SourceLength,d.SourceLastWriteUtc,d.Width,d.Height,d.DetectorIdentity,
                    f.XmpOccurrenceId,f.X,f.Y,f.Width,f.Height,f.Confidence
             FROM FaceOccurrence f JOIN Detection d USING(DetectionId)

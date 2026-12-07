@@ -372,3 +372,12 @@ local de 50 000 photographies, 150 000 occurrences et 5 000 personnes. Le
 peuplement de ce scénario est relationnel et ne nécessite ni originaux ni
 XMP. Le test mesure ensuite les consultations et transactions publiques du
 catalogue et affiche le plan de la file de revue représentative.
+
+### Instantanés de l’espace Personnes
+
+Chaque page combine le répertoire et la seule projection active dans une
+transaction de lecture courte. Les associations de la fiche photo joignent
+le nom principal dans cette même transaction. Les compteurs globaux disposent
+d’une consultation indépendante et les données de portrait ne font pas partie
+de cet instantané. Le benchmark Personnes mesure séparément les pages groupées
+et le calcul des compteurs.

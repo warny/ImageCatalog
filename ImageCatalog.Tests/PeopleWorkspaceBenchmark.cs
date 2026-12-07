@@ -118,6 +118,16 @@ internal static class PeopleWorkspaceBenchmark
     /// <summary>Measures the production directory, face queries and edit transactions.</summary>
     private static void MeasureQueries(CatalogStore catalog, int count, Guid[] people, List<Guid> faces)
     {
+        var projection = new PeopleProjectionQuery("", null, 0, null, false,
+            new(Current: true, Anonymous: true, Ignored: false, Limit: 60, VerificationPending: false),
+            0, null, 60, false, PeopleProjectionView.Faces);
+        Measure("first-workspace-page", () => catalog.ReadPeopleProjection(projection, default));
+        Measure("ten-workspace-pages", () =>
+        {
+            for (int page = 0; page < 10; page++)
+                catalog.ReadPeopleProjection(projection with { Occurrences = projection.Occurrences with { Offset = 60 * page } }, default);
+            return 10;
+        });
         Measure("directory", () => catalog.ListPeople(limit: 60));
         Measure("counts", () => catalog.PeopleCounts());
         Measure("name", () => catalog.SearchPeople("Personne 0001", null, limit: 60));

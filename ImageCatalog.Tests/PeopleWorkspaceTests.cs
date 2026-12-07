@@ -178,6 +178,19 @@ internal static class PeopleWorkspaceTests
         Reject(() => reopened.CreatePersonWithFaces("Aucune notification", [Guid.Empty]));
         assert(validNotifications == 1, "Observers see committed data, and an observer failure does not invalidate a commit.");
 
+        var primaryBefore = reopened.PersonNames(destination).First(name => name.IsPrimary).DisplayName;
+        var viewerQuery = new PeopleProjectionQuery("", null, 0, destination, false, new(), 0, secondId, 60, false,
+            PeopleProjectionView.Viewer);
+        var writer = CatalogStore.Open(path);
+        var viewer = reopened.ReadPeopleProjection(viewerQuery, default,
+            () => writer.AddPersonName(destination, "Après le point de lecture", primary: true));
+        assert(viewer.Directory.Single(person => person.PersonId == destination).PrimaryName == primaryBefore &&
+            viewer.Associations.Any(link => link.Association.PersonId == destination) &&
+            viewer.Associations.Where(link => link.Association.PersonId == destination).All(link => link.Name == primaryBefore) &&
+            reopened.ReadPeopleProjection(viewerQuery, default).Directory.Single(person => person.PersonId == destination)
+                .PrimaryName == "Après le point de lecture",
+            "A concurrent write cannot mix the old directory and new link names in one viewer snapshot.");
+
         /// <summary>Requires a rejected transactional request.</summary>
         static void Reject(Action operation)
         {

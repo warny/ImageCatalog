@@ -59,7 +59,13 @@ public sealed partial class CatalogStore : IPersonAssociationReader, IPersonAsso
     public IReadOnlyList<CatalogPersonName> PersonNames(Guid personId)
     {
         using var db = Connect(readOnly: true);
-        using var cmd = Command(db, null, """
+        return PersonNames(db, null, personId);
+    }
+
+    /// <summary>Reads PersonNames within the supplied SQLite snapshot.</summary>
+    private IReadOnlyList<CatalogPersonName> PersonNames(SqliteConnection db, SqliteTransaction? tx, Guid personId)
+    {
+        using var cmd = Command(db, tx, """
             SELECT PersonNameId,DisplayName,FirstName,LastName,IsPrimary,NameType,ValidFrom,ValidTo FROM PersonName
             WHERE PersonId=$id ORDER BY IsPrimary DESC,CreatedUtc,PersonNameId
             """, [("$id", Bytes(personId))]);

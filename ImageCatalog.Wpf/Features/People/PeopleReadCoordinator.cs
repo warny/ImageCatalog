@@ -4,11 +4,31 @@ namespace ImageCatalog.Wpf.Features.People;
 internal sealed class PeopleReadCoordinator : IDisposable
 {
     private CancellationTokenSource? active;
+    private long requested;
+    private long published = -1;
+    private long activeNavigation;
+
+    internal long NavigationGeneration => requested;
+    internal bool SelectionIsCurrent => requested == published;
+
+    /// <summary>Invalidates all selection-dependent commands before starting a new navigation.</summary>
+    internal void Navigate()
+    {
+        requested++;
+        Cancel();
+    }
+
+    /// <summary>Marks selection as editable after publishing every collection in the active query.</summary>
+    internal void Publish(CancellationTokenSource request)
+    {
+        if (IsCurrent(request)) published = activeNavigation;
+    }
 
     /// <summary>Supersedes any pending query and binds the next request to its session token.</summary>
     internal CancellationTokenSource Begin(CancellationToken session)
     {
         Cancel();
+        activeNavigation = requested;
         return active = CancellationTokenSource.CreateLinkedTokenSource(session);
     }
 

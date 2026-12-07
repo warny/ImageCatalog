@@ -70,6 +70,9 @@ internal static partial class Program
             await CheckLanguageVariantsAndWarningCacheAsync(root.FullName);
             await CheckMetadataScaleAsync(root.FullName);
             CheckPeopleReadGenerations();
+            await CheckDelayedNavigationAsync();
+            await CheckGlobalPeopleCountsAsync();
+            await CheckPortraitConsumersAsync();
             CheckPeopleNavigationAndIcons();
             await CheckPortraitInvalidationAsync();
             await ProgressiveThumbnailTests.RunAsync(root.FullName, Assert);
@@ -93,6 +96,102 @@ internal static partial class Program
         Assert(second.IsCancellationRequested && !coordinator.IsCurrent(second),
             "A closed catalog session cannot publish a pending page.");
         coordinator.Finish(second);
+    }
+
+    /// <summary>Forces an old page to arrive between request and publication of a new navigation.</summary>
+    private static async Task CheckDelayedNavigationAsync()
+    {
+        using var coordinator = new PeopleReadCoordinator();
+        using var first = coordinator.Begin(default);
+        coordinator.Publish(first);
+        using var refresh = coordinator.Begin(default);
+        Assert(coordinator.SelectionIsCurrent, "Refreshing the same navigation preserves its published selection.");
+        var releaseOld = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        async Task PublishDelayedAsync()
+        {
+            await releaseOld.Task;
+            coordinator.Publish(refresh);
+        }
+        var late = PublishDelayedAsync();
+        coordinator.Navigate();
+        using var current = coordinator.Begin(default);
+        releaseOld.SetResult();
+        await late;
+        Assert(!coordinator.SelectionIsCurrent && refresh.IsCancellationRequested,
+            "An old generation cannot reenable a selection while a new navigation is loading.");
+        coordinator.Publish(current);
+        Assert(coordinator.SelectionIsCurrent, "Only the published navigation re-enables editing.");
+    }
+
+    /// <summary>Counts genuine calls while reusing valid counters and collapsing invalidations.</summary>
+    private static async Task CheckGlobalPeopleCountsAsync()
+    {
+        int calls = 0;
+        var counters = new PeopleCountsService<int>(() => Interlocked.Increment(ref calls));
+        await counters.RefreshAsync((_, _) => { }, default);
+        for (int page = 0; page < 10; page++) await counters.RefreshAsync((_, _) => { }, default);
+        Assert(calls == 1 && counters.Last == 1, "Paging can reuse the last valid global counters.");
+        for (int write = 0; write < 10; write++) counters.Invalidate();
+        await counters.RefreshAsync((_, _) => { }, default);
+        Assert(calls == 2 && counters.Last == 2, "A burst of invalidations results in one real counts query.");
+    }
+
+    /// <summary>Verifies consumer cancellation and that native work keeps its reader slot until completion.</summary>
+    private static async Task CheckPortraitConsumersAsync()
+    {
+        using var firstConsumer = new CancellationTokenSource();
+        using var lastConsumer = new CancellationTokenSource();
+        var retired = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var readAgain = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        int reads = 0;
+        using var cache = new PortraitReadCache<string>(32 * 1024 * 1024, async (_, token) =>
+        {
+            int number = Interlocked.Increment(ref reads);
+            if (number == 3) readAgain.TrySetResult();
+            using var observer = token.Register(() => retired.TrySetResult());
+            return await release.Task;
+        }, value => value.Length);
+        Guid firstId = Guid.NewGuid(), secondId = Guid.NewGuid();
+        var first = cache.ReadAsync(firstId, firstConsumer.Token);
+        var last = cache.ReadAsync(firstId, lastConsumer.Token);
+        var occupied = cache.ReadAsync(secondId, default);
+        firstConsumer.Cancel();
+        await ExpectCancellation(first);
+        Assert(reads == 2 && !retired.Task.IsCompleted, "Cancelling one observer preserves shared portrait work.");
+        lastConsumer.Cancel();
+        await ExpectCancellation(last);
+        await retired.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        var queued = cache.ReadAsync(firstId, default);
+        for (int i = 0; i < 32; i++)
+        {
+            using var abandoned = new CancellationTokenSource();
+            var pending = cache.ReadAsync(Guid.NewGuid(), abandoned.Token);
+            abandoned.Cancel();
+            await ExpectCancellation(pending);
+        }
+        Assert(!readAgain.Task.IsCompleted && reads == 2, "Abandoned requests never steal a slot from native decodes still returning.");
+        release.SetResult("pixels");
+        Assert(await occupied == "pixels" && await queued == "pixels" && reads == 3,
+            "New generations run once a native reader slot is actually available.");
+        var closedRead = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var closing = new PortraitReadCache<string>(1024, async (_, token) =>
+        {
+            using var observer = token.Register(() => closedRead.TrySetResult());
+            await closedRead.Task;
+            return "obsolete";
+        }, value => value.Length);
+        var pendingClose = closing.ReadAsync(Guid.NewGuid(), default);
+        closing.Dispose();
+        Assert(await pendingClose is null && closedRead.Task.IsCompleted, "Closing the cache cancels live reads and releases their consumers.");
+        Console.WriteLine("Portraits simulation | cancelled_consumers=34 executed_reads=3 peak_active_reads=2 cache_budget_bytes=33554432");
+
+        static async Task ExpectCancellation(Task<string?> pending)
+        {
+            try { await pending; }
+            catch (OperationCanceledException) { return; }
+            throw new InvalidOperationException("The portrait consumer should have been cancelled.");
+        }
     }
 
     /// <summary>Verifies category presets and a distinct vector definition for every icon.</summary>
