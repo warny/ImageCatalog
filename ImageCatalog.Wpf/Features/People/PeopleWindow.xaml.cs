@@ -421,14 +421,20 @@ public partial class PeopleWindow : Window
                 ActivePerson.Text = person is null ? "Aucune personne sélectionnée" :
                     $"{new PersonRow(person).Label} · {person.PhotographCount} photo(s) courante(s) · {person.HistoricalPhotographCount} historique(s) · {person.OccurrenceCount} visage(s)";
                 if (tab == WorkspaceTab.Faces) Faces.SetPage(result.Faces);
+                Guid? selectedName = (Names.SelectedItem as CatalogPersonName)?.PersonNameId;
                 Names.ItemsSource = result.Names;
+                Names.SelectedItem = result.Names.FirstOrDefault(name => name.PersonNameId == selectedName);
                 var photoSelection = selectedPhoto?.Location.PhotographId;
                 photoPage = result.Photos;
                 Photos.ItemsSource = photoPage;
                 SetSelectedPhoto(photoPage.FirstOrDefault(row => row.Location.PhotographId == photoSelection));
                 Photos.SelectedItem = selectedPhoto;
                 ChangePhotoLayout(this, new RoutedEventArgs());
+                var selectedLinks = PhotoAssociations.SelectedItems.OfType<AssociationRow>()
+                    .Select(row => row.Association.PersonAssociationId).ToHashSet();
                 PhotoAssociations.ItemsSource = result.Associations;
+                foreach (var link in result.Associations.Where(row => selectedLinks.Contains(row.Association.PersonAssociationId)))
+                    PhotoAssociations.SelectedItems.Add(link);
                 var selectedRegions = ViewerFaces.SelectedItems.OfType<FaceRow>().Select(face => face.Summary.FaceOccurrenceId).ToHashSet();
                 ViewerFaces.ItemsSource = tab == WorkspaceTab.Viewer ? result.Faces : [];
                 foreach (var face in result.Faces.Where(face => selectedRegions.Contains(face.Summary.FaceOccurrenceId)))
@@ -538,8 +544,9 @@ public partial class PeopleWindow : Window
     /// <summary>Updates action availability and shows tools only for the visible selection.</summary>
     private void RefreshEdits()
     {
+        if (publishing) return;
         foreach (var command in editCommands) command.Refresh();
-        if (publishing || !reads.SelectionIsCurrent) { Actions.SetContext(null); return; }
+        if (!reads.SelectionIsCurrent) { Actions.SetContext(null); return; }
         var context = VisibleTab == WorkspaceTab.Photos && selectedPhoto is not null ||
             VisibleTab == WorkspaceTab.Viewer && photo.HasValue ? photoTools :
             VisibleTab == WorkspaceTab.Faces && Faces.SelectedFace is not null ? faceTools :
@@ -586,17 +593,18 @@ public partial class PeopleWindow : Window
     }
 
     /// <summary>Obtains a preview before any dialog and revalidates it when the user confirms.</summary>
-    private async Task ReviewMergeAsync(Guid source, Guid destination)
+    private async Task ReviewMergeAsync(Guid source, Guid destination, long navigation)
     {
         var token = lifetime.Token;
         while (!token.IsCancellationRequested)
         {
             var preview = await Task.Run(() => workspace.Store.PreviewPersonMerge(source, destination), token);
-            if (token.IsCancellationRequested) return;
+            if (!EditNavigationIsCurrent(navigation)) return;
             var dialog = new PersonMergeReview(preview) { Owner = this };
-            if (dialog.ShowDialog() == true)
+            if (dialog.ShowDialog() == true && EditNavigationIsCurrent(navigation))
             {
                 await Task.Run(() => workspace.Store.MergePeople(preview, dialog.Decisions, token), token);
+                if (!EditNavigationIsCurrent(navigation)) return;
                 person = new(destination, preview.Target.PrimaryName, null, 0);
                 await ReloadAsync();
                 return;
@@ -607,10 +615,10 @@ public partial class PeopleWindow : Window
     }
 
     /// <summary>Shows the latest journal entry and offers guarded undo for a merge.</summary>
-    private async Task ShowHistoryAsync(Guid identity)
+    private async Task ShowHistoryAsync(Guid identity, long navigation)
     {
         var entries = await Task.Run(() => workspace.Store.PersonOperations(identity), lifetime.Token);
-        if (lifetime.IsCancellationRequested) return;
+        if (!EditNavigationIsCurrent(navigation)) return;
         if (entries.Count == 0) { Status.Text = "Aucune fusion ou scission enregistrée."; return; }
         var latest = entries[0];
         string history = string.Join("\n", entries.Take(12).Select(entry =>
@@ -618,7 +626,7 @@ public partial class PeopleWindow : Window
             $"{entry.SourcePersonId.ToString("N")[^6..]} → {entry.TargetPersonId.ToString("N")[^6..]}" +
             (entry.IsUndone ? " · Annulée" : "")));
         if (!latest.IsSplit && !latest.IsUndone && MessageBox.Show(this, history + "\n\nAnnuler exactement la dernière fusion ?",
-            "Historique", MessageBoxButton.YesNo, MessageBoxImage.Question) == MessageBoxResult.Yes)
+            "Historique", MessageBoxButton.YesNo, MessageBoxImage.Question) == MessageBoxResult.Yes && EditNavigationIsCurrent(navigation))
         {
             var token = lifetime.Token;
             await Task.Run(() => workspace.Store.UndoPersonMerge(latest.OperationId, token), token);
@@ -627,9 +635,14 @@ public partial class PeopleWindow : Window
         else if (latest.IsSplit || latest.IsUndone) MessageBox.Show(this, history, "Historique");
     }
 
+    /// <summary>Checks that an awaited preview or confirmation still refers to the same navigation.</summary>
+    private bool EditNavigationIsCurrent(long generation) =>
+        !lifetime.IsCancellationRequested && reads.SelectionIsCurrent && reads.NavigationGeneration == generation;
+
     /// <summary>Dispatches a validated editor action with confirmation for destructive and bulk operations.</summary>
     private async Task EditAsync(string operation)
     {
+        long navigation = reads.NavigationGeneration;
         var selected = (VisibleTab switch { WorkspaceTab.Faces => Faces.SelectedFaces, WorkspaceTab.Viewer => ViewerFaces.SelectedItems.OfType<FaceRow>(), _ => Enumerable.Empty<FaceRow>() }).Select(row => row.Summary).ToArray();
         Guid[] faces = selected.Select(face => face.FaceOccurrenceId).ToArray();
         var links = operation.StartsWith("photo-", StringComparison.Ordinal)
@@ -648,19 +661,19 @@ public partial class PeopleWindow : Window
             { Status.Text = "Sélectionnez des éléments à associer."; return; }
             var picker = new PersonPicker(workspace.Store, workspace.Portraits, operation == "merge" ? "Choisir la destination de la fusion" : "Choisir une personne",
                 operation == "merge" ? owner : null, errors) { Owner = this };
-            if (picker.ShowDialog() != true) return;
+            if (picker.ShowDialog() != true || !EditNavigationIsCurrent(navigation)) return;
             target = picker.SelectedPerson;
         }
         if (operation == "merge" && owner is { } source && target is { } destination)
         {
-            await ReviewMergeAsync(source, destination);
+            await ReviewMergeAsync(source, destination, navigation);
             return;
         }
         if (operation is "alias" or "edit-alias" && owner is { } namedOwner)
         {
             var original = operation == "edit-alias" ? name : null;
             var dialog = new PersonNameVariantDialog(original) { Owner = this };
-            if (dialog.ShowDialog() == true)
+            if (dialog.ShowDialog() == true && EditNavigationIsCurrent(navigation))
             {
                 var value = dialog.Value;
                 var token = lifetime.Token;
@@ -674,8 +687,9 @@ public partial class PeopleWindow : Window
         {
             var token = lifetime.Token;
             var observed = await Task.Run(() => workspace.Store.ReadPersonIdentity(profileOwner), token);
+            if (!EditNavigationIsCurrent(navigation)) return;
             var dialog = new PersonIdentityDialog(observed) { Owner = this };
-            if (dialog.ShowDialog() == true)
+            if (dialog.ShowDialog() == true && EditNavigationIsCurrent(navigation))
             {
                 var values = dialog.Value;
                 await Task.Run(() => workspace.Store.SavePersonIdentity(profileOwner, observed, values, token), token);
@@ -685,7 +699,7 @@ public partial class PeopleWindow : Window
         }
         if (operation == "merge-history" && owner is { } identity)
         {
-            await ShowHistoryAsync(identity);
+            await ShowHistoryAsync(identity, navigation);
             return;
         }
         if (operation is "create-attach" or "attach" or "ignore" or "restore" && faces.Length == 0 ||
@@ -696,7 +710,7 @@ public partial class PeopleWindow : Window
         {
             var token = lifetime.Token;
             observedIdentity = await Task.Run(() => workspace.Store.ReadPersonIdentity(renameOwner), token);
-            if (token.IsCancellationRequested) return;
+            if (!EditNavigationIsCurrent(navigation)) return;
             if (observedIdentity.DisplayName != selectedOwner?.PrimaryName)
             {
                 await ReloadAsync();
@@ -713,6 +727,7 @@ public partial class PeopleWindow : Window
             if (input.ShowDialog() != true) return;
             text = input.Value;
         }
+        if (operation != "create" && !EditNavigationIsCurrent(navigation)) return;
         if (operation == "repair-portrait" && faces.Length == 1)
         {
             await Task.Run(() => workspace.Store.RepairPortraitAsync(faces[0], new ImageCatalog.Faces.FacePreviewExtractor(), lifetime.Token), lifetime.Token);
@@ -727,13 +742,14 @@ public partial class PeopleWindow : Window
             if (MessageBox.Show(this, detail, "Confirmer la modification", MessageBoxButton.OKCancel, MessageBoxImage.Question) != MessageBoxResult.OK)
                 return;
         }
+        if (operation != "create" && !EditNavigationIsCurrent(navigation)) return;
         reads.Cancel();
         Workspace.IsEnabled = false;
         try
         {
             var result = await Task.Run(changes, lifetime.Token);
             if (lifetime.IsCancellationRequested) return;
-            if (result is { } personId) person = new(personId, text, null, 0);
+            if (result is { } personId && reads.NavigationGeneration == navigation) person = new(personId, text, null, 0);
             foreach (var request in portraits.Values.ToArray()) request.Cancel();
             await ReloadAsync();
         }
