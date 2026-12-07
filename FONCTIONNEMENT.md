@@ -1165,3 +1165,12 @@ Un échec de création des options CPU indique un runtime indisponible.
 Une exception ONNX à l’ouverture du graphe après création des options
 est signalée comme incompatibilité du modèle. La cause native détaillée
 n’est pas exposée.
+
+Validation R1 sous Linux x64 avec .NET 10. Les builds Debug et Release,
+les 605 vérifications moteur et les 378 vérifications WPF portables ont
+réussi. Les tests WPF natifs compilent. Les publications CLI Windows x64,
+CLI Linux x64 et WPF Windows x64 contiennent chacune un seul runtime ONNX
+natif 1.23.2 et le modèle YuNet à l’empreinte officielle. Elles ne
+contiennent ni l’adaptateur SFace ni ses poids. Le test ONNX synthétique
+ouvre une session CPU sous Linux. L’ouverture du modèle officiel et
+l’exécution WPF native restent à vérifier.
