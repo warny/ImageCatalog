@@ -9,6 +9,9 @@ using System.Windows.Media.Imaging;
 using ImageCatalog.Core;
 using ImageCatalog.Wpf.Features.FaceRegions;
 using ImageCatalog.Wpf.Features.ImageGallery;
+using ImageCatalog.Wpf.Features.ImageGallery.Thumbnails;
+using ImageCatalog.Wpf.Features.ImageGallery.Thumbnails.Providers;
+using ImageCatalog.Wpf.Infrastructure;
 
 namespace ImageCatalog.Wpf.Features.People;
 
@@ -26,6 +29,11 @@ public sealed class PersonPhotoViewer : UserControl
     private PhotoFaceDetection? geometry;
     private IReadOnlyList<FaceRow> faces = [];
     private HashSet<Guid> selection = [];
+    private BitmapSource? enlarged;
+    private CancellationTokenSource? enlargement;
+    private SourceStamp? enlargementStamp;
+    private static readonly SemaphoreSlim EnlargementLane = new(1);
+    private const int ViewerLongEdge = 1920;
 
     public event Action<Guid>? RegionSelected;
 
@@ -47,7 +55,7 @@ public sealed class PersonPhotoViewer : UserControl
         scroll.Content = stage;
         root.Children.Add(scroll);
         Content = root;
-        zoom.ValueChanged += (_, _) => RenderPhoto();
+        zoom.ValueChanged += (_, _) => UpdateZoom();
         regions.Checked += (_, _) => RenderPhoto();
         regions.Unchecked += (_, _) => RenderPhoto();
         scroll.SizeChanged += (_, _) => RenderPhoto();
@@ -75,6 +83,7 @@ public sealed class PersonPhotoViewer : UserControl
     private void Attach(ImageThumbnailViewModel<BitmapSource>? value)
     {
         if (ReferenceEquals(value, thumbnail)) return;
+        ReleaseEnlargement();
         if (thumbnail is not null)
         {
             thumbnail.PropertyChanged -= OnPreview;
@@ -91,14 +100,64 @@ public sealed class PersonPhotoViewer : UserControl
 
     private void OnPreview(object? sender, PropertyChangedEventArgs e)
     {
-        if (e.PropertyName is nameof(ImageThumbnailViewModel<BitmapSource>.Preview) or nameof(ImageThumbnailViewModel<BitmapSource>.Hint))
-            RenderPhoto();
+        if (e.PropertyName == nameof(ImageThumbnailViewModel<BitmapSource>.Preview)) UpdateZoom();
+    }
+
+    /// <summary>Keeps progressive previews at normal zoom and queues one larger verified raster on demand.</summary>
+    private void UpdateZoom()
+    {
+        if (zoom.Value < 2 || thumbnail?.VerifiedPreviewStamp is not { } stamp)
+            ReleaseEnlargement();
+        else if (enlargementStamp != stamp)
+        {
+            ReleaseEnlargement();
+            enlargementStamp = stamp;
+            var request = new CancellationTokenSource();
+            enlargement = request;
+            var source = new ThumbnailRequest(thumbnail.FullPath, stamp);
+            UiTasks.Start(() => EnlargeAsync(source, request), null);
+        }
+        RenderPhoto();
+    }
+
+    /// <summary>Decodes a single bounded raster and publishes it only for the same verified preview.</summary>
+    private async Task EnlargeAsync(ThumbnailRequest source, CancellationTokenSource request)
+    {
+        using (request)
+        try
+        {
+            var token = request.Token;
+            await EnlargementLane.WaitAsync(token);
+            ThumbnailResult<BitmapSource> result;
+            try { result = await Task.Run(() => BitmapThumbnailDecoder.ReadOriginal(source, token, ViewerLongEdge), token); }
+            finally { EnlargementLane.Release(); }
+            if (!token.IsCancellationRequested && ReferenceEquals(request, enlargement) && thumbnail?.VerifiedPreviewStamp == source.Stamp)
+            {
+                enlarged = result.Pixels;
+                RenderPhoto();
+            }
+        }
+        catch (OperationCanceledException) when (request.IsCancellationRequested) { }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException)
+        {
+            // The verified progressive raster remains usable if the optional enlargement fails.
+        }
+        finally { if (ReferenceEquals(enlargement, request)) enlargement = null; }
+    }
+
+    /// <summary>Cancels an enlargement and releases its pixels when the view changes.</summary>
+    private void ReleaseEnlargement()
+    {
+        enlargement?.Cancel();
+        enlargement = null;
+        enlargementStamp = null;
+        enlarged = null;
     }
 
     private void RenderPhoto()
     {
         if (stage.Children.Count > 1) stage.Children.RemoveRange(1, stage.Children.Count - 1);
-        var pixels = thumbnail?.Preview;
+        var pixels = enlarged ?? thumbnail?.Preview;
         image.Source = pixels;
         stage.Width = image.Width = Math.Max(1, scroll.ActualWidth - SystemParameters.VerticalScrollBarWidth - 2) * zoom.Value;
         stage.Height = image.Height = Math.Max(1, scroll.ActualHeight - SystemParameters.HorizontalScrollBarHeight - 2) * zoom.Value;

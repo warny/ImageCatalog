@@ -35,6 +35,8 @@ public sealed class ImageThumbnailViewModel<TThumbnail>(string path, IThumbnailL
         faceCache is { IsVisible: true } && originalPreviewStamp is { } stamp ?
             faceCache.Find(fullPath, stamp) is { } detection && FitsPreview(detection) ? detection.Faces : null : null;
 
+    internal SourceStamp? VerifiedPreviewStamp => originalPreviewStamp;
+
     internal bool MatchesOriginalPreview(PhotoFaceDetection detection) =>
         originalPreviewStamp == detection.Stamp && FitsPreview(detection);
 

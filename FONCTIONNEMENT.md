@@ -974,7 +974,10 @@ Un original indisponible conserve sa fiche et ses portraits déjà enregistrés.
 Le visualiseur de la fiche photo réutilise le chargement progressif. Les cadres
 interactifs exigent un aperçu final issu de l’original avec la même empreinte
 que la détection et un rapport de dimensions compatible. Le défilement permet
-d’examiner l’image zoomée. Les boutons de région et la liste sélectionnent le
+d’examiner l’image zoomée. À partir du zoom 2×, le visualiseur demande une
+image de l’original limitée à 1 920 pixels sur son grand côté. Cette lecture
+vérifie l’empreinte avant et après le décodage. Une seule lecture agrandie est
+active et revenir au zoom normal libère ses pixels. Les boutons de région et la liste sélectionnent le
 même identifiant d’occurrence. Les liens historiques restent consultables
 dans la liste des associations.
 
