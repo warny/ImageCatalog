@@ -36,6 +36,17 @@ internal static class PeopleWorkspaceTests
             store.ListOccurrences(new(Anonymous: true, Ignored: false, StorageRootId: root.StorageRootId, FileName: "alpha")).Single()
                 .FaceOccurrenceId == left[1].FaceOccurrenceId, "Filters preserve anonymous faces and unnamed identities.");
 
+        var originalIdentity = store.ReadPersonIdentity(unnamed);
+        var editedIdentity = new PersonIdentity("Élodie", "王", "Élodie 王", "1980-02-29", "Notes");
+        store.SavePersonIdentity(unnamed, originalIdentity, editedIdentity, default);
+        assert(store.ReadPersonIdentity(unnamed) == editedIdentity && store.SearchPeople("Élodie", null).Single().PersonId == unnamed,
+            "The identity form saves structured Unicode fields and updates search.");
+        Reject(() => store.SavePersonIdentity(unnamed, originalIdentity, editedIdentity with { Notes = null }, default));
+        store.SavePersonIdentity(unnamed, editedIdentity, originalIdentity, default);
+        assert(store.ReadPersonIdentity(unnamed) == originalIdentity &&
+            store.PersonNames(unnamed).Single().NameType == PersonNameType.Former,
+            "An identity can become unnamed while retaining the former name.");
+
         Reject(() => store.CreatePersonWithFaces("À annuler", [left[1].FaceOccurrenceId, left[0].FaceOccurrenceId]));
         assert(store.SearchPeople("À annuler", null).Count == 0 &&
             store.ListOccurrences(new(Anonymous: true)).Single().FaceOccurrenceId == left[1].FaceOccurrenceId,

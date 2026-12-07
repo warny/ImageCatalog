@@ -273,8 +273,10 @@ public partial class PeopleWindow : Window
             }))
         ])]));
         Actions.Tabs.Add(new("Personnes", [new("Identité", [
-            EditItem("Renommer", "✎", "rename"),
+            EditItem("Renommer", "✎", "rename"), EditItem("Fiche d’identité", "✎", "identity"),
             new("Noms et alias", "≡", new Command(() => Details.SelectedIndex = 2))
+        ]), new("Alias", [EditItem("Ajouter", "＋", "alias"), EditItem("Modifier", "✎", "edit-alias"),
+            EditItem("Nom principal", "✓", "promote"), EditItem("Supprimer", "×", "remove-name")
         ]), new("Organisation", [EditItem("Fusionner", "⇥", "merge"), EditItem("Scinder", "⇤", "split"),
             EditItem("Historique", "◷", "merge-history"), EditItem("Portrait représentatif", "◉", "representative"),
             EditItem("Retirer le portrait", "×", "clear-portrait")])]));
@@ -282,7 +284,8 @@ public partial class PeopleWindow : Window
             EditItem("Associer", "＋", "attach"), EditItem("Créer et associer", "＋", "create-attach"),
             EditItem("Dissocier", "×", "dissociate"), EditItem("Réaffecter", "⇥", "reassign"),
             EditItem("Ignorer", "⊘", "ignore"), EditItem("Rétablir", "↶", "restore")
-        ]), new("Photographie", [ScopeItem("Fiche photo", "photo", "▧"), EditItem("Confirmer la photo", "✓", "whole")])]));
+        ]), new("Photographie", [ScopeItem("Fiche photo", "photo", "▧"), EditItem("Confirmer la photo", "✓", "whole"),
+            EditItem("Dissocier le lien photo", "×", "photo-dissociate"), EditItem("Réaffecter le lien photo", "⇥", "photo-reassign")])]));
         Actions.Tabs.Add(new("Traitements", [new("Catalogue", [
             new("Indexer les personnes", "▶", workspace.IndexPeople), EditItem("Réparer le portrait", "↻", "repair-portrait"),
             new("Annuler l’indexation", "■", workspace.CancelIndex)
@@ -364,6 +367,19 @@ public partial class PeopleWindow : Window
         if (operation == "merge" && owner is { } source && target is { } destination)
         {
             await ReviewMergeAsync(source, destination);
+            return;
+        }
+        if (operation == "identity" && owner is { } profileOwner)
+        {
+            var token = lifetime.Token;
+            var observed = await Task.Run(() => workspace.Store.ReadPersonIdentity(profileOwner), token);
+            var dialog = new PersonIdentityDialog(observed) { Owner = this };
+            if (dialog.ShowDialog() == true)
+            {
+                var values = dialog.Value;
+                await Task.Run(() => workspace.Store.SavePersonIdentity(profileOwner, observed, values, token), token);
+                await ReloadAsync();
+            }
             return;
         }
         if (operation == "merge-history" && owner is { } identity)
