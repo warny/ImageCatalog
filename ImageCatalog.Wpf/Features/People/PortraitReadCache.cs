@@ -22,6 +22,9 @@ internal sealed class PortraitReadCache<T>(long capacity, Func<Guid, Cancellatio
     private readonly SemaphoreSlim readers = new(2);
     private bool closed;
 
+    /// <summary>Reports the decoded payload size retained by the LRU.</summary>
+    internal long EstimatedBytes => cache.EstimatedBytes;
+
     /// <summary>Joins the current generation or starts a new one.</summary>
     internal Task<T?> ReadAsync(Guid id, CancellationToken token)
     {

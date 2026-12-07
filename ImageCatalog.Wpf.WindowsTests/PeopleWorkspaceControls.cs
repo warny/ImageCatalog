@@ -37,7 +37,11 @@ internal static partial class Program
                 var faces = (FacePortraitGallery)window.FindName("Faces");
                 var rows = (ListBox)faces.FindName("Rows");
                 await WaitAsync(() => people.Items.Count == 2);
+                var pendingRibbon = (RibbonView)window.FindName("Actions");
+                var pendingEdit = pendingRibbon.VisibleTabs[1].Groups.SelectMany(group => group.Items)
+                    .Single(item => item.CommandId == "people.identity");
                 people.SelectedIndex = 0;
+                Check(!pendingEdit.Command.CanExecute(null), "Editing remains unavailable before the new person's page publishes.");
                 await WaitAsync(() => ((RibbonView)window.FindName("Actions")).VisibleTabs.Count > 5);
                 Check(VirtualizingPanel.GetIsVirtualizing(rows) &&
                     VirtualizingPanel.GetVirtualizationMode(rows) == VirtualizationMode.Recycling,

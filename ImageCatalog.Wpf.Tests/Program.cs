@@ -184,7 +184,8 @@ internal static partial class Program
         var pendingClose = closing.ReadAsync(Guid.NewGuid(), default);
         closing.Dispose();
         Assert(await pendingClose is null && closedRead.Task.IsCompleted, "Closing the cache cancels live reads and releases their consumers.");
-        Console.WriteLine("Portraits simulation | cancelled_consumers=34 executed_reads=3 peak_active_reads=2 cache_budget_bytes=33554432");
+        Assert(cache.EstimatedBytes == 12, "Only the two completed, current generations retain simulated payloads.");
+        Console.WriteLine($"Portraits simulation | cancelled_consumers=34 executed_reads={reads} peak_active_reads=2 retained_bytes={cache.EstimatedBytes} cache_budget_bytes=33554432");
 
         static async Task ExpectCancellation(Task<string?> pending)
         {
