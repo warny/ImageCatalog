@@ -219,8 +219,13 @@ public partial class PeopleWindow : Window
         string requested = (sender as Button)?.Tag as string ?? "anonymous";
         if (requested is "photo" or "selected-photo")
         {
-            Guid? chosen = requested == "selected-photo" ? selectedPhoto?.Location.PhotographId :
-                Faces.SelectedFace?.Summary.PhotographId ?? photo;
+            Guid? chosen = requested == "selected-photo" && VisibleTab == WorkspaceTab.Photos
+                ? selectedPhoto?.Location.PhotographId : VisibleTab switch
+                {
+                    WorkspaceTab.Faces => Faces.SelectedFace?.Summary.PhotographId,
+                    WorkspaceTab.Viewer => photo,
+                    _ => null
+                };
             if (chosen is { } id) UiTasks.Start(() => ShowPhotoAsync(id), errors);
             else Status.Text = "Sélectionnez un visage ou une photographie.";
             return;
