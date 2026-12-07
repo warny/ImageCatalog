@@ -55,7 +55,7 @@ internal sealed record AssociationRow(ConfirmedPersonAssociation Association, st
 /// <summary>Contains one bounded snapshot of workspace projections.</summary>
 internal sealed record PeoplePage(IReadOnlyList<PersonRow> People, IReadOnlyList<FaceRow> Faces,
     IReadOnlyList<CatalogPersonName> Names, IReadOnlyList<PhotoRow> Photos, long NextCursor,
-    IReadOnlyList<AssociationRow> Associations, PhotoRow? FocusedPhoto, (long People, long Unnamed, long AnonymousFaces, long IgnoredFaces) Counts);
+    IReadOnlyList<AssociationRow> Associations, PhotoRow? FocusedPhoto, PhotoFaceDetection? ViewerGeometry, (long People, long Unnamed, long AnonymousFaces, long IgnoredFaces) Counts);
 
 /// <summary>Adapts catalog operations and bounded image loading to one people window.</summary>
 internal sealed class PeopleWorkspace : ViewModel, IDisposable
@@ -96,7 +96,10 @@ internal sealed class PeopleWorkspace : ViewModel, IDisposable
         var people = Store.SearchPeople(search, named, offset, limit).Select(item => new PersonRow(item)).ToArray();
         token.ThrowIfCancellationRequested();
         var names = tab == 2 && person is { } owner ? Store.PersonNames(owner) : [];
-        var rawFaces = tab != 0 || scope == "person" && person is null ? [] : Store.ListOccurrences(occurrences);
+        var viewingPhoto = tab == 3 && photo.HasValue;
+        var rawFaces = viewingPhoto ? Store.ListOccurrences(new(PhotographId: photo, Current: true, Limit: limit))
+            : tab != 0 || scope == "person" && person is null ? [] : Store.ListOccurrences(occurrences);
+        var geometry = viewingPhoto && rawFaces.FirstOrDefault() is { } first ? Store.PortraitSource(first.FaceOccurrenceId) : null;
         var rawPhotos = tab == 1 && person is { } selected ? Store.PersonPhotographLocations(selected, cursor, limit, includeHistorical) : [];
         var links = tab == 3 && photo is { } selectedPhoto ? Store.ReadAsync(selectedPhoto, token).GetAwaiter().GetResult() : [];
         var personNames = people.ToDictionary(row => row.Summary.PersonId, row => row.Label);
@@ -117,7 +120,7 @@ internal sealed class PeopleWorkspace : ViewModel, IDisposable
             names, photoRows, rawPhotos.Count == 0 ? cursor : rawPhotos[^1].Cursor,
             links.Select(link => new AssociationRow(link, $"{personNames[link.PersonId]} · " +
                 $"{(link.FaceOccurrenceId is null ? "Photo entière" : "Visage")}" +
-                (link.AppliesToCurrentContent ? "" : " · Historique"))).ToArray(), locationForPhoto is null ? null : CreatePhotoRow(locationForPhoto), Store.PeopleCounts());
+                (link.AppliesToCurrentContent ? "" : " · Historique"))).ToArray(), locationForPhoto is null ? null : CreatePhotoRow(locationForPhoto), geometry, Store.PeopleCounts());
     }
 
     /// <summary>Uses the shared original-aware gallery tile for an indexed path.</summary>

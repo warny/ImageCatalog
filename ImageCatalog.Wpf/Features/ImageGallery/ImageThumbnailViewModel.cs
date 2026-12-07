@@ -35,6 +35,9 @@ public sealed class ImageThumbnailViewModel<TThumbnail>(string path, IThumbnailL
         faceCache is { IsVisible: true } && originalPreviewStamp is { } stamp ?
             faceCache.Find(fullPath, stamp) is { } detection && FitsPreview(detection) ? detection.Faces : null : null;
 
+    internal bool MatchesOriginalPreview(PhotoFaceDetection detection) =>
+        originalPreviewStamp == detection.Stamp && FitsPreview(detection);
+
     /// <summary>Checks oriented aspect agreement within one pixel of thumbnail rounding.</summary>
     private bool FitsPreview(PhotoFaceDetection detection) =>
         previewWidth > 0 && previewHeight > 0 &&

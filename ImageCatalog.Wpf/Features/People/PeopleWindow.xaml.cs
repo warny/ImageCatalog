@@ -30,6 +30,8 @@ public partial class PeopleWindow : Window
     private readonly List<long> photoCursors = [0];
     private long nextPhotoCursor;
     private bool publishing;
+    private bool editing;
+    private readonly List<Command> editCommands = [];
 
     /// <summary>Composes presentation with the validated store and starts an independent read session.</summary>
     internal PeopleWindow(CatalogWorkspaceViewModel catalog, CatalogStore store, FaceDetectionCache faces,
@@ -40,6 +42,9 @@ public partial class PeopleWindow : Window
         InitializeComponent();
         DataContext = workspace;
         ConfigureRibbon();
+        foreach (var list in new[] { People, Faces, Names, ViewerFaces, PhotoAssociations })
+            list.SelectionChanged += (_, _) => RefreshEdits();
+        Details.SelectionChanged += (_, _) => RefreshEdits();
         refreshTimer.Tick += (_, _) =>
         {
             refreshTimer.Stop();
@@ -240,8 +245,11 @@ public partial class PeopleWindow : Window
                 Names.ItemsSource = result.Names;
                 Photos.ItemsSource = result.Photos;
                 PhotoAssociations.ItemsSource = result.Associations;
-                AssociationPreview.DataContext = result.FocusedPhoto?.Thumbnail;
-                AssociationPreview.Visibility = result.FocusedPhoto?.Thumbnail is null ? Visibility.Collapsed : Visibility.Visible;
+                var selectedRegions = ViewerFaces.SelectedItems.OfType<FaceRow>().Select(face => face.Summary.FaceOccurrenceId).ToHashSet();
+                ViewerFaces.ItemsSource = current == "photo" ? result.Faces : [];
+                foreach (var face in result.Faces.Where(face => selectedRegions.Contains(face.Summary.FaceOccurrenceId)))
+                    ViewerFaces.SelectedItems.Add(face);
+                AssociationPreview.SetPhoto(result.FocusedPhoto, result.ViewerGeometry, current == "photo" ? result.Faces : []);
                 nextPhotoCursor = result.NextCursor;
                 ScopeTitle.Text = current == "photo" ? result.FocusedPhoto?.Location.RelativePath ?? "Photographie" :
                     current == "person" ? person?.PrimaryName ?? "Personne sans nom" : "Visages non associés";
@@ -255,11 +263,24 @@ public partial class PeopleWindow : Window
         finally { reads.Finish(request); }
     }
 
+    private void SelectViewerRegion(Guid id)
+    {
+        ViewerFaces.SelectedItem = ViewerFaces.Items.OfType<FaceRow>().FirstOrDefault(face => face.Summary.FaceOccurrenceId == id);
+        if (ViewerFaces.SelectedItem is { } row) ViewerFaces.ScrollIntoView(row);
+    }
+
+    private void ViewerSelectionChanged(object sender, SelectionChangedEventArgs e) =>
+        AssociationPreview?.Highlight(ViewerFaces.SelectedItems.OfType<FaceRow>().Select(face => face.Summary.FaceOccurrenceId));
+
     /// <summary>Groups the existing presentation commands without placing database logic in the ribbon.</summary>
     private void ConfigureRibbon()
     {
-        RibbonItem EditItem(string title, string glyph, string operation) =>
-            new(title, glyph, new Command(() => EditAsync(operation), errors: errors));
+        RibbonItem EditItem(string title, string glyph, string operation)
+        {
+            var command = new Command(() => ExecuteEditAsync(operation), () => !editing && CanEdit(operation), errors);
+            editCommands.Add(command);
+            return new(title, glyph, command);
+        }
         RibbonItem ScopeItem(string title, string scope, string glyph) =>
             new(title, glyph, new Command(() => SwitchScope(new Button { Tag = scope }, new RoutedEventArgs())));
         Actions.Tabs.Add(new("Accueil", [new("Répertoire", [
@@ -294,6 +315,46 @@ public partial class PeopleWindow : Window
             ScopeItem("Visages de la personne", "person", "◉"),
             new("Photographies", "▧", new Command(() => Details.SelectedIndex = 1))
         ])]));
+    }
+
+    private void RefreshEdits()
+    {
+        foreach (var command in editCommands) command.Refresh();
+    }
+
+    private bool CanEdit(string operation)
+    {
+        bool personSelected = People.SelectedItem is PersonRow;
+        var faces = (Details.SelectedIndex == 3 ? ViewerFaces : Faces).SelectedItems.OfType<FaceRow>().ToArray();
+        return operation switch
+        {
+            "create" => true,
+            "rename" or "identity" or "merge" or "merge-history" or "alias" or "clear-portrait" => personSelected,
+            "promote" or "remove-name" or "edit-alias" => Details.SelectedIndex == 2 && Names.SelectedItem is CatalogPersonName { IsPrimary: false },
+            "whole" => Details.SelectedIndex == 3 && photo.HasValue && personSelected,
+            "photo-dissociate" or "photo-reassign" => Details.SelectedIndex == 3 && PhotoAssociations.SelectedItems.Count > 0,
+            "create-attach" or "attach" => faces.Length > 0 && faces.All(face => face.Summary is { IsCurrent: true, IsIgnored: false, PersonId: null }),
+            "ignore" => faces.Length > 0 && faces.All(face => face.Summary is { IsIgnored: false, PersonId: null }),
+            "restore" => faces.Length > 0 && faces.All(face => face.Summary.IsIgnored),
+            "representative" => faces is [{ Summary.PersonId: not null }],
+            "repair-portrait" => faces.Length == 1,
+            "dissociate" or "reassign" => faces.Length > 0 && faces.All(face => face.Summary.Expectation is not null),
+            "split" => personSelected && People.SelectedItem is PersonRow owner && faces.Length > 0 &&
+                       faces.All(face => face.Summary.Expectation?.PersonId == owner.Summary.PersonId),
+            _ => false
+        };
+    }
+
+    private async Task ExecuteEditAsync(string operation)
+    {
+        editing = true;
+        RefreshEdits();
+        try { await EditAsync(operation); }
+        finally
+        {
+            editing = false;
+            RefreshEdits();
+        }
     }
 
     /// <summary>Obtains a preview before any dialog and revalidates it when the user confirms.</summary>
@@ -338,14 +399,10 @@ public partial class PeopleWindow : Window
         else if (latest.IsSplit || latest.IsUndone) MessageBox.Show(this, history, "Historique");
     }
 
-    /// <summary>Collects explicit identifiers before running a catalog edit.</summary>
-    private void Edit(object sender, RoutedEventArgs e) =>
-        UiTasks.Start(() => EditAsync((sender as Button)?.Tag as string ?? ""), errors);
-
     /// <summary>Dispatches a validated editor action with confirmation for destructive and bulk operations.</summary>
     private async Task EditAsync(string operation)
     {
-        var selected = Faces.SelectedItems.OfType<FaceRow>().Select(row => row.Summary).ToArray();
+        var selected = (Details.SelectedIndex == 3 ? ViewerFaces : Faces).SelectedItems.OfType<FaceRow>().Select(row => row.Summary).ToArray();
         Guid[] faces = selected.Select(face => face.FaceOccurrenceId).ToArray();
         var links = operation.StartsWith("photo-", StringComparison.Ordinal)
             ? PhotoAssociations.SelectedItems.OfType<AssociationRow>().Select(row => row.Association.Expectation).OfType<PersonAssociationExpectation>().ToArray()
