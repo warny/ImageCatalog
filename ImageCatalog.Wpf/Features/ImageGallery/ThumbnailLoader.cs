@@ -24,6 +24,11 @@ public sealed class ThumbnailLoader(ThumbnailProvidersConfiguration? configurati
                 new SubDirectoryThumbnailProvider<BitmapSource>(directory, definition,
                     BitmapThumbnailDecoder.ReadSubDirectory, originals)).ToArray(), refresh ? directory : null);
 
+    /// <summary>Uses the shared progressive pipeline for a catalog page spanning multiple directories.</summary>
+    internal void OpenAcrossDirectories() => _ = service.SetSubDirectoryProviders(
+        (configuration ?? ThumbnailProvidersConfiguration.Current).SubDirectories.Select(definition =>
+            new CrossDirectoryThumbnailProvider<BitmapSource>(definition, BitmapThumbnailDecoder.ReadSubDirectory)).ToArray());
+
     /// <inheritdoc />
     public void InvalidateOriginals(Predicate<string> affected) => service.InvalidateOriginals(affected);
 

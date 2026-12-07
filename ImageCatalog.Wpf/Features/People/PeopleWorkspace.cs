@@ -75,6 +75,7 @@ internal sealed class PeopleWorkspace : ViewModel, IDisposable
     internal PeopleWorkspace(CatalogStore store, CatalogWorkspaceViewModel catalog, FaceDetectionCache faces, FaceDetectionRestoreService restore)
     {
         Store = store;
+        thumbnails.OpenAcrossDirectories();
         Portraits = new(store);
         this.catalog = catalog;
         this.faces = faces;
