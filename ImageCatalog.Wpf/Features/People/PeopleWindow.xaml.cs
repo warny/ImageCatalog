@@ -415,7 +415,7 @@ public partial class PeopleWindow : Window
             if (operation == "merge" && owner is null) { Status.Text = "Sélectionnez la personne source."; return; }
             if (operation == "attach" && faces.Length == 0 || operation is "reassign" or "photo-reassign" && links.Length == 0)
             { Status.Text = "Sélectionnez des éléments à associer."; return; }
-            var picker = new PersonPicker(workspace.Store, operation == "merge" ? "Choisir la destination de la fusion" : "Choisir une personne",
+            var picker = new PersonPicker(workspace.Store, workspace.Portraits, operation == "merge" ? "Choisir la destination de la fusion" : "Choisir une personne",
                 operation == "merge" ? owner : null, errors) { Owner = this };
             if (picker.ShowDialog() != true) return;
             target = picker.SelectedPerson;
