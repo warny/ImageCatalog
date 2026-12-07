@@ -25,7 +25,14 @@ internal sealed record FaceRow(CatalogOccurrenceSummary Summary, string? Person)
     public Guid? PortraitId => Summary.FaceOccurrenceId;
     public string Label => $"{(Person ?? "Sans association")} · {(Summary.IsCurrent ? "Courant" : "Historique")}" +
         $"{(Summary.IsIgnored ? " · Ignoré" : "")} · {Summary.Confidence:P0}" +
-        (Summary.PortraitAvailability == PortraitAvailability.Unavailable ? " · Portrait indisponible" : "");
+        (Summary.PortraitAvailability switch
+        {
+            PortraitAvailability.Unavailable => " · Original inaccessible",
+            PortraitAvailability.OriginalVersionUnavailable => " · Ancienne version indisponible",
+            PortraitAvailability.ExtractorOutdated => " · Portrait à actualiser",
+            PortraitAvailability.Missing => " · Portrait à générer",
+            _ => ""
+        });
 }
 
 /// <summary>Shows one registered storage root, or all roots.</summary>
@@ -48,14 +55,13 @@ internal sealed record AssociationRow(ConfirmedPersonAssociation Association, st
 /// <summary>Contains one bounded snapshot of workspace projections.</summary>
 internal sealed record PeoplePage(IReadOnlyList<PersonRow> People, IReadOnlyList<FaceRow> Faces,
     IReadOnlyList<CatalogPersonName> Names, IReadOnlyList<PhotoRow> Photos, long NextCursor,
-    IReadOnlyList<AssociationRow> Associations, PhotoRow? FocusedPhoto);
+    IReadOnlyList<AssociationRow> Associations, PhotoRow? FocusedPhoto, (long People, long Unnamed, long AnonymousFaces, long IgnoredFaces) Counts);
 
 /// <summary>Adapts catalog operations and bounded image loading to one people window.</summary>
 internal sealed class PeopleWorkspace : ViewModel, IDisposable
 {
     private readonly ThumbnailLoader thumbnails = new();
-    private readonly BoundedLruCache<Guid, BitmapSource> portraits = new(16 * 1024 * 1024);
-    private readonly SemaphoreSlim portraitLane = new(2);
+    internal PeoplePortraitLoader Portraits { get; }
     private readonly CatalogWorkspaceViewModel catalog;
     private readonly FaceDetectionCache faces;
     private readonly FaceDetectionRestoreService restore;
@@ -69,6 +75,7 @@ internal sealed class PeopleWorkspace : ViewModel, IDisposable
     internal PeopleWorkspace(CatalogStore store, CatalogWorkspaceViewModel catalog, FaceDetectionCache faces, FaceDetectionRestoreService restore)
     {
         Store = store;
+        Portraits = new(store);
         this.catalog = catalog;
         this.faces = faces;
         this.restore = restore;
@@ -83,14 +90,14 @@ internal sealed class PeopleWorkspace : ViewModel, IDisposable
 
     /// <summary>Loads a bounded page without probing or decoding its photograph originals.</summary>
     internal PeoplePage ReadPage(string search, bool? named, int offset, Guid? person, string scope,
-        CatalogOccurrenceQuery occurrences, long cursor, Guid? photo, int limit, bool includeHistorical, CancellationToken token)
+        CatalogOccurrenceQuery occurrences, long cursor, Guid? photo, int limit, bool includeHistorical, int tab, CancellationToken token)
     {
         var people = Store.SearchPeople(search, named, offset, limit).Select(item => new PersonRow(item)).ToArray();
         token.ThrowIfCancellationRequested();
-        var names = person is { } owner ? Store.PersonNames(owner) : [];
-        var rawFaces = scope == "person" && person is null ? [] : Store.ListOccurrences(occurrences);
-        var rawPhotos = person is { } selected ? Store.PersonPhotographLocations(selected, cursor, limit, includeHistorical) : [];
-        var links = photo is { } selectedPhoto ? Store.ReadAsync(selectedPhoto, token).GetAwaiter().GetResult() : [];
+        var names = tab == 2 && person is { } owner ? Store.PersonNames(owner) : [];
+        var rawFaces = tab != 0 || scope == "person" && person is null ? [] : Store.ListOccurrences(occurrences);
+        var rawPhotos = tab == 1 && person is { } selected ? Store.PersonPhotographLocations(selected, cursor, limit, includeHistorical) : [];
+        var links = tab == 3 && photo is { } selectedPhoto ? Store.ReadAsync(selectedPhoto, token).GetAwaiter().GetResult() : [];
         var personNames = people.ToDictionary(row => row.Summary.PersonId, row => row.Label);
         foreach (var id in links.Select(link => link.PersonId).Distinct())
         {
@@ -109,7 +116,7 @@ internal sealed class PeopleWorkspace : ViewModel, IDisposable
             names, photoRows, rawPhotos.Count == 0 ? cursor : rawPhotos[^1].Cursor,
             links.Select(link => new AssociationRow(link, $"{personNames[link.PersonId]} · " +
                 $"{(link.FaceOccurrenceId is null ? "Photo entière" : "Visage")}" +
-                (link.AppliesToCurrentContent ? "" : " · Historique"))).ToArray(), locationForPhoto is null ? null : CreatePhotoRow(locationForPhoto));
+                (link.AppliesToCurrentContent ? "" : " · Historique"))).ToArray(), locationForPhoto is null ? null : CreatePhotoRow(locationForPhoto), Store.PeopleCounts());
     }
 
     /// <summary>Uses the shared original-aware gallery tile for an indexed path.</summary>
@@ -118,52 +125,6 @@ internal sealed class PeopleWorkspace : ViewModel, IDisposable
             ? new(location.AbsolutePath, thumbnails, faceCache: faces, faceRestore: restore,
                 preferAppend: () => catalog.Connection.Settings.Current.Naming == "append")
             : null);
-
-    /// <summary>Decodes bounded portrait data from SQLite only on demand and shares cached pixels.</summary>
-    internal async Task<BitmapSource?> PortraitAsync(Guid id, CancellationToken token)
-    {
-        if (portraits.TryGet(id, out var cached)) return cached;
-        await portraitLane.WaitAsync(token);
-        try
-        {
-            if (portraits.TryGet(id, out cached)) return cached;
-            return await Task.Run(async () =>
-            {
-                byte[]? png = Store.GetPortrait(id)?.Png;
-                if (png is null && Store.PortraitSource(id) is { } source)
-                {
-                    try
-                    {
-                        if (SourceStamp.Read(source.Path) == source.Stamp)
-                            png = (await new ImageCatalog.Faces.FacePreviewExtractor().ExtractBatchAsync(
-                                source, source.Occurrences, token)).SingleOrDefault()?.Png;
-                    }
-                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ImageMagick.MagickException)
-                    { return null; }
-                }
-                if (png is null) return null;
-                token.ThrowIfCancellationRequested();
-                var bitmap = DecodePortrait(png);
-                portraits.Add(id, bitmap, (long)bitmap.PixelWidth * bitmap.PixelHeight * 4);
-                return bitmap;
-            }, token);
-        }
-        catch (Exception ex) when (CatalogConnectionViewModel.IsConnectionError(ex)) { return null; }
-        finally { portraitLane.Release(); }
-    }
-
-    /// <summary>Decodes a PNG into frozen WPF pixels before releasing its binary stream.</summary>
-    private static BitmapImage DecodePortrait(byte[] png)
-    {
-        using var stream = new MemoryStream(png, writable: false);
-        var bitmap = new BitmapImage();
-        bitmap.BeginInit();
-        bitmap.CacheOption = BitmapCacheOption.OnLoad;
-        bitmap.StreamSource = stream;
-        bitmap.EndInit();
-        bitmap.Freeze();
-        return bitmap;
-    }
 
     /// <summary>Builds a transaction request only when its required selections are present.</summary>
     internal Func<Guid?>? PrepareEdit(string operation, Guid? owner, Guid? target, Guid? photo,

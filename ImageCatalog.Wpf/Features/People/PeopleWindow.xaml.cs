@@ -20,7 +20,8 @@ public partial class PeopleWindow : Window
     private readonly IErrorPresenter errors;
     private readonly CancellationTokenSource lifetime = new();
     private readonly Dictionary<Image, CancellationTokenSource> portraits = [];
-    private CancellationTokenSource? loading;
+    private readonly PeopleReadCoordinator reads = new();
+    private readonly System.Windows.Threading.DispatcherTimer refreshTimer = new() { Interval = TimeSpan.FromMilliseconds(300) };
     private CatalogPersonSummary? person;
     private Guid? photo;
     private string scope = "anonymous";
@@ -37,10 +38,18 @@ public partial class PeopleWindow : Window
         workspace = new(store, catalog, faces, restore);
         InitializeComponent();
         DataContext = workspace;
+        refreshTimer.Tick += (_, _) =>
+        {
+            refreshTimer.Stop();
+            if (Workspace.IsEnabled) UiTasks.Start(ReloadAsync, errors);
+        };
+        store.PeopleChanged += OnPeopleChanged;
         Loaded += (_, _) => UiTasks.Start(InitializeAsync, errors);
         Closed += (_, _) =>
         {
-            loading?.Cancel();
+            refreshTimer.Stop();
+            store.PeopleChanged -= OnPeopleChanged;
+            reads.Dispose();
             lifetime.Cancel();
             foreach (var request in portraits.Values) request.Cancel();
             lifetime.Dispose();
@@ -88,9 +97,37 @@ public partial class PeopleWindow : Window
         return ReloadAsync();
     }
 
+    /// <summary>Coalesces committed edits and index updates into one refresh of the current page.</summary>
+    private void OnPeopleChanged(CatalogPeopleChange change) => Dispatcher.BeginInvoke(() =>
+    {
+        if (lifetime.IsCancellationRequested) return;
+        if (change.Kind == CatalogPeopleChangeKind.Portrait)
+            foreach (var face in change.FaceOccurrenceIds) workspace.Portraits.Invalidate(face);
+        refreshTimer.Stop();
+        refreshTimer.Start();
+    });
+
+    /// <summary>Loads newly visible projections only for a deliberate tab change.</summary>
+    private void OnTabChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (IsLoaded && ReferenceEquals(e.OriginalSource, Details) && !publishing)
+            UiTasks.Start(ReloadAsync, errors);
+    }
+
+    /// <summary>Debounces the name search and invalidates the preceding query immediately.</summary>
+    private void OnSearchChanged(object sender, TextChangedEventArgs e)
+    {
+        if (!IsLoaded) return;
+        peopleOffset = 0;
+        reads.Cancel();
+        refreshTimer.Stop();
+        refreshTimer.Start();
+    }
+
     /// <summary>Restarts the current pages with the new filters.</summary>
     private void Refresh(object sender, RoutedEventArgs e)
     {
+        refreshTimer.Stop();
         peopleOffset = faceOffset = 0;
         photoCursors.Clear();
         photoCursors.Add(0);
@@ -163,9 +200,8 @@ public partial class PeopleWindow : Window
     /// <summary>Captures filters on the dispatcher and publishes only the latest asynchronous page.</summary>
     private async Task ReloadAsync()
     {
-        loading?.Cancel();
-        using var request = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
-        loading = request;
+        if (lifetime.IsCancellationRequested) return;
+        using var request = reads.Begin(lifetime.Token);
         var owner = person?.PersonId;
         var current = scope;
         var chosenPhoto = current == "photo" ? photo : null;
@@ -179,20 +215,26 @@ public partial class PeopleWindow : Window
         var left = peopleOffset;
         long cursor = photoCursors[^1];
         bool includeHistorical = HistoricalPhotos.IsChecked == true;
+        int tab = Details.SelectedIndex;
         Status.Text = "Chargement…";
         try
         {
             var result = await Task.Run(() => workspace.ReadPage(search, named, left, owner, current, occurrences, cursor,
-                chosenPhoto, PageSize, includeHistorical, request.Token), request.Token);
-            if (request.IsCancellationRequested || loading != request) return;
+                chosenPhoto, PageSize, includeHistorical, tab, request.Token), request.Token);
+            if (!reads.IsCurrent(request)) return;
             publishing = true;
             try
             {
+                var selectedFaces = Faces.SelectedItems.OfType<FaceRow>().Select(item => item.Summary.FaceOccurrenceId).ToHashSet();
                 People.ItemsSource = result.People;
                 People.SelectedItem = result.People.FirstOrDefault(row => row.Summary.PersonId == owner);
                 person = (People.SelectedItem as PersonRow)?.Summary ?? person;
                 ActivePerson.Text = person is null ? "Aucune personne sélectionnée" : $"Personne active · {new PersonRow(person).Label}";
                 Faces.ItemsSource = result.Faces;
+                foreach (var face in result.Faces.Where(face => selectedFaces.Contains(face.Summary.FaceOccurrenceId)))
+                    Faces.SelectedItems.Add(face);
+                CountPanel.Text = $"Personnes {result.Counts.People}  ·  Sans nom {result.Counts.Unnamed}\n" +
+                    $"À identifier {result.Counts.AnonymousFaces}  ·  Ignorés {result.Counts.IgnoredFaces}";
                 Names.ItemsSource = result.Names;
                 Photos.ItemsSource = result.Photos;
                 PhotoAssociations.ItemsSource = result.Associations;
@@ -208,7 +250,7 @@ public partial class PeopleWindow : Window
             finally { publishing = false; }
         }
         catch (OperationCanceledException) when (request.IsCancellationRequested) { }
-        finally { if (loading == request) loading = null; }
+        finally { reads.Finish(request); }
     }
 
     /// <summary>Collects explicit identifiers before running a catalog edit.</summary>
@@ -223,7 +265,7 @@ public partial class PeopleWindow : Window
         var links = operation.StartsWith("photo-", StringComparison.Ordinal)
             ? PhotoAssociations.SelectedItems.OfType<AssociationRow>().Select(row => row.Association.Expectation).OfType<PersonAssociationExpectation>().ToArray()
             : selected.Select(face => face.Expectation).OfType<PersonAssociationExpectation>().ToArray();
-        Guid? owner = person?.PersonId;
+        Guid? owner = (People.SelectedItem as PersonRow)?.Summary.PersonId;
         Guid? target = (Target.SelectedItem as PersonRow)?.Summary.PersonId;
         var name = Names.SelectedItem as CatalogPersonName;
         var currentPhoto = photo;
@@ -247,6 +289,11 @@ public partial class PeopleWindow : Window
             if (input.ShowDialog() != true) return;
             text = input.Value;
         }
+        if (operation == "repair-portrait" && faces.Length == 1)
+        {
+            await Task.Run(() => workspace.Store.RepairPortraitAsync(faces[0], new ImageCatalog.Faces.FacePreviewExtractor(), lifetime.Token), lifetime.Token);
+            return;
+        }
         var changes = workspace.PrepareEdit(operation, owner, target, currentPhoto, name, text, faces, links, selected, lifetime.Token);
         if (changes is null) { Status.Text = "Complétez la sélection et choisissez une personne si nécessaire."; return; }
         if (operation is "merge" or "split" or "dissociate" or "photo-dissociate" or "remove-name" or "ignore" or "reassign" or "photo-reassign" ||
@@ -258,7 +305,7 @@ public partial class PeopleWindow : Window
             if (MessageBox.Show(this, detail, "Confirmer la modification", MessageBoxButton.OKCancel, MessageBoxImage.Question) != MessageBoxResult.OK)
                 return;
         }
-        loading?.Cancel();
+        reads.Cancel();
         Workspace.IsEnabled = false;
         try
         {
@@ -299,7 +346,7 @@ public partial class PeopleWindow : Window
         portraits[image] = request;
         try
         {
-            var bitmap = await workspace.PortraitAsync(id, request.Token);
+            var bitmap = await workspace.Portraits.ReadAsync(id, request.Token);
             if (!request.IsCancellationRequested && portraits.GetValueOrDefault(image) == request)
                 image.Source = bitmap;
         }

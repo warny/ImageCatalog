@@ -236,9 +236,11 @@ public sealed partial class CatalogStore
     {
         using var db = Connect(readOnly: true);
         return Scalar(db, null, """
-            SELECT CASE WHEN b.FaceOccurrenceId IS NOT NULL THEN 0 WHEN p.Availability=0 THEN 1 ELSE 2 END
-            FROM FaceOccurrence o JOIN Photograph p USING(PhotographId)
-            LEFT JOIN FacePortrait b ON b.FaceOccurrenceId=o.FaceOccurrenceId AND b.ExtractorVersion=$version
+            SELECT CASE WHEN b.ExtractorVersion=$version THEN 0 WHEN b.FaceOccurrenceId IS NOT NULL THEN 4
+                   WHEN p.FileLength<>d.SourceLength OR p.LastWriteUtc<>d.SourceLastWriteUtc THEN 3
+                   WHEN p.Availability=0 AND p.ContentVerificationPending=0 THEN 1 ELSE 2 END
+            FROM FaceOccurrence o JOIN Photograph p USING(PhotographId) JOIN Detection d USING(DetectionId)
+            LEFT JOIN FacePortrait b ON b.FaceOccurrenceId=o.FaceOccurrenceId
             WHERE o.FaceOccurrenceId=$id
             """, ("$version", PortraitVersion), ("$id", Bytes(faceOccurrenceId))) is long value
             ? (PortraitAvailability)value : null;

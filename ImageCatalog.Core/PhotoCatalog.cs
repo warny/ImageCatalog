@@ -14,7 +14,7 @@ public interface ICatalogLocation
 public enum PhotographAvailability { Available, Missing, Unavailable }
 
 /// <summary>Distinguishes a stored portrait from a pending or currently unavailable extraction.</summary>
-public enum PortraitAvailability { Stored, Missing, Unavailable }
+public enum PortraitAvailability { Stored, Missing, Unavailable, OriginalVersionUnavailable, ExtractorOutdated }
 
 /// <summary>Describes the last observation of a photographic companion.</summary>
 public enum CatalogMetadataState { Absent, Valid, Invalid, Ambiguous, Inaccessible, Changed }

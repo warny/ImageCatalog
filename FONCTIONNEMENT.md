@@ -940,9 +940,11 @@ toutes les racines, avec la distinction entre original disponible et indisponibl
 Les listes paginent leurs requêtes et recyclent les conteneurs. Les lectures
 se font en arrière-plan et une nouvelle sélection annule le chargement précédent.
 Les portraits sont lus à la réalisation, avec deux lecteurs et un cache LRU
-de 16 Mio. En l’absence de PNG enregistré, un portrait peut être reconstitué
-en mémoire si l’empreinte de l’original concorde avec celle de la détection,
-y compris pour une occurrence historique. Les photographies utilisent les
+de 16 Mio. La réparation explicite d’un portrait vérifie que l’empreinte de l’original concorde avec celle de la détection, y compris pour une
+occurrence historique. La consultation passive utilise les PNG enregistrés.
+Les changements en mémoire après commit rafraîchissent la page visible
+avec temporisation. Une modification depuis un autre processus reste
+détectable par actualisation explicite. Les photographies utilisent les
 miniatures progressives et la restitution des régions du reste de l’application.
 Un original indisponible conserve sa fiche et ses portraits déjà enregistrés.
 

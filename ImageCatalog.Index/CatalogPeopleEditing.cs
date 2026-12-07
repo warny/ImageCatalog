@@ -83,6 +83,20 @@ public sealed partial class CatalogStore : ICatalogPeopleEditor
         new(Id((byte[])row[0]), Id((byte[])row[1]), Id((byte[])row[2]), OptionalId(row, 3),
             OptionalId(row, 4), row.IsDBNull(5) ? null : row.GetBoolean(5), row.GetBoolean(6), row.GetInt64(7), OptionalId(row, 8));
 
+    /// <summary>Explicitly regenerates one portrait after checking the recorded original version.</summary>
+    public async Task RepairPortraitAsync(Guid occurrence, IFacePortraitBatchExtractor extractor, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        var source = PortraitSource(occurrence) ?? throw new IOException("Cette version de l’original est indisponible.");
+        if (SourceStamp.Read(source.Path) != source.Stamp) throw StaleObservation();
+        var portrait = (await extractor.ExtractBatchAsync(source, source.Occurrences, token).ConfigureAwait(false)).Single();
+        token.ThrowIfCancellationRequested();
+        if (SourceStamp.Read(source.Path) != source.Stamp || PortraitSource(occurrence) is not { } latest ||
+            latest.Stamp != source.Stamp || latest.Path != source.Path) throw StaleObservation();
+        SavePortraits([(occurrence, portrait.Png)]);
+        NotifyPeopleChanged(new(CatalogPeopleChangeKind.Portrait, [], [], [occurrence]));
+    }
+
     /// <summary>Reads the exact original fingerprint and a single face for on-demand portrait reconstruction.</summary>
     public PhotoFaceDetection? PortraitSource(Guid occurrence)
     {

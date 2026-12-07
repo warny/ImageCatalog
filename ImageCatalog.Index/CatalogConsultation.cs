@@ -35,13 +35,34 @@ public sealed partial class CatalogStore : ICatalogPeopleReader
     /// <inheritdoc />
     public IReadOnlyList<CatalogPersonSummary> ListPeople(int offset = 0, int limit = 100) => SearchPeople(null, null, offset, limit);
 
+    /// <summary>Counts the review categories entirely in SQLite.</summary>
+    public (long People, long Unnamed, long AnonymousFaces, long IgnoredFaces) PeopleCounts()
+    {
+        using var db = Connect(readOnly: true);
+        using var command = Command(db, null, """
+            SELECT
+              (SELECT count(*) FROM Person p WHERE NOT EXISTS(SELECT 1 FROM PersonMerge WHERE SourcePersonId=p.PersonId)),
+              (SELECT count(*) FROM Person p WHERE NOT EXISTS(SELECT 1 FROM PersonMerge WHERE SourcePersonId=p.PersonId)
+                 AND NOT EXISTS(SELECT 1 FROM PersonName n WHERE n.PersonId=p.PersonId AND n.IsPrimary=1)),
+              (SELECT count(*) FROM FaceOccurrence f JOIN Photograph p USING(PhotographId)
+                WHERE p.CurrentDetectionId=f.DetectionId AND p.ContentVerificationPending=0 AND f.IsIgnored=0
+                  AND NOT EXISTS(SELECT 1 FROM PersonAssociation a WHERE a.FaceOccurrenceId=f.FaceOccurrenceId)),
+              (SELECT count(*) FROM FaceOccurrence f WHERE f.IsIgnored=1)
+            """, []);
+        using var row = command.ExecuteReader();
+        row.Read();
+        return (row.GetInt64(0), row.GetInt64(1), row.GetInt64(2), row.GetInt64(3));
+    }
+
     /// <summary>Finds primary names and aliases while retaining distinct identities.</summary>
     public IReadOnlyList<CatalogPersonSummary> SearchPeople(string? text, bool? named, int offset = 0, int limit = 100)
     {
         ValidatePage(offset, limit);
         using var db = Connect(readOnly: true);
         using var cmd = Command(db, null, """
-            SELECT p.PersonId,n.DisplayName,p.RepresentativeFaceOccurrenceId,
+            SELECT p.PersonId,n.DisplayName,coalesce(p.RepresentativeFaceOccurrenceId,(
+                SELECT a.FaceOccurrenceId FROM PersonAssociation a JOIN FacePortrait b USING(FaceOccurrenceId)
+                WHERE a.PersonId=p.PersonId ORDER BY a.CreatedUtc,a.FaceOccurrenceId LIMIT 1)),
               (SELECT count(DISTINCT a.PhotographId) FROM ApplicablePersonAssociation a WHERE a.PersonId=p.PersonId),
               (SELECT count(DISTINCT a.PhotographId) FROM PersonAssociation a WHERE a.PersonId=p.PersonId AND NOT EXISTS (
                  SELECT 1 FROM ApplicablePersonAssociation current WHERE current.PersonId=p.PersonId AND current.PhotographId=a.PhotographId))
@@ -49,7 +70,8 @@ public sealed partial class CatalogStore : ICatalogPeopleReader
             WHERE NOT EXISTS(SELECT 1 FROM PersonMerge WHERE SourcePersonId=p.PersonId)
             AND ($named IS NULL OR (n.PersonNameId IS NOT NULL)=$named)
             AND ($text IS NULL OR EXISTS (SELECT 1 FROM PersonName alias
-                WHERE alias.PersonId=p.PersonId AND instr(alias.NormalizedName,$text)>0))
+                WHERE alias.PersonId=p.PersonId AND (instr(alias.NormalizedName,$text)>0
+                  OR instr(upper(alias.FirstName),$text)>0 OR instr(upper(alias.LastName),$text)>0)))
             ORDER BY n.NormalizedName,p.PersonId LIMIT $limit OFFSET $offset
             """, [("$limit", limit), ("$offset", offset), ("$named", Flag(named)),
                 ("$text", string.IsNullOrWhiteSpace(text) ? null : PersonKey(text))]);
@@ -68,7 +90,9 @@ public sealed partial class CatalogStore : ICatalogPeopleReader
         using var cmd = Command(db, null, """
             SELECT o.FaceOccurrenceId,o.PhotographId,o.DetectionId,o.XmpOccurrenceId,p.CurrentDetectionId IS o.DetectionId,
                    o.IsIgnored,a.PersonId,b.FaceOccurrenceId IS NOT NULL,o.X,o.Y,o.Width,o.Height,o.Confidence,
-                   CASE WHEN b.ExtractorVersion=$version THEN 0 WHEN p.Availability=0 THEN 1 ELSE 2 END,a.PersonAssociationId,p.RelativePath,
+                   CASE WHEN b.ExtractorVersion=$version THEN 0 WHEN b.FaceOccurrenceId IS NOT NULL THEN 4
+                        WHEN p.FileLength<>d.SourceLength OR p.LastWriteUtc<>d.SourceLastWriteUtc THEN 3
+                        WHEN p.Availability=0 AND p.ContentVerificationPending=0 THEN 1 ELSE 2 END,a.PersonAssociationId,p.RelativePath,
                    applicable.PersonAssociationId IS NOT NULL,p.ContentVersion,p.CurrentDetectionId,n.DisplayName
             FROM FaceOccurrence o JOIN Photograph p USING(PhotographId) JOIN Detection d ON d.DetectionId=o.DetectionId
             LEFT JOIN PersonAssociation a ON a.FaceOccurrenceId=o.FaceOccurrenceId

@@ -36,7 +36,8 @@
     <DockPanel>
      <StackPanel DockPanel.Dock="Top">
       <TextBlock Text="Répertoire" FontSize="18" FontWeight="SemiBold"/>
-      <TextBox x:Name="PersonSearch" AutomationProperties.Name="Rechercher un nom ou un alias" KeyDown="SearchOnEnter" ToolTip="Rechercher un nom ou un alias"/>
+      <TextBlock x:Name="CountPanel" Margin="2,6" Foreground="#475569"/>
+      <TextBox x:Name="PersonSearch" TextChanged="OnSearchChanged" AutomationProperties.Name="Rechercher un nom ou un alias" KeyDown="SearchOnEnter" ToolTip="Rechercher un nom ou un alias"/>
       <WrapPanel><ComboBox x:Name="NamesFilter" SelectedIndex="0" AutomationProperties.Name="Statut du nom">
        <ComboBoxItem Content="Toutes"/><ComboBoxItem Content="Nommées"/><ComboBoxItem Content="Sans nom"/>
       </ComboBox><Button Content="Rechercher" Click="Refresh"/></WrapPanel>
@@ -84,6 +85,7 @@
        <Button Content="Rétablir" Tag="restore" Click="Edit"/>
        <Button Content="Portrait représentatif" Tag="representative" Click="Edit"/>
        <Button Content="Retirer le portrait" Tag="clear-portrait" Click="Edit"/>
+       <Button Content="Réparer le portrait…" Tag="repair-portrait" Click="Edit"/>
       </WrapPanel>
       <WrapPanel>
        <ComboBox x:Name="Target" DisplayMemberPath="Label" Width="180" AutomationProperties.Name="Personne destinataire"/>
@@ -93,7 +95,7 @@
        <Button Content="Scinder la sélection" Tag="split" Click="Edit"/>
       </WrapPanel>
      </StackPanel>
-     <TabControl x:Name="Details">
+     <TabControl x:Name="Details" SelectionChanged="OnTabChanged">
       <TabItem Header="Visages">
        <DockPanel>
         <WrapPanel DockPanel.Dock="Bottom">
