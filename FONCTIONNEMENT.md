@@ -933,7 +933,10 @@ indépendante liée à la connexion SQLite courante. Les deux fenêtres partagen
 le composant de ruban, des icônes vectorielles et un identifiant stable par
 commande. Les infobulles décrivent le périmètre et les effets, y compris
 lorsque la commande n’est pas disponible. Le ruban Personnes organise les commandes en Accueil,
-Personnes, Associations, Traitements et Affichage.
+Personnes, Associations, Traitements et Affichage. Un onglet d’outils s’ajoute
+pour la personne, le visage ou la photographie sélectionnée dans la vue active.
+Le ruban principal et celui de l’espace Personnes mémorisent séparément leur
+état replié dans les préférences Windows.
 Un changement de catalogue ferme l’espace associé à l’ancienne connexion.
 Le menu contextuel des miniatures ouvre directement la fiche d’une photo.
 Le répertoire recherche les noms et alias normalisés, distingue les personnes

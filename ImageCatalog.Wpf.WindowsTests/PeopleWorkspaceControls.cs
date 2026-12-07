@@ -42,22 +42,23 @@ internal static partial class Program
                     VirtualizingPanel.GetVirtualizationMode(rows) == VirtualizationMode.Recycling,
                     "People workspace uses native multi-selection and virtualized recycling.");
                 var ribbon = (RibbonView)window.FindName("Actions");
-                Check(ribbon.VisibleTabs.Select(tab => tab.Title).SequenceEqual(
+                Check(ribbon.VisibleTabs.Take(5).Select(tab => tab.Title).SequenceEqual(
                     ["Accueil", "Personnes", "Associations", "Traitements", "Affichage"]),
                     "The People ribbon exposes the five command tabs.");
-                var commands = ribbon.VisibleTabs.SelectMany(tab => tab.Groups).SelectMany(group => group.Items).ToArray();
+                var commands = ribbon.VisibleTabs.Take(5).SelectMany(tab => tab.Groups).SelectMany(group => group.Items).ToArray();
                 Check(commands.Select(item => item.CommandId).Distinct().Count() == commands.Length &&
                     commands.All(item => !string.IsNullOrWhiteSpace(item.CommandId) && !string.IsNullOrWhiteSpace(item.Label) &&
                         !string.IsNullOrWhiteSpace(item.Description) && item.Description != item.Label &&
                         !System.Windows.Media.Geometry.Parse(item.IconPath).IsEmpty()),
                     "Every ribbon command has a distinct ID, meaningful help and a valid vector icon.");
+                Check(ribbon.VisibleTabs.Last().Title == "Outils de personne", "The visible person selection exposes contextual tools.");
                 ribbon.IsCollapsed = true;
                 Check(ribbon.IsCollapsed && window.FindName("AssociationPreview") is PersonPhotoViewer,
                     "The shared ribbon can collapse and the photograph viewer is available.");
                 var edit = ribbon.VisibleTabs[1].Groups.SelectMany(group => group.Items).Single(item => item.Label == "Fiche d’identité");
                 Check(edit.Command.CanExecute(null), "An identity edit is enabled for a selected catalog entry.");
                 ((TextBox)window.FindName("PersonSearch")).Text = "introuvable";
-                Check(people.SelectedItem is null, "A new search clears the editable directory selection immediately.");
+                Check(people.SelectedItem is null && ribbon.VisibleTabs.Count == 5, "A new search clears the editable directory selection immediately.");
                 people.SelectedIndex = -1;
                 Check(!edit.Command.CanExecute(null), "An identity edit is disabled after clearing selection.");
                 Check(errors.Last is null, "The people window loads a catalog without binding or operation errors.");

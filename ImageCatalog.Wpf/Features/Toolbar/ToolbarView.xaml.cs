@@ -10,6 +10,7 @@ public partial class ToolbarView : UserControl
     public ToolbarView()
     {
         InitializeComponent();
+        Actions.RestoreCollapseState("MainRibbonCollapsed");
         DataContextChanged += (_, change) => Configure(change.NewValue as ToolbarViewModel);
     }
 

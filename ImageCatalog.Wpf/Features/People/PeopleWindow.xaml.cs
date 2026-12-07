@@ -35,6 +35,7 @@ public partial class PeopleWindow : Window
     private bool publishing;
     private bool editing;
     private readonly List<Command> editCommands = [];
+    private RibbonTab? personTools, faceTools, photoTools;
 
     /// <summary>Composes presentation with the validated store and starts an independent read session.</summary>
     internal PeopleWindow(CatalogWorkspaceViewModel catalog, CatalogStore store, FaceDetectionCache faces,
@@ -45,7 +46,8 @@ public partial class PeopleWindow : Window
         InitializeComponent();
         DataContext = workspace;
         ConfigureRibbon();
-        foreach (var list in new[] { People, Names, ViewerFaces, PhotoAssociations })
+        Actions.RestoreCollapseState("PeopleRibbonCollapsed");
+        foreach (var list in new[] { People, Names, ViewerFaces, PhotoAssociations, Photos })
             list.SelectionChanged += (_, _) => RefreshEdits();
         Faces.SelectionUpdated += RefreshEdits;
         Faces.PhotographRequested += OpenFacePhoto;
@@ -372,11 +374,28 @@ public partial class PeopleWindow : Window
             new("people.photos", "Photographies associées", "Affiche les photographies de la personne sélectionnée, toutes racines confondues.", RibbonIcon.Photo,
                 new Command(() => NavigateAsync(WorkspaceTab.Photos), errors: errors))
         ])]));
+
+        RibbonTab Tools(string title, string group, params string[] ids)
+        {
+            var commands = Actions.Tabs.SelectMany(tab => tab.Groups).SelectMany(ribbonGroup => ribbonGroup.Items)
+                .ToDictionary(item => item.CommandId);
+            return new(title, [new(group, ids.Select(id => commands[id]).ToArray())]);
+        }
+
+        personTools = Tools("Outils de personne", "Identité sélectionnée", "people.identity", "people.merge", "people.merge-history");
+        faceTools = Tools("Outils de visage", "Régions sélectionnées", "people.attach", "people.dissociate", "people.ignore", "people.restore");
+        photoTools = Tools("Outils de photographie", "Photographie sélectionnée", "photo.viewer", "people.whole", "people.photo-dissociate");
     }
 
+    /// <summary>Updates action availability and shows tools only for the visible selection.</summary>
     private void RefreshEdits()
     {
         foreach (var command in editCommands) command.Refresh();
+        var context = VisibleTab == WorkspaceTab.Photos && Photos.SelectedItem is PhotoRow ||
+            VisibleTab == WorkspaceTab.Viewer && photo.HasValue ? photoTools :
+            VisibleTab == WorkspaceTab.Faces && Faces.SelectedFace is not null ? faceTools :
+            People.SelectedItem is PersonRow ? personTools : null;
+        Actions.SetContext(context);
     }
 
     private bool CanEdit(string operation)
