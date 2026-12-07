@@ -67,12 +67,28 @@ internal static partial class Program
             CheckGpsCoherence();
             await CheckLanguageVariantsAndWarningCacheAsync(root.FullName);
             await CheckMetadataScaleAsync(root.FullName);
+            CheckPeopleReadGenerations();
             await ProgressiveThumbnailTests.RunAsync(root.FullName, Assert);
             if (args.Contains("--thumbnail-benchmark", StringComparer.Ordinal))
                 await ProgressiveThumbnailTests.MeasureAsync();
             Console.WriteLine($"PASS : {assertions} vérifications WPF sans interface graphique.");
         }
         finally { root.Delete(recursive: true); }
+    }
+
+    private static void CheckPeopleReadGenerations()
+    {
+        using var session = new CancellationTokenSource();
+        using var coordinator = new ImageCatalog.Wpf.Features.People.PeopleReadCoordinator();
+        using var first = coordinator.Begin(session.Token);
+        using var second = coordinator.Begin(session.Token);
+        coordinator.Finish(first);
+        Assert(first.IsCancellationRequested && coordinator.IsCurrent(second),
+            "An obsolete completion cannot remove the latest people query.");
+        session.Cancel();
+        Assert(second.IsCancellationRequested && !coordinator.IsCurrent(second),
+            "A closed catalog session cannot publish a pending page.");
+        coordinator.Finish(second);
     }
 
     /// <summary>Checks path validation, immediate selection, CLI filters and preservation of valid state.</summary>

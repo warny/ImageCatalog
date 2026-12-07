@@ -7,6 +7,7 @@ using ImageCatalog.Wpf.Features.FaceRegions;
 using ImageCatalog.Wpf.Features.People;
 using ImageCatalog.Wpf.Features.PhotoCatalog;
 using ImageCatalog.Wpf.Features.Settings;
+using ImageCatalog.Wpf.Features.Ribbon;
 
 namespace ImageCatalog.Wpf.WindowsTests;
 
@@ -39,6 +40,17 @@ internal static partial class Program
                 Check(faces.SelectionMode == SelectionMode.Extended &&
                     VirtualizingPanel.GetVirtualizationMode(faces) == VirtualizationMode.Recycling,
                     "People workspace uses native multi-selection and virtualized recycling.");
+                var ribbon = (RibbonView)window.FindName("Actions");
+                Check(ribbon.VisibleTabs.Select(tab => tab.Title).SequenceEqual(
+                    ["Accueil", "Personnes", "Associations", "Traitements", "Affichage"]),
+                    "The People ribbon exposes the five command tabs.");
+                ribbon.IsCollapsed = true;
+                Check(ribbon.IsCollapsed && window.FindName("AssociationPreview") is PersonPhotoViewer,
+                    "The shared ribbon can collapse and the photograph viewer is available.");
+                var edit = ribbon.VisibleTabs[1].Groups.SelectMany(group => group.Items).Single(item => item.Label == "Fiche d’identité");
+                Check(edit.Command.CanExecute(null), "An identity edit is enabled for a selected catalog entry.");
+                people.SelectedIndex = -1;
+                Check(!edit.Command.CanExecute(null), "An identity edit is disabled after clearing selection.");
                 Check(errors.Last is null, "The people window loads a catalog without binding or operation errors.");
             }
             finally { window.Close(); }

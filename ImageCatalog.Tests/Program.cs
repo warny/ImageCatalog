@@ -37,6 +37,12 @@ if (args is ["--face-cache-benchmark", var reuseSample, "--reuse-with-save-only"
     return;
 }
 
+if (args is ["--people-workspace-benchmark"])
+{
+    await ImageCatalog.Tests.PeopleWorkspaceBenchmark.RunAsync();
+    return;
+}
+
 if (args is ["--photo-catalog-benchmark"])
 {
     await ImageCatalog.Tests.PhotoCatalogBenchmark.RunAsync();
