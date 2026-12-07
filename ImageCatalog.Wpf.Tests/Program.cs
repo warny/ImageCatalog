@@ -8,6 +8,8 @@ using ImageCatalog.Wpf.Features.Analysis;
 using ImageCatalog.Wpf.Features.DirectoryNavigation;
 using ImageCatalog.Wpf.Features.ImageGallery;
 using ImageCatalog.Wpf.Features.Settings;
+using ImageCatalog.Wpf.Features.People;
+using ImageCatalog.Wpf.Features.Ribbon;
 using ImageCatalog.Wpf.Infrastructure;
 
 namespace ImageCatalog.Wpf.Tests;
@@ -68,6 +70,7 @@ internal static partial class Program
             await CheckLanguageVariantsAndWarningCacheAsync(root.FullName);
             await CheckMetadataScaleAsync(root.FullName);
             CheckPeopleReadGenerations();
+            CheckPeopleNavigationAndIcons();
             await CheckPortraitInvalidationAsync();
             await ProgressiveThumbnailTests.RunAsync(root.FullName, Assert);
             if (args.Contains("--thumbnail-benchmark", StringComparer.Ordinal))
@@ -90,6 +93,18 @@ internal static partial class Program
         Assert(second.IsCancellationRequested && !coordinator.IsCurrent(second),
             "A closed catalog session cannot publish a pending page.");
         coordinator.Finish(second);
+    }
+
+    /// <summary>Verifies category presets and a distinct vector definition for every icon.</summary>
+    private static void CheckPeopleNavigationAndIcons()
+    {
+        Assert(PeopleNavigation.ToFaces(FaceCategory.Anonymous) is { Tab: WorkspaceTab.Faces, Current: true, Ignored: false } &&
+            PeopleNavigation.ToFaces(FaceCategory.Ignored) is { Tab: WorkspaceTab.Faces, Current: null, Ignored: true } &&
+            PeopleNavigation.ToFaces(FaceCategory.Person) is { Tab: WorkspaceTab.Faces, Current: null, Ignored: false },
+            "Face navigation opens its gallery and resets review, ignored and person filters correctly.");
+        var paths = Enum.GetValues<RibbonIcon>().Select(RibbonIconPaths.For).ToArray();
+        Assert(paths.All(path => path.StartsWith('M')) && paths.Distinct().Count() == paths.Length,
+            "Every ribbon icon has a distinct vector definition.");
     }
 
     /// <summary>Controls completion order to reproduce invalidation during a shared portrait read.</summary>

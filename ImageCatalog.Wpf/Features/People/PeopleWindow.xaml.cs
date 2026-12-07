@@ -26,8 +26,6 @@ public partial class PeopleWindow : Window
     private CatalogPersonSummary? person;
     private Guid? photo;
     private FaceCategory category = FaceCategory.Anonymous;
-    private enum FaceCategory { Anonymous, Ignored, Person }
-    private enum WorkspaceTab { Faces, Photos, Names, Viewer }
     private WorkspaceTab VisibleTab => (WorkspaceTab)Details.SelectedIndex;
     private int peopleOffset, faceOffset;
     private readonly List<long> photoCursors = [0];
@@ -240,10 +238,12 @@ public partial class PeopleWindow : Window
         {
             if (faces is { } target)
             {
+                var transition = PeopleNavigation.ToFaces(target);
+                tab = transition.Tab;
                 category = target;
                 faceOffset = 0;
-                HistoryFilter.SelectedIndex = target == FaceCategory.Anonymous ? 0 : 2;
-                IgnoredFilter.SelectedIndex = target == FaceCategory.Ignored ? 1 : 0;
+                HistoryFilter.SelectedIndex = transition.Current == true ? 0 : 2;
+                IgnoredFilter.SelectedIndex = transition.Ignored == true ? 1 : 0;
                 RootFilter.SelectedIndex = 0;
                 FileFilter.Clear();
             }
