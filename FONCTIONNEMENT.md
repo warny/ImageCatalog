@@ -928,9 +928,11 @@ tierces et les retouches de ces annotations restent distincts de cette étape.
 
 ### Espace de travail Personnes
 
-La commande **Accueil > Personnes** du ruban principal ouvre une fenêtre
+La commande **Accueil > Gérer les personnes** du ruban principal ouvre une fenêtre
 indépendante liée à la connexion SQLite courante. Les deux fenêtres partagent
-le composant de ruban. Le ruban Personnes organise les commandes en Accueil,
+le composant de ruban, des icônes vectorielles et un identifiant stable par
+commande. Les infobulles décrivent le périmètre et les effets, y compris
+lorsque la commande n’est pas disponible. Le ruban Personnes organise les commandes en Accueil,
 Personnes, Associations, Traitements et Affichage.
 Un changement de catalogue ferme l’espace associé à l’ancienne connexion.
 Le menu contextuel des miniatures ouvre directement la fiche d’une photo.

@@ -17,15 +17,22 @@ public partial class ToolbarView : UserControl
     {
         Actions.Tabs.Clear();
         if (model is null) return;
-        var browse = new RibbonGroup("Dossier", [new("Ouvrir", "\uE8B7", model.Browse), new("Actualiser", "\uE72C", model.Reload)]);
-        var settings = new RibbonGroup("Application", [new("Paramètres", "\uE713", model.Settings)]);
+        var browse = new RibbonGroup("Dossier", [
+            new("folder.open", "Ouvrir un dossier", "Choisit le dossier de photographies à afficher.", RibbonIcon.Folder, model.Browse),
+            new("folder.refresh", "Actualiser le dossier", "Relit les fichiers et métadonnées du dossier courant.", RibbonIcon.Refresh, model.Reload)]);
+        var settings = new RibbonGroup("Application", [
+            new("app.settings", "Paramètres", "Ouvre les préférences de l’application.", RibbonIcon.Settings, model.Settings)]);
         Actions.Tabs.Add(new("Accueil", model.People is { } people
-            ? [browse, new("Catalogue", [new("Personnes", "\uE77B", people)]), settings]
+            ? [browse, new("Catalogue", [new("people.open", "Gérer les personnes", "Ouvre le répertoire et les visages du catalogue connecté.", RibbonIcon.People, people)]), settings]
             : [browse, settings]));
         Actions.Tabs.Add(new("Analyse", [new("Traitement", [
-            new("Analyser / reprendre", "\uE768", model.Analyze), new("Forcer la réanalyse", "\uE777", model.Reanalyze),
-            new("Détecter les visages", "\uE77B", model.DetectFaces), new("Annuler", "\uE71A", model.Cancel)
+            new("analysis.start", "Analyser ou reprendre", "Lance l’analyse sémantique du dossier courant ou reprend son état enregistré.", RibbonIcon.Play, model.Analyze),
+            new("analysis.restart", "Forcer la réanalyse", "Relance l’analyse sémantique depuis le début et écarte les états de reprise compatibles.", RibbonIcon.Restart, model.Reanalyze),
+            new("faces.detect", "Détecter les visages", "Détecte les régions faciales des images sélectionnées dans le dossier courant.", RibbonIcon.Detect, model.DetectFaces),
+            new("analysis.stop", "Arrêter l’analyse", "Demande l’arrêt du traitement en cours et conserve l’état déjà validé.", RibbonIcon.Stop, model.Cancel)
         ])]));
-        Actions.Tabs.Add(new("Affichage", [new("Régions", [new("Afficher / masquer les visages", "\uE7B3", model.ToggleFaceRegions)])]));
+        Actions.Tabs.Add(new("Affichage", [new("Régions", [
+            new("faces.overlay", "Afficher ou masquer les régions", "Bascule l’affichage des cadres de détection dans la galerie.", RibbonIcon.Regions, model.ToggleFaceRegions)
+        ])]));
     }
 }

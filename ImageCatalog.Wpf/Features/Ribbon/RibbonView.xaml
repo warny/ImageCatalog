@@ -21,9 +21,9 @@
          <ItemsControl ItemsSource="{Binding Items}">
           <ItemsControl.ItemsPanel><ItemsPanelTemplate><StackPanel Orientation="Horizontal"/></ItemsPanelTemplate></ItemsControl.ItemsPanel>
           <ItemsControl.ItemTemplate><DataTemplate>
-           <Button Command="{Binding Command}" ToolTip="{Binding Label}" Margin="2,1" Padding="7,3" MinHeight="44"
-              AutomationProperties.Name="{Binding Label}">
-            <StackPanel><TextBlock Text="{Binding Glyph}" FontFamily="Segoe MDL2 Assets" FontSize="17" HorizontalAlignment="Center"/>
+           <Button Command="{Binding Command}" ToolTip="{Binding Description}" ToolTipService.ShowOnDisabled="True" Margin="2,1" Padding="7,3" MinHeight="44"
+              AutomationProperties.Name="{Binding Label}" AutomationProperties.HelpText="{Binding Description}" AutomationProperties.AutomationId="{Binding CommandId}">
+            <StackPanel><Path Data="{Binding IconPath}" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.6" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" Width="21" Height="21" Stretch="Uniform" HorizontalAlignment="Center"/>
              <TextBlock Text="{Binding Label}" HorizontalAlignment="Center"/></StackPanel>
            </Button>
           </DataTemplate></ItemsControl.ItemTemplate>

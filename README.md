@@ -225,7 +225,7 @@ Le [schéma](docs/catalogue-sqlite.md) et les
 
 ## Espace Personnes
 
-Ouvrez un catalogue, puis choisissez **Personnes** dans l’onglet **Accueil** du ruban. Le ruban de la
+Ouvrez un catalogue, puis choisissez **Gérer les personnes** dans l’onglet **Accueil** du ruban. Le ruban de la
 fenêtre Personnes regroupe les commandes d’identité, d’association et d’indexation.
 Le répertoire affiche les portraits représentatifs, les noms et le nombre de
 photos distinctes. La recherche inclut les alias. Sélectionnez les visages avec

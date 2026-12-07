@@ -6,7 +6,10 @@ using System.Windows.Input;
 namespace ImageCatalog.Wpf.Features.Ribbon;
 
 /// <summary>Describes a command exposed in a presentation-only ribbon.</summary>
-public sealed record RibbonItem(string Label, string Glyph, ICommand Command);
+public sealed record RibbonItem(string CommandId, string Label, string Description, RibbonIcon Icon, ICommand Command)
+{
+    public string IconPath => RibbonIconPaths.For(Icon);
+}
 
 /// <summary>Groups related commands without depending on application services.</summary>
 public sealed record RibbonGroup(string Title, IReadOnlyList<RibbonItem> Items);

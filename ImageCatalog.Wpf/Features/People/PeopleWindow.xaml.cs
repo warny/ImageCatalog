@@ -314,42 +314,63 @@ public partial class PeopleWindow : Window
     /// <summary>Groups the existing presentation commands without placing database logic in the ribbon.</summary>
     private void ConfigureRibbon()
     {
-        RibbonItem EditItem(string title, string glyph, string operation)
+        RibbonItem EditItem(string id, string label, RibbonIcon icon, string description)
         {
-            var command = new Command(() => ExecuteEditAsync(operation), () => !editing && CanEdit(operation), errors);
+            var command = new Command(() => ExecuteEditAsync(id), () => !editing && CanEdit(id), errors);
             editCommands.Add(command);
-            return new(title, glyph, command);
+            return new("people." + id, label, description, icon, command);
         }
-        RibbonItem ScopeItem(string title, string scope, string glyph) =>
-            new(title, glyph, new Command(() => SwitchScope(new Button { Tag = scope }, new RoutedEventArgs())));
+
         Actions.Tabs.Add(new("Accueil", [new("Répertoire", [
-            new("Actualiser", "↻", new Command(() => Refresh(this, new RoutedEventArgs()))),
-            new("Rechercher", "⌕", new Command(() => PersonSearch.Focus())),
-            EditItem("Créer", "＋", "create"),
-            ScopeItem("À identifier", "anonymous", "◉"),
-            new("Ignorés", "⊘", new Command(() => NavigateAsync(WorkspaceTab.Faces, FaceCategory.Ignored), errors: errors))
+            new("people.refresh", "Actualiser les personnes", "Relit la page et les compteurs du catalogue connecté.", RibbonIcon.Refresh, new Command(() => Refresh(this, new RoutedEventArgs()))),
+            new("people.search", "Rechercher une personne", "Place le curseur dans la recherche par nom ou alias.", RibbonIcon.Search, new Command(() => PersonSearch.Focus())),
+            EditItem("create", "Créer une personne", RibbonIcon.AddPerson, "Ajoute une identité distincte au catalogue. Le nom est facultatif."),
+            new("people.anonymous", "Visages à identifier", "Affiche les visages courants, vérifiés et sans association.", RibbonIcon.Detect,
+                new Command(() => NavigateAsync(WorkspaceTab.Faces, FaceCategory.Anonymous), errors: errors)),
+            new("people.ignored", "Visages ignorés", "Affiche les visages exclus de la file d’identification.", RibbonIcon.Ignore,
+                new Command(() => NavigateAsync(WorkspaceTab.Faces, FaceCategory.Ignored), errors: errors))
         ])]));
         Actions.Tabs.Add(new("Personnes", [new("Identité", [
-            EditItem("Renommer", "✎", "rename"), EditItem("Fiche d’identité", "✎", "identity"),
-            new("Noms et alias", "≡", new Command(() => NavigateAsync(WorkspaceTab.Names), errors: errors))
-        ]), new("Alias", [EditItem("Ajouter", "＋", "alias"), EditItem("Modifier", "✎", "edit-alias"),
-            EditItem("Nom principal", "✓", "promote"), EditItem("Supprimer", "×", "remove-name")
-        ]), new("Organisation", [EditItem("Fusionner", "⇥", "merge"), EditItem("Scinder", "⇤", "split"),
-            EditItem("Historique", "◷", "merge-history"), EditItem("Portrait représentatif", "◉", "representative"),
-            EditItem("Retirer le portrait", "×", "clear-portrait")])]));
+            EditItem("rename", "Renommer la personne", RibbonIcon.Pencil, "Remplace le nom principal de la personne sélectionnée et conserve le nom précédent."),
+            EditItem("identity", "Fiche d’identité", RibbonIcon.Identity, "Modifie les nom, prénom, date de naissance et notes de la personne sélectionnée."),
+            new("people.names", "Noms et alias", "Affiche les variantes de nom de la personne sélectionnée.", RibbonIcon.List,
+                new Command(() => NavigateAsync(WorkspaceTab.Names), errors: errors))
+        ]), new("Alias", [
+            EditItem("alias", "Ajouter un alias", RibbonIcon.AddAlias, "Ajoute un nom secondaire et ses éventuelles dates de validité."),
+            EditItem("edit-alias", "Modifier le nom secondaire", RibbonIcon.Pencil, "Modifie la variante sélectionnée en conservant son identifiant."),
+            EditItem("promote", "Définir comme nom principal", RibbonIcon.Check, "Favorise la variante sélectionnée et conserve l’ancien nom."),
+            EditItem("remove-name", "Supprimer le nom secondaire", RibbonIcon.Trash, "Supprime la variante sélectionnée après confirmation.")
+        ]), new("Organisation", [
+            EditItem("merge", "Fusionner les personnes", RibbonIcon.Merge, "Choisit une seconde personne et présente les effets avant validation."),
+            EditItem("split", "Scinder la personne", RibbonIcon.Split, "Transfère les visages sélectionnés de la personne vers une nouvelle identité."),
+            EditItem("merge-history", "Historique des fusions", RibbonIcon.History, "Consulte le journal de la personne sélectionnée et propose l’annulation quand elle est possible."),
+            EditItem("representative", "Choisir le portrait", RibbonIcon.Portrait, "Utilise le visage sélectionné comme portrait de la personne associée."),
+            EditItem("clear-portrait", "Retirer le portrait", RibbonIcon.RemovePortrait, "Efface le choix du portrait de la personne sélectionnée et conserve ses associations.")
+        ])]));
         Actions.Tabs.Add(new("Associations", [new("Visages", [
-            EditItem("Associer", "＋", "attach"), EditItem("Créer et associer", "＋", "create-attach"),
-            EditItem("Dissocier", "×", "dissociate"), EditItem("Réaffecter", "⇥", "reassign"),
-            EditItem("Ignorer", "⊘", "ignore"), EditItem("Rétablir", "↶", "restore")
-        ]), new("Photographie", [ScopeItem("Fiche photo", "photo", "▧"), EditItem("Confirmer la photo", "✓", "whole"),
-            EditItem("Dissocier le lien photo", "×", "photo-dissociate"), EditItem("Réaffecter le lien photo", "⇥", "photo-reassign")])]));
+            EditItem("attach", "Associer les visages", RibbonIcon.Link, "Associe les visages courants sélectionnés à une personne existante."),
+            EditItem("create-attach", "Créer et associer", RibbonIcon.CreateAndAssociate, "Crée une identité et lui associe les visages sélectionnés dans la même transaction."),
+            EditItem("dissociate", "Dissocier les visages", RibbonIcon.Unlink, "Retire les associations confirmées des visages sélectionnés en préservant les occurrences."),
+            EditItem("reassign", "Réaffecter les visages", RibbonIcon.Reassign, "Transfère les associations sélectionnées à une autre personne."),
+            EditItem("ignore", "Ignorer les visages", RibbonIcon.Ignore, "Écarte les visages sélectionnés de la file de revue."),
+            EditItem("restore", "Rétablir les visages", RibbonIcon.Restore, "Retire le statut ignoré des visages sélectionnés.")
+        ]), new("Photographie", [
+            new("photo.viewer", "Ouvrir la fiche photo", "Affiche le visualiseur et les associations de la photographie sélectionnée.", RibbonIcon.Photo,
+                new Command(() => SwitchScope(new Button { Tag = VisibleTab == WorkspaceTab.Photos ? "selected-photo" : "photo" }, new RoutedEventArgs()))),
+            EditItem("whole", "Confirmer la présence sur la photo", RibbonIcon.Check, "Confirme la présence de la personne sur l’ensemble de la photographie."),
+            EditItem("photo-dissociate", "Retirer la présence", RibbonIcon.RemovePresence, "Retire les liens sélectionnés dans la fiche de la photographie après confirmation."),
+            EditItem("photo-reassign", "Réaffecter les liens photo", RibbonIcon.Reassign, "Transfère les liens sélectionnés dans la fiche photo à une autre personne.")
+        ])]));
         Actions.Tabs.Add(new("Traitements", [new("Catalogue", [
-            new("Indexer les personnes", "▶", workspace.IndexPeople), EditItem("Réparer le portrait", "↻", "repair-portrait"),
-            new("Annuler l’indexation", "■", workspace.CancelIndex)
+            new("catalog.index-people", "Indexer les personnes dans SQLite", "Détecte et indexe les visages du périmètre choisi pour alimenter le catalogue.", RibbonIcon.Index, workspace.IndexPeople),
+            EditItem("repair-portrait", "Régénérer le portrait", RibbonIcon.Refresh, "Recrée le portrait du visage sélectionné depuis un original vérifié."),
+            new("catalog.index-stop", "Arrêter l’indexation", "Demande l’arrêt de l’indexation SQLite en cours.", RibbonIcon.Stop, workspace.CancelIndex)
         ])]));
         Actions.Tabs.Add(new("Affichage", [new("Vues", [
-            ScopeItem("Visages de la personne", "person", "◉"),
-            new("Photographies", "▧", new Command(() => NavigateAsync(WorkspaceTab.Photos), errors: errors))
+            new("people.faces", "Visages de la personne", "Affiche les occurrences reliées à la personne sélectionnée.", RibbonIcon.Portrait,
+                new Command(() => NavigateAsync(WorkspaceTab.Faces, FaceCategory.Person), errors: errors)),
+            new("people.photos", "Photographies associées", "Affiche les photographies de la personne sélectionnée, toutes racines confondues.", RibbonIcon.Photo,
+                new Command(() => NavigateAsync(WorkspaceTab.Photos), errors: errors))
         ])]));
     }
 

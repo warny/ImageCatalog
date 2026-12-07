@@ -45,6 +45,12 @@ internal static partial class Program
                 Check(ribbon.VisibleTabs.Select(tab => tab.Title).SequenceEqual(
                     ["Accueil", "Personnes", "Associations", "Traitements", "Affichage"]),
                     "The People ribbon exposes the five command tabs.");
+                var commands = ribbon.VisibleTabs.SelectMany(tab => tab.Groups).SelectMany(group => group.Items).ToArray();
+                Check(commands.Select(item => item.CommandId).Distinct().Count() == commands.Length &&
+                    commands.All(item => !string.IsNullOrWhiteSpace(item.CommandId) && !string.IsNullOrWhiteSpace(item.Label) &&
+                        !string.IsNullOrWhiteSpace(item.Description) && item.Description != item.Label &&
+                        !System.Windows.Media.Geometry.Parse(item.IconPath).IsEmpty()),
+                    "Every ribbon command has a distinct ID, meaningful help and a valid vector icon.");
                 ribbon.IsCollapsed = true;
                 Check(ribbon.IsCollapsed && window.FindName("AssociationPreview") is PersonPhotoViewer,
                     "The shared ribbon can collapse and the photograph viewer is available.");
