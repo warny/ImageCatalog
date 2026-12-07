@@ -121,6 +121,7 @@ internal static partial class Program
             "An old generation cannot reenable a selection while a new navigation is loading.");
         coordinator.Publish(current);
         Assert(coordinator.SelectionIsCurrent, "Only the published navigation re-enables editing.");
+        coordinator.Finish(current);
     }
 
     /// <summary>Counts genuine calls while reusing valid counters and collapsing invalidations.</summary>
