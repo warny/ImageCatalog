@@ -945,7 +945,10 @@ des visages virtualise des lignes de portraits carrés. Le zoom règle leur
 taille de 64 à 256 unités WPF. Ctrl+A s’applique à la page affichée et les
 sélections survivent au redimensionnement par identifiant d’occurrence.
 Les lectures
-se font en arrière-plan et une nouvelle sélection annule le chargement précédent.
+se font en arrière-plan et une nouvelle navigation annule le chargement précédent.
+Les commandes de catégorie sélectionnent aussi leur onglet. Une nouvelle
+recherche ou page du répertoire désactive les modifications de la personne
+précédemment sélectionnée.
 Les portraits sont lus à la réalisation, avec deux lecteurs et un cache LRU
 de 16 Mio. La réparation explicite d’un portrait vérifie que l’empreinte de l’original concorde avec celle de la détection, y compris pour une
 occurrence historique. La consultation passive utilise les PNG enregistrés.

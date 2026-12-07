@@ -25,7 +25,10 @@ public partial class PeopleWindow : Window
     private readonly System.Windows.Threading.DispatcherTimer refreshTimer = new() { Interval = TimeSpan.FromMilliseconds(300) };
     private CatalogPersonSummary? person;
     private Guid? photo;
-    private string scope = "anonymous";
+    private FaceCategory category = FaceCategory.Anonymous;
+    private enum FaceCategory { Anonymous, Ignored, Person }
+    private enum WorkspaceTab { Faces, Photos, Names, Viewer }
+    private WorkspaceTab VisibleTab => (WorkspaceTab)Details.SelectedIndex;
     private int peopleOffset, faceOffset;
     private readonly List<long> photoCursors = [0];
     private long nextPhotoCursor;
@@ -97,13 +100,11 @@ public partial class PeopleWindow : Window
     /// <summary>Uses the chosen photograph as the source for face and whole-photo editing.</summary>
     private Task ShowPhotoAsync(Guid id)
     {
-        scope = "photo";
         photo = id;
         faceOffset = 0;
         HistoryFilter.SelectedIndex = 2;
         IgnoredFilter.SelectedIndex = 2;
-        Details.SelectedIndex = 3;
-        return ReloadAsync();
+        return NavigateAsync(WorkspaceTab.Viewer);
     }
 
     /// <summary>Coalesces committed edits and index updates into one refresh of the current page.</summary>
@@ -128,6 +129,7 @@ public partial class PeopleWindow : Window
     {
         if (!IsLoaded) return;
         peopleOffset = 0;
+        ClearDirectorySelection();
         reads.Cancel();
         refreshTimer.Stop();
         refreshTimer.Start();
@@ -152,12 +154,30 @@ public partial class PeopleWindow : Window
     /// <summary>Updates the person selection while retaining the current workspace scope.</summary>
     private void SelectPerson(object sender, SelectionChangedEventArgs e)
     {
-        if (publishing || People.SelectedItem is not PersonRow row) return;
-        person = row.Summary;
+        if (publishing) return;
+        person = (People.SelectedItem as PersonRow)?.Summary;
         faceOffset = 0;
         photoCursors.Clear();
         photoCursors.Add(0);
         UiTasks.Start(ReloadAsync, errors);
+    }
+
+    /// <summary>Clears the editable person and dependent selections before replacing their directory page.</summary>
+    private void ClearDirectorySelection()
+    {
+        publishing = true;
+        try
+        {
+            person = null;
+            People.SelectedItem = null;
+            Names.ItemsSource = null;
+            Photos.ItemsSource = null;
+            if (category == FaceCategory.Person) Faces.SetPage([]);
+            photoCursors.Clear();
+            photoCursors.Add(0);
+        }
+        finally { publishing = false; }
+        RefreshEdits();
     }
 
     /// <summary>Pages the relevant list without materializing the full catalog.</summary>
@@ -165,8 +185,8 @@ public partial class PeopleWindow : Window
     {
         switch ((sender as Button)?.Tag)
         {
-            case "people-": peopleOffset = int.Max(0, peopleOffset - PageSize); break;
-            case "people+": if (People.Items.Count == PageSize) peopleOffset += PageSize; break;
+            case "people-": if (peopleOffset > 0) { peopleOffset -= PageSize; ClearDirectorySelection(); } break;
+            case "people+": if (People.Items.Count == PageSize) { peopleOffset += PageSize; ClearDirectorySelection(); } break;
             case "faces-": faceOffset = int.Max(0, faceOffset - PageSize); break;
             case "faces+": if (Faces.Count == PageSize) faceOffset += PageSize; break;
             case "photos-": if (photoCursors.Count > 1) photoCursors.RemoveAt(photoCursors.Count - 1); break;
@@ -187,11 +207,30 @@ public partial class PeopleWindow : Window
             else Status.Text = "Sélectionnez un visage ou une photographie.";
             return;
         }
-        scope = requested;
-        faceOffset = 0;
-        HistoryFilter.SelectedIndex = scope == "person" ? 2 : 0;
-        IgnoredFilter.SelectedIndex = 0;
-        UiTasks.Start(ReloadAsync, errors);
+        UiTasks.Start(() => NavigateAsync(WorkspaceTab.Faces,
+            requested == "person" ? FaceCategory.Person : FaceCategory.Anonymous), errors);
+    }
+
+    /// <summary>Updates the tab and resets face filters as one navigation transition.</summary>
+    private Task NavigateAsync(WorkspaceTab tab, FaceCategory? faces = null)
+    {
+        reads.Cancel();
+        publishing = true;
+        try
+        {
+            if (faces is { } target)
+            {
+                category = target;
+                faceOffset = 0;
+                HistoryFilter.SelectedIndex = target == FaceCategory.Person ? 2 : 0;
+                IgnoredFilter.SelectedIndex = target == FaceCategory.Ignored ? 1 : 0;
+                RootFilter.SelectedIndex = 0;
+                FileFilter.Clear();
+            }
+            Details.SelectedIndex = (int)tab;
+        }
+        finally { publishing = false; }
+        return ReloadAsync();
     }
 
     /// <summary>Opens the photograph behind the selected face.</summary>
@@ -212,50 +251,50 @@ public partial class PeopleWindow : Window
         if (lifetime.IsCancellationRequested) return;
         using var request = reads.Begin(lifetime.Token);
         var owner = person?.PersonId;
-        var current = scope;
-        var chosenPhoto = current == "photo" ? photo : null;
+        var current = category;
+        var tab = VisibleTab;
+        var chosenPhoto = tab == WorkspaceTab.Viewer ? photo : null;
         bool? named = NamesFilter.SelectedIndex == 0 ? null : NamesFilter.SelectedIndex == 1;
         string search = PersonSearch.Text;
-        var occurrences = new CatalogOccurrenceQuery(chosenPhoto, current == "person" ? owner : null,
+        var occurrences = new CatalogOccurrenceQuery(chosenPhoto, current == FaceCategory.Person ? owner : null,
             HistoryFilter.SelectedIndex == 2 ? null : HistoryFilter.SelectedIndex == 0,
-            current == "anonymous" ? true : null, IgnoredFilter.SelectedIndex == 2 ? null : IgnoredFilter.SelectedIndex == 1,
+            current != FaceCategory.Person ? true : null, IgnoredFilter.SelectedIndex == 2 ? null : IgnoredFilter.SelectedIndex == 1,
             faceOffset, PageSize, (RootFilter.SelectedItem as RootRow)?.Id,
             string.IsNullOrWhiteSpace(FileFilter.Text) ? null : FileFilter.Text.Trim(),
-            VerificationPending: current == "anonymous" && HistoryFilter.SelectedIndex == 0 && IgnoredFilter.SelectedIndex == 0 ? false : null);
+            VerificationPending: current == FaceCategory.Anonymous && HistoryFilter.SelectedIndex == 0 && IgnoredFilter.SelectedIndex == 0 ? false : null);
         var left = peopleOffset;
         long cursor = photoCursors[^1];
         bool includeHistorical = HistoricalPhotos.IsChecked == true;
-        int tab = Details.SelectedIndex;
         Status.Text = "Chargement…";
         try
         {
-            var result = await Task.Run(() => workspace.ReadPage(search, named, left, owner, current, occurrences, cursor,
-                chosenPhoto, PageSize, includeHistorical, tab, request.Token), request.Token);
+            var result = await Task.Run(() => workspace.ReadPage(search, named, left, owner, current == FaceCategory.Person, occurrences, cursor,
+                chosenPhoto, PageSize, includeHistorical, (int)tab, request.Token), request.Token);
             if (!reads.IsCurrent(request)) return;
             publishing = true;
             try
             {
                 People.ItemsSource = result.People;
                 People.SelectedItem = result.People.FirstOrDefault(row => row.Summary.PersonId == owner);
-                person = (People.SelectedItem as PersonRow)?.Summary ?? person;
+                person = (People.SelectedItem as PersonRow)?.Summary;
                 ActivePerson.Text = person is null ? "Aucune personne sélectionnée" : $"Personne active · {new PersonRow(person).Label}";
-                if (Details.SelectedIndex == 0) Faces.SetPage(result.Faces);
+                if (tab == WorkspaceTab.Faces) Faces.SetPage(result.Faces);
                 CountPanel.Text = $"Personnes {result.Counts.People}  ·  Sans nom {result.Counts.Unnamed}\n" +
                     $"À identifier {result.Counts.AnonymousFaces}  ·  Ignorés {result.Counts.IgnoredFaces}";
                 Names.ItemsSource = result.Names;
                 Photos.ItemsSource = result.Photos;
                 PhotoAssociations.ItemsSource = result.Associations;
                 var selectedRegions = ViewerFaces.SelectedItems.OfType<FaceRow>().Select(face => face.Summary.FaceOccurrenceId).ToHashSet();
-                ViewerFaces.ItemsSource = current == "photo" ? result.Faces : [];
+                ViewerFaces.ItemsSource = tab == WorkspaceTab.Viewer ? result.Faces : [];
                 foreach (var face in result.Faces.Where(face => selectedRegions.Contains(face.Summary.FaceOccurrenceId)))
                     ViewerFaces.SelectedItems.Add(face);
-                AssociationPreview.SetPhoto(result.FocusedPhoto, result.ViewerGeometry, current == "photo" ? result.Faces : []);
+                AssociationPreview.SetPhoto(result.FocusedPhoto, result.ViewerGeometry, tab == WorkspaceTab.Viewer ? result.Faces : []);
                 nextPhotoCursor = result.NextCursor;
-                ScopeTitle.Text = current == "photo" ? result.FocusedPhoto?.Location.RelativePath ?? "Photographie" :
-                    current == "person" ? person?.PrimaryName ?? "Personne sans nom" : "Visages non associés";
+                ScopeTitle.Text = tab == WorkspaceTab.Viewer ? result.FocusedPhoto?.Location.RelativePath ?? "Photographie" :
+                    current == FaceCategory.Person ? person is null ? "Sélectionnez une personne" : new PersonRow(person).Label :
+                    current == FaceCategory.Ignored ? "Visages ignorés" : "Visages à identifier";
                 Status.Text = $"{result.Faces.Count} visage(s) sur cette page";
-                if (person is not null && People.SelectedItem is null)
-                    Status.Text += " · La sélection de personne est hors de la page actuelle.";
+                RefreshEdits();
             }
             finally { publishing = false; }
         }
@@ -288,14 +327,11 @@ public partial class PeopleWindow : Window
             new("Rechercher", "⌕", new Command(() => PersonSearch.Focus())),
             EditItem("Créer", "＋", "create"),
             ScopeItem("À identifier", "anonymous", "◉"),
-            new("Ignorés", "⊘", new Command(() =>
-            {
-                scope = "anonymous"; faceOffset = 0; IgnoredFilter.SelectedIndex = 1; UiTasks.Start(ReloadAsync, errors);
-            }))
+            new("Ignorés", "⊘", new Command(() => NavigateAsync(WorkspaceTab.Faces, FaceCategory.Ignored), errors: errors))
         ])]));
         Actions.Tabs.Add(new("Personnes", [new("Identité", [
             EditItem("Renommer", "✎", "rename"), EditItem("Fiche d’identité", "✎", "identity"),
-            new("Noms et alias", "≡", new Command(() => Details.SelectedIndex = 2))
+            new("Noms et alias", "≡", new Command(() => NavigateAsync(WorkspaceTab.Names), errors: errors))
         ]), new("Alias", [EditItem("Ajouter", "＋", "alias"), EditItem("Modifier", "✎", "edit-alias"),
             EditItem("Nom principal", "✓", "promote"), EditItem("Supprimer", "×", "remove-name")
         ]), new("Organisation", [EditItem("Fusionner", "⇥", "merge"), EditItem("Scinder", "⇤", "split"),
@@ -313,7 +349,7 @@ public partial class PeopleWindow : Window
         ])]));
         Actions.Tabs.Add(new("Affichage", [new("Vues", [
             ScopeItem("Visages de la personne", "person", "◉"),
-            new("Photographies", "▧", new Command(() => Details.SelectedIndex = 1))
+            new("Photographies", "▧", new Command(() => NavigateAsync(WorkspaceTab.Photos), errors: errors))
         ])]));
     }
 
@@ -325,14 +361,14 @@ public partial class PeopleWindow : Window
     private bool CanEdit(string operation)
     {
         bool personSelected = People.SelectedItem is PersonRow;
-        var faces = (Details.SelectedIndex switch { 0 => Faces.SelectedFaces, 3 => ViewerFaces.SelectedItems.OfType<FaceRow>(), _ => Enumerable.Empty<FaceRow>() }).ToArray();
+        var faces = (VisibleTab switch { WorkspaceTab.Faces => Faces.SelectedFaces, WorkspaceTab.Viewer => ViewerFaces.SelectedItems.OfType<FaceRow>(), _ => Enumerable.Empty<FaceRow>() }).ToArray();
         return operation switch
         {
             "create" => true,
             "rename" or "identity" or "merge" or "merge-history" or "alias" or "clear-portrait" => personSelected,
-            "promote" or "remove-name" or "edit-alias" => Details.SelectedIndex == 2 && Names.SelectedItem is CatalogPersonName { IsPrimary: false },
-            "whole" => Details.SelectedIndex == 3 && photo.HasValue && personSelected,
-            "photo-dissociate" or "photo-reassign" => Details.SelectedIndex == 3 && PhotoAssociations.SelectedItems.Count > 0,
+            "promote" or "remove-name" or "edit-alias" => VisibleTab == WorkspaceTab.Names && Names.SelectedItem is CatalogPersonName { IsPrimary: false },
+            "whole" => VisibleTab == WorkspaceTab.Viewer && photo.HasValue && personSelected,
+            "photo-dissociate" or "photo-reassign" => VisibleTab == WorkspaceTab.Viewer && PhotoAssociations.SelectedItems.Count > 0,
             "create-attach" or "attach" => faces.Length > 0 && faces.All(face => face.Summary.CanAssociate),
             "ignore" => faces.Length > 0 && faces.All(face => face.Summary is { IsIgnored: false, PersonId: null }),
             "restore" => faces.Length > 0 && faces.All(face => face.Summary.IsIgnored),
@@ -402,7 +438,7 @@ public partial class PeopleWindow : Window
     /// <summary>Dispatches a validated editor action with confirmation for destructive and bulk operations.</summary>
     private async Task EditAsync(string operation)
     {
-        var selected = (Details.SelectedIndex switch { 0 => Faces.SelectedFaces, 3 => ViewerFaces.SelectedItems.OfType<FaceRow>(), _ => Enumerable.Empty<FaceRow>() }).Select(row => row.Summary).ToArray();
+        var selected = (VisibleTab switch { WorkspaceTab.Faces => Faces.SelectedFaces, WorkspaceTab.Viewer => ViewerFaces.SelectedItems.OfType<FaceRow>(), _ => Enumerable.Empty<FaceRow>() }).Select(row => row.Summary).ToArray();
         Guid[] faces = selected.Select(face => face.FaceOccurrenceId).ToArray();
         var links = operation.StartsWith("photo-", StringComparison.Ordinal)
             ? PhotoAssociations.SelectedItems.OfType<AssociationRow>().Select(row => row.Association.Expectation).OfType<PersonAssociationExpectation>().ToArray()

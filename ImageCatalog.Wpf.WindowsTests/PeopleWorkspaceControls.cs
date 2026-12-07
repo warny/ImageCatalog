@@ -50,6 +50,8 @@ internal static partial class Program
                     "The shared ribbon can collapse and the photograph viewer is available.");
                 var edit = ribbon.VisibleTabs[1].Groups.SelectMany(group => group.Items).Single(item => item.Label == "Fiche d’identité");
                 Check(edit.Command.CanExecute(null), "An identity edit is enabled for a selected catalog entry.");
+                ((TextBox)window.FindName("PersonSearch")).Text = "introuvable";
+                Check(people.SelectedItem is null, "A new search clears the editable directory selection immediately.");
                 people.SelectedIndex = -1;
                 Check(!edit.Command.CanExecute(null), "An identity edit is disabled after clearing selection.");
                 Check(errors.Last is null, "The people window loads a catalog without binding or operation errors.");

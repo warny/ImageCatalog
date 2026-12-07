@@ -90,15 +90,16 @@ internal sealed class PeopleWorkspace : ViewModel, IDisposable
     }
 
     /// <summary>Loads a bounded page without probing or decoding its photograph originals.</summary>
-    internal PeoplePage ReadPage(string search, bool? named, int offset, Guid? person, string scope,
+    internal PeoplePage ReadPage(string search, bool? named, int offset, Guid? person, bool personFaces,
         CatalogOccurrenceQuery occurrences, long cursor, Guid? photo, int limit, bool includeHistorical, int tab, CancellationToken token)
     {
         var people = Store.SearchPeople(search, named, offset, limit).Select(item => new PersonRow(item)).ToArray();
         token.ThrowIfCancellationRequested();
+        if (person is { } chosen && !people.Any(row => row.Summary.PersonId == chosen)) person = null;
         var names = tab == 2 && person is { } owner ? Store.PersonNames(owner) : [];
         var viewingPhoto = tab == 3 && photo.HasValue;
         var rawFaces = viewingPhoto ? Store.ListOccurrences(new(PhotographId: photo, Current: true, Limit: limit))
-            : tab != 0 || scope == "person" && person is null ? [] : Store.ListOccurrences(occurrences);
+            : tab != 0 || personFaces && person is null ? [] : Store.ListOccurrences(occurrences);
         var geometry = viewingPhoto && rawFaces.FirstOrDefault() is { } first ? Store.PortraitSource(first.FaceOccurrenceId) : null;
         var rawPhotos = tab == 1 && person is { } selected ? Store.PersonPhotographLocations(selected, cursor, limit, includeHistorical) : [];
         var links = tab == 3 && photo is { } selectedPhoto ? Store.ReadAsync(selectedPhoto, token).GetAwaiter().GetResult() : [];
