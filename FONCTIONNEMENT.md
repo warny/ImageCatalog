@@ -1127,3 +1127,41 @@ Les tests SQLite rejouent les migrations depuis v1, v2 et v3 avec des données
 et un portrait PNG. Un échec injecté tardivement vérifie le rollback et les
 tests de reprise vérifient que le remplacement d’une photo suspend son nom
 dans Ollama sans recalculer la photo voisine.
+
+## Infrastructure locale de reconnaissance faciale R1
+
+`ImageCatalog.FaceRecognition` expose le descripteur technique, les diagnostics,
+la lecture locale vérifiée et le cycle de vie d’un fournisseur. La bibliothèque
+ne référence que .NET 10. `ImageCatalog.FaceRecognition.SFace` dépend de cette
+bibliothèque et de Microsoft.ML.OnnxRuntime 1.23.2, la version CPU déjà utilisée
+par YuNet. La composition de cet adaptateur est réservée aux tests à ce stade.
+Les applications continuent à publier leur moteur de détection habituel.
+
+Le fournisseur facultatif reçoit un chemin absolu ou un chemin relatif à une
+base absolue explicite. Les URL et chemins UNC sont refusés. Un chemin de
+fichier peut néanmoins désigner un montage géré par le système. La vérification
+ouvre le fichier en lecture seule, limite le contenu à 64 Mio, contrôle la taille
+attendue, détecte les changements visibles dans la taille ou l’horodatage et
+vérifie SHA-256. La session reçoit exactement les octets vérifiés. Les diagnostics
+n’exposent ni le chemin ni le message natif.
+
+L’initialisation est explicite et sérialisée. La session CPU est conservée après
+succès et un diagnostic d’échec permet une nouvelle tentative. La fermeture
+interdit toute nouvelle publication et attend une opération native engagée afin
+de libérer la session, y compris si l’annulation intervient pendant son ouverture.
+L’annulation peut interrompre l’attente et la lecture, puis elle est vérifiée
+avant de publier la session. ONNX Runtime peut finir un appel natif déjà engagé.
+
+Aucune inférence de reconnaissance ni représentation biométrique n’est produite
+par R1. Le catalogue SQLite reste en v7 et l’issue #13 reste indépendante.
+Le modèle SFace n’est ni téléchargé ni livré. La source officielle, l’empreinte,
+la licence déclarée, les réserves de provenance et la commande de vérification
+hors ligne sont documentées dans
+[Models/SOURCES.md](ImageCatalog.FaceRecognition.SFace/Models/SOURCES.md).
+
+Dans l’API publique d’ONNX Runtime 1.23.2, le code d’erreur natif
+d’`OnnxRuntimeException` est interne. R1 classe les erreurs par étape.
+Un échec de création des options CPU indique un runtime indisponible.
+Une exception ONNX à l’ouverture du graphe après création des options
+est signalée comme incompatibilité du modèle. La cause native détaillée
+n’est pas exposée.

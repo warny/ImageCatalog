@@ -245,3 +245,9 @@ visages. Les régions interactives apparaissent après vérification de l’aper
 de l’original. La liste des régions permet de sélectionner un visage lorsque
 des rectangles se chevauchent. Les miniatures NAS configurées sont utilisées
 pour les photos de différentes racines.
+
+## Infrastructure de reconnaissance faciale
+
+R1 fournit une infrastructure locale et un adaptateur SFace facultatif, réservé
+aux vérifications techniques à ce stade. Consultez la
+[référence du modèle et la vérification hors ligne](ImageCatalog.FaceRecognition.SFace/Models/SOURCES.md).

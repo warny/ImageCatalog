@@ -1,0 +1,36 @@
+using Microsoft.ML.OnnxRuntime;
+
+namespace ImageCatalog.FaceRecognition.SFace;
+
+/// <summary>Validates an optional OpenCV Zoo SFace model and owns a reusable CPU session.</summary>
+public sealed class SFaceProvider(string? path = null, string? baseDirectory = null) : LocalFaceProvider(ModelDescriptor)
+{
+    public static ProviderDescriptor ModelDescriptor { get; } = new("opencv-sface", "1",
+        "face_recognition_sface_2021dec.onnx", "0ba9fbfa01b5270c96627c4ef784da859931e02f04419c829e83484087c34e79",
+        38696353, 1);
+
+    /// <summary>Checks the resource before scheduling native initialization off the calling thread.</summary>
+    protected override async Task<ProviderLoad> LoadAsync(CancellationToken cancellationToken)
+    {
+        var (status, bytes) = await VerifiedModel.ReadAsync(path, baseDirectory, Descriptor, cancellationToken).ConfigureAwait(false);
+        return bytes is null ? new(status) :
+            await Task.Run(() => OpenSession(bytes), cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>Uses the CPU default and sanitizes native installation or model errors.</summary>
+    internal static ProviderLoad OpenSession(byte[] bytes)
+    {
+        try
+        {
+            using var options = new SessionOptions { IntraOpNumThreads = 1, InterOpNumThreads = 1 };
+            try { return new(ProviderStatus.Ready, new InferenceSession(bytes, options)); }
+            catch (OnnxRuntimeException) { return new(ProviderStatus.IncompatibleModel); }
+        }
+        catch (OnnxRuntimeException) { return new(ProviderStatus.NativeUnavailable); }
+        catch (Exception ex) when (ex is DllNotFoundException or BadImageFormatException or
+            EntryPointNotFoundException or TypeInitializationException)
+        {
+            return new(ProviderStatus.NativeUnavailable);
+        }
+    }
+}

@@ -1,0 +1,7 @@
+<Project Sdk="Microsoft.NET.Sdk">
+    <ItemGroup>
+        <ProjectReference Include="../ImageCatalog.FaceRecognition/ImageCatalog.FaceRecognition.csproj" />
+        <PackageReference Include="Microsoft.ML.OnnxRuntime" Version="1.23.2" />
+        <InternalsVisibleTo Include="ImageCatalog.Tests" />
+    </ItemGroup>
+</Project>

@@ -13,6 +13,15 @@ using ImageCatalog.Formats;
 using ImageCatalog.Ollama;
 using ImageMagick;
 
+if (args is ["--verify-local-sface", var sfacePath])
+{
+    await using var provider = new ImageCatalog.FaceRecognition.SFace.SFaceProvider(sfacePath);
+    var result = await provider.InitializeAsync();
+    Console.WriteLine(result);
+    Environment.ExitCode = result == ImageCatalog.FaceRecognition.ProviderStatus.Ready ? 0 : 1;
+    return;
+}
+
 if (args is ["--face-resolution-study", var studyDirectory])
 {
     await ImageCatalog.Tests.FaceTests.StudyResolutionAsync(studyDirectory);
@@ -378,6 +387,7 @@ try
     await ImageCatalog.Tests.FaceCacheTests.RunAsync(root, Assert);
     await ImageCatalog.Tests.PhotoCatalogTests.RunAsync(root, Assert);
     await ImageCatalog.Tests.PeopleWorkspaceTests.RunAsync(root, Assert);
+    await ImageCatalog.Tests.FaceProviderTests.RunAsync(root, Assert);
     ImageCatalog.Tests.CatalogPrefixTests.Run(root, Assert);
     await ImageCatalog.Tests.CatalogStabilizationTests.RunAsync(root, Assert);
     if (args.Contains("--checkpoint-benchmark", StringComparer.Ordinal))
