@@ -969,6 +969,12 @@ dans la liste des associations.
 Les corrections d’associations vérifient en transaction le propriétaire,
 l’occurrence, la détection et l’applicabilité de la sélection. Une observation
 périmée est rejetée. Répéter une confirmation identique ne crée aucun doublon.
+La file ordinaire des visages anonymes utilise le même critère de continuité
+vérifiée que son compteur et la commande d’association. Les visages en attente
+restent consultables dans les autres vues. L’association, la création avec
+visages et le changement de statut ignoré vérifient l’état des visages affichés
+dans la transaction d’écriture. L’annulation d’une fusion publie ses identités,
+ses redirections et les éléments concernés après validation de la transaction.
 Les compteurs séparent les photos applicables de l’historique. Une photo hors
 ligne peut conserver une confirmation applicable au contenu indexé.
 

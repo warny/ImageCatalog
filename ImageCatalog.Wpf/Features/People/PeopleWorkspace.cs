@@ -23,7 +23,7 @@ internal sealed record PersonRow(CatalogPersonSummary Summary) : IPortraitRow
 internal sealed record FaceRow(CatalogOccurrenceSummary Summary, string? Person) : IPortraitRow
 {
     public Guid? PortraitId => Summary.FaceOccurrenceId;
-    public string Label => $"{(Person ?? "Sans association")} · {(Summary.IsCurrent ? "Courant" : "Historique")}" +
+    public string Label => $"{(Person ?? "Sans association")} · {(Summary.VerificationPending ? "Continuité à vérifier" : Summary.IsCurrent ? "Courant" : "Historique")}" +
         $"{(Summary.IsIgnored ? " · Ignoré" : "")} · {Summary.Confidence:P0}" +
         (Summary.PortraitAvailability switch
         {
@@ -137,13 +137,13 @@ internal sealed class PeopleWorkspace : ViewModel, IDisposable
         return operation switch
         {
             "create" => () => Editor.CreatePersonWithFaces(text, []),
-            "create-attach" => () => Editor.CreatePersonWithFaces(text, faces),
-            "attach" when owner is { } id => Wrap(() => Editor.AssociateFaces(id, faces)),
+            "create-attach" => () => Store.CreatePersonWithFaces(text, faces, selected, token),
+            "attach" when owner is { } id => Wrap(() => Store.AssociateFaces(id, faces, selected, token)),
             "rename" when owner is { } id && !string.IsNullOrWhiteSpace(text) =>
                 Wrap(() => Store.AddPersonName(id, text, primary: true)),
             "promote" or "remove-name" when name is not null =>
                 Wrap(() => Editor.EditPersonName(name.PersonId, name.PersonNameId, operation == "remove-name")),
-            "ignore" or "restore" => Wrap(() => Editor.SetFacesIgnored(faces, operation == "ignore")),
+            "ignore" or "restore" => Wrap(() => Store.SetFacesIgnored(faces, operation == "ignore", selected, token)),
             _ => PrepareRelationshipEdit(operation, owner, target, photo, text, links, selected, token)
         };
     }

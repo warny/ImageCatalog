@@ -125,7 +125,7 @@ public sealed partial class CatalogStore
     }
 
     /// <summary>Restores both pre-merge identities only when their complete post-merge state still matches.</summary>
-    public void UndoPersonMerge(Guid operation, CancellationToken token = default) => Write((db, tx) =>
+    public void UndoPersonMerge(Guid operation, CancellationToken token = default) => WritePeople((db, tx) =>
     {
         token.ThrowIfCancellationRequested();
         Guid source, target;
@@ -163,8 +163,10 @@ public sealed partial class CatalogStore
         }
         Execute(db, tx, "UPDATE PersonOperation SET UndoneUtc=$now WHERE OperationId=$id", ("$now", Now()), ("$id", Bytes(operation)));
         token.ThrowIfCancellationRequested();
-        return true;
-    }, token);
+        Guid[] changedPeople = new[] { source, target }.Concat(before.Redirects.Select(row => Id(row[0].Blob!))).Distinct().ToArray();
+        Guid[] changedFaces = before.Associations.Where(row => row[3].Blob is not null).Select(row => Id(row[3].Blob!)).Distinct().ToArray();
+        return new CatalogPeopleChange(CatalogPeopleChangeKind.MergeUndone, changedPeople, AffectedPhotos(before).ToArray(), changedFaces);
+    }, change => change, token);
 
     /// <summary>Applies an explicit value choice whenever two non-empty profile values disagree.</summary>
     private static string? Decide(string? source, string? target, PersonMergeChoice? choice, bool combine = false)

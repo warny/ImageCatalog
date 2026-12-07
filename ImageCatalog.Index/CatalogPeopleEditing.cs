@@ -6,17 +6,27 @@ namespace ImageCatalog.Index;
 public sealed partial class CatalogStore : ICatalogPeopleEditor
 {
     /// <summary>Creates a person and confirms the supplied anonymous occurrences atomically.</summary>
-    public Guid CreatePersonWithFaces(string? name, IReadOnlyList<Guid> faces) => WritePeople((db, tx) =>
+    public Guid CreatePersonWithFaces(string? name, IReadOnlyList<Guid> faces) => CreatePersonWithFaces(name, faces, null, default);
+
+    /// <summary>Creates an identity only if the selected faces still match the displayed state.</summary>
+    public Guid CreatePersonWithFaces(string? name, IReadOnlyList<Guid> faces, IReadOnlyList<CatalogOccurrenceSummary>? observed, CancellationToken token) => WritePeople((db, tx) =>
     {
+        ValidateFaces(db, tx, observed, token);
         Guid person = InsertPerson(db, tx, name);
         AttachFaces(db, tx, person, faces);
         return person;
-    }, person => new(CatalogPeopleChangeKind.Identity, [person], [], faces));
+    }, person => new(CatalogPeopleChangeKind.Identity, [person], [], faces), token);
 
     /// <summary>Confirms a selection of currently anonymous, non-ignored occurrences as a single transaction.</summary>
-    public void AssociateFaces(Guid person, IReadOnlyList<Guid> faces) =>
-        WritePeople((db, tx) => AttachFaces(db, tx, person, faces),
-            _ => new(CatalogPeopleChangeKind.Association, [person], [], faces), changed: changed => changed);
+    public void AssociateFaces(Guid person, IReadOnlyList<Guid> faces) => AssociateFaces(person, faces, null, default);
+
+    /// <summary>Validates observed selection state before attaching its faces.</summary>
+    public void AssociateFaces(Guid person, IReadOnlyList<Guid> faces, IReadOnlyList<CatalogOccurrenceSummary>? observed, CancellationToken token) =>
+        WritePeople((db, tx) =>
+        {
+            ValidateFaces(db, tx, observed, token);
+            return AttachFaces(db, tx, person, faces);
+        }, _ => new(CatalogPeopleChangeKind.Association, [person], [], faces), token, changed => changed);
 
     /// <summary>Removes all selected associations atomically.</summary>
     public void DissociateMany(IReadOnlyList<Guid> associations) => ChangeAssociations(null, null, associations, default);
@@ -176,8 +186,12 @@ public sealed partial class CatalogStore : ICatalogPeopleEditor
     }
 
     /// <summary>Applies or removes exclusion from the anonymous review queue without deleting face data.</summary>
-    public void SetFacesIgnored(IReadOnlyList<Guid> faces, bool ignore) => WritePeople((db, tx) =>
+    public void SetFacesIgnored(IReadOnlyList<Guid> faces, bool ignore) => SetFacesIgnored(faces, ignore, null, default);
+
+    /// <summary>Changes review status only for faces still matching the observed selection.</summary>
+    public void SetFacesIgnored(IReadOnlyList<Guid> faces, bool ignore, IReadOnlyList<CatalogOccurrenceSummary>? observed, CancellationToken token) => WritePeople((db, tx) =>
     {
+        ValidateFaces(db, tx, observed, token);
         foreach (var face in faces.Distinct())
             if (Execute(db, tx, """
                 UPDATE FaceOccurrence SET IsIgnored=$ignore WHERE FaceOccurrenceId=$id AND ($ignore=0 OR NOT EXISTS(
@@ -185,7 +199,28 @@ public sealed partial class CatalogStore : ICatalogPeopleEditor
                 """, ("$ignore", ignore ? 1 : 0), ("$id", Bytes(face))) != 1)
                 throw new InvalidOperationException("Visage introuvable ou encore associé. Dissociez-le avant de l’ignorer.");
         return true;
-    }, _ => new(CatalogPeopleChangeKind.Ignored, [], [], faces));
+    }, _ => new(CatalogPeopleChangeKind.Ignored, [], [], faces), token);
+
+    /// <summary>Rejects changed ownership, detection, ignore state or original content for an observed face.</summary>
+    private static void ValidateFaces(SqliteConnection db, SqliteTransaction tx, IReadOnlyList<CatalogOccurrenceSummary>? observed, CancellationToken token)
+    {
+        if (observed is null) return;
+        foreach (var face in observed)
+        {
+            token.ThrowIfCancellationRequested();
+            using var command = Command(db, tx, """
+                SELECT f.PhotographId,f.DetectionId,p.CurrentDetectionId IS f.DetectionId,f.IsIgnored,
+                       a.PersonId,p.ContentVerificationPending,p.ContentVersion
+                FROM FaceOccurrence f JOIN Photograph p USING(PhotographId)
+                LEFT JOIN PersonAssociation a USING(FaceOccurrenceId) WHERE f.FaceOccurrenceId=$id
+                """, [("$id", Bytes(face.FaceOccurrenceId))]);
+            using var row = command.ExecuteReader();
+            if (!row.Read() || OptionalId(row, 0) != face.PhotographId || OptionalId(row, 1) != face.DetectionId ||
+                row.GetBoolean(2) != face.IsCurrent || row.GetBoolean(3) != face.IsIgnored || OptionalId(row, 4) != face.PersonId ||
+                row.GetBoolean(5) != face.VerificationPending || row.GetInt64(6) != face.ContentVersion)
+                throw StaleObservation();
+        }
+    }
 
     /// <summary>Resolves an existing catalog photograph using the same ordered storage roots as the indexer.</summary>
     public Guid? FindPhotographId(string path)

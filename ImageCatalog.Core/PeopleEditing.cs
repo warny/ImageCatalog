@@ -71,7 +71,7 @@ public sealed record PersonAssociationChange(PeopleCatalogIdentity Catalog,
     IReadOnlyList<PersonAssociationExpectation> Associations, Guid? TargetPersonId);
 
 /// <summary>Distinguishes committed changes that can invalidate people projections.</summary>
-public enum CatalogPeopleChangeKind { Identity, Name, Association, Merge, Split, Portrait, Ignored, Detection }
+public enum CatalogPeopleChangeKind { Identity, Name, Association, Merge, Split, Portrait, Ignored, Detection, MergeUndone }
 
 /// <summary>Describes one committed batch of changes to the people catalog.</summary>
 public sealed record CatalogPeopleChange(CatalogPeopleChangeKind Kind, IReadOnlyList<Guid> PersonIds,

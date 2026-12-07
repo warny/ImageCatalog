@@ -131,7 +131,18 @@ internal static class PeopleWorkspaceTests
         assert(reopened.ResolvePersonId(original) == survivor && !reopened.ListPeople().Any(row => row.PersonId == original) &&
             reopened.PersonOperations(original).Single().OperationId == operation,
             "An absorbed identity remains resolvable and visible through its journal.");
+        CatalogPeopleChange? undoNotice = null;
+        bool restoredAtNotification = false;
+        reopened.PeopleChanged += change =>
+        {
+            if (change.Kind != CatalogPeopleChangeKind.MergeUndone) return;
+            undoNotice = change;
+            restoredAtNotification = reopened.ResolvePersonId(source) == source;
+        };
         reopened.UndoPersonMerge(operation);
+        assert(restoredAtNotification && undoNotice is not null &&
+            undoNotice.PersonIds.Contains(source) && undoNotice.PersonIds.Contains(destination),
+            "Undo notifies both identities only after the redirects have been restored.");
         var restored = reopened.PreviewPersonMerge(original, survivor);
         assert(restored.Source.Notes == "Source" && restored.Target.Notes == "Destination" &&
             restored.Source.BirthDate == "1970-01-01" && reopened.ResolvePersonId(original) == original,

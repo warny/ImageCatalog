@@ -220,7 +220,8 @@ public partial class PeopleWindow : Window
             HistoryFilter.SelectedIndex == 2 ? null : HistoryFilter.SelectedIndex == 0,
             current == "anonymous" ? true : null, IgnoredFilter.SelectedIndex == 2 ? null : IgnoredFilter.SelectedIndex == 1,
             faceOffset, PageSize, (RootFilter.SelectedItem as RootRow)?.Id,
-            string.IsNullOrWhiteSpace(FileFilter.Text) ? null : FileFilter.Text.Trim());
+            string.IsNullOrWhiteSpace(FileFilter.Text) ? null : FileFilter.Text.Trim(),
+            VerificationPending: current == "anonymous" && HistoryFilter.SelectedIndex == 0 && IgnoredFilter.SelectedIndex == 0 ? false : null);
         var left = peopleOffset;
         long cursor = photoCursors[^1];
         bool includeHistorical = HistoricalPhotos.IsChecked == true;
@@ -332,7 +333,7 @@ public partial class PeopleWindow : Window
             "promote" or "remove-name" or "edit-alias" => Details.SelectedIndex == 2 && Names.SelectedItem is CatalogPersonName { IsPrimary: false },
             "whole" => Details.SelectedIndex == 3 && photo.HasValue && personSelected,
             "photo-dissociate" or "photo-reassign" => Details.SelectedIndex == 3 && PhotoAssociations.SelectedItems.Count > 0,
-            "create-attach" or "attach" => faces.Length > 0 && faces.All(face => face.Summary is { IsCurrent: true, IsIgnored: false, PersonId: null }),
+            "create-attach" or "attach" => faces.Length > 0 && faces.All(face => face.Summary.CanAssociate),
             "ignore" => faces.Length > 0 && faces.All(face => face.Summary is { IsIgnored: false, PersonId: null }),
             "restore" => faces.Length > 0 && faces.All(face => face.Summary.IsIgnored),
             "representative" => faces is [{ Summary.PersonId: not null }],

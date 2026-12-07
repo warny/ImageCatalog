@@ -376,6 +376,11 @@ internal static class CatalogStabilizationTests
         assert(catalog.ListOccurrences(new(Current: true)).Single().FaceOccurrenceId == occurrence.FaceOccurrenceId &&
             catalog.PhotographLocation(photo.PhotographId)?.Availability == PhotographAvailability.Unavailable,
             "A move to a temporarily unavailable destination retains the independent geometry pending verification");
+        assert(catalog.ListOccurrences(new(Current: true, VerificationPending: true)).Single() is
+            { VerificationPending: true, CanAssociate: false } &&
+            catalog.ListOccurrences(new(Current: true, VerificationPending: false)).Count == 0 &&
+            catalog.PeopleCounts().AnonymousFaces == 0,
+            "Pending continuity is reviewable explicitly and excluded from the ordinary association queue.");
         File.Move(original, moved);
         File.SetLastWriteTimeUtc(moved, File.GetLastWriteTimeUtc(moved).AddMinutes(1));
         var indexer = new CatalogIndexer(catalog, second, detectorIdentity: "model");

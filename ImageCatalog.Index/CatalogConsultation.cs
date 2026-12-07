@@ -94,7 +94,7 @@ public sealed partial class CatalogStore : ICatalogPeopleReader
                         WHEN p.CurrentDetectionId IS NOT d.DetectionId AND
                              (p.FileLength<>d.SourceLength OR p.LastWriteUtc<>d.SourceLastWriteUtc) THEN 3
                         WHEN p.Availability=0 AND p.ContentVerificationPending=0 THEN 1 ELSE 2 END,a.PersonAssociationId,p.RelativePath,
-                   applicable.PersonAssociationId IS NOT NULL,p.ContentVersion,p.CurrentDetectionId,n.DisplayName
+                   applicable.PersonAssociationId IS NOT NULL,p.ContentVersion,p.CurrentDetectionId,n.DisplayName,p.ContentVerificationPending
             FROM FaceOccurrence o JOIN Photograph p USING(PhotographId) JOIN Detection d ON d.DetectionId=o.DetectionId
             LEFT JOIN PersonAssociation a ON a.FaceOccurrenceId=o.FaceOccurrenceId
             LEFT JOIN FacePortrait b ON b.FaceOccurrenceId=o.FaceOccurrenceId
@@ -104,12 +104,13 @@ public sealed partial class CatalogStore : ICatalogPeopleReader
             AND ($current IS NULL OR (p.CurrentDetectionId IS o.DetectionId)=$current)
             AND ($anonymous IS NULL OR (a.PersonId IS NULL)=$anonymous)
             AND ($ignored IS NULL OR o.IsIgnored=$ignored)
+            AND ($pending IS NULL OR p.ContentVerificationPending=$pending)
             AND ($root IS NULL OR p.StorageRootId=$root)
             AND ($file IS NULL OR instr(lower(p.RelativePath),lower($file))>0)
             ORDER BY p.PhotographRowId,d.CreatedUtc,o.DetectionId,o.SortOrder LIMIT $limit OFFSET $offset
             """, [("$photo", query.PhotographId is { } photo ? Bytes(photo) : null),
                 ("$person", query.PersonId is { } person ? Bytes(person) : null), ("$current", Flag(query.Current)),
-                ("$anonymous", Flag(query.Anonymous)), ("$ignored", Flag(query.Ignored)),
+                ("$anonymous", Flag(query.Anonymous)), ("$ignored", Flag(query.Ignored)), ("$pending", Flag(query.VerificationPending)),
                 ("$root", query.StorageRootId is { } root ? Bytes(root) : null), ("$file", query.FileName),
                 ("$limit", query.Limit), ("$offset", query.Offset), ("$version", PortraitVersion)]);
         using var rows = cmd.ExecuteReader();
@@ -122,7 +123,7 @@ public sealed partial class CatalogStore : ICatalogPeopleReader
             result.Add(new(Id((byte[])rows[0]), Id((byte[])rows[1]), Id((byte[])rows[2]), Text(rows, 3),
                 rows.GetBoolean(4), rows.GetBoolean(5), rows.IsDBNull(6) ? null : Id((byte[])rows[6]), rows.GetBoolean(7),
                 new(rows.GetFloat(8), rows.GetFloat(9), rows.GetFloat(10), rows.GetFloat(11)), rows.GetFloat(12),
-                (PortraitAvailability)rows.GetInt32(13), OptionalId(rows, 14), rows.GetString(15), expectation, Text(rows, 19)));
+                (PortraitAvailability)rows.GetInt32(13), OptionalId(rows, 14), rows.GetString(15), expectation, Text(rows, 19), rows.GetBoolean(20), rows.GetInt64(17)));
         }
         return result;
     }
