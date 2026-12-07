@@ -175,16 +175,16 @@ public sealed partial class CatalogStore : ICatalogPeopleEditor
     }
 
     /// <summary>Inserts a new stable identity and optional first name.</summary>
-    private static Guid InsertPerson(SqliteConnection db, SqliteTransaction tx, string? name)
+    private Guid InsertPerson(SqliteConnection db, SqliteTransaction tx, string? name)
     {
-        var person = Guid.CreateVersion7();
+        var person = identifiers.Next();
         Execute(db, tx, "INSERT INTO Person(PersonId,CreatedUtc,ModifiedUtc) VALUES($id,$now,$now)",
             ("$id", Bytes(person)), ("$now", Now()));
         if (!string.IsNullOrWhiteSpace(name))
             Execute(db, tx, """
                 INSERT INTO PersonName(PersonNameId,PersonId,DisplayName,NormalizedName,IsPrimary,NameType,CreatedUtc)
                 VALUES($id,$person,$name,$key,1,0,$now)
-                """, ("$id", Bytes(Guid.CreateVersion7())), ("$person", Bytes(person)),
+                """, ("$id", Bytes(identifiers.Next())), ("$person", Bytes(person)),
                 ("$name", name.Trim()), ("$key", PersonKey(name)), ("$now", Now()));
         return person;
     }
@@ -197,7 +197,7 @@ public sealed partial class CatalogStore : ICatalogPeopleEditor
     }
 
     /// <summary>Binds selected faces by stable occurrence ID after checking their current eligibility.</summary>
-    private static void AttachFaces(SqliteConnection db, SqliteTransaction tx, Guid person, IReadOnlyList<Guid> faces)
+    private void AttachFaces(SqliteConnection db, SqliteTransaction tx, Guid person, IReadOnlyList<Guid> faces)
     {
         RequirePerson(db, tx, person);
         var affected = new HashSet<Guid>();
@@ -210,7 +210,7 @@ public sealed partial class CatalogStore : ICatalogPeopleEditor
                 WHERE f.FaceOccurrenceId=$face AND f.IsIgnored=0 AND p.CurrentDetectionId=f.DetectionId
                   AND p.ContentVerificationPending=0
                 RETURNING PhotographId
-                """, ("$id", Bytes(Guid.CreateVersion7())), ("$person", Bytes(person)), ("$face", Bytes(face)), ("$now", Now()));
+                """, ("$id", Bytes(identifiers.Next())), ("$person", Bytes(person)), ("$face", Bytes(face)), ("$now", Now()));
             if (photo is not byte[] key) throw new InvalidOperationException("La sélection contient un visage ignoré ou devenu historique.");
             affected.Add(Id(key));
         }

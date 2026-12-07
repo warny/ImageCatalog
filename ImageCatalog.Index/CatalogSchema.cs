@@ -46,6 +46,7 @@ public sealed partial class CatalogStore
             Execute(db, tx, MigrationSql("005"));
             Execute(db, tx, CreateSearch);
             Execute(db, tx, MigrationSql("005-objects"));
+            if (version >= 6) ApplyScript(db, tx, 6);
         }
         return ReadSchemaSnapshot(db, tx);
     }

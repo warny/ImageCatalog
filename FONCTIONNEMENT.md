@@ -698,7 +698,7 @@ accompagnent le [script SQL versionné](ImageCatalog.Index/Migrations/001.sql).
 La création explicite réserve un nouveau fichier et installe le schéma initial
 dans une transaction. La base contient une seule ligne `CatalogInfo` avec
 `CatalogId` permanent. `application_id` identifie ImageCatalog et `user_version` correspond à la
-version enregistrée dans `CatalogInfo`. Le schéma courant est la version 5.
+version enregistrée dans `CatalogInfo`. Le schéma courant est la version 6.
 La [migration 002](ImageCatalog.Index/Migrations/002.sql) ajoute la révision
 relationnelle, l’état technique et la dépendance au compagnon. La
 [migration 003](ImageCatalog.Index/Migrations/003.sql) ajoute l’empreinte du
@@ -713,6 +713,15 @@ date de création, de l’entité et de l’ancienne clé. Elle préserve le
 `PhotographRowId` et le compteur AUTOINCREMENT, FTS5, les identifiants XMP et
 les relations. Le contrôle `foreign_key_check` est exécuté avant et après
 la reconstruction, avant validation de la transaction.
+La migration 006 ajoute le préfixe permanent de 24 bits. Les nouveaux UUIDv7 du
+catalogue portent ce préfixe aux bits 66 à 89. Il est aléatoire à la création.
+Pour les catalogues historiques, il provient du SHA-256 du domaine ASCII
+`ImageCatalog/catalog-prefix/v1` suivi d’un octet nul et de l’UUID du catalogue
+en ordre réseau. Les anciens UUID, les versions d’inférence et les identifiants
+XMP sont conservés. Une collision de préfixe est possible et ne prouve aucune
+égalité entre catalogues. Avant de modifier le schéma, SQLite sauvegarde la
+version historique (WAL compris). La transaction de migration détient déjà
+le verrou d’écriture et la sauvegarde est validée sans migration.
 La mise à niveau est transactionnelle et conserve les identifiants, les lignes
 et les BLOB du brouillon v1. Une simulation
 requiert une base déjà migrée. L’ouverture refuse un fichier absent, étranger,
@@ -721,7 +730,7 @@ concordance des versions avant toute migration, puis vérifie la structure cible
 et l’intégrité dans la transaction avant de la valider. Les contrôles incluent
 `quick_check` et les clés étrangères.
 
-L’extension officielle est `.imc` et le contenu reste SQLite v5. WPF
+L’extension officielle est `.imc` et le contenu reste SQLite v6. WPF
 complète l’extension dans le dialogue de création. Le CLI la complète pour
 une nouvelle destination de création, de sauvegarde ou de restauration.
 L’ouverture accepte aussi `.sqlite`, `.sqlite3` et `.db`, sans tenir compte

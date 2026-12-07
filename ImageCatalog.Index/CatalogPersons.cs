@@ -9,7 +9,7 @@ public sealed partial class CatalogStore : IPersonAssociationReader, IPersonAsso
     /// <summary>Creates a person independently of their optional names.</summary>
     public Guid CreatePerson(string? birthDate = null, string? notes = null) => Write((db, tx) =>
     {
-        var personId = Guid.CreateVersion7();
+        var personId = identifiers.Next();
         Execute(db, tx, "INSERT INTO Person(PersonId,BirthDate,Notes,CreatedUtc,ModifiedUtc) VALUES($id,$birth,$notes,$now,$now)",
             ("$id", Bytes(personId)), ("$birth", birthDate), ("$notes", notes), ("$now", Now()));
         return personId;
@@ -22,7 +22,7 @@ public sealed partial class CatalogStore : IPersonAssociationReader, IPersonAsso
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
         return Write((db, tx) =>
         {
-            var id = Guid.CreateVersion7();
+            var id = identifiers.Next();
             if (primary)
             {
                 var known = Scalar(db, tx, """
@@ -155,6 +155,15 @@ public sealed partial class CatalogStore : IPersonAssociationReader, IPersonAsso
                 rows.IsDBNull(2) ? null : Id((byte[])rows[2]).ToString("N")) { AppliesToCurrentContent = rows.GetBoolean(3) });
         }
         return Task.FromResult<IReadOnlyList<ConfirmedPersonAssociation>>(result);
+    }
+
+    /// <summary>Confirms a whole photograph using a catalog-generated identifier for a new association.</summary>
+    public async Task ConfirmWholePhotographAsync(Guid photographId, Guid personId, CancellationToken token)
+    {
+        var entries = await ReadAsync(photographId, token);
+        var existing = entries.FirstOrDefault(entry => entry.PersonId == personId && entry.FaceOccurrenceId is null);
+        if (existing?.AppliesToCurrentContent == true) return;
+        await ConfirmAsync(existing ?? new(identifiers.Next(), photographId, personId, null), token);
     }
 
     /// <inheritdoc />

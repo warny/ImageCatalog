@@ -197,10 +197,7 @@ internal sealed class PeopleWorkspace : ViewModel, IDisposable
     /// <summary>Reconfirms a suspended whole-photo association using its existing identity.</summary>
     private void ConfirmPhotograph(Guid photo, Guid person)
     {
-        var existing = Store.ReadAsync(photo, default).GetAwaiter().GetResult().FirstOrDefault(
-            item => item.FaceOccurrenceId is null && item.PersonId == person);
-        if (existing?.AppliesToCurrentContent == true) return;
-        Store.ConfirmAsync(existing ?? new(Guid.CreateVersion7(), photo, person, null), default).GetAwaiter().GetResult();
+        Store.ConfirmWholePhotographAsync(photo, person, default).GetAwaiter().GetResult();
     }
 
     /// <summary>Adapts a write that does not change the selected identity.</summary>

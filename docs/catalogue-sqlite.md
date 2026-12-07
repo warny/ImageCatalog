@@ -303,3 +303,19 @@ inaccessible, un XMP indépendant valide reste affichable. La connexion à un
 autre catalogue et les notifications ciblées invalident les résultats
 affichés sans sonder toute la base. Le contrôle de l’original par taille/date
 peut manquer une modification hors surveillance qui conserve ces attributs.
+
+
+## Préfixe et sauvegarde en v6
+
+Le préfixe couvre les bits 66 à 89 des UUIDv7 générés par une instance du
+catalogue. Pour une base historique, ses 24 bits sont les trois premiers
+octets du SHA-256 du domaine ASCII `ImageCatalog/catalog-prefix/v1` suivi
+d’un octet nul et de `CatalogId` en ordre réseau. Cette dérivation conserve
+les mêmes préfixes lors de migrations indépendantes d’une même base.
+Les UUID existants conservent leurs octets, même sans ce préfixe.
+
+La migration sauvegarde la version source avec l’API native SQLite alors
+qu’une transaction d’écriture bloque les modifications concurrentes.
+Le fichier voisin `*.avant-v*-*.sqlite` garde son ancien schéma. L’échec
+de la sauvegarde empêche la migration, et une erreur SQL entraîne son
+rollback.
