@@ -37,9 +37,9 @@ if (args is ["--face-cache-benchmark", var reuseSample, "--reuse-with-save-only"
     return;
 }
 
-if (args is ["--people-workspace-benchmark"])
+if (args is ["--people-workspace-benchmark"] or ["--people-workspace-benchmark", "--large-only"])
 {
-    await ImageCatalog.Tests.PeopleWorkspaceBenchmark.RunAsync();
+    await ImageCatalog.Tests.PeopleWorkspaceBenchmark.RunAsync(largeOnly: args.Length == 2);
     return;
 }
 
