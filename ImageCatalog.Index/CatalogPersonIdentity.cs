@@ -19,7 +19,7 @@ public sealed partial class CatalogStore
     /// <summary>Saves one coherent identity update and retains any replaced primary name.</summary>
     public void SavePersonIdentity(Guid person, PersonIdentity observed, PersonIdentity edited, CancellationToken token)
     {
-        if (edited.BirthDate is { } date && !DateOnly.TryParseExact(date, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out _))
+        if (edited.BirthDate is { } date && !DateOnly.TryParseExact(date,  ["yyyy-MM-dd", System.Globalization.CultureInfo.CurrentCulture.DateTimeFormat.ShortDatePattern], CultureInfo.InvariantCulture, DateTimeStyles.None, out _))
             throw new ArgumentException("Indiquez une date au format AAAA-MM-JJ.");
         if (edited.DisplayName is null && (edited.FirstName is not null || edited.LastName is not null))
             edited = edited with { DisplayName = string.Join(" ", new[] { edited.FirstName, edited.LastName }.OfType<string>()) };
