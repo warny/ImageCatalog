@@ -34,7 +34,12 @@ internal sealed record RootRow(Guid? Id, string Label);
 /// <summary>Connects a photograph's catalog location to the existing thumbnail presentation.</summary>
 internal sealed record PhotoRow(CatalogPhotographLocation Location, ImageThumbnailViewModel<BitmapSource>? Thumbnail)
 {
-    public string Label => Location.Availability == PhotographAvailability.Available ? "" : "Original indisponible";
+    public string Label => string.Join(" · ", new[]
+    {
+        Location.AssociationState == PersonPhotoAssociationState.Historical ? "Association historique" : null,
+        Location.AssociationState == PersonPhotoAssociationState.PendingVerification ? "Continuité à vérifier" : null,
+        Location.Availability == PhotographAvailability.Available ? null : "Original indisponible"
+    }.OfType<string>());
 }
 
 /// <summary>Describes a confirmed link, including links that no longer apply to current content.</summary>
@@ -78,16 +83,16 @@ internal sealed class PeopleWorkspace : ViewModel, IDisposable
 
     /// <summary>Loads a bounded page without probing or decoding its photograph originals.</summary>
     internal PeoplePage ReadPage(string search, bool? named, int offset, Guid? person, string scope,
-        CatalogOccurrenceQuery occurrences, long cursor, Guid? photo, int limit, CancellationToken token)
+        CatalogOccurrenceQuery occurrences, long cursor, Guid? photo, int limit, bool includeHistorical, CancellationToken token)
     {
         var people = Store.SearchPeople(search, named, offset, limit).Select(item => new PersonRow(item)).ToArray();
         token.ThrowIfCancellationRequested();
         var names = person is { } owner ? Store.PersonNames(owner) : [];
         var rawFaces = scope == "person" && person is null ? [] : Store.ListOccurrences(occurrences);
-        var rawPhotos = person is { } selected ? Store.PersonPhotographLocations(selected, cursor, limit) : [];
+        var rawPhotos = person is { } selected ? Store.PersonPhotographLocations(selected, cursor, limit, includeHistorical) : [];
         var links = photo is { } selectedPhoto ? Store.ReadAsync(selectedPhoto, token).GetAwaiter().GetResult() : [];
         var personNames = people.ToDictionary(row => row.Summary.PersonId, row => row.Label);
-        foreach (var id in rawFaces.Select(face => face.PersonId).OfType<Guid>().Concat(links.Select(link => link.PersonId)).Distinct())
+        foreach (var id in links.Select(link => link.PersonId).Distinct())
         {
             token.ThrowIfCancellationRequested();
             if (!personNames.ContainsKey(id)) personNames[id] = new PersonRow(new(id,
@@ -100,7 +105,7 @@ internal sealed class PeopleWorkspace : ViewModel, IDisposable
             photoRows.Add(CreatePhotoRow(item.Location));
         }
         var locationForPhoto = photo is { } idForPhoto ? Store.PhotographLocation(idForPhoto) : null;
-        return new(people, rawFaces.Select(face => new FaceRow(face, face.PersonId is { } id ? personNames[id] : null)).ToArray(),
+        return new(people, rawFaces.Select(face => new FaceRow(face, face.PersonName ?? (face.PersonId.HasValue ? "Sans nom" : null))).ToArray(),
             names, photoRows, rawPhotos.Count == 0 ? cursor : rawPhotos[^1].Cursor,
             links.Select(link => new AssociationRow(link, $"{personNames[link.PersonId]} · " +
                 $"{(link.FaceOccurrenceId is null ? "Photo entière" : "Visage")}" +
@@ -162,7 +167,7 @@ internal sealed class PeopleWorkspace : ViewModel, IDisposable
 
     /// <summary>Builds a transaction request only when its required selections are present.</summary>
     internal Func<Guid?>? PrepareEdit(string operation, Guid? owner, Guid? target, Guid? photo,
-        CatalogPersonName? name, string? text, Guid[] faces, Guid[] links, CatalogOccurrenceSummary[] selected)
+        CatalogPersonName? name, string? text, Guid[] faces, PersonAssociationExpectation[] links, CatalogOccurrenceSummary[] selected, CancellationToken token)
     {
         return operation switch
         {
@@ -176,23 +181,27 @@ internal sealed class PeopleWorkspace : ViewModel, IDisposable
             "promote" or "remove-name" when name is not null =>
                 Wrap(() => Editor.EditPersonName(name.PersonId, name.PersonNameId, operation == "remove-name")),
             "ignore" or "restore" => Wrap(() => Editor.SetFacesIgnored(faces, operation == "ignore")),
-            _ => PrepareRelationshipEdit(operation, owner, target, photo, text, links, selected)
+            _ => PrepareRelationshipEdit(operation, owner, target, photo, text, links, selected, token)
         };
     }
 
     /// <summary>Builds edits for ownership, representatives and confirmations.</summary>
     private Func<Guid?>? PrepareRelationshipEdit(string operation, Guid? owner, Guid? target, Guid? photo,
-        string? text, Guid[] links, CatalogOccurrenceSummary[] selected) => operation switch
+        string? text, PersonAssociationExpectation[] links, CatalogOccurrenceSummary[] selected, CancellationToken token) => operation switch
     {
         "merge" when owner is { } from && target is { } to && from != to => () => { Editor.MergePeople(from, to); return to; },
-        "split" when owner is { } from => () => Editor.SplitPerson(from, text, links),
-        "reassign" or "photo-reassign" when target is { } to => Wrap(() => Editor.ReassignMany(to, links)),
-        "dissociate" or "photo-dissociate" => Wrap(() => Editor.DissociateMany(links)),
+        "split" when owner is { } from => () => Store.SplitPerson(from, text, NewChange(links, null), token),
+        "reassign" or "photo-reassign" when target is { } to => Wrap(() => Store.ChangePeopleAssociations(NewChange(links, to), token)),
+        "dissociate" or "photo-dissociate" => Wrap(() => Store.ChangePeopleAssociations(NewChange(links, null), token)),
         "clear-portrait" when owner is { } id => Wrap(() => Editor.SetRepresentative(id, null)),
         "representative" when selected is [{ PersonId: { } id } face] => Wrap(() => Editor.SetRepresentative(id, face.FaceOccurrenceId)),
         "whole" when photo is { } photograph && owner is { } id => Wrap(() => ConfirmPhotograph(photograph, id)),
         _ => null
     };
+
+    /// <summary>Associates selected baselines with this window’s validated database identity.</summary>
+    private PersonAssociationChange NewChange(PersonAssociationExpectation[] links, Guid? target) =>
+        new(new(Store.CatalogId, Store.CatalogPrefix), links, target);
 
     /// <summary>Reconfirms a suspended whole-photo association using its existing identity.</summary>
     private void ConfirmPhotograph(Guid photo, Guid person)

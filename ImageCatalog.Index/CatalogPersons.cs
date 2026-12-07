@@ -20,7 +20,7 @@ public sealed partial class CatalogStore : IPersonAssociationReader, IPersonAsso
         string? firstName = null, string? lastName = null, string? validFrom = null, string? validTo = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
-        return Write((db, tx) =>
+        return WritePeople((db, tx) =>
         {
             RequirePerson(db, tx, personId);
             var id = identifiers.Next();
@@ -49,7 +49,7 @@ public sealed partial class CatalogStore : IPersonAssociationReader, IPersonAsso
             TouchPerson(db, tx, personId);
             RefreshPersonSearch(db, tx, personId);
             return id;
-        });
+        }, _ => new(CatalogPeopleChangeKind.Name, [personId], [], []));
     }
 
     /// <summary>Lists all names in stable order without merging namesakes.</summary>
@@ -143,18 +143,16 @@ public sealed partial class CatalogStore : IPersonAssociationReader, IPersonAsso
     {
         token.ThrowIfCancellationRequested();
         using var db = Connect(readOnly: true);
-        using var cmd = Command(db, null, """
-            SELECT a.PersonAssociationId,a.PersonId,a.FaceOccurrenceId,current.PersonAssociationId IS NOT NULL
-            FROM PersonAssociation a LEFT JOIN ApplicablePersonAssociation current USING(PersonAssociationId)
-            WHERE a.PhotographId=$photo ORDER BY a.PersonAssociationId
-            """, [("$photo", Bytes(photographId))]);
+        using var cmd = Command(db, null, AssociationExpectationSql +
+            " WHERE a.PhotographId=$photo ORDER BY a.PersonAssociationId", [("$photo", Bytes(photographId))]);
         using var rows = cmd.ExecuteReader();
         var result = new List<ConfirmedPersonAssociation>();
         while (rows.Read())
         {
             token.ThrowIfCancellationRequested();
-            result.Add(new(Id((byte[])rows[0]), photographId, Id((byte[])rows[1]),
-                rows.IsDBNull(2) ? null : Id((byte[])rows[2]).ToString("N")) { AppliesToCurrentContent = rows.GetBoolean(3) });
+            var expected = ReadAssociationExpectation(rows);
+            result.Add(new(expected.PersonAssociationId, photographId, expected.PersonId, expected.FaceOccurrenceId?.ToString("N"))
+            { AppliesToCurrentContent = expected.AppliesToCurrentContent, Expectation = expected });
         }
         return Task.FromResult<IReadOnlyList<ConfirmedPersonAssociation>>(result);
     }
@@ -176,7 +174,7 @@ public sealed partial class CatalogStore : IPersonAssociationReader, IPersonAsso
         var location = face is null ? GetMoveSource(association.PhotographId) : default;
         if (face is null && SourceStamp.Read(location.AbsolutePath) != location.Stamp)
             throw StaleObservation();
-        Write((db, tx) =>
+        WritePeople((db, tx) =>
         {
             RequirePerson(db, tx, association.PersonId);
             var id = Bytes(association.PersonAssociationId);
@@ -207,7 +205,8 @@ public sealed partial class CatalogStore : IPersonAssociationReader, IPersonAsso
                 """, ("$id", id), ("$person", person), ("$photo", photo), ("$face", face), ("$stamp", now), ("$version", contentVersion));
             RefreshSearch(db, tx, association.PhotographId);
             return true;
-        });
+        }, _ => new(CatalogPeopleChangeKind.Association, [association.PersonId], [association.PhotographId],
+            face is null ? [] : [Id(face)]), token);
         return Task.CompletedTask;
     }
 
@@ -222,12 +221,12 @@ public sealed partial class CatalogStore : IPersonAssociationReader, IPersonAsso
     }
 
     /// <summary>Sets or clears the representative occurrence with SQLite ownership enforcement.</summary>
-    public void SetRepresentative(Guid personId, Guid? faceOccurrenceId) => Write((db, tx) =>
+    public void SetRepresentative(Guid personId, Guid? faceOccurrenceId) => WritePeople((db, tx) =>
     {
         RequirePerson(db, tx, personId);
         return Execute(db, tx, "UPDATE Person SET RepresentativeFaceOccurrenceId=$face,ModifiedUtc=$now WHERE PersonId=$person",
             ("$face", faceOccurrenceId is { } id ? Bytes(id) : null), ("$now", Now()), ("$person", Bytes(personId)));
-    });
+    }, _ => new(CatalogPeopleChangeKind.Portrait, [personId], [], faceOccurrenceId is { } face ? [face] : []));
 
     /// <summary>Changes only explicitly supplied associations and refreshes the affected photos atomically.</summary>
     private void ChangeAssociations(Guid? from, Guid? to, IReadOnlyList<Guid> ids, CancellationToken token) =>

@@ -178,11 +178,12 @@ public partial class PeopleWindow : Window
             string.IsNullOrWhiteSpace(FileFilter.Text) ? null : FileFilter.Text.Trim());
         var left = peopleOffset;
         long cursor = photoCursors[^1];
+        bool includeHistorical = HistoricalPhotos.IsChecked == true;
         Status.Text = "Chargement…";
         try
         {
             var result = await Task.Run(() => workspace.ReadPage(search, named, left, owner, current, occurrences, cursor,
-                chosenPhoto, PageSize, request.Token), request.Token);
+                chosenPhoto, PageSize, includeHistorical, request.Token), request.Token);
             if (request.IsCancellationRequested || loading != request) return;
             publishing = true;
             try
@@ -219,9 +220,9 @@ public partial class PeopleWindow : Window
     {
         var selected = Faces.SelectedItems.OfType<FaceRow>().Select(row => row.Summary).ToArray();
         Guid[] faces = selected.Select(face => face.FaceOccurrenceId).ToArray();
-        Guid[] links = operation.StartsWith("photo-", StringComparison.Ordinal)
-            ? PhotoAssociations.SelectedItems.OfType<AssociationRow>().Select(row => row.Association.PersonAssociationId).ToArray()
-            : selected.Where(face => face.AssociationId.HasValue).Select(face => face.AssociationId!.Value).ToArray();
+        var links = operation.StartsWith("photo-", StringComparison.Ordinal)
+            ? PhotoAssociations.SelectedItems.OfType<AssociationRow>().Select(row => row.Association.Expectation).OfType<PersonAssociationExpectation>().ToArray()
+            : selected.Select(face => face.Expectation).OfType<PersonAssociationExpectation>().ToArray();
         Guid? owner = person?.PersonId;
         Guid? target = (Target.SelectedItem as PersonRow)?.Summary.PersonId;
         var name = Names.SelectedItem as CatalogPersonName;
@@ -246,7 +247,7 @@ public partial class PeopleWindow : Window
             if (input.ShowDialog() != true) return;
             text = input.Value;
         }
-        var changes = workspace.PrepareEdit(operation, owner, target, currentPhoto, name, text, faces, links, selected);
+        var changes = workspace.PrepareEdit(operation, owner, target, currentPhoto, name, text, faces, links, selected, lifetime.Token);
         if (changes is null) { Status.Text = "Complétez la sélection et choisissez une personne si nécessaire."; return; }
         if (operation is "merge" or "split" or "dissociate" or "photo-dissociate" or "remove-name" or "ignore" or "reassign" or "photo-reassign" ||
             faces.Length > 1 && operation is "attach" or "create-attach" or "restore")

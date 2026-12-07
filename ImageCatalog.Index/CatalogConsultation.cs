@@ -42,7 +42,9 @@ public sealed partial class CatalogStore : ICatalogPeopleReader
         using var db = Connect(readOnly: true);
         using var cmd = Command(db, null, """
             SELECT p.PersonId,n.DisplayName,p.RepresentativeFaceOccurrenceId,
-              (SELECT count(DISTINCT a.PhotographId) FROM PersonAssociation a WHERE a.PersonId=p.PersonId)
+              (SELECT count(DISTINCT a.PhotographId) FROM ApplicablePersonAssociation a WHERE a.PersonId=p.PersonId),
+              (SELECT count(DISTINCT a.PhotographId) FROM PersonAssociation a WHERE a.PersonId=p.PersonId AND NOT EXISTS (
+                 SELECT 1 FROM ApplicablePersonAssociation current WHERE current.PersonId=p.PersonId AND current.PhotographId=a.PhotographId))
             FROM Person p LEFT JOIN PersonName n ON n.PersonId=p.PersonId AND n.IsPrimary=1
             WHERE NOT EXISTS(SELECT 1 FROM PersonMerge WHERE SourcePersonId=p.PersonId)
             AND ($named IS NULL OR (n.PersonNameId IS NOT NULL)=$named)
@@ -54,7 +56,7 @@ public sealed partial class CatalogStore : ICatalogPeopleReader
         using var rows = cmd.ExecuteReader();
         var result = new List<CatalogPersonSummary>();
         while (rows.Read())
-            result.Add(new(Id((byte[])rows[0]), Text(rows, 1), rows.IsDBNull(2) ? null : Id((byte[])rows[2]), rows.GetInt64(3)));
+            result.Add(new(Id((byte[])rows[0]), Text(rows, 1), rows.IsDBNull(2) ? null : Id((byte[])rows[2]), rows.GetInt64(3), rows.GetInt64(4)));
         return result;
     }
 
@@ -66,10 +68,13 @@ public sealed partial class CatalogStore : ICatalogPeopleReader
         using var cmd = Command(db, null, """
             SELECT o.FaceOccurrenceId,o.PhotographId,o.DetectionId,o.XmpOccurrenceId,p.CurrentDetectionId IS o.DetectionId,
                    o.IsIgnored,a.PersonId,b.FaceOccurrenceId IS NOT NULL,o.X,o.Y,o.Width,o.Height,o.Confidence,
-                   CASE WHEN b.ExtractorVersion=$version THEN 0 WHEN p.Availability=0 THEN 1 ELSE 2 END,a.PersonAssociationId,p.RelativePath
+                   CASE WHEN b.ExtractorVersion=$version THEN 0 WHEN p.Availability=0 THEN 1 ELSE 2 END,a.PersonAssociationId,p.RelativePath,
+                   applicable.PersonAssociationId IS NOT NULL,p.ContentVersion,p.CurrentDetectionId,n.DisplayName
             FROM FaceOccurrence o JOIN Photograph p USING(PhotographId) JOIN Detection d ON d.DetectionId=o.DetectionId
             LEFT JOIN PersonAssociation a ON a.FaceOccurrenceId=o.FaceOccurrenceId
             LEFT JOIN FacePortrait b ON b.FaceOccurrenceId=o.FaceOccurrenceId
+            LEFT JOIN ApplicablePersonAssociation applicable ON applicable.PersonAssociationId=a.PersonAssociationId
+            LEFT JOIN PersonName n ON n.PersonId=a.PersonId AND n.IsPrimary=1
             WHERE ($photo IS NULL OR o.PhotographId=$photo) AND ($person IS NULL OR a.PersonId=$person)
             AND ($current IS NULL OR (p.CurrentDetectionId IS o.DetectionId)=$current)
             AND ($anonymous IS NULL OR (a.PersonId IS NULL)=$anonymous)
@@ -85,10 +90,15 @@ public sealed partial class CatalogStore : ICatalogPeopleReader
         using var rows = cmd.ExecuteReader();
         var result = new List<CatalogOccurrenceSummary>();
         while (rows.Read())
+        {
+            var expectation = OptionalId(rows, 14) is { } association ? new PersonAssociationExpectation(association,
+                Id((byte[])rows[6]), Id((byte[])rows[1]), Id((byte[])rows[0]), Id((byte[])rows[2]), rows.GetBoolean(5),
+                rows.GetBoolean(16), rows.GetInt64(17), OptionalId(rows, 18)) : null;
             result.Add(new(Id((byte[])rows[0]), Id((byte[])rows[1]), Id((byte[])rows[2]), Text(rows, 3),
                 rows.GetBoolean(4), rows.GetBoolean(5), rows.IsDBNull(6) ? null : Id((byte[])rows[6]), rows.GetBoolean(7),
                 new(rows.GetFloat(8), rows.GetFloat(9), rows.GetFloat(10), rows.GetFloat(11)), rows.GetFloat(12),
-                (PortraitAvailability)rows.GetInt32(13), OptionalId(rows, 14), rows.GetString(15)));
+                (PortraitAvailability)rows.GetInt32(13), OptionalId(rows, 14), rows.GetString(15), expectation, Text(rows, 19)));
+        }
         return result;
     }
 
@@ -98,23 +108,26 @@ public sealed partial class CatalogStore : ICatalogPeopleReader
 
     /// <summary>Pages photo locations across all roots without loading metadata or creating per-photo connections.</summary>
     public IReadOnlyList<(long Cursor, CatalogPhotographLocation Location)> PersonPhotographLocations(
-        Guid personId, long cursor, int limit)
+        Guid personId, long cursor, int limit, bool includeHistorical = false)
     {
         ValidatePage(0, limit);
         using var db = Connect(readOnly: true);
         using var cmd = Command(db, null, """
-            SELECT p.PhotographRowId,p.PhotographId,p.StorageRootId,r.RootPath,p.RelativePath,p.Width,p.Height,p.Availability
+            SELECT p.PhotographRowId,p.PhotographId,p.StorageRootId,r.RootPath,p.RelativePath,p.Width,p.Height,p.Availability,
+                CASE WHEN EXISTS (SELECT 1 FROM ApplicablePersonAssociation a WHERE a.PersonId=$id AND a.PhotographId=p.PhotographId) THEN 0
+                     WHEN p.ContentVerificationPending=1 THEN 2 ELSE 1 END
             FROM Photograph p JOIN StorageRoot r USING(StorageRootId)
-            WHERE p.PhotographRowId>$cursor AND p.PhotographId IN (
-                SELECT a.PhotographId FROM PersonAssociation a WHERE a.PersonId=$id)
+            WHERE p.PhotographRowId>$cursor AND (
+                p.PhotographId IN (SELECT a.PhotographId FROM ApplicablePersonAssociation a WHERE a.PersonId=$id)
+                OR ($historical=1 AND p.PhotographId IN (SELECT a.PhotographId FROM PersonAssociation a WHERE a.PersonId=$id)))
             ORDER BY p.PhotographRowId LIMIT $limit
-            """, [("$id", Bytes(personId)), ("$cursor", cursor), ("$limit", limit)]);
+            """, [("$id", Bytes(personId)), ("$cursor", cursor), ("$limit", limit), ("$historical", includeHistorical ? 1 : 0)]);
         using var rows = cmd.ExecuteReader();
         var result = new List<(long, CatalogPhotographLocation)>();
         while (rows.Read())
             result.Add((rows.GetInt64(0), new(Id((byte[])rows[1]), Id((byte[])rows[2]), rows.GetString(4),
                 System.IO.Path.Combine(rows.GetString(3), rows.GetString(4)), (uint?)Integer(rows, 5),
-                (uint?)Integer(rows, 6), (PhotographAvailability)rows.GetInt32(7))));
+                (uint?)Integer(rows, 6), (PhotographAvailability)rows.GetInt32(7), (PersonPhotoAssociationState)rows.GetInt32(8))));
         return result;
     }
 

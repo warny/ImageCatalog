@@ -164,7 +164,7 @@ internal static class CatalogStabilizationTests
         assert(catalog.Search(new()).Single().CurrentDetectionId is null &&
             catalog.FindLocalDetection(photo, path, stamp, "same") is null,
             "Removing an XMP-dependent version does not reactivate an older inference");
-        assert(catalog.ListPeople().Single() is { PhotographCount: 1, PrimaryName: "Zoé" } &&
+        assert(catalog.ListPeople().Single() is { PhotographCount: 0, HistoricalPhotographCount: 1, PrimaryName: "Zoé" } &&
             catalog.ListOccurrences(new(PersonId: person, Current: false)).Single().FaceOccurrenceId == old.FaceOccurrenceId,
             "Consultation retains historical named occurrences and counts distinct photographs");
         var estimate = catalog.EstimateDetectionCleanup();

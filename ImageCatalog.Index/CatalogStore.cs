@@ -17,7 +17,11 @@ public sealed partial class CatalogStore : IPhotographCatalog
     public event Action<string?>? FaceRegionsChanged;
 
     /// <summary>Reports a committed change to the current geometry or its dependencies.</summary>
-    internal void NotifyFaceRegionsChanged(string? path) => FaceRegionsChanged?.Invoke(path);
+    internal void NotifyFaceRegionsChanged(string? path)
+    {
+        FaceRegionsChanged?.Invoke(path);
+        NotifyPeopleChanged(new(CatalogPeopleChangeKind.Detection, [], [], [], path));
+    }
     private long writeTicks;
     private long writes;
     public long WriteCount => Interlocked.Read(ref writes);
@@ -250,13 +254,18 @@ public sealed partial class CatalogStore : IPhotographCatalog
     }
 
     /// <summary>Runs a short write transaction after all external data has been prepared.</summary>
-    private T Write<T>(Func<SqliteConnection, SqliteTransaction, T> operation)
+    private T Write<T>(Func<SqliteConnection, SqliteTransaction, T> operation,
+        CancellationToken token = default, Func<T, bool>? changed = null)
     {
         using var db = Connect();
         long started = Stopwatch.GetTimestamp();
         using var tx = db.BeginTransaction();
+        token.ThrowIfCancellationRequested();
         var result = operation(db, tx);
+        token.ThrowIfCancellationRequested();
+        if (changed is not null && !changed(result)) return result;
         Execute(db, tx, "UPDATE CatalogInfo SET ModifiedUtc=$utc", ("$utc", Now()));
+        token.ThrowIfCancellationRequested();
         tx.Commit();
         Interlocked.Add(ref writeTicks, Stopwatch.GetTimestamp() - started);
         Interlocked.Increment(ref writes);

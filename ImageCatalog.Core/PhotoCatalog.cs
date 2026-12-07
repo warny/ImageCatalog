@@ -57,12 +57,12 @@ public sealed record ConfirmedPhotographContext(SourceStamp SourceStamp, IReadOn
 
 /// <summary>Summarizes a person without loading the representative image bytes.</summary>
 public sealed record CatalogPersonSummary(Guid PersonId, string? PrimaryName, Guid? RepresentativeFaceOccurrenceId,
-    long PhotographCount);
+    long PhotographCount, long HistoricalPhotographCount = 0);
 
 /// <summary>Projects a face record with typed internal IDs and its separate portable XMP identifier.</summary>
 public sealed record CatalogOccurrenceSummary(Guid FaceOccurrenceId, Guid PhotographId, Guid DetectionId,
     string? XmpOccurrenceId, bool IsCurrent, bool IsIgnored, Guid? PersonId, bool HasPortrait,
-    FaceRectangle Rectangle, float Confidence, PortraitAvailability PortraitAvailability, Guid? AssociationId = null, string? RelativePath = null);
+    FaceRectangle Rectangle, float Confidence, PortraitAvailability PortraitAvailability, Guid? AssociationId = null, string? RelativePath = null, PersonAssociationExpectation? Expectation = null, string? PersonName = null);
 
 /// <summary>Filters face consultation independently by lifecycle and confirmed annotations.</summary>
 public sealed record CatalogOccurrenceQuery(Guid? PhotographId = null, Guid? PersonId = null,
@@ -73,7 +73,7 @@ public sealed record CatalogStorageRoot(Guid StorageRootId, string RootPath, lon
 
 /// <summary>Resolves the indexed location and visual dimensions without accessing the original.</summary>
 public sealed record CatalogPhotographLocation(Guid PhotographId, Guid StorageRootId, string RelativePath,
-    string AbsolutePath, uint? Width, uint? Height, PhotographAvailability Availability);
+    string AbsolutePath, uint? Width, uint? Height, PhotographAvailability Availability, PersonPhotoAssociationState? AssociationState = null);
 
 /// <summary>Provides bounded read models for person and face interfaces without image data.</summary>
 public interface ICatalogPeopleReader
@@ -96,3 +96,7 @@ public interface ICatalogPeopleReader
     /// <summary>Pages distinct photos associated with a person, including historical associations.</summary>
     IReadOnlyList<IndexedPhotograph> PersonPhotographs(Guid personId, long afterRowId = 0, int limit = 100);
 }
+
+
+/// <summary>Describes applicability independently of whether the original file is online.</summary>
+public enum PersonPhotoAssociationState { Current, Historical, PendingVerification }

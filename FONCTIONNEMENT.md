@@ -946,6 +946,12 @@ y compris pour une occurrence historique. Les photographies utilisent les
 miniatures progressives et la restitution des régions du reste de l’application.
 Un original indisponible conserve sa fiche et ses portraits déjà enregistrés.
 
+Les corrections d’associations vérifient en transaction le propriétaire,
+l’occurrence, la détection et l’applicabilité de la sélection. Une observation
+périmée est rejetée. Répéter une confirmation identique ne crée aucun doublon.
+Les compteurs séparent les photos applicables de l’historique. Une photo hors
+ligne peut conserver une confirmation applicable au contenu indexé.
+
 Les commandes éditoriales modifient seulement SQLite. La création avec une
 sélection, la fusion, la scission, la réaffectation, la dissociation et l’ignorance
 sont transactionnelles. L’interface confirme les opérations de masse et

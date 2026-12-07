@@ -112,7 +112,8 @@
       </TabItem>
       <TabItem Header="Photographies associées">
        <DockPanel>
-        <WrapPanel DockPanel.Dock="Bottom"><Button Content="‹ Précédentes" Tag="photos-" Click="Page"/><Button Content="Suivantes ›" Tag="photos+" Click="Page"/>
+        <WrapPanel DockPanel.Dock="Bottom"><CheckBox x:Name="HistoricalPhotos" Content="Inclure les associations historiques" Click="Refresh" VerticalAlignment="Center"/>
+         <Button Content="‹ Précédentes" Tag="photos-" Click="Page"/><Button Content="Suivantes ›" Tag="photos+" Click="Page"/>
          <Button Content="Gérer les associations de cette photo" Tag="selected-photo" Click="SwitchScope"/></WrapPanel>
         <ListBox x:Name="Photos" AutomationProperties.Name="Photographies associées" MouseDoubleClick="OpenAssociatedPhoto">
          <ListBox.ItemTemplate><DataTemplate>

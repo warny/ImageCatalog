@@ -6,22 +6,82 @@ namespace ImageCatalog.Index;
 public sealed partial class CatalogStore : ICatalogPeopleEditor
 {
     /// <summary>Creates a person and confirms the supplied anonymous occurrences atomically.</summary>
-    public Guid CreatePersonWithFaces(string? name, IReadOnlyList<Guid> faces) => Write((db, tx) =>
+    public Guid CreatePersonWithFaces(string? name, IReadOnlyList<Guid> faces) => WritePeople((db, tx) =>
     {
         Guid person = InsertPerson(db, tx, name);
         AttachFaces(db, tx, person, faces);
         return person;
-    });
+    }, person => new(CatalogPeopleChangeKind.Identity, [person], [], faces));
 
     /// <summary>Confirms a selection of currently anonymous, non-ignored occurrences as a single transaction.</summary>
     public void AssociateFaces(Guid person, IReadOnlyList<Guid> faces) =>
-        Write((db, tx) => { AttachFaces(db, tx, person, faces); return true; });
+        WritePeople((db, tx) => AttachFaces(db, tx, person, faces),
+            _ => new(CatalogPeopleChangeKind.Association, [person], [], faces), changed: changed => changed);
 
     /// <summary>Removes all selected associations atomically.</summary>
     public void DissociateMany(IReadOnlyList<Guid> associations) => ChangeAssociations(null, null, associations, default);
 
     /// <summary>Moves explicit links from one or more owners in one transaction.</summary>
     public void ReassignMany(Guid target, IReadOnlyList<Guid> associations) => ChangeAssociations(null, target, associations, default);
+
+    /// <summary>Verifies the selected ownership and applicability before applying an atomic correction.</summary>
+    public void ChangePeopleAssociations(PersonAssociationChange request, CancellationToken token = default) =>
+        WritePeople((db, tx) =>
+        {
+            ValidateAssociationChange(db, tx, request, token);
+            EditAssociations(db, tx, null, request.TargetPersonId,
+                request.Associations.Select(item => item.PersonAssociationId).ToArray(), token);
+            return true;
+        }, _ => DescribeAssociationChange(request, CatalogPeopleChangeKind.Association), token);
+
+    /// <summary>Scinds precisely the links seen in the selection and journals both identities.</summary>
+    public Guid SplitPerson(Guid source, string? name, PersonAssociationChange request, CancellationToken token) =>
+        WritePeople((db, tx) =>
+        {
+            ValidateAssociationChange(db, tx, request, token);
+            if (request.Associations.Count == 0 || request.Associations.Any(item => item.PersonId != source))
+                throw StaleObservation();
+            Guid target = InsertPerson(db, tx, name);
+            var before = CaptureRelationship(db, tx, source, target);
+            EditAssociations(db, tx, source, target, request.Associations.Select(item => item.PersonAssociationId).ToArray(), token);
+            RecordRelationshipOperation(db, tx, source, target, split: true, before);
+            return target;
+        }, target => DescribeAssociationChange(request with { TargetPersonId = target }, CatalogPeopleChangeKind.Split), token);
+
+    /// <summary>Summarizes the ids affected by a checked batch.</summary>
+    private static CatalogPeopleChange DescribeAssociationChange(PersonAssociationChange request, CatalogPeopleChangeKind kind) =>
+        new(kind, request.Associations.Select(item => item.PersonId).Concat(new[] { request.TargetPersonId }.OfType<Guid>()).Distinct().ToArray(),
+            request.Associations.Select(item => item.PhotographId).Distinct().ToArray(),
+            request.Associations.Select(item => item.FaceOccurrenceId).OfType<Guid>().Distinct().ToArray());
+
+    /// <summary>Compares every captured link inside the same transaction that will edit it.</summary>
+    private void ValidateAssociationChange(SqliteConnection db, SqliteTransaction tx,
+        PersonAssociationChange request, CancellationToken token)
+    {
+        if (request.Catalog != new PeopleCatalogIdentity(CatalogId, CatalogPrefix)) throw StaleObservation();
+        foreach (var selected in request.Associations)
+        {
+            token.ThrowIfCancellationRequested();
+            using var command = Command(db, tx, AssociationExpectationSql + " WHERE a.PersonAssociationId=$id",
+                [("$id", Bytes(selected.PersonAssociationId))]);
+            using var row = command.ExecuteReader();
+            if (!row.Read() || ReadAssociationExpectation(row) != selected)
+                throw new InvalidOperationException("Les associations ont changé. Actualisez la sélection.");
+        }
+    }
+
+    private const string AssociationExpectationSql = """
+        SELECT a.PersonAssociationId,a.PersonId,a.PhotographId,a.FaceOccurrenceId,f.DetectionId,f.IsIgnored,
+            current.PersonAssociationId IS NOT NULL,p.ContentVersion,p.CurrentDetectionId
+        FROM PersonAssociation a JOIN Photograph p USING(PhotographId)
+        LEFT JOIN FaceOccurrence f USING(FaceOccurrenceId)
+        LEFT JOIN ApplicablePersonAssociation current USING(PersonAssociationId)
+        """;
+
+    /// <summary>Decodes the immutable baseline used by manual link commands.</summary>
+    private static PersonAssociationExpectation ReadAssociationExpectation(SqliteDataReader row) =>
+        new(Id((byte[])row[0]), Id((byte[])row[1]), Id((byte[])row[2]), OptionalId(row, 3),
+            OptionalId(row, 4), row.IsDBNull(5) ? null : row.GetBoolean(5), row.GetBoolean(6), row.GetInt64(7), OptionalId(row, 8));
 
     /// <summary>Reads the exact original fingerprint and a single face for on-demand portrait reconstruction.</summary>
     public PhotoFaceDetection? PortraitSource(Guid occurrence)
@@ -59,7 +119,7 @@ public sealed partial class CatalogStore : ICatalogPeopleEditor
     public void MergePeople(Guid source, Guid target) => MergePeople(PreviewPersonMerge(source, target), new(), default);
 
     /// <summary>Promotes an existing name in place or removes an explicitly selected non-primary alias.</summary>
-    public void EditPersonName(Guid person, Guid name, bool remove) => Write((db, tx) =>
+    public void EditPersonName(Guid person, Guid name, bool remove) => WritePeople((db, tx) =>
     {
         RequirePerson(db, tx, person);
         var owner = Bytes(person);
@@ -80,13 +140,13 @@ public sealed partial class CatalogStore : ICatalogPeopleEditor
         TouchPerson(db, tx, person);
         RefreshPersonSearch(db, tx, person);
         return true;
-    });
+    }, _ => new(CatalogPeopleChangeKind.Name, [person], [], []));
 
     /// <inheritdoc />
     public void RenamePersonAlias(Guid person, Guid name, string displayName)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(displayName);
-        Write((db, tx) =>
+        WritePeople((db, tx) =>
         {
             RequirePerson(db, tx, person);
             if (Execute(db, tx, """
@@ -98,11 +158,11 @@ public sealed partial class CatalogStore : ICatalogPeopleEditor
             TouchPerson(db, tx, person);
             RefreshPersonSearch(db, tx, person);
             return true;
-        });
+        }, _ => new(CatalogPeopleChangeKind.Name, [person], [], []));
     }
 
     /// <summary>Applies or removes exclusion from the anonymous review queue without deleting face data.</summary>
-    public void SetFacesIgnored(IReadOnlyList<Guid> faces, bool ignore) => Write((db, tx) =>
+    public void SetFacesIgnored(IReadOnlyList<Guid> faces, bool ignore) => WritePeople((db, tx) =>
     {
         foreach (var face in faces.Distinct())
             if (Execute(db, tx, """
@@ -111,7 +171,7 @@ public sealed partial class CatalogStore : ICatalogPeopleEditor
                 """, ("$ignore", ignore ? 1 : 0), ("$id", Bytes(face))) != 1)
                 throw new InvalidOperationException("Visage introuvable ou encore associé. Dissociez-le avant de l’ignorer.");
         return true;
-    });
+    }, _ => new(CatalogPeopleChangeKind.Ignored, [], [], faces));
 
     /// <summary>Resolves an existing catalog photograph using the same ordered storage roots as the indexer.</summary>
     public Guid? FindPhotographId(string path)
@@ -147,12 +207,26 @@ public sealed partial class CatalogStore : ICatalogPeopleEditor
     }
 
     /// <summary>Binds selected faces by stable occurrence ID after checking their current eligibility.</summary>
-    private void AttachFaces(SqliteConnection db, SqliteTransaction tx, Guid person, IReadOnlyList<Guid> faces)
+    private bool AttachFaces(SqliteConnection db, SqliteTransaction tx, Guid person, IReadOnlyList<Guid> faces)
     {
         RequirePerson(db, tx, person);
         var affected = new HashSet<Guid>();
         foreach (var face in faces.Distinct())
         {
+            var owner = Scalar(db, tx, """
+                SELECT a.PersonId FROM FaceOccurrence f JOIN Photograph p USING(PhotographId)
+                LEFT JOIN PersonAssociation a USING(FaceOccurrenceId)
+                WHERE f.FaceOccurrenceId=$face AND f.IsIgnored=0 AND p.CurrentDetectionId=f.DetectionId
+                  AND p.ContentVerificationPending=0
+                """, ("$face", Bytes(face)));
+            if (owner is byte[] existing)
+            {
+                if (Id(existing) != person)
+                    throw new InvalidOperationException("Ce visage appartient déjà à une autre personne. Réaffectez-le explicitement.");
+                continue;
+            }
+            if (owner is null)
+                throw new InvalidOperationException("La sélection contient un visage indisponible, ignoré ou historique.");
             var photo = Scalar(db, tx, """
                 INSERT INTO PersonAssociation(PersonAssociationId,PersonId,PhotographId,FaceOccurrenceId,Origin,ConfirmedUtc,CreatedUtc,ModifiedUtc)
                 SELECT $id,$person,f.PhotographId,f.FaceOccurrenceId,0,$now,$now,$now
@@ -165,5 +239,6 @@ public sealed partial class CatalogStore : ICatalogPeopleEditor
             affected.Add(Id(key));
         }
         foreach (var photo in affected) RefreshSearch(db, tx, photo);
+        return affected.Count != 0;
     }
 }

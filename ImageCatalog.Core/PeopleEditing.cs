@@ -57,3 +57,22 @@ public sealed record PersonMergeDecisions(PersonMergeChoice? BirthDate = null, P
 /// <summary>Lists a merge or split recorded in the catalog journal.</summary>
 public sealed record PersonOperationSummary(Guid OperationId, Guid SourcePersonId, Guid TargetPersonId,
     bool IsSplit, long CreatedUtc, bool IsUndone);
+
+/// <summary>Identifies a validated catalog instance for an edit captured by the interface.</summary>
+public sealed record PeopleCatalogIdentity(Guid CatalogId, int CatalogPrefix);
+
+/// <summary>Records the ownership and applicability observed before selecting an association.</summary>
+public sealed record PersonAssociationExpectation(Guid PersonAssociationId, Guid PersonId, Guid PhotographId,
+    Guid? FaceOccurrenceId, Guid? DetectionId, bool? Ignored, bool AppliesToCurrentContent, long ContentVersion,
+    Guid? CurrentDetectionId);
+
+/// <summary>Requests a batch correction against immutable observations of the selected links.</summary>
+public sealed record PersonAssociationChange(PeopleCatalogIdentity Catalog,
+    IReadOnlyList<PersonAssociationExpectation> Associations, Guid? TargetPersonId);
+
+/// <summary>Distinguishes committed changes that can invalidate people projections.</summary>
+public enum CatalogPeopleChangeKind { Identity, Name, Association, Merge, Split, Portrait, Ignored, Detection }
+
+/// <summary>Describes one committed batch of changes to the people catalog.</summary>
+public sealed record CatalogPeopleChange(CatalogPeopleChangeKind Kind, IReadOnlyList<Guid> PersonIds,
+    IReadOnlyList<Guid> PhotographIds, IReadOnlyList<Guid> FaceOccurrenceIds, string? PhotographPath = null);

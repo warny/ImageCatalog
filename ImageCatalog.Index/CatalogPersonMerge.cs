@@ -36,7 +36,7 @@ public sealed partial class CatalogStore
     }
 
     /// <summary>Revalidates the preview and commits an explicit merge with its exact undo snapshot.</summary>
-    public Guid MergePeople(PersonMergePreview preview, PersonMergeDecisions decision, CancellationToken token) => Write((db, tx) =>
+    public Guid MergePeople(PersonMergePreview preview, PersonMergeDecisions decision, CancellationToken token) => WritePeople((db, tx) =>
     {
         token.ThrowIfCancellationRequested();
         if (preview.CatalogId != CatalogId || preview.CatalogPrefix != CatalogPrefix) throw StaleObservation();
@@ -99,7 +99,7 @@ public sealed partial class CatalogStore
         var operation = RecordRelationshipOperation(db, tx, source, target, split: false, before);
         token.ThrowIfCancellationRequested();
         return operation;
-    });
+    }, _ => new(CatalogPeopleChangeKind.Merge, [preview.Source.PersonId, preview.Target.PersonId], [], []), token);
 
     /// <summary>Lists journal entries for an active or absorbed identity.</summary>
     public IReadOnlyList<PersonOperationSummary> PersonOperations(Guid person, int limit = 60)
@@ -157,7 +157,7 @@ public sealed partial class CatalogStore
         Execute(db, tx, "UPDATE PersonOperation SET UndoneUtc=$now WHERE OperationId=$id", ("$now", Now()), ("$id", Bytes(operation)));
         token.ThrowIfCancellationRequested();
         return true;
-    });
+    }, token);
 
     /// <summary>Applies an explicit value choice whenever two non-empty profile values disagree.</summary>
     private static string? Decide(string? source, string? target, PersonMergeChoice? choice, bool combine = false)

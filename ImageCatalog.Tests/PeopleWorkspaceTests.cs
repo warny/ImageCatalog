@@ -52,6 +52,18 @@ internal static class PeopleWorkspaceTests
         assert(store.SearchPeople("Zoé", true).Any(p => p.PersonId == source && p.PrimaryName == "Zoé nouvelle") &&
             store.PersonNames(source).Any(name => name.DisplayName == "Zoé" && name.NameType == PersonNameType.Former),
             "Renaming a person preserves the identity and prior name.");
+        var observation = (await store.ReadAsync(firstId, default)).First().Expectation!;
+        var connection = new PeopleCatalogIdentity(store.CatalogId, store.CatalogPrefix);
+        var checkedChange = new PersonAssociationChange(connection, [observation], destination);
+        store.ChangePeopleAssociations(checkedChange);
+        Reject(() => store.ChangePeopleAssociations(checkedChange with { TargetPersonId = null }));
+        var movedLink = (await store.ReadAsync(firstId, default)).Single(row => row.PersonAssociationId == observation.PersonAssociationId);
+        assert(movedLink.PersonId == destination, "A stale selection cannot remove or reassign a link moved by another command.");
+        store.ChangePeopleAssociations(new(connection, [movedLink.Expectation!], source));
+        long writes = store.WriteCount;
+        store.AssociateFaces(source, [left[0].FaceOccurrenceId]);
+        assert(store.WriteCount == writes, "Repeating a compatible confirmation preserves its identity without a write.");
+
         store.SetRepresentative(source, left[0].FaceOccurrenceId);
         await store.ConfirmAsync(new(Guid.CreateVersion7(), firstId, source, null), default);
         await store.ConfirmAsync(new(Guid.CreateVersion7(), firstId, destination, null), default);
@@ -108,6 +120,17 @@ internal static class PeopleWorkspaceTests
         reopened.MergePeople(onward, new(), default);
         assert(reopened.ResolvePersonId(original) == final && reopened.ResolvePersonId(survivor) == final,
             "Successive fusions resolve the two absorbed identities to the surviving identity.");
+
+        int validNotifications = 0;
+        reopened.PeopleChanged += _ => throw new InvalidOperationException("test observer");
+        reopened.PeopleChanged += change =>
+        {
+            if (change.Kind == CatalogPeopleChangeKind.Identity &&
+                reopened.ListPeople().Any(row => change.PersonIds.Contains(row.PersonId))) validNotifications++;
+        };
+        reopened.CreatePersonWithFaces("Notification", []);
+        Reject(() => reopened.CreatePersonWithFaces("Aucune notification", [Guid.Empty]));
+        assert(validNotifications == 1, "Observers see committed data, and an observer failure does not invalidate a commit.");
 
         /// <summary>Requires a rejected transactional request.</summary>
         static void Reject(Action operation)
