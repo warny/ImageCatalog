@@ -59,6 +59,9 @@ internal static class PeopleWorkspaceTests
             store.SearchPeople("Lili", null).Single().PersonId == unnamed,
             "An edited name variant preserves its ID, searchable Unicode and optional validity.");
 
+        assert(store.ListOccurrences(new(FromDate: "2020-01-01")).Count == 0 &&
+            store.PersonPhotographLocations(source, 0, 60, toDate: "2020-01-01").Count == 0,
+            "An explicit capture period excludes undated occurrences and photographs.");
         var seen = store.ListOccurrences(new(Anonymous: true)).Single();
         store.SetFacesIgnored([seen.FaceOccurrenceId], true);
         bool staleFaceRejected = false;

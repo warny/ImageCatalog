@@ -115,11 +115,13 @@ public sealed partial class CatalogStore : ICatalogPeopleReader
             AND ($pending IS NULL OR p.ContentVerificationPending=$pending)
             AND ($root IS NULL OR p.StorageRootId=$root)
             AND ($file IS NULL OR instr(lower(p.RelativePath),lower($file))>0)
+            AND ($from IS NULL OR p.CaptureDate >= $from)
+            AND ($to IS NULL OR substr(p.CaptureDate,1,10) <= $to)
             ORDER BY {order} LIMIT $limit OFFSET $offset
             """, [("$photo", query.PhotographId is { } photo ? Bytes(photo) : null),
                 ("$person", query.PersonId is { } person ? Bytes(person) : null), ("$current", Flag(query.Current)),
                 ("$anonymous", Flag(query.Anonymous)), ("$ignored", Flag(query.Ignored)), ("$pending", Flag(query.VerificationPending)),
-                ("$root", query.StorageRootId is { } root ? Bytes(root) : null), ("$file", query.FileName),
+                ("$root", query.StorageRootId is { } root ? Bytes(root) : null), ("$file", query.FileName), ("$from", query.FromDate), ("$to", query.ToDate),
                 ("$limit", query.Limit), ("$offset", query.Offset), ("$version", PortraitVersion)]);
         using var rows = cmd.ExecuteReader();
         var result = new List<CatalogOccurrenceSummary>();
@@ -142,7 +144,7 @@ public sealed partial class CatalogStore : ICatalogPeopleReader
 
     /// <summary>Pages photo locations across all roots without loading metadata or creating per-photo connections.</summary>
     public IReadOnlyList<(long Cursor, CatalogPhotographLocation Location)> PersonPhotographLocations(
-        Guid personId, long cursor, int limit, bool includeHistorical = false)
+        Guid personId, long cursor, int limit, bool includeHistorical = false, string? fromDate = null, string? toDate = null)
     {
         ValidatePage(0, limit);
         using var db = Connect(readOnly: true);
@@ -151,11 +153,12 @@ public sealed partial class CatalogStore : ICatalogPeopleReader
                 CASE WHEN EXISTS (SELECT 1 FROM ApplicablePersonAssociation a WHERE a.PersonId=$id AND a.PhotographId=p.PhotographId) THEN 0
                      WHEN p.ContentVerificationPending=1 THEN 2 ELSE 1 END
             FROM Photograph p JOIN StorageRoot r USING(StorageRootId)
-            WHERE p.PhotographRowId>$cursor AND (
+            WHERE p.PhotographRowId>$cursor AND ($from IS NULL OR p.CaptureDate >= $from)
+                AND ($to IS NULL OR substr(p.CaptureDate,1,10) <= $to) AND (
                 p.PhotographId IN (SELECT a.PhotographId FROM ApplicablePersonAssociation a WHERE a.PersonId=$id)
                 OR ($historical=1 AND p.PhotographId IN (SELECT a.PhotographId FROM PersonAssociation a WHERE a.PersonId=$id)))
             ORDER BY p.PhotographRowId LIMIT $limit
-            """, [("$id", Bytes(personId)), ("$cursor", cursor), ("$limit", limit), ("$historical", includeHistorical ? 1 : 0)]);
+            """, [("$id", Bytes(personId)), ("$cursor", cursor), ("$limit", limit), ("$historical", includeHistorical ? 1 : 0), ("$from", fromDate), ("$to", toDate)]);
         using var rows = cmd.ExecuteReader();
         var result = new List<(long, CatalogPhotographLocation)>();
         while (rows.Read())

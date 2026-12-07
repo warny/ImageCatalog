@@ -246,6 +246,7 @@ public partial class PeopleWindow : Window
                 IgnoredFilter.SelectedIndex = transition.Ignored == true ? 1 : 0;
                 RootFilter.SelectedIndex = 0;
                 FileFilter.Clear();
+                CapturedFrom.SelectedDate = CapturedTo.SelectedDate = null;
             }
             Details.SelectedIndex = (int)tab;
         }
@@ -328,7 +329,9 @@ public partial class PeopleWindow : Window
             current == FaceCategory.Anonymous ? true : null, IgnoredFilter.SelectedIndex == 2 ? null : IgnoredFilter.SelectedIndex == 1,
             faceOffset, PageSize, (RootFilter.SelectedItem as RootRow)?.Id,
             string.IsNullOrWhiteSpace(FileFilter.Text) ? null : FileFilter.Text.Trim(),
-            VerificationPending: current == FaceCategory.Anonymous && HistoryFilter.SelectedIndex == 0 && IgnoredFilter.SelectedIndex == 0 ? false : null);
+            VerificationPending: current == FaceCategory.Anonymous && HistoryFilter.SelectedIndex == 0 && IgnoredFilter.SelectedIndex == 0 ? false : null,
+            FromDate: CapturedFrom.SelectedDate?.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture),
+            ToDate: CapturedTo.SelectedDate?.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture));
         var left = peopleOffset;
         long cursor = photoCursors[^1];
         bool includeHistorical = HistoricalPhotos.IsChecked == true;

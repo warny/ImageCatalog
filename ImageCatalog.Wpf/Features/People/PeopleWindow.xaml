@@ -68,7 +68,11 @@
        <ComboBox x:Name="IgnoredFilter" SelectedIndex="0" AutomationProperties.Name="Visages ignorés"><ComboBoxItem Content="Visibles"/><ComboBoxItem Content="Ignorés"/><ComboBoxItem Content="Tous les visages"/></ComboBox>
        <ComboBox x:Name="RootFilter" DisplayMemberPath="Label" AutomationProperties.Name="Racine de stockage"/>
        <TextBox x:Name="FileFilter" Width="150" AutomationProperties.Name="Filtrer par chemin de photo" KeyDown="SearchOnEnter"/>
-       <Button Content="Filtrer les visages" Click="Refresh"/>
+       <Label Content="Du" Target="{Binding ElementName=CapturedFrom}"/>
+       <DatePicker x:Name="CapturedFrom" AutomationProperties.Name="Date de prise de vue minimale"/>
+       <Label Content="Au" Target="{Binding ElementName=CapturedTo}"/>
+       <DatePicker x:Name="CapturedTo" AutomationProperties.Name="Date de prise de vue maximale"/>
+       <Button Content="Appliquer les filtres" Click="Refresh"/>
       </WrapPanel>
      </StackPanel>
      <StackPanel DockPanel.Dock="Bottom" Margin="0,7,0,0">

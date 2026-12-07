@@ -942,7 +942,9 @@ Le menu contextuel des miniatures ouvre directement la fiche d’une photo.
 Le répertoire recherche les noms et alias normalisés, distingue les personnes
 nommées et anonymes, et montre le nombre de photos distinctes associées.
 L’écran des visages filtre les résultats par racine, chemin, historique et
-statut ignoré. La galerie transversale affiche les photos associées depuis
+statut ignoré. Une période de prise de vue peut filtrer les visages ou les
+photographies associées. Les éléments sans date restent disponibles quand
+aucune borne n’est renseignée. La galerie transversale affiche les photos associées depuis
 toutes les racines, avec la distinction entre original disponible et indisponible.
 Elle propose des rangées virtualisées et une vue détaillée. Le zoom redimensionne
 les miniatures de la galerie. La sélection est commune aux deux modes.

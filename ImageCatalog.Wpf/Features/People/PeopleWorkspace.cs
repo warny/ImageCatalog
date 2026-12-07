@@ -101,7 +101,7 @@ internal sealed class PeopleWorkspace : ViewModel, IDisposable
         var rawFaces = viewingPhoto ? Store.ListOccurrences(new(PhotographId: photo, Current: true, Limit: limit))
             : tab != 0 || personFaces && person is null ? [] : Store.ListOccurrences(occurrences);
         var geometry = viewingPhoto && rawFaces.FirstOrDefault() is { } first ? Store.PortraitSource(first.FaceOccurrenceId) : null;
-        var rawPhotos = tab == 1 && person is { } selected ? Store.PersonPhotographLocations(selected, cursor, limit, includeHistorical) : [];
+        var rawPhotos = tab == 1 && person is { } selected ? Store.PersonPhotographLocations(selected, cursor, limit, includeHistorical, occurrences.FromDate, occurrences.ToDate) : [];
         var links = tab == 3 && photo is { } selectedPhoto ? Store.ReadAsync(selectedPhoto, token).GetAwaiter().GetResult() : [];
         var personNames = people.ToDictionary(row => row.Summary.PersonId, row => row.Label);
         foreach (var id in links.Select(link => link.PersonId).Distinct())

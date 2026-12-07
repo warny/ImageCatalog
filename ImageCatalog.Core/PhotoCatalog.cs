@@ -69,7 +69,7 @@ public sealed record CatalogOccurrenceSummary(Guid FaceOccurrenceId, Guid Photog
 
 /// <summary>Filters face consultation independently by lifecycle and confirmed annotations.</summary>
 public sealed record CatalogOccurrenceQuery(Guid? PhotographId = null, Guid? PersonId = null,
-    bool? Current = null, bool? Anonymous = null, bool? Ignored = null, int Offset = 0, int Limit = 100, Guid? StorageRootId = null, string? FileName = null, bool? VerificationPending = null);
+    bool? Current = null, bool? Anonymous = null, bool? Ignored = null, int Offset = 0, int Limit = 100, Guid? StorageRootId = null, string? FileName = null, bool? VerificationPending = null, string? FromDate = null, string? ToDate = null);
 
 /// <summary>Describes a storage root without probing the original filesystem.</summary>
 public sealed record CatalogStorageRoot(Guid StorageRootId, string RootPath, long? LastAvailableUtc);
