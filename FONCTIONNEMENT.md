@@ -978,8 +978,9 @@ sont transactionnelles. L’interface confirme les opérations de masse et
 les suppressions. La fiche d’identité enregistre ensemble le prénom, le nom, le nom d’affichage,
 la date de naissance et les notes après confirmation. La comparaison des
 champs observés refuse un enregistrement obsolète. Le renommage conserve
-l’ancien nom, un alias peut être
-promu et retirer une association corrige une confirmation erronée.
+l’ancien nom. Les variantes distinguent ancien nom, alias, surnom et variante
+orthographique avec des dates de validité facultatives. Un nom secondaire
+peut être promu. Retirer une association corrige une confirmation erronée.
 La migration 007 ajoute les redirections permanentes et le journal des
 fusions et scissions. La fusion conserve l’identité de destination, ses noms et
 ses liens existants. L’ancienne identité reste résoluble depuis le journal.

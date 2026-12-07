@@ -45,6 +45,48 @@ public sealed partial class CatalogStore
         }, _ => new(CatalogPeopleChangeKind.Identity, [person], [], []), token, changed => changed);
     }
 
+    /// <summary>Updates a name variant against the fields that the editor actually observed.</summary>
+    public void SaveNameVariant(Guid person, CatalogPersonName? observed, string display, PersonNameType kind,
+        string? validFrom, string? validTo, CancellationToken token)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(display);
+        if (kind is < PersonNameType.Former or > PersonNameType.SpellingVariant)
+            throw new ArgumentOutOfRangeException(nameof(kind));
+        ValidateNameDates(validFrom, validTo);
+        display = display.Trim();
+        WritePeople((db, tx) =>
+        {
+            RequirePerson(db, tx, person);
+            byte[] owner = Bytes(person);
+            if (observed is null)
+                Execute(db, tx, """
+                    INSERT INTO PersonName(PersonNameId,PersonId,DisplayName,NormalizedName,IsPrimary,NameType,CreatedUtc,ValidFrom,ValidTo)
+                    VALUES($id,$person,$display,$key,0,$kind,$now,$from,$to)
+                    """, ("$id", Bytes(identifiers.Next())), ("$person", owner), ("$display", display),
+                    ("$key", PersonKey(display)), ("$kind", (int)kind), ("$now", Now()), ("$from", validFrom), ("$to", validTo));
+            else if (observed.PersonId != person || observed.IsPrimary || Execute(db, tx, """
+                UPDATE PersonName SET DisplayName=$display,NormalizedName=$key,NameType=$kind,ValidFrom=$from,ValidTo=$to
+                WHERE PersonNameId=$id AND PersonId=$person AND IsPrimary=0 AND DisplayName=$old AND NameType=$oldKind
+                      AND ValidFrom IS $oldFrom AND ValidTo IS $oldTo
+                """, ("$id", Bytes(observed.PersonNameId)), ("$person", owner), ("$display", display),
+                ("$key", PersonKey(display)), ("$kind", (int)kind), ("$from", validFrom), ("$to", validTo),
+                ("$old", observed.DisplayName), ("$oldKind", (int)observed.NameType),
+                ("$oldFrom", observed.ValidFrom), ("$oldTo", observed.ValidTo)) != 1)
+                throw StaleObservation();
+            TouchPerson(db, tx, person);
+            RefreshPersonSearch(db, tx, person);
+            return true;
+        }, _ => new(CatalogPeopleChangeKind.Name, [person], [], []), token);
+    }
+
+    private static void ValidateNameDates(string? from, string? to)
+    {
+        bool Valid(string? input) => input is null ||
+            DateOnly.TryParseExact(input, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out _);
+        if (!Valid(from) || !Valid(to) || from is not null && to is not null && string.CompareOrdinal(from, to) > 0)
+            throw new ArgumentException("Indiquez des dates de validité ordonnées au format AAAA-MM-JJ.");
+    }
+
     private static PersonIdentity ReadIdentity(SqliteConnection db, SqliteTransaction? tx, Guid person)
     {
         using var command = Command(db, tx, """

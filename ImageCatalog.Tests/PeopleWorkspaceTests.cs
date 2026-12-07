@@ -51,6 +51,14 @@ internal static class PeopleWorkspaceTests
             store.PersonNames(unnamed).Single().NameType == PersonNameType.Former,
             "An identity can become unnamed while retaining the former name.");
 
+        store.SaveNameVariant(unnamed, null, "Lili", PersonNameType.Nickname, "2001-01-01", "2005-12-31", default);
+        var nickname = store.PersonNames(unnamed).Single(item => item.DisplayName == "Lili");
+        store.SaveNameVariant(unnamed, nickname, "Lili 王", PersonNameType.SpellingVariant, null, "2006-12-31", default);
+        assert(store.PersonNames(unnamed).Single(item => item.PersonNameId == nickname.PersonNameId) is
+            { DisplayName: "Lili 王", ValidFrom: null, ValidTo: "2006-12-31", NameType: PersonNameType.SpellingVariant } &&
+            store.SearchPeople("Lili", null).Single().PersonId == unnamed,
+            "An edited name variant preserves its ID, searchable Unicode and optional validity.");
+
         Reject(() => store.CreatePersonWithFaces("À annuler", [left[1].FaceOccurrenceId, left[0].FaceOccurrenceId]));
         assert(store.SearchPeople("À annuler", null).Count == 0 &&
             store.ListOccurrences(new(Anonymous: true)).Single().FaceOccurrenceId == left[1].FaceOccurrenceId,

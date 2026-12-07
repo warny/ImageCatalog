@@ -139,10 +139,8 @@ internal sealed class PeopleWorkspace : ViewModel, IDisposable
             "create" => () => Editor.CreatePersonWithFaces(text, []),
             "create-attach" => () => Editor.CreatePersonWithFaces(text, faces),
             "attach" when owner is { } id => Wrap(() => Editor.AssociateFaces(id, faces)),
-            "rename" or "alias" when owner is { } id && !string.IsNullOrWhiteSpace(text) =>
-                Wrap(() => Store.AddPersonName(id, text, primary: operation == "rename")),
-            "edit-alias" when name is { IsPrimary: false } && !string.IsNullOrWhiteSpace(text) =>
-                Wrap(() => Editor.RenamePersonAlias(name.PersonId, name.PersonNameId, text)),
+            "rename" when owner is { } id && !string.IsNullOrWhiteSpace(text) =>
+                Wrap(() => Store.AddPersonName(id, text, primary: true)),
             "promote" or "remove-name" when name is not null =>
                 Wrap(() => Editor.EditPersonName(name.PersonId, name.PersonNameId, operation == "remove-name")),
             "ignore" or "restore" => Wrap(() => Editor.SetFacesIgnored(faces, operation == "ignore")),

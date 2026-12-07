@@ -425,6 +425,20 @@ public partial class PeopleWindow : Window
             await ReviewMergeAsync(source, destination);
             return;
         }
+        if (operation is "alias" or "edit-alias" && owner is { } namedOwner)
+        {
+            var original = operation == "edit-alias" ? name : null;
+            var dialog = new PersonNameVariantDialog(original) { Owner = this };
+            if (dialog.ShowDialog() == true)
+            {
+                var value = dialog.Value;
+                var token = lifetime.Token;
+                await Task.Run(() => workspace.Store.SaveNameVariant(namedOwner, original, value.Display,
+                    value.Kind, value.From, value.To, token), token);
+                await ReloadAsync();
+            }
+            return;
+        }
         if (operation == "identity" && owner is { } profileOwner)
         {
             var token = lifetime.Token;
@@ -447,11 +461,11 @@ public partial class PeopleWindow : Window
             operation is "split" or "reassign" or "dissociate" or "photo-dissociate" or "photo-reassign" && links.Length == 0)
         { Status.Text = "Sélectionnez au moins un élément compatible."; return; }
         string? text = null;
-        if (operation is "create" or "create-attach" or "split" or "rename" or "alias" or "edit-alias")
+        if (operation is "create" or "create-attach" or "split" or "rename")
         {
-            var input = new PersonNameDialog(operation is "alias" or "edit-alias" ? "Alias" : "Nom de la personne",
+            var input = new PersonNameDialog("Nom de la personne",
                 operation is "create" or "create-attach" or "split",
-                operation == "edit-alias" ? name?.DisplayName : operation == "rename" ? person?.PrimaryName : null) { Owner = this };
+                operation == "rename" ? person?.PrimaryName : null) { Owner = this };
             if (input.ShowDialog() != true) return;
             text = input.Value;
         }
