@@ -122,7 +122,7 @@ internal static class PeopleWorkspaceBenchmark
         Measure("counts", () => catalog.PeopleCounts());
         Measure("name", () => catalog.SearchPeople("Personne 0001", null, limit: 60));
         Measure("alias", () => catalog.SearchPeople("Alias 0001", null, limit: 60));
-        Measure("anonymous", () => catalog.ListOccurrences(new(Current: true, Anonymous: true, Ignored: false, Limit: 60)));
+        Measure("anonymous", () => catalog.ListOccurrences(new(Current: true, Anonymous: true, Ignored: false, Limit: 60, VerificationPending: false)));
         Measure("transverse", () => catalog.PersonPhotographLocations(people[0], 0, 60));
         int offset = people.Length;
         foreach (int batch in new[] { 1, 10, 100, 500 })

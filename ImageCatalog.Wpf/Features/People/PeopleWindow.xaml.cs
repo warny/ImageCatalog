@@ -242,7 +242,7 @@ public partial class PeopleWindow : Window
             {
                 category = target;
                 faceOffset = 0;
-                HistoryFilter.SelectedIndex = target == FaceCategory.Person ? 2 : 0;
+                HistoryFilter.SelectedIndex = target == FaceCategory.Anonymous ? 0 : 2;
                 IgnoredFilter.SelectedIndex = target == FaceCategory.Ignored ? 1 : 0;
                 RootFilter.SelectedIndex = 0;
                 FileFilter.Clear();
@@ -325,7 +325,7 @@ public partial class PeopleWindow : Window
         string search = PersonSearch.Text;
         var occurrences = new CatalogOccurrenceQuery(chosenPhoto, current == FaceCategory.Person ? owner : null,
             HistoryFilter.SelectedIndex == 2 ? null : HistoryFilter.SelectedIndex == 0,
-            current != FaceCategory.Person ? true : null, IgnoredFilter.SelectedIndex == 2 ? null : IgnoredFilter.SelectedIndex == 1,
+            current == FaceCategory.Anonymous ? true : null, IgnoredFilter.SelectedIndex == 2 ? null : IgnoredFilter.SelectedIndex == 1,
             faceOffset, PageSize, (RootFilter.SelectedItem as RootRow)?.Id,
             string.IsNullOrWhiteSpace(FileFilter.Text) ? null : FileFilter.Text.Trim(),
             VerificationPending: current == FaceCategory.Anonymous && HistoryFilter.SelectedIndex == 0 && IgnoredFilter.SelectedIndex == 0 ? false : null);

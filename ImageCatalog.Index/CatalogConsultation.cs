@@ -44,8 +44,9 @@ public sealed partial class CatalogStore : ICatalogPeopleReader
               (SELECT count(*) FROM Person p WHERE NOT EXISTS(SELECT 1 FROM PersonMerge WHERE SourcePersonId=p.PersonId)),
               (SELECT count(*) FROM Person p WHERE NOT EXISTS(SELECT 1 FROM PersonMerge WHERE SourcePersonId=p.PersonId)
                  AND NOT EXISTS(SELECT 1 FROM PersonName n WHERE n.PersonId=p.PersonId AND n.IsPrimary=1)),
-              (SELECT count(*) FROM FaceOccurrence f JOIN Photograph p USING(PhotographId)
-                WHERE p.CurrentDetectionId=f.DetectionId AND p.ContentVerificationPending=0 AND f.IsIgnored=0
+              (SELECT count(*) FROM Photograph p
+                CROSS JOIN FaceOccurrence f ON f.DetectionId=p.CurrentDetectionId AND f.PhotographId=p.PhotographId
+                WHERE p.ContentVerificationPending=0 AND f.IsIgnored=0
                   AND NOT EXISTS(SELECT 1 FROM PersonAssociation a WHERE a.FaceOccurrenceId=f.FaceOccurrenceId)),
               (SELECT count(*) FROM FaceOccurrence f WHERE f.IsIgnored=1)
             """, []);
@@ -89,7 +90,12 @@ public sealed partial class CatalogStore : ICatalogPeopleReader
     {
         ValidatePage(query.Offset, query.Limit);
         using var db = Connect(readOnly: true);
-        using var cmd = Command(db, null, """
+        bool queue = query is { Current: true, Anonymous: true, Ignored: false, VerificationPending: false };
+        const string ordinary = "FaceOccurrence o JOIN Photograph p USING(PhotographId)";
+        const string reviewQueue = "Photograph p CROSS JOIN FaceOccurrence o ON o.DetectionId=p.CurrentDetectionId AND o.PhotographId=p.PhotographId";
+        string from = queue ? reviewQueue : ordinary;
+        string order = queue ? "p.PhotographRowId,o.SortOrder" : "p.PhotographRowId,d.CreatedUtc,o.DetectionId,o.SortOrder";
+        using var cmd = Command(db, null, $"""
             SELECT o.FaceOccurrenceId,o.PhotographId,o.DetectionId,o.XmpOccurrenceId,p.CurrentDetectionId IS o.DetectionId,
                    o.IsIgnored,a.PersonId,b.FaceOccurrenceId IS NOT NULL,o.X,o.Y,o.Width,o.Height,o.Confidence,
                    CASE WHEN b.ExtractorVersion=$version THEN 0 WHEN b.FaceOccurrenceId IS NOT NULL THEN 4
@@ -97,7 +103,7 @@ public sealed partial class CatalogStore : ICatalogPeopleReader
                              (p.FileLength<>d.SourceLength OR p.LastWriteUtc<>d.SourceLastWriteUtc) THEN 3
                         WHEN p.Availability=0 AND p.ContentVerificationPending=0 THEN 1 ELSE 2 END,a.PersonAssociationId,p.RelativePath,
                    applicable.PersonAssociationId IS NOT NULL,p.ContentVersion,p.CurrentDetectionId,n.DisplayName,p.ContentVerificationPending
-            FROM FaceOccurrence o JOIN Photograph p USING(PhotographId) JOIN Detection d ON d.DetectionId=o.DetectionId
+            FROM {from} JOIN Detection d ON d.DetectionId=o.DetectionId
             LEFT JOIN PersonAssociation a ON a.FaceOccurrenceId=o.FaceOccurrenceId
             LEFT JOIN FacePortrait b ON b.FaceOccurrenceId=o.FaceOccurrenceId
             LEFT JOIN ApplicablePersonAssociation applicable ON applicable.PersonAssociationId=a.PersonAssociationId
@@ -109,7 +115,7 @@ public sealed partial class CatalogStore : ICatalogPeopleReader
             AND ($pending IS NULL OR p.ContentVerificationPending=$pending)
             AND ($root IS NULL OR p.StorageRootId=$root)
             AND ($file IS NULL OR instr(lower(p.RelativePath),lower($file))>0)
-            ORDER BY p.PhotographRowId,d.CreatedUtc,o.DetectionId,o.SortOrder LIMIT $limit OFFSET $offset
+            ORDER BY {order} LIMIT $limit OFFSET $offset
             """, [("$photo", query.PhotographId is { } photo ? Bytes(photo) : null),
                 ("$person", query.PersonId is { } person ? Bytes(person) : null), ("$current", Flag(query.Current)),
                 ("$anonymous", Flag(query.Anonymous)), ("$ignored", Flag(query.Ignored)), ("$pending", Flag(query.VerificationPending)),

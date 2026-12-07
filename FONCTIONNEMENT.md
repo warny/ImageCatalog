@@ -982,7 +982,9 @@ Les corrections d’associations vérifient en transaction le propriétaire,
 l’occurrence, la détection et l’applicabilité de la sélection. Une observation
 périmée est rejetée. Répéter une confirmation identique ne crée aucun doublon.
 La file ordinaire des visages anonymes utilise le même critère de continuité
-vérifiée que son compteur et la commande d’association. Les visages en attente
+vérifiée que son compteur et la commande d’association. La file parcourt
+les photographies dans l’ordre du catalogue et cherche leurs occurrences
+courantes par identifiant de détection. Les visages en attente
 restent consultables dans les autres vues. L’association, la création avec
 visages et le changement de statut ignoré vérifient l’état des visages affichés
 dans la transaction d’écriture. Le renommage, la promotion et la suppression
