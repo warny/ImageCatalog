@@ -52,7 +52,7 @@ public enum PersonMergeChoice { Source, Target, Combine }
 
 /// <summary>Groups the explicit decisions made from one preview.</summary>
 public sealed record PersonMergeDecisions(PersonMergeChoice? BirthDate = null, PersonMergeChoice? Notes = null,
-    PersonMergeChoice? Portrait = null);
+    PersonMergeChoice? Portrait = null, bool PreferSourceName = false);
 
 /// <summary>Lists a merge or split recorded in the catalog journal.</summary>
 public sealed record PersonOperationSummary(Guid OperationId, Guid SourcePersonId, Guid TargetPersonId,

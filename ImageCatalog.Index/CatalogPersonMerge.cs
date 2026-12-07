@@ -55,6 +55,8 @@ public sealed partial class CatalogStore
         var portrait = decision.Portrait == PersonMergeChoice.Source ? sourcePortrait : targetPortrait ?? sourcePortrait;
         var from = Bytes(source);
         var to = Bytes(target);
+        var chosenName = decision.PreferSourceName ? Scalar(db, tx,
+            "SELECT PersonNameId FROM PersonName WHERE PersonId=$from AND IsPrimary=1", ("$from", from)) as byte[] : null;
         Execute(db, tx, "UPDATE Person SET RepresentativeFaceOccurrenceId=NULL WHERE PersonId=$from", ("$from", from));
         Execute(db, tx, """
             UPDATE PersonAssociation AS target SET ConfirmedContentVersion=(
@@ -79,12 +81,17 @@ public sealed partial class CatalogStore
             """, ("$from", from), ("$to", to));
         Execute(db, tx, """
             DELETE FROM PersonName AS source WHERE source.PersonId=$from AND source.IsPrimary=0
-            AND EXISTS (SELECT 1 FROM PersonName target WHERE target.PersonId=$to
+            AND source.PersonNameId IS NOT $chosen AND EXISTS (SELECT 1 FROM PersonName target WHERE target.PersonId=$to
                 AND target.DisplayName=source.DisplayName AND target.NameType=source.NameType
                 AND target.FirstName IS source.FirstName AND target.LastName IS source.LastName
                 AND target.ValidFrom IS source.ValidFrom AND target.ValidTo IS source.ValidTo)
-            """, ("$from", from), ("$to", to));
+            """, ("$from", from), ("$to", to), ("$chosen", chosenName));
         Execute(db, tx, "UPDATE PersonName SET PersonId=$to WHERE PersonId=$from", ("$from", from), ("$to", to));
+        if (chosenName is not null)
+        {
+            Execute(db, tx, "UPDATE PersonName SET IsPrimary=0,NameType=1 WHERE PersonId=$id AND IsPrimary=1", ("$id", to));
+            Execute(db, tx, "UPDATE PersonName SET IsPrimary=1,NameType=0 WHERE PersonNameId=$id", ("$id", chosenName));
+        }
         Execute(db, tx, """
             UPDATE Person SET RepresentativeFaceOccurrenceId=$face,BirthDate=$birth,Notes=$notes,ModifiedUtc=$now WHERE PersonId=$to
             """, ("$to", to), ("$face", portrait is { } face ? Bytes(face) : null), ("$birth", birth), ("$notes", notes), ("$now", Now()));

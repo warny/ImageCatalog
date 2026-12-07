@@ -9,6 +9,7 @@ using ImageCatalog.Wpf.Features.FaceRegions;
 using ImageCatalog.Wpf.Features.ImageGallery;
 using ImageCatalog.Wpf.Features.PhotoCatalog;
 using ImageCatalog.Wpf.Infrastructure;
+using ImageCatalog.Wpf.Features.Ribbon;
 
 namespace ImageCatalog.Wpf.Features.People;
 
@@ -38,6 +39,7 @@ public partial class PeopleWindow : Window
         workspace = new(store, catalog, faces, restore);
         InitializeComponent();
         DataContext = workspace;
+        ConfigureRibbon();
         refreshTimer.Tick += (_, _) =>
         {
             refreshTimer.Stop();
@@ -253,6 +255,86 @@ public partial class PeopleWindow : Window
         finally { reads.Finish(request); }
     }
 
+    /// <summary>Groups the existing presentation commands without placing database logic in the ribbon.</summary>
+    private void ConfigureRibbon()
+    {
+        RibbonItem EditItem(string title, string glyph, string operation) =>
+            new(title, glyph, new Command(() => EditAsync(operation), errors: errors));
+        RibbonItem ScopeItem(string title, string scope, string glyph) =>
+            new(title, glyph, new Command(() => SwitchScope(new Button { Tag = scope }, new RoutedEventArgs())));
+        Actions.Tabs.Add(new("Accueil", [new("Répertoire", [
+            new("Actualiser", "↻", new Command(() => Refresh(this, new RoutedEventArgs()))),
+            new("Rechercher", "⌕", new Command(() => PersonSearch.Focus())),
+            EditItem("Créer", "＋", "create"),
+            ScopeItem("À identifier", "anonymous", "◉"),
+            new("Ignorés", "⊘", new Command(() =>
+            {
+                scope = "anonymous"; faceOffset = 0; IgnoredFilter.SelectedIndex = 1; UiTasks.Start(ReloadAsync, errors);
+            }))
+        ])]));
+        Actions.Tabs.Add(new("Personnes", [new("Identité", [
+            EditItem("Renommer", "✎", "rename"),
+            new("Noms et alias", "≡", new Command(() => Details.SelectedIndex = 2))
+        ]), new("Organisation", [EditItem("Fusionner", "⇥", "merge"), EditItem("Scinder", "⇤", "split"),
+            EditItem("Historique", "◷", "merge-history"), EditItem("Portrait représentatif", "◉", "representative"),
+            EditItem("Retirer le portrait", "×", "clear-portrait")])]));
+        Actions.Tabs.Add(new("Associations", [new("Visages", [
+            EditItem("Associer", "＋", "attach"), EditItem("Créer et associer", "＋", "create-attach"),
+            EditItem("Dissocier", "×", "dissociate"), EditItem("Réaffecter", "⇥", "reassign"),
+            EditItem("Ignorer", "⊘", "ignore"), EditItem("Rétablir", "↶", "restore")
+        ]), new("Photographie", [ScopeItem("Fiche photo", "photo", "▧"), EditItem("Confirmer la photo", "✓", "whole")])]));
+        Actions.Tabs.Add(new("Traitements", [new("Catalogue", [
+            new("Indexer les personnes", "▶", workspace.IndexPeople), EditItem("Réparer le portrait", "↻", "repair-portrait"),
+            new("Annuler l’indexation", "■", workspace.CancelIndex)
+        ])]));
+        Actions.Tabs.Add(new("Affichage", [new("Vues", [
+            ScopeItem("Visages de la personne", "person", "◉"),
+            new("Photographies", "▧", new Command(() => Details.SelectedIndex = 1))
+        ])]));
+    }
+
+    /// <summary>Obtains a preview before any dialog and revalidates it when the user confirms.</summary>
+    private async Task ReviewMergeAsync(Guid source, Guid destination)
+    {
+        var token = lifetime.Token;
+        while (!token.IsCancellationRequested)
+        {
+            var preview = await Task.Run(() => workspace.Store.PreviewPersonMerge(source, destination), token);
+            if (token.IsCancellationRequested) return;
+            var dialog = new PersonMergeReview(preview) { Owner = this };
+            if (dialog.ShowDialog() == true)
+            {
+                await Task.Run(() => workspace.Store.MergePeople(preview, dialog.Decisions, token), token);
+                person = new(destination, preview.Target.PrimaryName, null, 0);
+                await ReloadAsync();
+                return;
+            }
+            if (!dialog.Swap) return;
+            (source, destination) = (destination, source);
+        }
+    }
+
+    /// <summary>Shows the latest journal entry and offers guarded undo for a merge.</summary>
+    private async Task ShowHistoryAsync(Guid identity)
+    {
+        var entries = await Task.Run(() => workspace.Store.PersonOperations(identity), lifetime.Token);
+        if (lifetime.IsCancellationRequested) return;
+        if (entries.Count == 0) { Status.Text = "Aucune fusion ou scission enregistrée."; return; }
+        var latest = entries[0];
+        string history = string.Join("\n", entries.Take(12).Select(entry =>
+            $"{new DateTime(entry.CreatedUtc, DateTimeKind.Utc).ToLocalTime():g} · {(entry.IsSplit ? "Scission" : "Fusion")} · " +
+            $"{entry.SourcePersonId.ToString("N")[^6..]} → {entry.TargetPersonId.ToString("N")[^6..]}" +
+            (entry.IsUndone ? " · Annulée" : "")));
+        if (!latest.IsSplit && !latest.IsUndone && MessageBox.Show(this, history + "\n\nAnnuler exactement la dernière fusion ?",
+            "Historique", MessageBoxButton.YesNo, MessageBoxImage.Question) == MessageBoxResult.Yes)
+        {
+            var token = lifetime.Token;
+            await Task.Run(() => workspace.Store.UndoPersonMerge(latest.OperationId, token), token);
+            await ReloadAsync();
+        }
+        else if (latest.IsSplit || latest.IsUndone) MessageBox.Show(this, history, "Historique");
+    }
+
     /// <summary>Collects explicit identifiers before running a catalog edit.</summary>
     private void Edit(object sender, RoutedEventArgs e) =>
         UiTasks.Start(() => EditAsync((sender as Button)?.Tag as string ?? ""), errors);
@@ -266,15 +348,27 @@ public partial class PeopleWindow : Window
             ? PhotoAssociations.SelectedItems.OfType<AssociationRow>().Select(row => row.Association.Expectation).OfType<PersonAssociationExpectation>().ToArray()
             : selected.Select(face => face.Expectation).OfType<PersonAssociationExpectation>().ToArray();
         Guid? owner = (People.SelectedItem as PersonRow)?.Summary.PersonId;
-        Guid? target = (Target.SelectedItem as PersonRow)?.Summary.PersonId;
+        Guid? target = null;
         var name = Names.SelectedItem as CatalogPersonName;
         var currentPhoto = photo;
-        if (operation == "target")
+        if (operation is "attach" or "reassign" or "photo-reassign" or "merge")
         {
-            if (person is null) { Status.Text = "Sélectionnez d’abord la personne destinataire à gauche."; return; }
-            var destination = new PersonRow(person);
-            Target.ItemsSource = new[] { destination };
-            Target.SelectedItem = destination;
+            if (operation == "merge" && owner is null) { Status.Text = "Sélectionnez la personne source."; return; }
+            if (operation == "attach" && faces.Length == 0 || operation is "reassign" or "photo-reassign" && links.Length == 0)
+            { Status.Text = "Sélectionnez des éléments à associer."; return; }
+            var picker = new PersonPicker(workspace.Store, operation == "merge" ? "Choisir la destination de la fusion" : "Choisir une personne",
+                operation == "merge" ? owner : null, errors) { Owner = this };
+            if (picker.ShowDialog() != true) return;
+            target = picker.SelectedPerson;
+        }
+        if (operation == "merge" && owner is { } source && target is { } destination)
+        {
+            await ReviewMergeAsync(source, destination);
+            return;
+        }
+        if (operation == "merge-history" && owner is { } identity)
+        {
+            await ShowHistoryAsync(identity);
             return;
         }
         if (operation is "create-attach" or "attach" or "ignore" or "restore" && faces.Length == 0 ||
@@ -294,14 +388,12 @@ public partial class PeopleWindow : Window
             await Task.Run(() => workspace.Store.RepairPortraitAsync(faces[0], new ImageCatalog.Faces.FacePreviewExtractor(), lifetime.Token), lifetime.Token);
             return;
         }
-        var changes = workspace.PrepareEdit(operation, owner, target, currentPhoto, name, text, faces, links, selected, lifetime.Token);
+        var changes = workspace.PrepareEdit(operation, operation == "attach" ? target : owner, target, currentPhoto, name, text, faces, links, selected, lifetime.Token);
         if (changes is null) { Status.Text = "Complétez la sélection et choisissez une personne si nécessaire."; return; }
         if (operation is "merge" or "split" or "dissociate" or "photo-dissociate" or "remove-name" or "ignore" or "reassign" or "photo-reassign" ||
             faces.Length > 1 && operation is "attach" or "create-attach" or "restore")
         {
-            var destinationName = (Target.SelectedItem as PersonRow)?.Label;
-            string detail = operation == "merge" ? $"Fusionner « {person?.PrimaryName ?? "Sans nom"} » vers « {destinationName} » ?" :
-                $"Appliquer cette modification à {int.Max(1, int.Max(faces.Length, links.Length))} élément(s) ?";
+            string detail = $"Appliquer cette modification à {int.Max(1, int.Max(faces.Length, links.Length))} élément(s) ?";
             if (MessageBox.Show(this, detail, "Confirmer la modification", MessageBoxButton.OKCancel, MessageBoxImage.Question) != MessageBoxResult.OK)
                 return;
         }

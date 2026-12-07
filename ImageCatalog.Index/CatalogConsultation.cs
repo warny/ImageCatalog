@@ -91,7 +91,8 @@ public sealed partial class CatalogStore : ICatalogPeopleReader
             SELECT o.FaceOccurrenceId,o.PhotographId,o.DetectionId,o.XmpOccurrenceId,p.CurrentDetectionId IS o.DetectionId,
                    o.IsIgnored,a.PersonId,b.FaceOccurrenceId IS NOT NULL,o.X,o.Y,o.Width,o.Height,o.Confidence,
                    CASE WHEN b.ExtractorVersion=$version THEN 0 WHEN b.FaceOccurrenceId IS NOT NULL THEN 4
-                        WHEN p.FileLength<>d.SourceLength OR p.LastWriteUtc<>d.SourceLastWriteUtc THEN 3
+                        WHEN p.CurrentDetectionId IS NOT d.DetectionId AND
+                             (p.FileLength<>d.SourceLength OR p.LastWriteUtc<>d.SourceLastWriteUtc) THEN 3
                         WHEN p.Availability=0 AND p.ContentVerificationPending=0 THEN 1 ELSE 2 END,a.PersonAssociationId,p.RelativePath,
                    applicable.PersonAssociationId IS NOT NULL,p.ContentVersion,p.CurrentDetectionId,n.DisplayName
             FROM FaceOccurrence o JOIN Photograph p USING(PhotographId) JOIN Detection d ON d.DetectionId=o.DetectionId
