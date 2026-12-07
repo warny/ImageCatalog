@@ -42,8 +42,10 @@ public partial class PeopleWindow : Window
         InitializeComponent();
         DataContext = workspace;
         ConfigureRibbon();
-        foreach (var list in new[] { People, Faces, Names, ViewerFaces, PhotoAssociations })
+        foreach (var list in new[] { People, Names, ViewerFaces, PhotoAssociations })
             list.SelectionChanged += (_, _) => RefreshEdits();
+        Faces.SelectionUpdated += RefreshEdits;
+        Faces.PhotographRequested += OpenFacePhoto;
         Details.SelectionChanged += (_, _) => RefreshEdits();
         refreshTimer.Tick += (_, _) =>
         {
@@ -166,7 +168,7 @@ public partial class PeopleWindow : Window
             case "people-": peopleOffset = int.Max(0, peopleOffset - PageSize); break;
             case "people+": if (People.Items.Count == PageSize) peopleOffset += PageSize; break;
             case "faces-": faceOffset = int.Max(0, faceOffset - PageSize); break;
-            case "faces+": if (Faces.Items.Count == PageSize) faceOffset += PageSize; break;
+            case "faces+": if (Faces.Count == PageSize) faceOffset += PageSize; break;
             case "photos-": if (photoCursors.Count > 1) photoCursors.RemoveAt(photoCursors.Count - 1); break;
             case "photos+": if (Photos.Items.Count == PageSize) photoCursors.Add(nextPhotoCursor); break;
         }
@@ -180,7 +182,7 @@ public partial class PeopleWindow : Window
         if (requested is "photo" or "selected-photo")
         {
             Guid? chosen = requested == "selected-photo" ? (Photos.SelectedItem as PhotoRow)?.Location.PhotographId :
-                (Faces.SelectedItem as FaceRow)?.Summary.PhotographId ?? photo;
+                Faces.SelectedFace?.Summary.PhotographId ?? photo;
             if (chosen is { } id) UiTasks.Start(() => ShowPhotoAsync(id), errors);
             else Status.Text = "Sélectionnez un visage ou une photographie.";
             return;
@@ -193,9 +195,9 @@ public partial class PeopleWindow : Window
     }
 
     /// <summary>Opens the photograph behind the selected face.</summary>
-    private void OpenFacePhoto(object sender, MouseButtonEventArgs e)
+    private void OpenFacePhoto()
     {
-        if (Faces.SelectedItem is FaceRow face) UiTasks.Start(() => ShowPhotoAsync(face.Summary.PhotographId), errors);
+        if (Faces.SelectedFace is FaceRow face) UiTasks.Start(() => ShowPhotoAsync(face.Summary.PhotographId), errors);
     }
 
     /// <summary>Opens the selected associated photo in the same workspace.</summary>
@@ -232,14 +234,11 @@ public partial class PeopleWindow : Window
             publishing = true;
             try
             {
-                var selectedFaces = Faces.SelectedItems.OfType<FaceRow>().Select(item => item.Summary.FaceOccurrenceId).ToHashSet();
                 People.ItemsSource = result.People;
                 People.SelectedItem = result.People.FirstOrDefault(row => row.Summary.PersonId == owner);
                 person = (People.SelectedItem as PersonRow)?.Summary ?? person;
                 ActivePerson.Text = person is null ? "Aucune personne sélectionnée" : $"Personne active · {new PersonRow(person).Label}";
-                Faces.ItemsSource = result.Faces;
-                foreach (var face in result.Faces.Where(face => selectedFaces.Contains(face.Summary.FaceOccurrenceId)))
-                    Faces.SelectedItems.Add(face);
+                if (Details.SelectedIndex == 0) Faces.SetPage(result.Faces);
                 CountPanel.Text = $"Personnes {result.Counts.People}  ·  Sans nom {result.Counts.Unnamed}\n" +
                     $"À identifier {result.Counts.AnonymousFaces}  ·  Ignorés {result.Counts.IgnoredFaces}";
                 Names.ItemsSource = result.Names;
@@ -325,7 +324,7 @@ public partial class PeopleWindow : Window
     private bool CanEdit(string operation)
     {
         bool personSelected = People.SelectedItem is PersonRow;
-        var faces = (Details.SelectedIndex == 3 ? ViewerFaces : Faces).SelectedItems.OfType<FaceRow>().ToArray();
+        var faces = (Details.SelectedIndex switch { 0 => Faces.SelectedFaces, 3 => ViewerFaces.SelectedItems.OfType<FaceRow>(), _ => Enumerable.Empty<FaceRow>() }).ToArray();
         return operation switch
         {
             "create" => true,
@@ -402,7 +401,7 @@ public partial class PeopleWindow : Window
     /// <summary>Dispatches a validated editor action with confirmation for destructive and bulk operations.</summary>
     private async Task EditAsync(string operation)
     {
-        var selected = (Details.SelectedIndex == 3 ? ViewerFaces : Faces).SelectedItems.OfType<FaceRow>().Select(row => row.Summary).ToArray();
+        var selected = (Details.SelectedIndex switch { 0 => Faces.SelectedFaces, 3 => ViewerFaces.SelectedItems.OfType<FaceRow>(), _ => Enumerable.Empty<FaceRow>() }).Select(row => row.Summary).ToArray();
         Guid[] faces = selected.Select(face => face.FaceOccurrenceId).ToArray();
         var links = operation.StartsWith("photo-", StringComparison.Ordinal)
             ? PhotoAssociations.SelectedItems.OfType<AssociationRow>().Select(row => row.Association.Expectation).OfType<PersonAssociationExpectation>().ToArray()

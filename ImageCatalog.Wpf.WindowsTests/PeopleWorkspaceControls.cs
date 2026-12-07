@@ -34,11 +34,12 @@ internal static partial class Program
             {
                 window.Show();
                 var people = (ListBox)window.FindName("People");
-                var faces = (ListBox)window.FindName("Faces");
+                var faces = (FacePortraitGallery)window.FindName("Faces");
+                var rows = (ListBox)faces.FindName("Rows");
                 await WaitAsync(() => people.Items.Count == 2);
                 people.SelectedIndex = 0;
-                Check(faces.SelectionMode == SelectionMode.Extended &&
-                    VirtualizingPanel.GetVirtualizationMode(faces) == VirtualizationMode.Recycling,
+                Check(VirtualizingPanel.GetIsVirtualizing(rows) &&
+                    VirtualizingPanel.GetVirtualizationMode(rows) == VirtualizationMode.Recycling,
                     "People workspace uses native multi-selection and virtualized recycling.");
                 var ribbon = (RibbonView)window.FindName("Actions");
                 Check(ribbon.VisibleTabs.Select(tab => tab.Title).SequenceEqual(

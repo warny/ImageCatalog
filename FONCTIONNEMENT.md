@@ -940,7 +940,11 @@ L’écran des visages filtre les résultats par racine, chemin, historique et
 statut ignoré. La galerie transversale affiche les photos associées depuis
 toutes les racines, avec la distinction entre original disponible et indisponible.
 
-Les listes paginent leurs requêtes et recyclent les conteneurs. Les lectures
+Les listes paginent leurs requêtes et recyclent les conteneurs. La galerie
+des visages virtualise des lignes de portraits carrés. Le zoom règle leur
+taille de 64 à 256 unités WPF. Ctrl+A s’applique à la page affichée et les
+sélections survivent au redimensionnement par identifiant d’occurrence.
+Les lectures
 se font en arrière-plan et une nouvelle sélection annule le chargement précédent.
 Les portraits sont lus à la réalisation, avec deux lecteurs et un cache LRU
 de 16 Mio. La réparation explicite d’un portrait vérifie que l’empreinte de l’original concorde avec celle de la détection, y compris pour une
