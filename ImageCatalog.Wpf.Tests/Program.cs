@@ -68,6 +68,7 @@ internal static partial class Program
             await CheckLanguageVariantsAndWarningCacheAsync(root.FullName);
             await CheckMetadataScaleAsync(root.FullName);
             CheckPeopleReadGenerations();
+            await CheckPortraitInvalidationAsync();
             await ProgressiveThumbnailTests.RunAsync(root.FullName, Assert);
             if (args.Contains("--thumbnail-benchmark", StringComparer.Ordinal))
                 await ProgressiveThumbnailTests.MeasureAsync();
@@ -89,6 +90,26 @@ internal static partial class Program
         Assert(second.IsCancellationRequested && !coordinator.IsCurrent(second),
             "A closed catalog session cannot publish a pending page.");
         coordinator.Finish(second);
+    }
+
+    /// <summary>Controls completion order to reproduce invalidation during a shared portrait read.</summary>
+    private static async Task CheckPortraitInvalidationAsync()
+    {
+        var old = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var fresh = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        int reads = 0;
+        var id = Guid.NewGuid();
+        var cache = new ImageCatalog.Wpf.Features.People.PortraitReadCache<string>(1024,
+            (_, _) => ++reads == 1 ? old.Task : fresh.Task, value => value.Length);
+        var first = cache.ReadAsync(id, default);
+        var second = cache.ReadAsync(id, default);
+        Assert(reads == 1, "Concurrent readers share one portrait decode.");
+        cache.Invalidate(id);
+        var third = cache.ReadAsync(id, default);
+        fresh.SetResult("new");
+        old.SetResult("old");
+        Assert(await first is null && await second is null && await third == "new" &&
+            await cache.ReadAsync(id, default) == "new" && reads == 2, "A late portrait cannot replace a fresh cache generation.");
     }
 
     /// <summary>Checks path validation, immediate selection, CLI filters and preservation of valid state.</summary>

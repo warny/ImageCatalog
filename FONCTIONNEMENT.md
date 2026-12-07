@@ -950,7 +950,9 @@ Les commandes de catégorie sélectionnent aussi leur onglet. Une nouvelle
 recherche ou page du répertoire désactive les modifications de la personne
 précédemment sélectionnée.
 Les portraits sont lus à la réalisation, avec deux lecteurs et un cache LRU
-de 16 Mio. La réparation explicite d’un portrait vérifie que l’empreinte de l’original concorde avec celle de la détection, y compris pour une
+de 32 Mio. Les lectures simultanées d’un même portrait partagent un décodage.
+L’invalidation retire la lecture en cours et bloque sa publication tardive.
+La réparation explicite d’un portrait vérifie que l’empreinte de l’original concorde avec celle de la détection, y compris pour une
 occurrence historique. La consultation passive utilise les PNG enregistrés.
 Les changements en mémoire après commit rafraîchissent la page visible
 avec temporisation. Une modification depuis un autre processus reste
