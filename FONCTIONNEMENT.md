@@ -1337,7 +1337,7 @@ Le benchmark R2b utilise 100 à 50 000 photographies synthétiques et un
 échantillonnée ajoute 8 Kio après checkpoint, et aucun rejeu ne produit de
 commit. Voir [le détail des mesures](docs/catalogue-sqlite.md#mesures-r2b-sous-linux-x64).
 
-Validation sous Linux x64. Builds Debug et Release réussis, 676 vérifications
+Validation sous Linux x64. Builds Debug et Release réussis, 702 vérifications après stabilisation F1 à F6
 moteur et 378 vérifications WPF portables. Les tests WPF natifs compilent.
 Les trois publications x64 conservent YuNet à l’empreinte officielle et
 ONNX Runtime CPU 1.23.2. Elles n’incluent ni l’adaptateur SFace ni ses poids.
