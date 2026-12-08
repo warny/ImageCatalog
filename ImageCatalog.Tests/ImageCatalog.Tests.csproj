@@ -4,6 +4,7 @@
 	</PropertyGroup>
 	<ItemGroup>
 		<ProjectReference Include="../ImageCatalog.Core/ImageCatalog.Core.csproj" />
+        <ProjectReference Include="../ImageCatalog.FaceRecognition.SFace/ImageCatalog.FaceRecognition.SFace.csproj" />
 		<ProjectReference Include="../ImageCatalog.Formats/ImageCatalog.Formats.csproj" />
 		<ProjectReference Include="../ImageCatalog.Ollama/ImageCatalog.Ollama.csproj" />
 		<ProjectReference Include="..\ImageCatalog.Faces\ImageCatalog.Faces.csproj" />

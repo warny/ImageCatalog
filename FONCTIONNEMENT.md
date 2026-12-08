@@ -1127,3 +1127,67 @@ Les tests SQLite rejouent les migrations depuis v1, v2 et v3 avec des données
 et un portrait PNG. Un échec injecté tardivement vérifie le rollback et les
 tests de reprise vérifient que le remplacement d’une photo suspend son nom
 dans Ollama sans recalculer la photo voisine.
+
+## Infrastructure locale de reconnaissance faciale R1
+
+`ImageCatalog.FaceRecognition` expose le descripteur technique, les diagnostics,
+la lecture locale vérifiée et le cycle de vie d’un fournisseur. La bibliothèque
+ne référence que .NET 10. `ImageCatalog.FaceRecognition.SFace` dépend de cette
+bibliothèque et de Microsoft.ML.OnnxRuntime 1.23.2, la version CPU déjà utilisée
+par YuNet. La composition de cet adaptateur est réservée aux tests à ce stade.
+Les applications continuent à publier leur moteur de détection habituel.
+
+Le fournisseur facultatif reçoit un chemin absolu ou un chemin relatif à une
+base absolue explicite. Les URL et chemins UNC explicites sont refusés. La
+bibliothèque n’initie aucune communication HTTP ni aucun téléchargement.
+Le système peut résoudre un montage, un lien symbolique ou un lecteur réseau
+mappé vers un stockage distant. La vérification
+ouvre le fichier en lecture seule, limite le contenu à 64 Mio, contrôle la taille
+attendue, détecte les changements visibles dans la taille ou l’horodatage et
+vérifie SHA-256. La session reçoit exactement les octets vérifiés. Les diagnostics
+n’exposent ni le chemin ni le message natif.
+
+L’initialisation est explicite et sérialisée. La session CPU est conservée après
+succès et un diagnostic d’échec permet une nouvelle tentative. La fermeture
+interdit toute nouvelle publication et attend une opération native engagée afin
+de libérer la session, y compris si l’annulation intervient pendant son ouverture.
+L’annulation peut interrompre l’attente et la lecture, puis elle est vérifiée
+avant de publier la session. ONNX Runtime peut finir un appel natif déjà engagé.
+
+L’état de cycle de vie est distinct du diagnostic du dernier chargement. Seule
+la fermeture explicite est définitive. Les diagnostics inconnus, les états
+réservés au gestionnaire et les combinaisons diagnostic/ressource incohérentes
+sont rejetés. Toutes les fermetures partagent une tâche et la libération a
+lieu hors du verrou d’état. Une exception de libération est partagée avec
+les appelants de la fermeture concernée.
+
+Le descripteur est immuable et valide ses paramètres à la construction.
+Les identifiants utilisent des lettres et chiffres ASCII ainsi que les
+caractères `.`, `_` et `-`, ce qui réserve les séparateurs à la structure de
+l’identité technique. L’empreinte est ramenée à 64 chiffres hexadécimaux
+minuscules. La version de contrat est positive et la taille est comprise entre
+1 octet et 64 Mio. Les tests simulent un changement d’horodatage et une
+troncature au point de lecture, sans course sur un fichier réel.
+
+Aucune inférence de reconnaissance ni représentation biométrique n’est produite
+par R1. Le catalogue SQLite reste en v7 et l’issue #13 reste indépendante.
+Le modèle SFace n’est ni téléchargé ni livré. La source officielle, l’empreinte,
+la licence déclarée, les réserves de provenance et la commande de vérification
+hors ligne sont documentées dans
+[Models/SOURCES.md](ImageCatalog.FaceRecognition.SFace/Models/SOURCES.md).
+
+Dans l’API publique d’ONNX Runtime 1.23.2, le code d’erreur natif
+d’`OnnxRuntimeException` est interne. R1 classe les erreurs par étape.
+Un échec de création des options CPU indique un runtime indisponible.
+Une exception ONNX à l’ouverture du graphe après création des options
+est signalée comme incompatibilité du modèle. La cause native détaillée
+n’est pas exposée.
+
+Validation R1 sous Linux x64 avec .NET 10. Les builds Debug et Release,
+les 632 vérifications moteur après stabilisation et les 378 vérifications WPF portables ont
+réussi. Les tests WPF natifs compilent. Les publications CLI Windows x64,
+CLI Linux x64 et WPF Windows x64 contiennent chacune un seul runtime ONNX
+natif 1.23.2 et le modèle YuNet à l’empreinte officielle. Elles ne
+contiennent ni l’adaptateur SFace ni ses poids. Le test ONNX synthétique
+ouvre une session CPU sous Linux. L’ouverture du modèle officiel et
+l’exécution WPF native restent à vérifier.
