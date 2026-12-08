@@ -1267,7 +1267,8 @@ managé. Voir [SOURCES.md](ImageCatalog.FaceRecognition.SFace/Models/SOURCES.md)
 pour les commandes et leurs codes de sortie. SQLite reste en v7, les
 associations nominatives sont inchangées et l’issue #13 reste indépendante.
 
-En validation Release sous Linux x64, les 650 vérifications moteur et
+Après la stabilisation D1 à D4 sous Linux x64, les builds Debug et Release,
+les 658 vérifications moteur et
 378 vérifications WPF portables ont réussi. Les tests WPF natifs compilent.
 Les trois publications x64 conservent une bibliothèque native ONNX Runtime
 et le modèle YuNet à l’empreinte officielle. Elles ne contiennent ni
