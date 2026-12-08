@@ -47,12 +47,75 @@ public abstract class LocalFaceProvider(ProviderDescriptor descriptor) : ILocalF
                     return result;
                 }
             }
+            catch (Exception operationError) when (loaded.Resource is not null)
+            {
+                var unpublished = loaded.Resource;
+                loaded = default;
+                try { ReleaseUnpublished(unpublished); }
+                catch (Exception releaseError) { throw new AggregateException(operationError, releaseError); }
+                throw;
+            }
             finally
             {
                 if (loaded.Resource is { } unpublished) ReleaseUnpublished(unpublished);
             }
         }
         finally { gate.Release(); }
+    }
+
+    /// <summary>Uses the owned resource under an exclusive reservation until the callback and cleanup return.</summary>
+    /// <remarks>The callback runs outside the state lock and must not retain the resource or reenter the provider.
+    /// Queued operations may be cancelled. Closing stops admission but permits an admitted operation to finish.
+    /// An invalid null result takes precedence over concurrent cancellation.
+    /// Cancellation after a valid callback disposes an abandoned disposable value and suppresses publication.
+    /// ConfigureAwait(false) does not dispatch synchronous work. UI integrations must run costly callbacks off their dispatcher.</remarks>
+    protected async Task<OperationResult<T>> ExecuteAsync<T>(
+        Func<IDisposable, CancellationToken, ValueTask<OperationResult<T>>> execute,
+        CancellationToken cancellationToken = default) where T : class
+    {
+        ArgumentNullException.ThrowIfNull(execute);
+        cancellationToken.ThrowIfCancellationRequested();
+        if (UnavailableOperation() is { } early) return OperationResult<T>.Failure(early);
+
+        await gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            IDisposable reserved;
+            lock (stateLock)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (lifetime == Lifetime.Closed) return OperationResult<T>.Failure(OperationStatus.Closed);
+                reserved = resource ?? throw new InvalidOperationException("The initialized provider has no resource.");
+            }
+            cancellationToken.ThrowIfCancellationRequested();
+            var result = await execute(reserved, cancellationToken).ConfigureAwait(false)
+                ?? throw new InvalidOperationException("The provider callback returned no operation result.");
+            if (!cancellationToken.IsCancellationRequested) return result;
+            try
+            {
+                if (result.Value is IDisposable unpublished) ReleaseUnpublished(unpublished);
+            }
+            catch (Exception releaseError)
+            {
+                throw new AggregateException(new OperationCanceledException(cancellationToken), releaseError);
+            }
+            cancellationToken.ThrowIfCancellationRequested();
+            return result;
+        }
+        finally { gate.Release(); }
+    }
+
+    /// <summary>Maps the observed lifecycle and load diagnostic to admission failures.</summary>
+    private OperationStatus? UnavailableOperation()
+    {
+        lock (stateLock)
+            return lifetime switch
+            {
+                Lifetime.Closed => OperationStatus.Closed,
+                Lifetime.Ready => null,
+                _ when diagnostic == ProviderStatus.NotInitialized => OperationStatus.NotInitialized,
+                _ => OperationStatus.Unavailable
+            };
     }
 
     /// <summary>Opens a verified resource without publishing it, transferring ownership on success.</summary>
@@ -96,11 +159,11 @@ public abstract class LocalFaceProvider(ProviderDescriptor descriptor) : ILocalF
             completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
             shutdown = completion.Task;
         }
-        _ = CloseAsync(completion);
+        _ = Task.Run(() => CloseAsync(completion));
         return new(completion.Task);
     }
 
-    /// <summary>Waits for initialization and completes the shared shutdown with any cleanup failure.</summary>
+    /// <summary>Waits for reserved work and completes shutdown with cleanup errors in result-then-session order.</summary>
     private async Task CloseAsync(TaskCompletionSource completion)
     {
         await gate.WaitAsync().ConfigureAwait(false);
@@ -114,7 +177,12 @@ public abstract class LocalFaceProvider(ProviderDescriptor descriptor) : ILocalF
             else
                 completion.SetResult();
         }
-        catch (Exception ex) { completion.SetException(ex); }
+        catch (Exception sessionReleaseError)
+        {
+            completion.SetException(abandonedReleaseFailure is { } abandonedError
+                ? new AggregateException(abandonedError, sessionReleaseError)
+                : sessionReleaseError);
+        }
         finally { gate.Release(); }
     }
 }

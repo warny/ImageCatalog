@@ -2,16 +2,34 @@ using System.Security.Cryptography;
 
 namespace ImageCatalog.FaceRecognition;
 
+/// <summary>Bounds the bytes that a provider may load independently of the model's declared size.</summary>
+public sealed class ModelReadPolicy
+{
+    public static ModelReadPolicy Default { get; } = new(64 * 1024 * 1024);
+
+    /// <summary>Defines an explicit positive allocation limit.</summary>
+    public ModelReadPolicy(int maximumBytes)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maximumBytes);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(maximumBytes, Array.MaxLength);
+        MaximumBytes = maximumBytes;
+    }
+
+    public int MaximumBytes { get; }
+}
+
 /// <summary>Reads an explicitly configured model with bounded memory and content verification.</summary>
 public static class VerifiedModel
 {
     /// <summary>Opens a local filesystem path, resolving relative paths only against an explicit absolute base.</summary>
     public static async Task<(ProviderStatus Status, byte[]? Bytes)> ReadAsync(
-        string? path, string? baseDirectory, ProviderDescriptor descriptor, CancellationToken token)
+        string? path, string? baseDirectory, ProviderDescriptor descriptor, CancellationToken token, ModelReadPolicy? policy = null)
     {
         token.ThrowIfCancellationRequested();
         if (string.IsNullOrWhiteSpace(path)) return (ProviderStatus.NotConfigured, null);
         ArgumentNullException.ThrowIfNull(descriptor);
+        if (descriptor.ModelBytes > (policy ?? ModelReadPolicy.Default).MaximumBytes)
+            return (ProviderStatus.WrongSize, null);
         try
         {
             if ((Uri.TryCreate(path, UriKind.Absolute, out var uri) && (!uri.IsFile || path.StartsWith("file:", StringComparison.OrdinalIgnoreCase))) ||

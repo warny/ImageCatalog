@@ -248,6 +248,6 @@ pour les photos de différentes racines.
 
 ## Infrastructure de reconnaissance faciale
 
-R1 fournit une infrastructure locale et un adaptateur SFace facultatif, réservé
-aux vérifications techniques à ce stade. Consultez la
+L’infrastructure locale de reconnaissance inclut un adaptateur SFace facultatif.
+R2a permet d’inspecter hors ligne les signatures du modèle fourni. Consultez la
 [référence du modèle et la vérification hors ligne](ImageCatalog.FaceRecognition.SFace/Models/SOURCES.md).
