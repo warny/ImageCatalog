@@ -1165,8 +1165,8 @@ Le descripteur est immuable et valide ses paramètres à la construction.
 Les identifiants utilisent des lettres et chiffres ASCII ainsi que les
 caractères `.`, `_` et `-`, ce qui réserve les séparateurs à la structure de
 l’identité technique. L’empreinte est ramenée à 64 chiffres hexadécimaux
-minuscules. La version de contrat est positive et la taille est comprise entre
-1 octet et 64 Mio. Les tests simulent un changement d’horodatage et une
+minuscules. La version de contrat et la taille exacte sont positives.
+La limite de chargement est décrite dans la section R2a. Les tests simulent un changement d’horodatage et une
 troncature au point de lecture, sans course sur un fichier réel.
 
 Aucune inférence de reconnaissance ni représentation biométrique n’est produite
@@ -1191,3 +1191,66 @@ natif 1.23.2 et le modèle YuNet à l’empreinte officielle. Elles ne
 contiennent ni l’adaptateur SFace ni ses poids. Le test ONNX synthétique
 ouvre une session CPU sous Linux. L’ouverture du modèle officiel et
 l’exécution WPF native restent à vérifier.
+
+## Contrats de traitement R2a
+
+`LocalFaceProvider.ExecuteAsync` exécute un callback protégé sur la ressource
+déjà initialisée. Le sémaphore commun à l’initialisation, aux opérations et à
+la fermeture admet une seule opération à la fois par fournisseur. La réservation
+couvre le retour effectif du callback et l’éventuel nettoyage de son résultat.
+Le callback ne doit ni conserver la ressource ni réentrer dans le fournisseur.
+La fermeture interdit immédiatement de nouvelles admissions. Le travail de
+libération est déporté hors du Dispatcher et hors du verrou d’état. Les
+fermetures partagent une tâche et l’erreur éventuelle de libération.
+
+Les opérations déjà admises peuvent se terminer pendant la fermeture.
+L’annulation est vérifiée avant et pendant l’attente, puis avant le callback
+et avant la publication. Le callback vérifie également le jeton avant un
+appel natif. Aucun arrêt natif immédiat n’est supposé. Un résultat produit
+après annulation est abandonné et libéré s’il implémente `IDisposable`.
+`OperationResult<T>` porte un diagnostic technique ou une valeur détachée
+appartenant à l’appelant. Une entrée invalide, un graphe incompatible ou une
+erreur native attendue peuvent avoir leur diagnostic propre. L’annulation
+lève une exception et les erreurs inattendues remontent avec leur pile.
+Si le nettoyage d’un résultat abandonné échoue, l’exception agrégée conserve
+l’erreur initiale avant l’erreur de libération. Une erreur de fermeture de la
+session reste observable sur la tâche partagée, indépendamment de l’opération.
+
+Le descripteur conserve la taille exacte et l’empreinte officielle. La
+politique de lecture limite séparément l’allocation avant l’ouverture du
+fichier. La borne par défaut et la borne SFace restent à 64 Mio. Les tests
+vérifient l’égalité avec la limite et le rejet d’un octet au-delà. Les URL
+et chemins UNC explicites sont refusés. Un chemin de fichier peut être
+résolu par le système vers un stockage réseau.
+
+### Réutilisation des détections et des décodages
+
+Les rectangles et points YuNet sont normalisés sur l’image complète orientée,
+avec origine en haut à gauche. `PhotoFaceDetection` conserve largeur et
+hauteur de référence, empreinte source, identité du détecteur et provenance
+(inférence, XMP ou catalogue). Les cinq points sont facultatifs et ordonnés
+selon la droite et la gauche anatomiques du sujet. L’identifiant opaque d’une
+occurrence est réutilisable quand la même occurrence a été conservée, mais une
+nouvelle inférence peut créer de nouveaux identifiants. Une réutilisation doit
+vérifier la version source, les dimensions orientées et la provenance, ainsi
+que la présence de points si une préparation les exige.
+
+`FacePreviewExtractor` ouvre l’original en lecture seule et mutualise le
+décodage borné d’une photographie pour plusieurs occurrences. Il vérifie
+`SourceStamp` avant et après le traitement et compare les dimensions
+orientées. Ses PNG recadrés et réduits à 256 pixels au plus servent à
+l’affichage. Ils ne constituent pas une entrée validée pour SFace. Une étape
+ultérieure devra définir sa propre préparation, mutualiser les ouvertures
+NAS par photographie, conserver les limites et l’orientation, et exécuter
+le travail natif hors transaction SQLite et hors parcours d’affichage.
+
+### Vérification technique
+
+Le diagnostic hors ligne `--verify-local-sface` ouvre le modèle officiel
+uniquement si le fichier fourni est conforme. Il affiche la signature
+technique des ports, dont les dimensions symboliques ou statiques, et ne
+lance aucune inférence. Les tests ordinaires utilisent des graphes Identity
+synthétiques et libèrent les valeurs ONNX avant de restituer un résultat
+managé. Voir [SOURCES.md](ImageCatalog.FaceRecognition.SFace/Models/SOURCES.md)
+pour les commandes et leurs codes de sortie. SQLite reste en v7, les
+associations nominatives sont inchangées et l’issue #13 reste indépendante.

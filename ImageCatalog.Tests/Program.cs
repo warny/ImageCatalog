@@ -16,9 +16,25 @@ using ImageMagick;
 if (args is ["--verify-local-sface", var sfacePath])
 {
     await using var provider = new ImageCatalog.FaceRecognition.SFace.SFaceProvider(sfacePath);
+    var timer = System.Diagnostics.Stopwatch.StartNew();
+    long initialMemory = Environment.WorkingSet;
     var result = await provider.InitializeAsync();
-    Console.WriteLine(result);
-    Environment.ExitCode = result == ImageCatalog.FaceRecognition.ProviderStatus.Ready ? 0 : 1;
+    var initializationMs = timer.Elapsed.TotalMilliseconds;
+    var metadata = result == ImageCatalog.FaceRecognition.ProviderStatus.Ready ? await provider.ReadMetadataAsync() : null;
+    Console.WriteLine(JsonSerializer.Serialize(new
+    {
+        Status = result.ToString(),
+        MetadataStatus = metadata?.Status.ToString(),
+        Metadata = metadata?.Value,
+        InitializationMilliseconds = initializationMs,
+        WorkingSetDeltaBytes = Environment.WorkingSet - initialMemory
+    }));
+    Environment.ExitCode = metadata?.Value is not null ? 0 : result switch
+    {
+        ImageCatalog.FaceRecognition.ProviderStatus.NotConfigured or ImageCatalog.FaceRecognition.ProviderStatus.Missing => 2,
+        ImageCatalog.FaceRecognition.ProviderStatus.IncompatibleModel => 3,
+        _ => 1
+    };
     return;
 }
 
@@ -388,6 +404,7 @@ try
     await ImageCatalog.Tests.PhotoCatalogTests.RunAsync(root, Assert);
     await ImageCatalog.Tests.PeopleWorkspaceTests.RunAsync(root, Assert);
     await ImageCatalog.Tests.FaceProviderTests.RunAsync(root, Assert);
+    await ImageCatalog.Tests.FaceOperationTests.RunAsync(root, Assert);
     ImageCatalog.Tests.CatalogPrefixTests.Run(root, Assert);
     await ImageCatalog.Tests.CatalogStabilizationTests.RunAsync(root, Assert);
     if (args.Contains("--checkpoint-benchmark", StringComparer.Ordinal))

@@ -9,10 +9,22 @@ public sealed class SFaceProvider(string? path = null, string? baseDirectory = n
         "face_recognition_sface_2021dec.onnx", "0ba9fbfa01b5270c96627c4ef784da859931e02f04419c829e83484087c34e79",
         38696353, 1);
 
+    /// <summary>Reads model signatures after a successful initialization without running inference.</summary>
+    public Task<OperationResult<ModelMetadata>> ReadMetadataAsync(CancellationToken cancellationToken = default) =>
+        ExecuteAsync(ReadMetadata, cancellationToken);
+
+    /// <summary>Copies native metadata and translates only expected native failures.</summary>
+    internal static ValueTask<OperationResult<ModelMetadata>> ReadMetadata(IDisposable resource, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        try { return ValueTask.FromResult(OperationResult<ModelMetadata>.Success(new((InferenceSession)resource))); }
+        catch (OnnxRuntimeException) { return ValueTask.FromResult(OperationResult<ModelMetadata>.Failure(OperationStatus.NativeError)); }
+    }
+
     /// <summary>Checks the resource before scheduling native initialization off the calling thread.</summary>
     protected override async Task<ProviderLoad> LoadAsync(CancellationToken cancellationToken)
     {
-        var (status, bytes) = await VerifiedModel.ReadAsync(path, baseDirectory, Descriptor, cancellationToken).ConfigureAwait(false);
+        var (status, bytes) = await VerifiedModel.ReadAsync(path, baseDirectory, Descriptor, cancellationToken, ModelReadPolicy.Default).ConfigureAwait(false);
         return bytes is null ? new(status) :
             await Task.Run(() => OpenSession(bytes), cancellationToken).ConfigureAwait(false);
     }
