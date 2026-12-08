@@ -176,6 +176,20 @@ internal static class RecognitionCatalogTests
                 INSERT INTO RecognitionProvider VALUES(randomblob(16),'fixture','1','model','not-a-hash',100,1,'bad')
                 """));
 
+        var six = CatalogStore.Create(Path.Combine(folder, "historical-six.imc"));
+        Guid historicalPerson = six.CreatePersonWithFaces("Historique", []);
+        using (var db = Connect(six.Path))
+        {
+            Downgrade(db);
+            Execute(db, "DROP TABLE PersonOperation; DROP TABLE PersonMerge; PRAGMA user_version=6; UPDATE CatalogInfo SET SchemaVersion=6");
+        }
+        var migrated = CatalogStore.Open(six.Path);
+        assert(migrated.CatalogId == six.CatalogId && migrated.CatalogPrefix == six.CatalogPrefix &&
+            migrated.SearchPeople("Historique", true).Single().PersonId == historicalPerson &&
+            migrated.PersonOperations(historicalPerson).Count == 0 &&
+            migrated.RegisterRecognitionProvider(Descriptor).Descriptor == Descriptor,
+            "The supported v6 migration installs both later schemas without replacing existing identities.");
+
         var bad = CatalogStore.Create(Path.Combine(folder, "bad.imc"));
         using (var db = Connect(bad.Path))
         {

@@ -1321,3 +1321,14 @@ d’une occurrence déjà éligible. Le chemin inverse n’existe pas et les rè
 de protection des occurrences restent en place. Le nettoyage technique
 n’ouvre ni les originaux ni les XMP et ne déclenche ni VACUUM ni notification
 de galerie. L’issue #13 reste hors périmètre.
+
+Le benchmark R2b utilise 100 à 50 000 photographies synthétiques et un
+échantillon de 100 états par catalogue. Le schéma ajoute 16 Kio, la charge
+échantillonnée ajoute 8 Kio après checkpoint, et aucun rejeu ne produit de
+commit. Voir [le détail des mesures](docs/catalogue-sqlite.md#mesures-r2b-sous-linux-x64).
+
+Validation sous Linux x64. Builds Debug et Release réussis, 676 vérifications
+moteur et 378 vérifications WPF portables. Les tests WPF natifs compilent.
+Les trois publications x64 conservent YuNet à l’empreinte officielle et
+ONNX Runtime CPU 1.23.2. Elles n’incluent ni l’adaptateur SFace ni ses poids.
+L’exécution native Windows reste à vérifier.

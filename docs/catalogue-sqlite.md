@@ -426,3 +426,25 @@ vers une entité métier.
 La dépendance Index → FaceRecognition réutilise le descripteur validé. SFace
 et ONNX demeurent extérieurs à cette persistance. Une table de résultats
 spécialisés est reportée jusqu’à la définition du format et de ses garanties.
+
+#### Mesures R2b sous Linux x64
+
+Mesures locales sur des catalogues synthétiques avec une occurrence courante
+par photographie, sans ouvrir d’image. Chaque scénario inscrit un fournisseur,
+écrit 100 états distincts, les lit et rejoue les 100 écritures. Temps en ms.
+
+| Photos | Création v8 | Sauvegarde SQLite brute | Ouverture avec migration et sauvegarde validée | Inscription | 100 écritures | 100 lectures | 100 rejeux |
+|---:|---:|---:|---:|---:|---:|---:|---:|
+| 100 | 242 | 17 | 70 | 10 | 823 | 153 | 223 |
+| 500 | 17 | 5 | 40 | 5 | 1 195 | 204 | 293 |
+| 5 000 | 19 | 71 | 341 | 13 | 957 | 195 | 250 |
+| 50 000 | 15 | 57 | 2 120 | 6 | 651 | 220 | 450 |
+
+La sauvegarde brute a été mesurée séparément. La migration complète inclut
+sa propre sauvegarde préalable ainsi que les validations. Après checkpoint,
+le schéma ajoute 16 Kio et la charge échantillonnée ajoute 8 Kio dans chaque
+scénario. On compte 101 commits pour l’inscription et les écritures, puis zéro
+commit supplémentaire pour les rejeux, qui gardent chacun une transaction
+de vérification. La première mesure inclut le démarrage du processus de test
+et la machine partageait sa charge avec des publications. Ces chiffres
+ne décrivent aucun traitement de reconnaissance.
