@@ -698,7 +698,7 @@ accompagnent le [script SQL versionné](ImageCatalog.Index/Migrations/001.sql).
 La création explicite réserve un nouveau fichier et installe le schéma initial
 dans une transaction. La base contient une seule ligne `CatalogInfo` avec
 `CatalogId` permanent. `application_id` identifie ImageCatalog et `user_version` correspond à la
-version enregistrée dans `CatalogInfo`. Le schéma courant est la version 7.
+version enregistrée dans `CatalogInfo`. Le schéma courant est la version 8.
 La [migration 002](ImageCatalog.Index/Migrations/002.sql) ajoute la révision
 relationnelle, l’état technique et la dépendance au compagnon. La
 [migration 003](ImageCatalog.Index/Migrations/003.sql) ajoute l’empreinte du
@@ -730,7 +730,7 @@ concordance des versions avant toute migration, puis vérifie la structure cible
 et l’intégrité dans la transaction avant de la valider. Les contrôles incluent
 `quick_check` et les clés étrangères.
 
-L’extension officielle est `.imc` et le contenu reste SQLite v7. WPF
+L’extension officielle est `.imc` et le contenu reste SQLite v8. WPF
 complète l’extension dans le dialogue de création. Le CLI la complète pour
 une nouvelle destination de création, de sauvegarde ou de restauration.
 L’ouverture accepte aussi `.sqlite`, `.sqlite3` et `.db`, sans tenir compte
@@ -1170,7 +1170,7 @@ La limite de chargement est décrite dans la section R2a. Les tests simulent un 
 troncature au point de lecture, sans course sur un fichier réel.
 
 Aucune inférence de reconnaissance ni représentation biométrique n’est produite
-par R1. Le catalogue SQLite reste en v7 et l’issue #13 reste indépendante.
+par R1. À cette étape, le catalogue SQLite était en v7 et l’issue #13 reste indépendante.
 Le modèle SFace n’est ni téléchargé ni livré. La source officielle, l’empreinte,
 la licence déclarée, les réserves de provenance et la commande de vérification
 hors ligne sont documentées dans
@@ -1264,7 +1264,7 @@ technique des ports, dont les dimensions symboliques ou statiques, et ne
 lance aucune inférence. Les tests ordinaires utilisent des graphes Identity
 synthétiques et libèrent les valeurs ONNX avant de restituer un résultat
 managé. Voir [SOURCES.md](ImageCatalog.FaceRecognition.SFace/Models/SOURCES.md)
-pour les commandes et leurs codes de sortie. SQLite reste en v7, les
+pour les commandes et leurs codes de sortie. R2a utilisait SQLite v7, les
 associations nominatives sont inchangées et l’issue #13 reste indépendante.
 
 Après la stabilisation D1 à D4 sous Linux x64, les builds Debug et Release,
@@ -1282,3 +1282,42 @@ direct. Cet ordre inversé sur une mesure courte ne donne pas une estimation
 fiable du surcoût. Ces résultats concernent les fixtures synthétiques. Le
 diagnostic a été vérifié en l’absence du fichier (code 2). Les poids officiels
 n’ont pas été fournis et leurs métadonnées n’ont pas été observées.
+
+## Persistance des fournisseurs R2b
+
+La migration additive 008 introduit `RecognitionProvider` et
+`RecognitionProcessing`. L’ouverture normale sauvegarde d’abord le catalogue
+historique avec l’API de sauvegarde SQLite, pages WAL validées incluses. Elle
+vérifie la structure et l’intégrité de la sauvegarde, puis applique la migration
+dans une transaction. Une création v8 installe le même schéma. Les scripts
+historiques et les tables métier conservent leurs définitions.
+
+Le registre conserve un `ProviderDescriptor` canonique, sans chemin de modèle,
+et lui associe un UUIDv7 du catalogue. R2b réutilise le contrat générique de
+`ImageCatalog.FaceRecognition` depuis `ImageCatalog.Index`. Le catalogue n’a
+aucune dépendance SFace ou ONNX. Aucun fournisseur n’accède à SQLite.
+
+Une occurrence courante peut recevoir un état technique par fournisseur.
+L’absence de ligne indique « aucun traitement ». Les seules valeurs enregistrées
+sont « terminé techniquement » et « échec réessayable », ce dernier avec un
+diagnostic parmi trois valeurs bornées. L’obsolescence est calculée lors de la
+lecture si la révision change ou si la détection n’est plus courante ou que
+la continuité est à vérifier. Aucun de ces états ne constitue une confirmation
+de personne. Le schéma ne stocke aucun résultat spécialisé.
+
+La préparation se fait hors transaction. L’écriture vérifie l’identité du
+catalogue, la photographie, sa révision, la détection courante et l’occurrence.
+Un UUID de version permet de comparer l’état lu et évite qu’un jeton antérieur
+à une suppression redevienne valide. Le rejeu exact ne change ni l’horodatage
+ni le jeton et ne valide aucune nouvelle écriture. L’annulation est contrôlée
+avant la validation par le chemin d’écriture habituel. La vérification est
+relationnelle. Elle ne constate une modification externe que si le catalogue
+l’a déjà enregistrée. Un appelant qui traite l’original doit vérifier son
+empreinte source dans son propre parcours.
+
+Le nettoyage explicite supprime au plus 1 000 lignes par appel, pour un
+fournisseur. Une purge normale des détections peut retirer les états dépendant
+d’une occurrence déjà éligible. Le chemin inverse n’existe pas et les règles
+de protection des occurrences restent en place. Le nettoyage technique
+n’ouvre ni les originaux ni les XMP et ne déclenche ni VACUUM ni notification
+de galerie. L’issue #13 reste hors périmètre.

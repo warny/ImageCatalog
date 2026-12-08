@@ -4,8 +4,9 @@ Les migrations [001](../ImageCatalog.Index/Migrations/001.sql) à
 [004](../ImageCatalog.Index/Migrations/004.sql) restent les définitions
 historiques. La [migration 005](../ImageCatalog.Index/Migrations/005.sql)
 définit les tables à clés UUID. Les migrations [006](../ImageCatalog.Index/Migrations/006.sql)
-et [007](../ImageCatalog.Index/Migrations/007.sql) portent le schéma courant à la
-version 7. Les identifiants UUID occupent 16 octets en ordre
+et [007](../ImageCatalog.Index/Migrations/007.sql) portent le schéma à la
+version 7. La [migration 008](../ImageCatalog.Index/Migrations/008.sql) ajoute
+le registre technique et les états de traitement au schéma v8. Les identifiants UUID occupent 16 octets en ordre
 réseau RFC 9562. Les chemins
 relatifs suivent la casse native de l’OS. Les ticks de l’original et du XMP sont
 stockés indépendamment. Les dates de prise de vue EXIF n’acquièrent pas de fuseau.
@@ -65,6 +66,25 @@ erDiagram
         blob Image
         text ExtractorVersion
     }
+    RecognitionProvider {
+        UUID_BLOB RecognitionProviderId PK
+        text Provider
+        text ImplementationVersion
+        text Model
+        text ModelSha256
+        integer ModelBytes
+        integer ContractVersion
+        text TechnicalIdentity UK
+    }
+    RecognitionProcessing {
+        UUID_BLOB RecognitionProviderId PK,FK
+        UUID_BLOB FaceOccurrenceId PK,FK
+        UUID_BLOB RecognitionProcessingVersionId
+        integer PhotographRevision
+        integer State
+        integer Diagnostic
+        integer UpdatedUtc
+    }
     Person {
         UUID_BLOB PersonId PK
         UUID_BLOB RepresentativeFaceOccurrenceId FK
@@ -118,6 +138,8 @@ erDiagram
     Detection o|--o| Photograph : "résultat courant"
     Detection ||--o{ FaceOccurrence : contient
     FaceOccurrence ||--o| FacePortrait : représente
+    RecognitionProvider ||--o{ RecognitionProcessing : versionne
+    FaceOccurrence ||--o{ RecognitionProcessing : reçoit
     FaceOccurrence o|--o| Person : "portrait représentatif"
     Person ||--o{ PersonName : nomme
     Person ||--o{ PersonAssociation : confirme
@@ -381,3 +403,26 @@ le nom principal dans cette même transaction. Les compteurs globaux disposent
 d’une consultation indépendante et les données de portrait ne font pas partie
 de cet instantané. Le benchmark Personnes mesure séparément les pages groupées
 et le calcul des compteurs.
+
+### Registre technique et états de traitement
+
+La clé métier du registre est l’identité technique R1, calculée depuis les
+jetons bornés du fournisseur, de l’implémentation et du modèle, l’empreinte
+hexadécimale minuscule et la version de contrat. La taille exacte est conservée
+séparément et doit correspondre lors d’une réinscription. Les deux tables
+utilisent `WITHOUT ROWID`. La clé composite fournisseur/occurrence permet
+la lecture et la purge par fournisseur. L’index inverse sur l’occurrence
+accélère la suppression de ses dépendances techniques.
+
+La révision de photographie est volontairement conservatrice. Un changement
+de révision peut invalider un état même si les pixels n’ont pas changé.
+L’idempotence et la comparaison de la version sont vérifiées dans la
+transaction, après la vérification de l’observation. Les états obsolètes
+restent consultables lorsqu’une observation courante désigne la même occurrence.
+Un traitement historique ne protège pas de lui-même une occurrence contre
+le nettoyage métier. Une suppression technique n’a aucun chemin de cascade
+vers une entité métier.
+
+La dépendance Index → FaceRecognition réutilise le descripteur validé. SFace
+et ONNX demeurent extérieurs à cette persistance. Une table de résultats
+spécialisés est reportée jusqu’à la définition du format et de ses garanties.
