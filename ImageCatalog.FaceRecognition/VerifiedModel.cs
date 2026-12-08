@@ -5,16 +5,13 @@ namespace ImageCatalog.FaceRecognition;
 /// <summary>Reads an explicitly configured model with bounded memory and content verification.</summary>
 public static class VerifiedModel
 {
-    private const int MaximumBytes = 64 * 1024 * 1024;
-
     /// <summary>Opens a local filesystem path, resolving relative paths only against an explicit absolute base.</summary>
     public static async Task<(ProviderStatus Status, byte[]? Bytes)> ReadAsync(
         string? path, string? baseDirectory, ProviderDescriptor descriptor, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
         if (string.IsNullOrWhiteSpace(path)) return (ProviderStatus.NotConfigured, null);
-        if (descriptor.ModelBytes <= 0 || descriptor.ModelBytes > MaximumBytes)
-            return (ProviderStatus.WrongSize, null);
+        ArgumentNullException.ThrowIfNull(descriptor);
         try
         {
             if ((Uri.TryCreate(path, UriKind.Absolute, out var uri) && (!uri.IsFile || path.StartsWith("file:", StringComparison.OrdinalIgnoreCase))) ||
@@ -26,7 +23,7 @@ public static class VerifiedModel
                 return (ProviderStatus.InvalidPath, null);
             await using var stream = new FileStream(full, FileMode.Open, FileAccess.Read, FileShare.Read, 81920,
                 FileOptions.Asynchronous | FileOptions.SequentialScan);
-            return await VerifyAsync(stream, full, descriptor, token).ConfigureAwait(false);
+            return await VerifyAsync(stream, () => Observe(full), descriptor, token).ConfigureAwait(false);
         }
         catch (FileNotFoundException) { return (ProviderStatus.Missing, null); }
         catch (DirectoryNotFoundException) { return (ProviderStatus.Missing, null); }
@@ -36,20 +33,26 @@ public static class VerifiedModel
         catch (IOException) { return (ProviderStatus.ReadError, null); }
     }
 
+    /// <summary>Observes the exposed file length and timestamp without opening its data again.</summary>
+    private static (long Length, DateTime Modified)? Observe(string full)
+    {
+        var current = new FileInfo(full);
+        return current.Exists ? (current.Length, current.LastWriteTimeUtc) : null;
+    }
+
     /// <summary>Reads exactly the pinned size and hashes the same bytes supplied to the engine.</summary>
-    private static async Task<(ProviderStatus Status, byte[]? Bytes)> VerifyAsync(FileStream stream, string full,
-        ProviderDescriptor descriptor, CancellationToken token)
+    internal static async Task<(ProviderStatus Status, byte[]? Bytes)> VerifyAsync(Stream stream,
+        Func<(long Length, DateTime Modified)?> observe, ProviderDescriptor descriptor, CancellationToken token)
     {
         long initialSize = stream.Length;
         if (initialSize < descriptor.ModelBytes) return (ProviderStatus.Truncated, null);
         if (initialSize != descriptor.ModelBytes) return (ProviderStatus.WrongSize, null);
-        var modified = File.GetLastWriteTimeUtc(full);
+        var before = observe();
+        if (before?.Length != initialSize) return (ProviderStatus.Changed, null);
         var bytes = new byte[descriptor.ModelBytes];
         try { await stream.ReadExactlyAsync(bytes, token).ConfigureAwait(false); }
         catch (EndOfStreamException) { return (ProviderStatus.Truncated, null); }
-        var current = new FileInfo(full);
-        if (!current.Exists || stream.Length != initialSize || current.LastWriteTimeUtc != modified || current.Length != initialSize)
-            return (ProviderStatus.Changed, null);
+        if (stream.Length != initialSize || observe() != before) return (ProviderStatus.Changed, null);
         token.ThrowIfCancellationRequested();
         return Convert.ToHexString(SHA256.HashData(bytes)).Equals(descriptor.Sha256, StringComparison.OrdinalIgnoreCase)
             ? (ProviderStatus.Ready, bytes) : (ProviderStatus.WrongHash, null);

@@ -7,14 +7,16 @@ public abstract class LocalFaceProvider(ProviderDescriptor descriptor) : ILocalF
     private readonly object stateLock = new();
     private IDisposable? resource;
     private Task? shutdown;
-    private bool closing;
-    private ProviderStatus status = ProviderStatus.NotInitialized;
+    private enum Lifetime { Idle, Ready, Closed }
+    private Lifetime lifetime;
+    private ProviderStatus diagnostic = ProviderStatus.NotInitialized;
+    private Exception? abandonedReleaseFailure;
 
-    public ProviderDescriptor Descriptor { get; } = descriptor;
+    public ProviderDescriptor Descriptor { get; } = descriptor ?? throw new ArgumentNullException(nameof(descriptor));
 
     public ProviderStatus Status
     {
-        get { lock (stateLock) return closing ? ProviderStatus.Closed : status; }
+        get { lock (stateLock) return lifetime switch { Lifetime.Closed => ProviderStatus.Closed, Lifetime.Ready => ProviderStatus.Ready, _ => diagnostic }; }
     }
 
     /// <summary>Loads once on success and allows retry after a diagnostic or cancellation.</summary>
@@ -28,19 +30,27 @@ public abstract class LocalFaceProvider(ProviderDescriptor descriptor) : ILocalF
             var loaded = await LoadAsync(cancellationToken).ConfigureAwait(false);
             try
             {
+                ValidateLoad(loaded);
                 lock (stateLock)
                 {
-                    if (closing) return ProviderStatus.Closed;
+                    if (lifetime == Lifetime.Closed) return ProviderStatus.Closed;
                     cancellationToken.ThrowIfCancellationRequested();
-                    if ((loaded.Status == ProviderStatus.Ready) != (loaded.Resource is not null))
-                        throw new InvalidOperationException("Inconsistent provider load result.");
-                    status = loaded.Status;
-                    resource = loaded.Resource;
-                    loaded = default;
-                    return status;
+                    var result = loaded.Status;
+                    if (loaded.Resource is { } opened)
+                    {
+                        resource = opened;
+                        lifetime = Lifetime.Ready;
+                        loaded = default;
+                    } else {
+                        diagnostic = result;
+                    }
+                    return result;
                 }
             }
-            finally { loaded.Resource?.Dispose(); }
+            finally
+            {
+                if (loaded.Resource is { } unpublished) ReleaseUnpublished(unpublished);
+            }
         }
         finally { gate.Release(); }
     }
@@ -48,25 +58,63 @@ public abstract class LocalFaceProvider(ProviderDescriptor descriptor) : ILocalF
     /// <summary>Opens a verified resource without publishing it, transferring ownership on success.</summary>
     protected abstract Task<ProviderLoad> LoadAsync(CancellationToken cancellationToken);
 
-    /// <summary>Stops publication immediately and waits for any ongoing native startup.</summary>
-    public ValueTask DisposeAsync()
+    /// <summary>Accepts only explicit load outcomes and an owned resource on success.</summary>
+    private static void ValidateLoad(ProviderLoad load)
     {
-        lock (stateLock)
+        bool valid = load.Status switch
         {
-            closing = true;
-            return new(shutdown ??= CloseAsync());
+            ProviderStatus.Ready => load.Resource is not null,
+            ProviderStatus.NotConfigured or ProviderStatus.InvalidPath or ProviderStatus.Missing or
+                ProviderStatus.AccessDenied or ProviderStatus.WrongSize or ProviderStatus.Truncated or
+                ProviderStatus.Changed or ProviderStatus.WrongHash or ProviderStatus.ReadError or
+                ProviderStatus.IncompatibleModel or ProviderStatus.NativeUnavailable => load.Resource is null,
+            _ => false
+        };
+        if (!valid) throw new InvalidOperationException("Inconsistent provider load result.");
+    }
+
+    /// <summary>Releases a rejected startup result and shares its cleanup failure with a concurrent shutdown.</summary>
+    private void ReleaseUnpublished(IDisposable unpublished)
+    {
+        try { unpublished.Dispose(); }
+        catch (Exception ex)
+        {
+            lock (stateLock)
+                if (lifetime == Lifetime.Closed) abandonedReleaseFailure = ex;
+            throw;
         }
     }
 
-    /// <summary>Releases native resources after the last initialization leaves the gate.</summary>
-    private async Task CloseAsync()
+    /// <summary>Stops publication immediately and starts exactly one shutdown outside the state lock.</summary>
+    public ValueTask DisposeAsync()
+    {
+        TaskCompletionSource completion;
+        lock (stateLock)
+        {
+            if (shutdown is not null) return new(shutdown);
+            lifetime = Lifetime.Closed;
+            completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            shutdown = completion.Task;
+        }
+        _ = CloseAsync(completion);
+        return new(completion.Task);
+    }
+
+    /// <summary>Waits for initialization and completes the shared shutdown with any cleanup failure.</summary>
+    private async Task CloseAsync(TaskCompletionSource completion)
     {
         await gate.WaitAsync().ConfigureAwait(false);
         try
         {
-            resource?.Dispose();
+            var owned = resource;
             resource = null;
+            owned?.Dispose();
+            if (abandonedReleaseFailure is { } error)
+                completion.SetException(error);
+            else
+                completion.SetResult();
         }
+        catch (Exception ex) { completion.SetException(ex); }
         finally { gate.Release(); }
     }
 }

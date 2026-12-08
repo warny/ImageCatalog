@@ -1138,8 +1138,10 @@ par YuNet. La composition de cet adaptateur est réservée aux tests à ce stade
 Les applications continuent à publier leur moteur de détection habituel.
 
 Le fournisseur facultatif reçoit un chemin absolu ou un chemin relatif à une
-base absolue explicite. Les URL et chemins UNC sont refusés. Un chemin de
-fichier peut néanmoins désigner un montage géré par le système. La vérification
+base absolue explicite. Les URL et chemins UNC explicites sont refusés. La
+bibliothèque n’initie aucune communication HTTP ni aucun téléchargement.
+Le système peut résoudre un montage, un lien symbolique ou un lecteur réseau
+mappé vers un stockage distant. La vérification
 ouvre le fichier en lecture seule, limite le contenu à 64 Mio, contrôle la taille
 attendue, détecte les changements visibles dans la taille ou l’horodatage et
 vérifie SHA-256. La session reçoit exactement les octets vérifiés. Les diagnostics
@@ -1151,6 +1153,21 @@ interdit toute nouvelle publication et attend une opération native engagée afi
 de libérer la session, y compris si l’annulation intervient pendant son ouverture.
 L’annulation peut interrompre l’attente et la lecture, puis elle est vérifiée
 avant de publier la session. ONNX Runtime peut finir un appel natif déjà engagé.
+
+L’état de cycle de vie est distinct du diagnostic du dernier chargement. Seule
+la fermeture explicite est définitive. Les diagnostics inconnus, les états
+réservés au gestionnaire et les combinaisons diagnostic/ressource incohérentes
+sont rejetés. Toutes les fermetures partagent une tâche et la libération a
+lieu hors du verrou d’état. Une exception de libération est partagée avec
+les appelants de la fermeture concernée.
+
+Le descripteur est immuable et valide ses paramètres à la construction.
+Les identifiants utilisent des lettres et chiffres ASCII ainsi que les
+caractères `.`, `_` et `-`, ce qui réserve les séparateurs à la structure de
+l’identité technique. L’empreinte est ramenée à 64 chiffres hexadécimaux
+minuscules. La version de contrat est positive et la taille est comprise entre
+1 octet et 64 Mio. Les tests simulent un changement d’horodatage et une
+troncature au point de lecture, sans course sur un fichier réel.
 
 Aucune inférence de reconnaissance ni représentation biométrique n’est produite
 par R1. Le catalogue SQLite reste en v7 et l’issue #13 reste indépendante.

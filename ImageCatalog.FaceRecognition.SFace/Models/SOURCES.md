@@ -7,3 +7,5 @@
 - The CPU session uses the same ONNX Runtime package and version as YuNet. [C# guide](https://onnxruntime.ai/docs/get-started/with-csharp.html) · [C# API](https://onnxruntime.ai/docs/api/csharp/api/) · [Execution providers](https://onnxruntime.ai/docs/execution-providers/) · [Versioned session source](https://github.com/microsoft/onnxruntime/blob/v1.23.2/csharp/src/Microsoft.ML.OnnxRuntime/InferenceSession.shared.cs)
 
 The model is user-supplied. Standard builds and publications exclude SFace weights. The optional offline check is `dotnet run --project ImageCatalog.Tests -c Release -- --verify-local-sface /absolute/path/to/face_recognition_sface_2021dec.onnx`. Ordinary tests use a synthetic ONNX Identity graph.
+
+The checker accepts an absolute filesystem path. The provider also accepts a relative path against an explicit absolute base. It rejects URLs and explicit UNC paths and initiates no HTTP traffic. The operating system may resolve a mount, a symbolic link or a mapped drive to network storage.

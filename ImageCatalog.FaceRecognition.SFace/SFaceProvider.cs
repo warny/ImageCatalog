@@ -22,7 +22,9 @@ public sealed class SFaceProvider(string? path = null, string? baseDirectory = n
     {
         try
         {
-            using var options = new SessionOptions { IntraOpNumThreads = 1, InterOpNumThreads = 1 };
+            using var options = new SessionOptions();
+            options.IntraOpNumThreads = 1;
+            options.InterOpNumThreads = 1;
             try { return new(ProviderStatus.Ready, new InferenceSession(bytes, options)); }
             catch (OnnxRuntimeException) { return new(ProviderStatus.IncompatibleModel); }
         }
