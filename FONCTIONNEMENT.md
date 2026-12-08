@@ -1254,3 +1254,18 @@ synthétiques et libèrent les valeurs ONNX avant de restituer un résultat
 managé. Voir [SOURCES.md](ImageCatalog.FaceRecognition.SFace/Models/SOURCES.md)
 pour les commandes et leurs codes de sortie. SQLite reste en v7, les
 associations nominatives sont inchangées et l’issue #13 reste indépendante.
+
+En validation Release sous Linux x64, les 650 vérifications moteur et
+378 vérifications WPF portables ont réussi. Les tests WPF natifs compilent.
+Les trois publications x64 conservent une bibliothèque native ONNX Runtime
+et le modèle YuNet à l’empreinte officielle. Elles ne contiennent ni
+l’adaptateur SFace ni ses poids.
+
+Sur le graphe Identity statique, une session CPU a été ouverte en 0,89 ms,
+200 opérations ont pris 2,75 ms et la fermeture a pris 0,33 ms. La variation
+de mémoire résidente du processus était de 94 208 octets. L’essai des 10 000
+admissions factices a mesuré 4,53 ms avec réservation et 7,60 ms en appel
+direct. Cet ordre inversé sur une mesure courte ne donne pas une estimation
+fiable du surcoût. Ces résultats concernent les fixtures synthétiques. Le
+diagnostic a été vérifié en l’absence du fichier (code 2). Les poids officiels
+n’ont pas été fournis et leurs métadonnées n’ont pas été observées.
