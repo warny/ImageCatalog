@@ -66,7 +66,9 @@ public abstract class LocalFaceProvider(ProviderDescriptor descriptor) : ILocalF
     /// <summary>Uses the owned resource under an exclusive reservation until the callback and cleanup return.</summary>
     /// <remarks>The callback runs outside the state lock and must not retain the resource or reenter the provider.
     /// Queued operations may be cancelled. Closing stops admission but permits an admitted operation to finish.
-    /// Cancellation after the callback disposes an abandoned disposable value and suppresses publication.</remarks>
+    /// An invalid null result takes precedence over concurrent cancellation.
+    /// Cancellation after a valid callback disposes an abandoned disposable value and suppresses publication.
+    /// ConfigureAwait(false) does not dispatch synchronous work. UI integrations must run costly callbacks off their dispatcher.</remarks>
     protected async Task<OperationResult<T>> ExecuteAsync<T>(
         Func<IDisposable, CancellationToken, ValueTask<OperationResult<T>>> execute,
         CancellationToken cancellationToken = default) where T : class
@@ -86,7 +88,8 @@ public abstract class LocalFaceProvider(ProviderDescriptor descriptor) : ILocalF
                 reserved = resource ?? throw new InvalidOperationException("The initialized provider has no resource.");
             }
             cancellationToken.ThrowIfCancellationRequested();
-            var result = await execute(reserved, cancellationToken).ConfigureAwait(false);
+            var result = await execute(reserved, cancellationToken).ConfigureAwait(false)
+                ?? throw new InvalidOperationException("The provider callback returned no operation result.");
             if (!cancellationToken.IsCancellationRequested) return result;
             try
             {
@@ -160,7 +163,7 @@ public abstract class LocalFaceProvider(ProviderDescriptor descriptor) : ILocalF
         return new(completion.Task);
     }
 
-    /// <summary>Waits for initialization and completes the shared shutdown with any cleanup failure.</summary>
+    /// <summary>Waits for reserved work and completes shutdown with cleanup errors in result-then-session order.</summary>
     private async Task CloseAsync(TaskCompletionSource completion)
     {
         await gate.WaitAsync().ConfigureAwait(false);
@@ -174,7 +177,12 @@ public abstract class LocalFaceProvider(ProviderDescriptor descriptor) : ILocalF
             else
                 completion.SetResult();
         }
-        catch (Exception ex) { completion.SetException(ex); }
+        catch (Exception sessionReleaseError)
+        {
+            completion.SetException(abandonedReleaseFailure is { } abandonedError
+                ? new AggregateException(abandonedError, sessionReleaseError)
+                : sessionReleaseError);
+        }
         finally { gate.Release(); }
     }
 }

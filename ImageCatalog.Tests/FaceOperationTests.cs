@@ -17,6 +17,9 @@ internal static class FaceOperationTests
     {
         await CheckAdmissionAsync(assert);
         await CheckAbandonedStartupAsync(assert);
+        await CheckCombinedShutdownFailuresAsync(assert);
+        await CheckNullResultsAsync(assert);
+        await CheckSuccessfulSerializationAsync(assert);
         await CheckNativeAsync(directory, assert);
         await CheckDynamicMetadataAsync(assert);
     }
@@ -134,6 +137,110 @@ internal static class FaceOperationTests
             ReferenceEquals(aggregate.InnerExceptions[1], cleanupError) && abandonedValue.Disposals == 1,
             "Cancellation and abandoned-result cleanup failures are both preserved.");
         await combined.DisposeAsync();
+    }
+
+    /// <summary>Verifies both cleanup errors survive shutdown when cancellation abandons a result.</summary>
+    private static async Task CheckCombinedShutdownFailuresAsync(Action<bool, string> assert)
+    {
+        var resultError = new IOException("Synthetic result cleanup failure.");
+        var sessionError = new IOException("Synthetic session cleanup failure.");
+        var session = new Handle(() => throw sessionError);
+        var abandoned = new Handle(() => throw resultError);
+        var provider = new TestProvider(() => Task.FromResult(new ProviderLoad(ProviderStatus.Ready, session)));
+        await provider.InitializeAsync().WaitAsync(Timeout);
+        using var cancellation = new CancellationTokenSource();
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var operation = provider.RunAsync<Handle>(async (_, _) =>
+        {
+            entered.SetResult();
+            await release.Task.WaitAsync(Timeout);
+            return OperationResult<Handle>.Success(abandoned);
+        }, cancellation.Token);
+        await entered.Task.WaitAsync(Timeout);
+        cancellation.Cancel();
+        var shutdown = provider.DisposeAsync().AsTask();
+        var second = provider.DisposeAsync().AsTask();
+        assert(ReferenceEquals(shutdown, second) && !shutdown.IsCompleted && session.Disposals == 0,
+            "Concurrent closers share the same pending result while the cancelled operation owns the session.");
+        release.SetResult();
+        var operationFailure = await FailureAsync(operation) as AggregateException;
+        assert(operationFailure is not null && operationFailure.InnerExceptions is [OperationCanceledException cancelled, var lostResult] &&
+            cancelled.CancellationToken == cancellation.Token && ReferenceEquals(lostResult, resultError),
+            "The operation preserves cancellation and the original result cleanup exception.");
+        var shutdownFailure = await FailureAsync(shutdown) as AggregateException;
+        assert(shutdownFailure is not null && shutdownFailure.InnerExceptions is [var first, var last] &&
+            ReferenceEquals(first, resultError) && ReferenceEquals(last, sessionError) &&
+            ReferenceEquals(shutdownFailure, await FailureAsync(second)) && session.Disposals == 1 && abandoned.Disposals == 1,
+            "Shutdown preserves both original exceptions in cleanup order and releases each resource once.");
+    }
+
+    /// <summary>Rejects null results consistently and verifies that the reservation remains reusable.</summary>
+    private static async Task CheckNullResultsAsync(Action<bool, string> assert)
+    {
+        var session = new Handle();
+        var provider = new TestProvider(() => Task.FromResult(new ProviderLoad(ProviderStatus.Ready, session)));
+        await provider.InitializeAsync().WaitAsync(Timeout);
+        using var cancellation = new CancellationTokenSource();
+        var unexpected = await FailureAsync(provider.RunAsync<string>((_, _) =>
+            ValueTask.FromResult<OperationResult<string>>(null!)));
+        var cancelled = await FailureAsync(provider.RunAsync<string>((_, _) =>
+        {
+            cancellation.Cancel();
+            return ValueTask.FromResult<OperationResult<string>>(null!);
+        }, cancellation.Token));
+        assert(unexpected is InvalidOperationException && cancelled is InvalidOperationException &&
+            unexpected.Message == "The provider callback returned no operation result." &&
+            unexpected.Message == cancelled.Message && provider.Status == ProviderStatus.Ready,
+            "Null callback results are explicit contract violations even when the caller cancels concurrently.");
+        var valid = await provider.RunAsync((_, _) => ValueTask.FromResult(OperationResult<string>.Success("valid"))).WaitAsync(Timeout);
+        await provider.DisposeAsync().AsTask().WaitAsync(Timeout);
+        assert(valid.Value == "valid" && provider.Starts == 1 && session.Disposals == 1,
+            "The violation releases the reservation and does not invalidate the session.");
+    }
+
+    /// <summary>Submits valid work concurrently and measures successful serialized use without assuming FIFO order.</summary>
+    private static async Task CheckSuccessfulSerializationAsync(Action<bool, string> assert)
+    {
+        const int count = 8;
+        var session = new Handle();
+        var provider = new TestProvider(() => Task.FromResult(new ProviderLoad(ProviderStatus.Ready, session)));
+        await provider.InitializeAsync().WaitAsync(Timeout);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var observation = new object();
+        int calls = 0, active = 0, peak = 0;
+        var pending = Enumerable.Range(0, count).Select(index => provider.RunAsync<string>(async (resource, _) =>
+        {
+            lock (observation)
+            {
+                calls++;
+                peak = int.Max(peak, ++active);
+            }
+            try
+            {
+                if (!ReferenceEquals(resource, session)) throw new InvalidOperationException("The initialized session was replaced.");
+                await release.Task.WaitAsync(Timeout);
+                return OperationResult<string>.Success(index.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            }
+            finally
+            {
+                lock (observation) active--;
+            }
+        })).ToArray();
+        try
+        {
+            lock (observation)
+                assert(calls == 1 && active == 1 && pending.All(task => !task.IsCompleted),
+                    "One successful callback is admitted while all the others wait for its reservation.");
+        }
+        finally { release.TrySetResult(); }
+        var results = await Task.WhenAll(pending).WaitAsync(Timeout);
+        assert(calls == count && active == 0 && peak == 1 &&
+            results.Select((result, index) => result.Status == OperationStatus.Success &&
+                result.Value == index.ToString(System.Globalization.CultureInfo.InvariantCulture)).All(valid => valid),
+            "Every successful callback runs exactly once without overlap and keeps its own result.");
+        await provider.DisposeAsync().AsTask().WaitAsync(Timeout);
+        assert(provider.Starts == 1 && session.Disposals == 1, "Successful concurrent submissions share one session and one release.");
     }
 
     /// <summary>Runs an Identity graph and copies results before disposing every native value.</summary>

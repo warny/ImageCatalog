@@ -1215,6 +1215,18 @@ lève une exception et les erreurs inattendues remontent avec leur pile.
 Si le nettoyage d’un résultat abandonné échoue, l’exception agrégée conserve
 l’erreur initiale avant l’erreur de libération. Une erreur de fermeture de la
 session reste observable sur la tâche partagée, indépendamment de l’opération.
+Si le résultat abandonné et la session échouent tous deux à la libération
+durant la fermeture, la tâche partagée agrège les exceptions originales,
+dans l’ordre résultat puis session. Une erreur unique est propagée telle
+quelle. Un résultat nul viole le contrat et lève une
+`InvalidOperationException`, même si l’annulation intervient simultanément.
+La réservation est libérée et le fournisseur reste utilisable s’il n’est
+pas fermé. Un test dédié soumet huit opérations valides concurrentes et
+vérifie leur exécution séparée sur la même session, sans exigence d’ordre FIFO.
+
+`ConfigureAwait(false)` ne déporte pas un callback synchrone. Une future
+intégration WPF doit planifier les callbacks coûteux hors du Dispatcher.
+La fermeture reste explicitement déportée.
 
 Le descripteur conserve la taille exacte et l’empreinte officielle. La
 politique de lecture limite séparément l’allocation avant l’ouverture du
