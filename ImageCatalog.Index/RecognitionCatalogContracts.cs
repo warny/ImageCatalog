@@ -19,4 +19,11 @@ public sealed record RecognitionProcessing(RecognitionProcessingState State, Gui
     long? UpdatedUtc = null, RecognitionFailure? Failure = null);
 
 /// <summary>Reports the outcome of an optimistic, idempotent write.</summary>
-public enum RecognitionWriteResult { Saved, Unchanged, Conflict, Obsolete }
+public enum RecognitionWriteResult
+{
+    Saved,
+    /// <summary>The requested state already exists for the current observation, regardless of the supplied version.</summary>
+    Unchanged,
+    Conflict,
+    Obsolete
+}

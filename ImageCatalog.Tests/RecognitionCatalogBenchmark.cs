@@ -77,7 +77,7 @@ internal static class RecognitionCatalogBenchmark
     }
 
     /// <summary>Seeds one synthetic indexed photo and current occurrence per row using a bounded database fixture.</summary>
-    private static void Seed(SqliteConnection db, Guid root, int count)
+    internal static void Seed(SqliteConnection db, Guid root, int count)
     {
         using var tx = db.BeginTransaction();
         using var cmd = db.CreateCommand();

@@ -1308,12 +1308,22 @@ de personne. Le schéma ne stocke aucun résultat spécialisé.
 La préparation se fait hors transaction. L’écriture vérifie l’identité du
 catalogue, la photographie, sa révision, la détection courante et l’occurrence.
 Un UUID de version permet de comparer l’état lu et évite qu’un jeton antérieur
-à une suppression redevienne valide. Le rejeu exact ne change ni l’horodatage
-ni le jeton et ne valide aucune nouvelle écriture. L’annulation est contrôlée
+à une suppression redevienne valide. Un jeton nul représente une ligne absente,
+sans suivi des générations d’absence. Après la vérification de l’observation,
+`Unchanged` indique que l’état demandé est déjà présent. Ce résultat ne valide
+pas le jeton fourni et ne modifie ni le jeton actuel ni l’horodatage. Un
+changement d’état exige le jeton attendu. Aucun identifiant de requête n’est
+stocké. L’annulation est contrôlée
 avant la validation par le chemin d’écriture habituel. La vérification est
 relationnelle. Elle ne constate une modification externe que si le catalogue
 l’a déjà enregistrée. Un appelant qui traite l’original doit vérifier son
 empreinte source dans son propre parcours.
+
+La recherche d’un descripteur retourne `null` pour une identité inconnue.
+La lecture d’état, l’écriture et la purge lèvent `KeyNotFoundException` si
+l’UUID du fournisseur est inconnu, après un contrôle dans leur transaction.
+`Missing` désigne l’absence d’état pour un fournisseur enregistré et une
+observation courante.
 
 Le nettoyage explicite supprime au plus 1 000 lignes par appel, pour un
 fournisseur. Une purge normale des détections peut retirer les états dépendant

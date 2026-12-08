@@ -31,7 +31,7 @@ public sealed partial class CatalogStore
         }, token, result => result.Changed).Provider;
     }
 
-    /// <summary>Looks up a descriptor by its permanent identity without opening source photographs.</summary>
+    /// <summary>Looks up a descriptor by its permanent identity, returning null when it is unregistered.</summary>
     public RegisteredRecognitionProvider? FindRecognitionProvider(string technicalIdentity)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(technicalIdentity);
@@ -73,17 +73,21 @@ public sealed partial class CatalogStore
             ("$face", Bytes(observation.FaceOccurrenceId)), ("$photo", Bytes(observation.PhotographId)),
             ("$detection", Bytes(observation.DetectionId)), ("$revision", observation.PhotographRevision)) is not null;
 
-    /// <summary>Reads an attempt and derives obsolescence from the same SQLite snapshot.</summary>
+    /// <summary>Reads a registered provider's attempt and derives obsolescence from one SQLite snapshot.</summary>
+    /// <exception cref="KeyNotFoundException">The provider is not registered in this catalog.</exception>
     public RecognitionProcessing ReadRecognitionProcessing(Guid providerId, RecognitionObservation observation)
     {
         ArgumentNullException.ThrowIfNull(observation);
         using var db = Connect(readOnly: true);
         using var tx = db.BeginTransaction(deferred: true);
+        RequireRecognitionProvider(db, tx, providerId);
         if (!IsCurrentRecognition(db, tx, observation)) return new(RecognitionProcessingState.Obsolete);
         return ReadRecognitionProcessing(db, tx, providerId, observation);
     }
 
-    /// <summary>Publishes a prepared technical attempt only if its observation and expected version still match.</summary>
+    /// <summary>Publishes a prepared attempt only for a current observation and a matching version when changing state.</summary>
+    /// <remarks>An equivalent state returns Unchanged without validating the expected version.</remarks>
+    /// <exception cref="KeyNotFoundException">The provider is not registered in this catalog.</exception>
     public RecognitionWriteResult RecordRecognitionProcessing(Guid providerId, RecognitionObservation observation,
         Guid? expectedVersion, RecognitionFailure? failure = null, CancellationToken token = default)
     {
@@ -92,6 +96,7 @@ public sealed partial class CatalogStore
         var state = failure.HasValue ? RecognitionProcessingState.RetryableFailure : RecognitionProcessingState.Completed;
         return Write((db, tx) =>
         {
+            RequireRecognitionProvider(db, tx, providerId);
             if (!IsCurrentRecognition(db, tx, observation)) return RecognitionWriteResult.Obsolete;
             var current = ReadRecognitionProcessing(db, tx, providerId, observation);
             if (current.State == state && current.Failure == failure) return RecognitionWriteResult.Unchanged;
@@ -123,14 +128,27 @@ public sealed partial class CatalogStore
                 Id((byte[])row[0]), row.GetInt64(4), row.IsDBNull(3) ? null : (RecognitionFailure)row.GetInt32(3));
     }
 
-    /// <summary>Purges at most one requested batch of a provider's technical rows without touching business data.</summary>
+    /// <summary>Rejects an unknown provider inside the same transaction as the technical operation.</summary>
+    private static void RequireRecognitionProvider(SqliteConnection db, SqliteTransaction tx, Guid providerId)
+    {
+        if (Scalar(db, tx, "SELECT 1 FROM RecognitionProvider WHERE RecognitionProviderId=$provider",
+            ("$provider", Bytes(providerId))) is null)
+            throw new KeyNotFoundException("Fournisseur technique non enregistré dans le catalogue.");
+    }
+
+    /// <summary>Purges at most one requested batch of a registered provider's technical rows.</summary>
+    /// <exception cref="KeyNotFoundException">The provider is not registered in this catalog.</exception>
     public int PruneRecognitionProcessing(Guid providerId, int limit, CancellationToken token = default)
     {
         if (limit is < 1 or > 1000) throw new ArgumentOutOfRangeException(nameof(limit));
-        return Write((db, tx) => Execute(db, tx, """
-            DELETE FROM RecognitionProcessing WHERE RecognitionProviderId=$provider AND FaceOccurrenceId IN (
-                SELECT FaceOccurrenceId FROM RecognitionProcessing WHERE RecognitionProviderId=$provider
-                ORDER BY FaceOccurrenceId LIMIT $limit)
-            """, ("$provider", Bytes(providerId)), ("$limit", limit)), token, deleted => deleted != 0);
+        return Write((db, tx) =>
+        {
+            RequireRecognitionProvider(db, tx, providerId);
+            return Execute(db, tx, """
+                DELETE FROM RecognitionProcessing WHERE RecognitionProviderId=$provider AND FaceOccurrenceId IN (
+                    SELECT FaceOccurrenceId FROM RecognitionProcessing WHERE RecognitionProviderId=$provider
+                    ORDER BY FaceOccurrenceId LIMIT $limit)
+                """, ("$provider", Bytes(providerId)), ("$limit", limit));
+        }, token, deleted => deleted != 0);
     }
 }

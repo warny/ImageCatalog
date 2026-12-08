@@ -73,6 +73,8 @@ internal static class RecognitionCatalogTests
             }
         }
         CheckMigrationFailures(folder, assert);
+        await CheckBusinessInvalidationAsync(folder, assert);
+        CheckCleanupBoundary(folder, assert);
     }
 
     /// <summary>Checks two independent connections, causal versioning and selective cleanup.</summary>
@@ -93,7 +95,27 @@ internal static class RecognitionCatalogTests
         assert(observation.PhotographId == photo && store.ReadRecognitionProcessing(id, observation).State == RecognitionProcessingState.Missing,
             "An unprocessed current occurrence has no persistent state.");
         Reject<ArgumentOutOfRangeException>(() => store.RecordRecognitionProcessing(id, observation, null, (RecognitionFailure)99));
-        Reject<SqliteException>(() => store.RecordRecognitionProcessing(Guid.NewGuid(), observation, null));
+        Guid unknown = Guid.NewGuid();
+        long beforeUnknown = store.WriteCount;
+        assert(store.FindRecognitionProvider("unknown") is null, "Unknown identity lookup returns no provider.");
+        Reject<KeyNotFoundException>(() => store.ReadRecognitionProcessing(unknown, observation));
+        Reject<KeyNotFoundException>(() => store.RecordRecognitionProcessing(unknown, observation, null));
+        Reject<KeyNotFoundException>(() => store.PruneRecognitionProcessing(unknown, 1));
+        assert(store.WriteCount == beforeUnknown, "Unknown providers are rejected by all technical operations without a commit.");
+        using (var db = Connect(store.Path))
+        {
+            try
+            {
+                Execute(db, $"""
+                    INSERT INTO RecognitionProcessing VALUES({SqlId(unknown)},{SqlId(face)},randomblob(16),0,1,NULL,1)
+                    """);
+                assert(false, "SQLite must reject direct attempts with an unknown provider.");
+            }
+            catch (SqliteException ex)
+            {
+                assert(ex.SqliteExtendedErrorCode == 787, "The raw write is still protected by the provider foreign key.");
+            }
+        }
         Reject<ArgumentOutOfRangeException>(() => store.PruneRecognitionProcessing(id, 1001));
         using var cancelled = new CancellationTokenSource();
         cancelled.Cancel();
@@ -108,9 +130,19 @@ internal static class RecognitionCatalogTests
             other.RecordRecognitionProcessing(id, observation, null, RecognitionFailure.OperationFailed) == RecognitionWriteResult.Unchanged &&
             other.ReadRecognitionProcessing(id, observation) == failed && other.WriteCount == writes,
             "Replay preserves the existing timestamp and version and publishes no write.");
-        assert(other.RecordRecognitionProcessing(id, observation, null) == RecognitionWriteResult.Conflict &&
-            other.RecordRecognitionProcessing(id, observation, failed.VersionId) == RecognitionWriteResult.Saved,
+        assert(other.RecordRecognitionProcessing(id, observation, null) == RecognitionWriteResult.Conflict,
             "An independent writer needs the matching prior version to replace the state.");
+        var shared = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var equivalent = new[] { store, other }.Select(connection => Task.Run(async () =>
+        {
+            await shared.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            return connection.RecordRecognitionProcessing(id, observation, failed.VersionId);
+        })).ToArray();
+        shared.SetResult();
+        var equivalentResults = await Task.WhenAll(equivalent).WaitAsync(TimeSpan.FromSeconds(10));
+        assert(equivalentResults.Count(result => result == RecognitionWriteResult.Saved) == 1 &&
+            equivalentResults.Count(result => result == RecognitionWriteResult.Unchanged) == 1,
+            "Two writes targeting the same state produce one commit and one equivalent result.");
         var firstCompletion = store.ReadRecognitionProcessing(id, observation);
         var start = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var competitors = new[] { store, other }.Select((connection, index) => Task.Run(async () =>
@@ -124,6 +156,15 @@ internal static class RecognitionCatalogTests
         assert(outcomes.Count(result => result == RecognitionWriteResult.Saved) == 1 &&
             outcomes.Count(result => result == RecognitionWriteResult.Conflict) == 1,
             "Two writes with the same prior version admit exactly one conflicting replacement.");
+        var intermediate = other.ReadRecognitionProcessing(id, observation);
+        assert(other.RecordRecognitionProcessing(id, observation, intermediate.VersionId) == RecognitionWriteResult.Saved,
+            "The state can return to a previous value using the current token.");
+        var returned = store.ReadRecognitionProcessing(id, observation);
+        assert(returned.VersionId != firstCompletion.VersionId &&
+            store.RecordRecognitionProcessing(id, observation, failed.VersionId) == RecognitionWriteResult.Unchanged &&
+            store.ReadRecognitionProcessing(id, observation) == returned &&
+            store.RecordRecognitionProcessing(id, observation, failed.VersionId, RecognitionFailure.OperationFailed) == RecognitionWriteResult.Conflict,
+            "An old token may observe an equivalent state but never changes the new version or its timestamp.");
         string backupPath = Path.ChangeExtension(store.Path, ".backup.imc");
         store.BackupTo(backupPath);
         var restored = CatalogStore.Restore(backupPath, Path.ChangeExtension(store.Path, ".restored.imc"));
@@ -134,7 +175,7 @@ internal static class RecognitionCatalogTests
         var latest = other.ObserveRecognition(face)!;
         assert(store.ReadRecognitionProcessing(id, observation).State == RecognitionProcessingState.Obsolete &&
             store.ReadRecognitionProcessing(id, latest).State == RecognitionProcessingState.Obsolete &&
-            store.RecordRecognitionProcessing(id, observation, firstCompletion.VersionId) == RecognitionWriteResult.Obsolete,
+            store.RecordRecognitionProcessing(id, observation, returned.VersionId) == RecognitionWriteResult.Obsolete,
             "A new photo revision makes prior state obsolete and refuses deferred publication.");
         var competing = other.RegisterRecognitionProvider(new("fixture", "2", "model", Descriptor.Sha256, 100, 1));
         assert(other.RecordRecognitionProcessing(competing.RecognitionProviderId, latest, null) == RecognitionWriteResult.Saved &&
@@ -143,6 +184,138 @@ internal static class RecognitionCatalogTests
             (await store.ReadAsync(photo, default)).Single().PersonAssociationId == association && notifications == 0,
             "Scoped cleanup retains other providers, confirmed links and quiet UI notifications.");
     }
+
+    /// <summary>Uses the supported catalog APIs to invalidate observations and exercise protected history.</summary>
+    private static async Task CheckBusinessInvalidationAsync(string parent, Action<bool, string> assert)
+    {
+        string folder = Directory.CreateDirectory(Path.Combine(parent, "business")).FullName;
+        string original = Path.Combine(folder, "original.jpg");
+        string moved = Path.Combine(folder, "moved.jpg");
+        using var picture = new MagickImage(MagickColors.White, 20, 20);
+        picture.Write(original);
+        var store = CatalogStore.Create(Path.Combine(folder, "business.imc"));
+        var root = store.GetOrAddRoot(folder);
+        await new CatalogIndexer(store, root).RunAsync([original], default);
+        Guid photo = store.FindPhotographId(original)!.Value;
+        var provider = store.RegisterRecognitionProvider(Descriptor).RecognitionProviderId;
+        var second = store.RegisterRecognitionProvider(new("alternative", "1", "model", Descriptor.Sha256, 100, 1)).RecognitionProviderId;
+        var geometry = new DetectedFace(new(.1f, .1f, .5f, .5f), .8f);
+
+        RecognitionObservation DetectAndRecord(string file)
+        {
+            var detection = PhotoFaceDetection.FromInference(file, SourceStamp.Read(file), 20, 20, "fixture", [geometry]);
+            var face = store.ImportDetection(photo, detection).Single().FaceOccurrenceId;
+            var observation = store.ObserveRecognition(face)!;
+            assert(store.RecordRecognitionProcessing(provider, observation, null) == RecognitionWriteResult.Saved &&
+                store.RecordRecognitionProcessing(second, observation, null) == RecognitionWriteResult.Saved,
+                "Both providers record their state before the next detection is published.");
+            return observation;
+        }
+
+        var eligible = DetectAndRecord(original);
+        var protectedFace = DetectAndRecord(original);
+        Guid person = store.CreatePersonWithFaces("Protégé", [protectedFace.FaceOccurrenceId]);
+        byte[] portrait = picture.ToByteArray(MagickFormat.Png);
+        store.SavePortraits([(protectedFace.FaceOccurrenceId, portrait)]);
+        var current = DetectAndRecord(original);
+        foreach (var invalid in new[] { eligible, current with { CatalogId = CatalogStore.Create(Path.Combine(folder, "other.imc")).CatalogId },
+            current with { PhotographId = Guid.NewGuid() }, current with { DetectionId = Guid.NewGuid() } })
+        {
+            assert(store.ReadRecognitionProcessing(provider, invalid).State == RecognitionProcessingState.Obsolete &&
+                store.RecordRecognitionProcessing(provider, invalid, null) == RecognitionWriteResult.Obsolete,
+                "Detection replacement and incompatible catalog, photo or detection IDs prevent publication.");
+        }
+
+        assert(store.PruneDetections() is { Detections: 1, Occurrences: 1 }, "Only the unprotected historical detection is eligible.");
+        using (var db = Connect(store.Path))
+        {
+            assert(CountAttempts(db, eligible.FaceOccurrenceId) == 0 &&
+                (long)Scalar(db, $"SELECT count(*) FROM FaceOccurrence WHERE FaceOccurrenceId={SqlId(eligible.FaceOccurrenceId)}")! == 0 &&
+                CountAttempts(db, protectedFace.FaceOccurrenceId) == 2 && CountAttempts(db, current.FaceOccurrenceId) == 2 &&
+                (long)Scalar(db, "SELECT count(*) FROM RecognitionProvider")! == 2,
+                "Pruning the eligible occurrence cascades to both providers and retains protected and current states.");
+        }
+        assert(store.PruneRecognitionProcessing(provider, 1000) == 2 &&
+            store.ReadRecognitionProcessing(second, current).State == RecognitionProcessingState.Completed &&
+            store.ListPeople().Single().PersonId == person &&
+            (await store.ReadAsync(photo, default)).Single().FaceOccurrenceId == protectedFace.FaceOccurrenceId.ToString("N") &&
+            store.GetPortrait(protectedFace.FaceOccurrenceId)!.Png.SequenceEqual(portrait) &&
+            store.ListOccurrences(new()).Count == 2,
+            "An explicit technical purge leaves all protected business data and the other provider intact.");
+
+        var oldVersion = store.ReadRecognitionProcessing(second, current).VersionId;
+        assert(store.PruneRecognitionProcessing(second, 1000) == 2 &&
+            store.RecordRecognitionProcessing(second, current, null) == RecognitionWriteResult.Saved &&
+            store.ReadRecognitionProcessing(second, current).VersionId != oldVersion &&
+            store.RecordRecognitionProcessing(second, current, oldVersion, RecognitionFailure.OperationFailed) == RecognitionWriteResult.Conflict,
+            "Deletion and recreation rotate the version and reject a stale token that would change the state.");
+
+        await store.HashOriginalAsync(root, original, default);
+        store.MovePhotograph(photo, root, "moved.jpg");
+        assert(store.ObserveRecognition(current.FaceOccurrenceId) is null &&
+            store.ListOccurrences(new(Current: true, VerificationPending: true)).Single().FaceOccurrenceId == current.FaceOccurrenceId &&
+            store.RecordRecognitionProcessing(second, current, null) == RecognitionWriteResult.Obsolete,
+            "Pending source continuity temporarily blocks technical publication while retaining current geometry.");
+        File.Move(original, moved);
+        var indexer = new CatalogIndexer(store, root, detectorIdentity: "fixture");
+        assert((await indexer.RunAsync([moved], default)).Errors == 0, "The moved photo is indexed without errors.");
+        var verified = store.ObserveRecognition(current.FaceOccurrenceId)!;
+        assert(verified != current && store.ReadRecognitionProcessing(second, verified).State == RecognitionProcessingState.Obsolete,
+            "Continuity verification produces a fresh observation and does not restore an outdated technical state.");
+
+        using var replacement = new MagickImage(MagickColors.Black, 20, 20);
+        replacement.Write(moved);
+        File.SetLastWriteTimeUtc(moved, File.GetLastWriteTimeUtc(moved).AddMinutes(1));
+        await indexer.RunAsync([moved], default);
+        assert(store.ObserveRecognition(verified.FaceOccurrenceId) is null &&
+            store.RecordRecognitionProcessing(second, verified, null) == RecognitionWriteResult.Obsolete,
+            "Reindexing modified pixels invalidates the previously verified occurrence.");
+        var fresh = DetectAndRecord(moved);
+        assert(fresh.FaceOccurrenceId != verified.FaceOccurrenceId &&
+            store.ReadRecognitionProcessing(second, fresh).State == RecognitionProcessingState.Completed,
+            "A new current detection can publish a fresh technical state.");
+    }
+
+    /// <summary>Seeds more technical rows than a purge may remove, without creating original or XMP files.</summary>
+    private static void CheckCleanupBoundary(string folder, Action<bool, string> assert)
+    {
+        string work = Directory.CreateDirectory(Path.Combine(folder, "cleanup")).FullName;
+        var store = CatalogStore.Create(Path.Combine(work, "bounded.imc"));
+        var root = store.GetOrAddRoot(work);
+        Guid first = store.RegisterRecognitionProvider(Descriptor).RecognitionProviderId;
+        Guid second = store.RegisterRecognitionProvider(new("alternative", "1", "model", Descriptor.Sha256, 100, 1)).RecognitionProviderId;
+        using var db = Connect(store.Path);
+        RecognitionCatalogBenchmark.Seed(db, root.StorageRootId, 1001);
+        Execute(db, $"""
+            INSERT INTO RecognitionProcessing SELECT {SqlId(first)},FaceOccurrenceId,randomblob(16),0,1,NULL,1 FROM FaceOccurrence;
+            INSERT INTO RecognitionProcessing SELECT {SqlId(second)},FaceOccurrenceId,randomblob(16),0,1,NULL,1
+                FROM FaceOccurrence ORDER BY FaceOccurrenceId LIMIT 3
+            """);
+        int notifications = 0;
+        store.PeopleChanged += _ => notifications++;
+        store.FaceRegionsChanged += _ => notifications++;
+        Reject<ArgumentOutOfRangeException>(() => store.PruneRecognitionProcessing(first, 0));
+        Reject<ArgumentOutOfRangeException>(() => store.PruneRecognitionProcessing(first, 1001));
+        var before = store.WriteCount;
+        assert(store.PruneRecognitionProcessing(first, 1000) == 1000 &&
+            store.PruneRecognitionProcessing(first, 1000) == 1 &&
+            store.PruneRecognitionProcessing(first, 1000) == 0 && store.WriteCount == before + 2,
+            "The purge observes its upper bound and the empty pass does not commit.");
+        assert((long)Scalar(db, $"SELECT count(*) FROM RecognitionProcessing WHERE RecognitionProviderId={SqlId(second)}")! == 3 &&
+            (long)Scalar(db, "SELECT count(*) FROM RecognitionProvider")! == 2 &&
+            (long)Scalar(db, "SELECT count(*) FROM Photograph")! == 1001 &&
+            (long)Scalar(db, "SELECT count(*) FROM FaceOccurrence")! == 1001 &&
+            Directory.GetFiles(work, "*.xmp").Length == 0 && notifications == 0,
+            "The purge preserves every business row and other provider state with no source files or gallery notifications.");
+        assert(store.PruneRecognitionProcessing(second, 1) == 1, "The lower valid batch size removes exactly one row.");
+    }
+
+    /// <summary>Counts technical states of a fixture occurrence directly, including historical data.</summary>
+    private static long CountAttempts(SqliteConnection db, Guid face) =>
+        (long)Scalar(db, $"SELECT count(*) FROM RecognitionProcessing WHERE FaceOccurrenceId={SqlId(face)}")!;
+
+    /// <summary>Formats a generated fixture UUID as a network-order SQL blob literal.</summary>
+    private static string SqlId(Guid value) => $"x'{Convert.ToHexString(value.ToByteArray(bigEndian: true))}'";
 
     /// <summary>Forces deterministic backup and late upgrade failures and rejects incompatible v8 DDL.</summary>
     private static void CheckMigrationFailures(string folder, Action<bool, string> assert)

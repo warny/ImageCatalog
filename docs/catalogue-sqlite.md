@@ -416,8 +416,15 @@ accélère la suppression de ses dépendances techniques.
 
 La révision de photographie est volontairement conservatrice. Un changement
 de révision peut invalider un état même si les pixels n’ont pas changé.
-L’idempotence et la comparaison de la version sont vérifiées dans la
-transaction, après la vérification de l’observation. Les états obsolètes
+La lecture d’état, l’écriture et la purge vérifient le fournisseur dans la
+même transaction. Un UUID inconnu lève `KeyNotFoundException`. La recherche
+d’un descripteur par identité technique retourne simplement `null`.
+
+L’écriture vérifie l’observation avant l’idempotence. `Unchanged` signifie
+qu’un état équivalent est déjà présent pour cette observation, même si le
+jeton fourni est ancien. Une mutation exige le jeton courant. Le jeton nul
+désigne l’absence d’une ligne actuelle, sans suivi des absences successives.
+Les requêtes ne possèdent pas d’identifiant persistant. Les états obsolètes
 restent consultables lorsqu’une observation courante désigne la même occurrence.
 Un traitement historique ne protège pas de lui-même une occurrence contre
 le nettoyage métier. Une suppression technique n’a aucun chemin de cascade
@@ -448,3 +455,9 @@ commit supplémentaire pour les rejeux, qui gardent chacun une transaction
 de vérification. La première mesure inclut le démarrage du processus de test
 et la machine partageait sa charge avec des publications. Ces chiffres
 ne décrivent aucun traitement de reconnaissance.
+
+Les écritures et les rejeux utilisent une connexion et une transaction par
+appel. Une future intégration incrémentale R3 pourra regrouper les écritures,
+avec vérification individuelle de l’observation et de la version et contrôle
+de l’annulation avant commit. La stabilisation F6 conserve l’API unitaire
+en attendant un appelant qui justifie ce regroupement.
