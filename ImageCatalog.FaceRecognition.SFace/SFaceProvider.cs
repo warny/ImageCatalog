@@ -26,19 +26,33 @@ public sealed class SFaceProvider(string? path = null, string? baseDirectory = n
     {
         var (status, bytes) = await VerifiedModel.ReadAsync(path, baseDirectory, Descriptor, cancellationToken, ModelReadPolicy.Default).ConfigureAwait(false);
         return bytes is null ? new(status) :
-            await Task.Run(() => OpenSession(bytes), cancellationToken).ConfigureAwait(false);
+            await Task.Run(() => OpenSession(bytes, validateSignature: true), cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>Uses the CPU default and sanitizes native installation or model errors.</summary>
-    internal static ProviderLoad OpenSession(byte[] bytes)
+    internal static ProviderLoad OpenSession(byte[] bytes, bool validateSignature = false)
     {
         try
         {
             using var options = new SessionOptions();
             options.IntraOpNumThreads = 1;
             options.InterOpNumThreads = 1;
-            try { return new(ProviderStatus.Ready, new InferenceSession(bytes, options)); }
+            InferenceSession session;
+            try { session = new InferenceSession(bytes, options); }
             catch (OnnxRuntimeException) { return new(ProviderStatus.IncompatibleModel); }
+
+            bool accepted = false;
+            try
+            {
+                if (validateSignature && !new ModelMetadata(session).IsSFaceCompatible)
+                    return new(ProviderStatus.IncompatibleSignature);
+                accepted = true;
+                return new(ProviderStatus.Ready, session);
+            }
+            finally
+            {
+                if (!accepted) session.Dispose();
+            }
         }
         catch (OnnxRuntimeException) { return new(ProviderStatus.NativeUnavailable); }
         catch (Exception ex) when (ex is DllNotFoundException or BadImageFormatException or

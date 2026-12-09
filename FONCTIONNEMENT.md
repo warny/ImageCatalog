@@ -1342,3 +1342,43 @@ moteur et 378 vérifications WPF portables. Les tests WPF natifs compilent.
 Les trois publications x64 conservent YuNet à l’empreinte officielle et
 ONNX Runtime CPU 1.23.2. Elles n’incluent ni l’adaptateur SFace ni ses poids.
 L’exécution native Windows reste à vérifier.
+
+## Validation technique SFace R3a
+
+Après vérification de la taille et du SHA-256, l’adaptateur ouvre une session
+ONNX Runtime CPU 1.23.2. Avant de publier la session, il contrôle les ports
+exécutables exposés par ONNX Runtime. Le contrat attendu comporte une seule
+entrée tensorielle float32 `data` de forme statique `[1, 3, 112, 112]` et
+une seule sortie tensorielle float32 `fc1` de forme statique `[1, 128]`.
+Une dimension dynamique ou symbolique est refusée par ce contrat. Les
+initialiseurs à surcharge éventuelle exposés séparément par ONNX Runtime ne
+sont pas des entrées obligatoires. Un graphe illisible et une signature
+incompatible sont distingués. Une session rejetée est libérée avant le retour.
+
+Le diagnostic local vérifie l’intégrité, ouvre la session et lit les
+métadonnées détachées via `ExecuteAsync`. Il indique la version native si le
+runtime a pu être consulté, la compatibilité, les durées d’initialisation
+(lecture, empreinte et ouverture) et de fermeture, ainsi que les variations
+de mémoire du processus. Les tests ordinaires utilisent des graphes
+synthétiques à sortie constante et les tests de cycle de vie R2a. L’inspection
+du fichier officiel reste optionnelle. Voir les [sources et le diagnostic
+hors ligne](ImageCatalog.FaceRecognition.SFace/Models/SOURCES.md).
+
+Les dimensions `PhotoFaceDetection.Width/Height` décrivent le repère complet
+après orientation EXIF, en pixels. Les rectangles et points utilisent ce
+repère ramené à `[0, 1]`, avec origine en haut à gauche. Les cinq points
+facultatifs sont ordonnés selon le côté anatomique du sujet. L’origine
+(Inference, Xmp, Catalog), le détecteur, la version d’inférence et la
+dépendance XMP décrivent la provenance du résultat. Une géométrie restaurée
+peut être dépourvue de points ou reposer sur un XMP dont la fraîcheur doit
+être contrôlée. Les portraits PNG WPF sont des recadrages d’affichage bornés
+à 256 pixels, sans l’alignement requis par le prétraitement d’OpenCV. Le
+chemin peut changer. Le stamp rattache le résultat au fichier observé, et
+SQLite suit la continuité avec la version de contenu et, lorsque requise, une
+preuve vérifiée. L’identifiant d’occurrence est opaque et persistant pour
+cette occurrence. Une nouvelle inférence génère de nouveaux identifiants.
+Les identifiants du catalogue et d’occurrence servent à référencer les
+résultats, associations et portraits.
+
+L’audit [G1 à G3 pour R3b](docs/catalogue-sqlite.md#préparation-de-r3b)
+précise l’invalidation, la purge concurrente et les accès SQLite groupés.

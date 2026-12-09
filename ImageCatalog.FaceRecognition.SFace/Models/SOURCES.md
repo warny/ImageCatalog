@@ -27,3 +27,28 @@ dotnet run --project ImageCatalog.Tests -c Release -- --verify-local-sface /path
 The check prints the load status and, on success, the names, kinds, element types, declared dimensions and symbolic dimensions exposed by the opened graph. Negative dimensions correspond to unknown sizes. The working-set delta is process-wide. The exit codes are 0 for successful inspection, 2 for missing configuration or file, 3 for an incompatible graph and 1 for other expected failures. No inference is performed. No official weights were supplied for the R2a verification.
 
 References reviewed for this change include the [OpenCV Zoo reference wrapper](https://github.com/opencv/opencv_zoo/blob/main/models/face_recognition_sface/sface.py), the [OpenCV DNN face tutorial](https://docs.opencv.org/4.x/d0/dd4/tutorial_dnn_face.html), the [ONNX Runtime C# tutorial](https://onnxruntime.ai/docs/tutorials/csharp/basic_csharp.html) and version 1.23.2 of [InferenceSession](https://github.com/microsoft/onnxruntime/blob/v1.23.2/csharp/src/Microsoft.ML.OnnxRuntime/InferenceSession.shared.cs), [OrtValue](https://github.com/microsoft/onnxruntime/blob/v1.23.2/csharp/src/Microsoft.ML.OnnxRuntime/OrtValue.shared.cs) and [RunOptions](https://github.com/microsoft/onnxruntime/blob/v1.23.2/csharp/src/Microsoft.ML.OnnxRuntime/RunOptions.shared.cs). The inspected API provides `RunOptions.Terminate`. R2a keeps the reservation until the synchronous native call returns and does not rely on early native termination.
+
+### R3a compatibility contract
+
+The [OpenCV reference implementation](https://github.com/opencv/opencv/blob/4.x/modules/objdetect/src/face_recognize.cpp)
+aligns the image to 112 × 112 and creates a three-channel blob with channel
+swapping before calling the DNN. The Zoo wrapper uses the alignment path when
+landmarks are present. These sources document preprocessing. They do not
+establish the ONNX port names, types or all dimension values.
+
+The adapter expects a single required float32 tensor `data` with shape
+`[1,3,112,112]` and a single float32 tensor `fc1` with shape `[1,128]`.
+It rejects symbolic or otherwise unknown dimensions under this fixed-shape
+contract and lets the ONNX Runtime CPU session loader check graph compatibility.
+The metadata check covers session availability and signatures without running
+inference. Synthetic graph tests verify enforcement of the expected
+signature. Direct observation of the pinned graph requires the owner-supplied
+file, which was unavailable for this change.
+
+The diagnostic JSON distinguishes integrity, signature compatibility, runtime
+version when obtainable, initialization and shutdown times, process working-set
+and managed-heap deltas, and exit code. Initialization includes reading and
+hashing the model. The memory deltas are process-wide snapshots across the
+diagnostic, not peak or per-session measurements. Exit code 3 also covers an
+opened graph with incompatible ports. A close failure returns 1 and reports
+only the exception type.

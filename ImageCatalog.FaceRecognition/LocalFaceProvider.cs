@@ -130,7 +130,7 @@ public abstract class LocalFaceProvider(ProviderDescriptor descriptor) : ILocalF
             ProviderStatus.NotConfigured or ProviderStatus.InvalidPath or ProviderStatus.Missing or
                 ProviderStatus.AccessDenied or ProviderStatus.WrongSize or ProviderStatus.Truncated or
                 ProviderStatus.Changed or ProviderStatus.WrongHash or ProviderStatus.ReadError or
-                ProviderStatus.IncompatibleModel or ProviderStatus.NativeUnavailable => load.Resource is null,
+                ProviderStatus.IncompatibleModel or ProviderStatus.IncompatibleSignature or ProviderStatus.NativeUnavailable => load.Resource is null,
             _ => false
         };
         if (!valid) throw new InvalidOperationException("Inconsistent provider load result.");

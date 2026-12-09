@@ -33,6 +33,11 @@ public sealed class ModelMetadata
         Outputs = Array.AsReadOnly(session.OutputMetadata.Select(pair => new ModelPort(pair.Key, pair.Value)).ToArray());
     }
 
+    /// <summary>Checks the pinned graph contract for one fixed-size image and one fixed-size output.</summary>
+    public bool IsSFaceCompatible =>
+        Inputs is [{ Name: "data", Kind: "ONNX_TYPE_TENSOR", ElementType: "Float", Dimensions: [1, 3, 112, 112] }] &&
+        Outputs is [{ Name: "fc1", Kind: "ONNX_TYPE_TENSOR", ElementType: "Float", Dimensions: [1, 128] }];
+
     public IReadOnlyList<ModelPort> Inputs { get; }
     public IReadOnlyList<ModelPort> Outputs { get; }
 }
