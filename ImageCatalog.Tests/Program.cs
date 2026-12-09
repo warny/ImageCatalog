@@ -13,28 +13,9 @@ using ImageCatalog.Formats;
 using ImageCatalog.Ollama;
 using ImageMagick;
 
-if (args is ["--verify-local-sface", var sfacePath])
+if (args is ["--verify-local-sface", _] or ["--verify-local-sface", _, "--warnings"])
 {
-    await using var provider = new ImageCatalog.FaceRecognition.SFace.SFaceProvider(sfacePath);
-    var timer = System.Diagnostics.Stopwatch.StartNew();
-    long initialMemory = Environment.WorkingSet;
-    var result = await provider.InitializeAsync();
-    var initializationMs = timer.Elapsed.TotalMilliseconds;
-    var metadata = result == ImageCatalog.FaceRecognition.ProviderStatus.Ready ? await provider.ReadMetadataAsync() : null;
-    Console.WriteLine(JsonSerializer.Serialize(new
-    {
-        Status = result.ToString(),
-        MetadataStatus = metadata?.Status.ToString(),
-        Metadata = metadata?.Value,
-        InitializationMilliseconds = initializationMs,
-        WorkingSetDeltaBytes = Environment.WorkingSet - initialMemory
-    }));
-    Environment.ExitCode = metadata?.Value is not null ? 0 : result switch
-    {
-        ImageCatalog.FaceRecognition.ProviderStatus.NotConfigured or ImageCatalog.FaceRecognition.ProviderStatus.Missing => 2,
-        ImageCatalog.FaceRecognition.ProviderStatus.IncompatibleModel => 3,
-        _ => 1
-    };
+    Environment.ExitCode = await ImageCatalog.Tests.SFaceDiagnostic.RunAsync(args[1], warnings: args.Length == 3);
     return;
 }
 

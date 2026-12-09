@@ -45,7 +45,7 @@ public sealed record ProviderDescriptor
 public enum ProviderStatus
 {
     NotConfigured, NotInitialized, Ready, InvalidPath, Missing, AccessDenied, WrongSize,
-    Truncated, Changed, WrongHash, ReadError, IncompatibleModel, NativeUnavailable, Closed
+    Truncated, Changed, WrongHash, ReadError, IncompatibleModel, NativeUnavailable, Closed, IncompatibleSignature
 }
 
 /// <summary>Provides explicit, retryable initialization and owns all native resources until disposal.</summary>

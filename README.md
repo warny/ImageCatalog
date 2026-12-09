@@ -251,3 +251,7 @@ pour les photos de différentes racines.
 L’infrastructure locale de reconnaissance inclut un adaptateur SFace facultatif.
 R2a permet d’inspecter hors ligne les signatures du modèle fourni. Consultez la
 [référence du modèle et la vérification hors ligne](ImageCatalog.FaceRecognition.SFace/Models/SOURCES.md).
+Le diagnostic hors ligne R3a vérifie aussi la signature ONNX attendue sur le
+runtime CPU. Le fichier officiel doit être fourni localement par le propriétaire.
+Le diagnostic utilise le niveau ONNX Error par défaut. Ajouter `--warnings`
+pour comparer les temps de création de session avec les avertissements natifs.

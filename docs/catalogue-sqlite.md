@@ -461,3 +461,43 @@ appel. Une future intégration incrémentale R3 pourra regrouper les écritures,
 avec vérification individuelle de l’observation et de la version et contrôle
 de l’annulation avant commit. La stabilisation F6 conserve l’API unitaire
 en attendant un appelant qui justifie ce regroupement.
+
+### Préparation de R3b
+
+**G1 — Invalidation.** La révision relationnelle `Photograph.Revision`
+protège l’observation concurrente. Elle peut évoluer pour un nouveau titre,
+une description, des mots-clés, des informations de disponibilité ou
+l’enregistrement d’une empreinte, sans changement de pixels. La
+`ContentVersion` suit la continuité de l’original, y compris les déplacements
+vérifiés, sous réserve de la fiabilité des stamps et de la vérification en
+attente. Une modification du XMP qui remplace la détection courante peut
+invalider la géométrie sans changer les pixels. Pour R3b, distinguer la
+fraîcheur d’un résultat (version de contenu, détection et occurrence
+courantes, identité du fournisseur) de la publication d’un travail en cours.
+Maintenir à la publication la révision observée, la vérification de
+continuité et le jeton d’état, même si une sélection plus précise permet
+ultérieurement de réutiliser un résultat après une modification éditoriale.
+
+**G2 — Purge concurrente.** Un travail ayant observé un jeton supprimé échoue
+au contrôle actuel si son écriture change l’état. Le cas d’un travail qui a
+observé l’absence est ambigu, car l’absence demeure représentée par un jeton
+nul après la purge. Si « purger » doit empêcher toute publication issue de
+travaux démarrés avant la purge, une génération de traitement durable par
+fournisseur, observée à la sélection et comparée à la publication dans la
+transaction, couvrirait aussi plusieurs processus et le cas absent. Une
+exclusion autour de toute l’opération ne suffit que si tous les producteurs
+et toutes les purges partagent le même verrou. Éviter les tombstones par
+occurrence tant que la génération couvre le besoin. La sémantique actuelle
+de R2b reste en vigueur.
+
+**G3 — Accès groupés.** Sélectionner par photographie ou par page bornée
+avec un ordre stable et un curseur, en joignant `Photograph`, la détection
+courante, ses occurrences et l’état du fournisseur en jointure externe.
+Renvoyer observation, statut, diagnostic et jeton. Exclure les continuités
+en attente et distinguer l’absence de l’état obsolète. Matérialiser puis
+fermer la transaction avant toute lecture NAS ou opération native. Une
+publication par lot borné peut mutualiser la connexion et la transaction
+tout en contrôlant chaque observation et chaque jeton, en renvoyant le
+résultat individuel des conflits et en annulant le lot sur erreur SQLite
+ou annulation avant commit. Préserver l’idempotence et mesurer les plans
+d’exécution avant d’introduire un index. R3a conserve le schéma v8.

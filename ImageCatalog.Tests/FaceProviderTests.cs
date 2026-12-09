@@ -1,4 +1,5 @@
 using System.Security.Cryptography;
+using System.Text.Json;
 using ImageCatalog.FaceRecognition;
 using ImageCatalog.FaceRecognition.SFace;
 
@@ -82,11 +83,152 @@ internal static class FaceProviderTests
             new ProviderDescriptor("test", "1", "identity", descriptor.Sha256, model.Length, 2).Identity != descriptor.Identity &&
             typeof(ILocalFaceProvider).Assembly.GetReferencedAssemblies().All(reference => reference.Name!.StartsWith("System", StringComparison.Ordinal)),
             "Provider identity is deterministic, and the generic assembly depends only on the platform.");
+        await CheckSFaceSignaturesAsync(assert);
+        await CheckStartupReportAsync(directory, assert);
         await CheckDescriptorAsync(descriptor, assert);
         await CheckCancellationAsync(descriptor, cancelAndClose: false, assert);
         await CheckCancellationAsync(descriptor, cancelAndClose: true, assert);
         await CheckThrowingShutdownAsync(descriptor, assert);
         await CheckVerificationRacesAsync(model, descriptor, assert);
+    }
+
+    /// <summary>Validates synthetic constant graphs against the pinned SFace port contract without inference.</summary>
+    private static async Task CheckSFaceSignaturesAsync(Action<bool, string> assert)
+    {
+        (string Name, string Base64Graph, ProviderStatus Expected)[] cases =
+        [
+            ("Compatible", "CAg6dAodCgVzaGFwZRIDZmMxIg9Db25zdGFudE9mU2hhcGUSCXN5bnRoZXRpYyoQCAIQBzgBOIABQgVzaGFwZVoeCgRkYXRhEhYKFAgBEhAKAggBCgIIAwoCCHAKAghwYhYKA2ZjMRIPCg0IARIJCgIIAQoDCIABQgIQDQ==", ProviderStatus.Ready),
+            ("Missing named input", "CAg6dQodCgVzaGFwZRIDZmMxIg9Db25zdGFudE9mU2hhcGUSCXN5bnRoZXRpYyoQCAIQBzgBOIABQgVzaGFwZVofCgVvdGhlchIWChQIARIQCgIIAQoCCAMKAghwCgIIcGIWCgNmYzESDwoNCAESCQoCCAEKAwiAAUICEA0=", ProviderStatus.IncompatibleSignature),
+            ("Missing named output", "CAg6eAofCgVzaGFwZRIFb3RoZXIiD0NvbnN0YW50T2ZTaGFwZRIJc3ludGhldGljKhAIAhAHOAE4gAFCBXNoYXBlWh4KBGRhdGESFgoUCAESEAoCCAEKAggDCgIIcAoCCHBiGAoFb3RoZXISDwoNCAESCQoCCAEKAwiAAUICEA0=", ProviderStatus.IncompatibleSignature),
+            ("Extra input", "CAg6iQEKHQoFc2hhcGUSA2ZjMSIPQ29uc3RhbnRPZlNoYXBlEglzeW50aGV0aWMqEAgCEAc4ATiAAUIFc2hhcGVaHgoEZGF0YRIWChQIARIQCgIIAQoCCAMKAghwCgIIcGIWCgNmYzESDwoNCAESCQoCCAEKAwiAAVoTCgVleHRyYRIKCggIARIECgIIAUICEA0=", ProviderStatus.IncompatibleSignature),
+            ("Wrong tensor type", "CAg6dAodCgVzaGFwZRIDZmMxIg9Db25zdGFudE9mU2hhcGUSCXN5bnRoZXRpYyoQCAIQBzgBOIABQgVzaGFwZVoeCgRkYXRhEhYKFAgGEhAKAggBCgIIAwoCCHAKAghwYhYKA2ZjMRIPCg0IARIJCgIIAQoDCIABQgIQDQ==", ProviderStatus.IncompatibleSignature),
+            ("Wrong dimensions", "CAg6dAodCgVzaGFwZRIDZmMxIg9Db25zdGFudE9mU2hhcGUSCXN5bnRoZXRpYyoQCAIQBzgBOIABQgVzaGFwZVoeCgRkYXRhEhYKFAgBEhAKAggBCgIIAwoCCHAKAghvYhYKA2ZjMRIPCg0IARIJCgIIAQoDCIABQgIQDQ==", ProviderStatus.IncompatibleSignature),
+            ("Wrong output length", "CAg6cgodCgVzaGFwZRIDZmMxIg9Db25zdGFudE9mU2hhcGUSCXN5bnRoZXRpYyoPCAIQBzgBOH9CBXNoYXBlWh4KBGRhdGESFgoUCAESEAoCCAEKAggDCgIIcAoCCHBiFQoDZmMxEg4KDAgBEggKAggBCgIIf0ICEA0=", ProviderStatus.IncompatibleSignature),
+            ("Symbolic batch", "CAg6eQodCgVzaGFwZRIDZmMxIg9Db25zdGFudE9mU2hhcGUSCXN5bnRoZXRpYyoQCAIQBzgBOIABQgVzaGFwZVojCgRkYXRhEhsKGQgBEhUKBxIFYmF0Y2gKAggDCgIIcAoCCHBiFgoDZmMxEg8KDQgBEgkKAggBCgMIgAFCAhAN", ProviderStatus.IncompatibleSignature),
+        ];
+        foreach (var (name, base64Graph, expected) in cases)
+        {
+            // The fixture encodes an ONNX ConstantOfShape output and a declared input port.
+            byte[] graph = Convert.FromBase64String(base64Graph);
+            var load = SFaceProvider.OpenSession(graph, validateSignature: true);
+            using (load.Resource)
+            {
+                assert(load.Status == expected && (load.Resource is not null) == (expected == ProviderStatus.Ready),
+                    $"SFace signature: {name}.");
+                if (load.Resource is not null)
+                {
+                    var metadata = await SFaceProvider.ReadMetadata(load.Resource, default);
+                    assert(metadata.Value?.IsSFaceCompatible == true, "Compatible ports are reported in managed metadata.");
+                }
+            }
+        }
+        assert(SFaceProvider.OpenSession([1, 2, 3], validateSignature: true).Status == ProviderStatus.IncompatibleModel,
+            "The validated path distinguishes an invalid graph from incompatible ports.");
+    }
+
+    /// <summary>Verifies native initializer metadata, rejected snapshots and the serialized offline report.</summary>
+    private static async Task CheckStartupReportAsync(string directory, Action<bool, string> assert)
+    {
+        // ConstantOfShape consumes an initialized shape. The initializer fixture also declares it as a graph input.
+        byte[] initializer = Convert.FromBase64String("CAg6iQEKHQoFc2hhcGUSA2ZjMSIPQ29uc3RhbnRPZlNoYXBlEglzeW50aGV0aWMqEAgCEAc4ATiAAUIFc2hhcGVaHgoEZGF0YRIWChQIARIQCgIIAQoCCAMKAghwCgIIcFoTCgVzaGFwZRIKCggIBxIECgIIAmIWCgNmYzESDwoNCAESCQoCCAEKAwiAAUICEA0=");
+        byte[] extraOutput = Convert.FromBase64String("CAg6qwEKHQoFc2hhcGUSA2ZjMSIPQ29uc3RhbnRPZlNoYXBlCh0KBXNoYXBlEgNhdXgiD0NvbnN0YW50T2ZTaGFwZRIJc3ludGhldGljKhAIAhAHOAE4gAFCBXNoYXBlWh4KBGRhdGESFgoUCAESEAoCCAEKAggDCgIIcAoCCHBiFgoDZmMxEg8KDQgBEgkKAggBCgMIgAFiFgoDYXV4Eg8KDQgBEgkKAggBCgMIgAFCAhAN");
+        byte[] wrongOutputType = Convert.FromBase64String("CAg6lQEKHwoFc2hhcGUSBXZhbHVlIg9Db25zdGFudE9mU2hhcGUKHQoFdmFsdWUSA2ZjMSIEQ2FzdCoJCgJ0bxgGoAECEglzeW50aGV0aWMqEAgCEAc4ATiAAUIFc2hhcGVaHgoEZGF0YRIWChQIARIQCgIIAQoCCAMKAghwCgIIcGIWCgNmYzESDwoNCAYSCQoCCAEKAwiAAUICEA0=");
+        var loaded = SFaceProvider.OpenSession(initializer, validateSignature: true);
+        ModelMetadata compatible;
+        using (loaded.Resource)
+        {
+            assert(loaded.Status == ProviderStatus.Ready && loaded.Resource is not null,
+                "A graph input with a default initializer does not count as a required input.");
+            compatible = (await SFaceProvider.ReadMetadata(loaded.Resource!, default)).Value!;
+            assert(compatible.Inputs is [{ Name: "data" }] && compatible.OverridableInitializers is ["shape"] &&
+                compatible.Outputs is [{ Name: "fc1" }], "Native metadata separates the initializer from the required input and output.");
+            // Execute only the synthetic graph, without overriding its initializer.
+            var session = (Microsoft.ML.OnnxRuntime.InferenceSession)loaded.Resource!;
+            using var tensor = Microsoft.ML.OnnxRuntime.OrtValue.CreateTensorValueFromMemory(
+                new float[3 * 112 * 112], [1L, 3L, 112L, 112L]);
+            using var options = new Microsoft.ML.OnnxRuntime.RunOptions();
+            using var result = session.Run(options, ["data"], [tensor], ["fc1"]);
+            assert(result.Single().GetTensorDataAsSpan<float>().Length == 128,
+                "The default shape initializer supplies the original 128 elements.");
+        }
+        assert(compatible.IsSFaceCompatible && compatible.OverridableInitializers is ["shape"],
+            "Initializer metadata survives native disposal.");
+
+        foreach (var (graph, reason) in ((byte[] Graph, string Reason)[])[(extraOutput, "OutputCount"), (wrongOutputType, "OutputType")])
+        {
+            var report = new SFaceLoadReport();
+            var rejected = SFaceProvider.OpenSession(graph, validateSignature: true, report: report);
+            using (rejected.Resource)
+                assert(rejected is { Status: ProviderStatus.IncompatibleSignature, Resource: null } &&
+                    report.Metadata?.IsSFaceCompatible == false && report.SignatureErrors is [var found] && found == reason &&
+                    report.Duration("RejectedSessionClosure") is not null && report.RejectedSessionCloseError is null,
+                    "Rejected native sessions retain observed metadata and report their exact signature failure after disposal.");
+        }
+
+        string path = Path.Combine(directory, "sface-diagnostic-synthetic.onnx");
+        await File.WriteAllBytesAsync(path, wrongOutputType);
+        var descriptor = new ProviderDescriptor("test", "1", "constant", Convert.ToHexString(SHA256.HashData(wrongOutputType)),
+            wrongOutputType.Length, 1);
+        using var output = new StringWriter();
+        int exitCode = await SFaceDiagnostic.RunAsync(path, true, output, descriptor);
+        using var json = JsonDocument.Parse(output.ToString());
+        var root = json.RootElement;
+        assert(exitCode == 3 && root.GetProperty("ExitCode").GetInt32() == 3 &&
+            root.GetProperty("SessionOpened").GetBoolean() && !root.GetProperty("SessionAccepted").GetBoolean() &&
+            root.GetProperty("LogSeverity").GetString() == "Warning" &&
+            root.GetProperty("Metadata").GetProperty("Outputs")[0].GetProperty("ElementType").GetString() == "Int32" &&
+            root.GetProperty("ExpectedSignature").GetProperty("Output").GetProperty("ElementType").GetString() == "Float" &&
+            root.GetProperty("SignatureErrors")[0].GetString() == "OutputType" &&
+            root.GetProperty("RejectedSessionClosureMilliseconds").ValueKind == JsonValueKind.Number &&
+            root.GetProperty("Closure").GetString() == "Closed" && !output.ToString().Contains(directory, StringComparison.Ordinal),
+            "An incompatible diagnostic reports expected and detached observed ports, timings and a sanitized exit.");
+
+        output.GetStringBuilder().Clear();
+        exitCode = await SFaceDiagnostic.RunAsync(path + ".missing", false, output, descriptor);
+        using var absent = JsonDocument.Parse(output.ToString());
+        root = absent.RootElement;
+        assert(exitCode == 2 && root.GetProperty("ExitCode").GetInt32() == 2 &&
+            root.GetProperty("Status").GetString() == "Missing" && root.GetProperty("Closure").GetString() == "Closed" &&
+            root.GetProperty("ModelVerificationMilliseconds").ValueKind == JsonValueKind.Number &&
+            root.GetProperty("SessionCreationMilliseconds").ValueKind == JsonValueKind.Null &&
+            root.GetProperty("Metadata").ValueKind == JsonValueKind.Null,
+            "A later missing file report has no stale signature or unexecuted native timings.");
+
+        await File.WriteAllBytesAsync(path, initializer);
+        var validDescriptor = new ProviderDescriptor("test", "1", "constant", Convert.ToHexString(SHA256.HashData(initializer)),
+            initializer.Length, 1);
+        foreach (bool warnings in (bool[])[false, true])
+        {
+            output.GetStringBuilder().Clear();
+            exitCode = await SFaceDiagnostic.RunAsync(path, warnings, output, validDescriptor);
+            using var success = JsonDocument.Parse(output.ToString());
+            var result = success.RootElement;
+            double openMs = result.GetProperty("SessionCreationMilliseconds").GetDouble();
+            assert(exitCode == 0 && result.GetProperty("ExitCode").GetInt32() == 0 &&
+                result.GetProperty("SessionAccepted").GetBoolean() && result.GetProperty("SignatureCompatible").GetBoolean() &&
+                result.GetProperty("OverridableInitializerCount").GetInt32() == 1 &&
+                result.GetProperty("Closure").GetString() == "Closed" &&
+                result.GetProperty("RejectedSessionClosureMilliseconds").ValueKind == JsonValueKind.Null,
+                "The accepted graph closes its owned session in both logging modes.");
+            Console.WriteLine(FormattableString.Invariant($"R3a synthetic SFace | warnings={warnings} open_ms={openMs:F3}"));
+        }
+
+        var inspectionError = new IOException("Synthetic inspection failure.");
+        var closeError = new InvalidOperationException("Synthetic close failure.");
+        foreach (bool failCleanup in (bool[])[false, true])
+        {
+            var handle = new Handle(() => { if (failCleanup) throw closeError; });
+            var report = new SFaceLoadReport();
+            Exception? observed = null;
+            try { SFaceProvider.InspectSession(handle, () => throw inspectionError, report); }
+            catch (Exception ex) { observed = ex; }
+            assert(handle.Disposals == 1 && report.FailedPhase == "MetadataInspection" &&
+                (failCleanup
+                    ? observed is AggregateException aggregate && aggregate.InnerExceptions.SequenceEqual([inspectionError, closeError]) &&
+                        report.RejectedSessionCloseError == nameof(InvalidOperationException)
+                    : ReferenceEquals(observed, inspectionError) && report.RejectedSessionCloseError is null),
+                "Inspection and cleanup preserve the original exceptions in order and release exactly once.");
+        }
     }
 
     /// <summary>Checks descriptor invariants and rejects lifecycle states returned by derived providers.</summary>
