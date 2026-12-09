@@ -107,7 +107,7 @@ internal static class RecognitionCatalogTests
             try
             {
                 Execute(db, $"""
-                    INSERT INTO RecognitionProcessing VALUES({SqlId(unknown)},{SqlId(face)},randomblob(16),0,1,NULL,1)
+                    INSERT INTO RecognitionProcessing(RecognitionProviderId,FaceOccurrenceId,RecognitionProcessingVersionId,PhotographRevision,State,Diagnostic,UpdatedUtc) VALUES({SqlId(unknown)},{SqlId(face)},randomblob(16),0,1,NULL,1)
                     """);
                 assert(false, "SQLite must reject direct attempts with an unknown provider.");
             }
@@ -170,15 +170,15 @@ internal static class RecognitionCatalogTests
         var restored = CatalogStore.Restore(backupPath, Path.ChangeExtension(store.Path, ".restored.imc"));
         assert(restored.FindRecognitionProvider(Descriptor.Identity) == providers[0] &&
             restored.ReadRecognitionProcessing(id, observation) == store.ReadRecognitionProcessing(id, observation),
-            "A v8 online backup and restore preserve registry entries and technical versions.");
+            "A v9 online backup and restore preserve registry entries and technical versions.");
         using (var db = Connect(store.Path)) Execute(db, "UPDATE Photograph SET Revision=Revision+1");
         var latest = other.ObserveRecognition(face)!;
         assert(store.ReadRecognitionProcessing(id, observation).State == RecognitionProcessingState.Obsolete &&
-            store.ReadRecognitionProcessing(id, latest).State == RecognitionProcessingState.Obsolete &&
+            store.ReadRecognitionProcessing(id, latest) == returned &&
             store.RecordRecognitionProcessing(id, observation, returned.VersionId) == RecognitionWriteResult.Obsolete,
-            "A new photo revision makes prior state obsolete and refuses deferred publication.");
+            "A new photo revision preserves fresh state while refusing publication from the old observation.");
         var competing = other.RegisterRecognitionProvider(new("fixture", "2", "model", Descriptor.Sha256, 100, 1));
-        assert(other.RecordRecognitionProcessing(competing.RecognitionProviderId, latest, null) == RecognitionWriteResult.Saved &&
+        assert(other.RecordRecognitionProcessing(competing.RecognitionProviderId, other.ObserveRecognition(face)!, null) == RecognitionWriteResult.Saved &&
             store.PruneRecognitionProcessing(id, 1) == 1 && store.PruneRecognitionProcessing(id, 1) == 0 &&
             store.ReadRecognitionProcessing(competing.RecognitionProviderId, latest).State == RecognitionProcessingState.Completed &&
             (await store.ReadAsync(photo, default)).Single().PersonAssociationId == association && notifications == 0,
@@ -260,8 +260,8 @@ internal static class RecognitionCatalogTests
         var indexer = new CatalogIndexer(store, root, detectorIdentity: "fixture");
         assert((await indexer.RunAsync([moved], default)).Errors == 0, "The moved photo is indexed without errors.");
         var verified = store.ObserveRecognition(current.FaceOccurrenceId)!;
-        assert(verified != current && store.ReadRecognitionProcessing(second, verified).State == RecognitionProcessingState.Obsolete,
-            "Continuity verification produces a fresh observation and does not restore an outdated technical state.");
+        assert(verified != current && store.ReadRecognitionProcessing(second, verified).State == RecognitionProcessingState.Completed,
+            "Continuity verification produces a fresh observation and preserves technical state.");
 
         using var replacement = new MagickImage(MagickColors.Black, 20, 20);
         replacement.Write(moved);
@@ -287,8 +287,8 @@ internal static class RecognitionCatalogTests
         using var db = Connect(store.Path);
         RecognitionCatalogBenchmark.Seed(db, root.StorageRootId, 1001);
         Execute(db, $"""
-            INSERT INTO RecognitionProcessing SELECT {SqlId(first)},FaceOccurrenceId,randomblob(16),0,1,NULL,1 FROM FaceOccurrence;
-            INSERT INTO RecognitionProcessing SELECT {SqlId(second)},FaceOccurrenceId,randomblob(16),0,1,NULL,1
+            INSERT INTO RecognitionProcessing(RecognitionProviderId,FaceOccurrenceId,RecognitionProcessingVersionId,PhotographRevision,State,Diagnostic,UpdatedUtc) SELECT {SqlId(first)},FaceOccurrenceId,randomblob(16),0,1,NULL,1 FROM FaceOccurrence;
+            INSERT INTO RecognitionProcessing(RecognitionProviderId,FaceOccurrenceId,RecognitionProcessingVersionId,PhotographRevision,State,Diagnostic,UpdatedUtc) SELECT {SqlId(second)},FaceOccurrenceId,randomblob(16),0,1,NULL,1
                 FROM FaceOccurrence ORDER BY FaceOccurrenceId LIMIT 3
             """);
         int notifications = 0;
@@ -343,10 +343,10 @@ internal static class RecognitionCatalogTests
 
         var direct = CatalogStore.Create(Path.Combine(folder, "direct.imc"));
         assert(CatalogStore.Open(direct.Path).CatalogId == direct.CatalogId,
-            "A directly created v8 catalog passes the same structural validation as a migration.");
+            "A directly created v9 catalog passes the same structural validation as a migration.");
         using (var db = Connect(direct.Path))
             Reject<SqliteException>(() => Execute(db, """
-                INSERT INTO RecognitionProvider VALUES(randomblob(16),'fixture','1','model','not-a-hash',100,1,'bad')
+                INSERT INTO RecognitionProvider(RecognitionProviderId,Provider,ImplementationVersion,Model,ModelSha256,ModelBytes,ContractVersion,TechnicalIdentity) VALUES(randomblob(16),'fixture','1','model','not-a-hash',100,1,'bad')
                 """));
 
         var six = CatalogStore.Create(Path.Combine(folder, "historical-six.imc"));
@@ -368,7 +368,7 @@ internal static class RecognitionCatalogTests
         {
             Execute(db, "DROP INDEX IX_RecognitionProcessing_FaceOccurrence");
             Reject<InvalidDataException>(() => CatalogStore.Open(bad.Path));
-            assert((long)Scalar(db, "PRAGMA user_version")! == 8, "An incompatible v8 index is rejected without repair or version change.");
+            assert((long)Scalar(db, "PRAGMA user_version")! == 9, "An incompatible v9 index is rejected without repair or version change.");
         }
     }
 
