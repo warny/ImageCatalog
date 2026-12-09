@@ -672,3 +672,82 @@ modification externe. Pour une validation avec le modèle officiel, lancer le
 parcours CLI sur un catalogue de test et vérifier les compteurs Calculated,
 Persisted puis Reused au second passage. La comparaison numérique avec
 OpenCV et les essais natifs Windows restent des validations distinctes.
+
+L’ajout ou la modification de la dimension exige une nouvelle identité
+technique. Faire évoluer la version de contrat ou d’implémentation lorsque
+les représentations cessent d’être compatibles. La dimension reste un
+attribut immuable du descripteur enregistré. Elle ne modifie pas le format
+de la chaîne d’identité. Les inscriptions v8 sans dimension restent
+consultables. SFace conserve l’identité d’implémentation 2 de R3b.
+
+### Validation locale R3b sous Windows
+
+Utiliser un dossier autorisé contenant des photos avec détections et cinq
+points, incluant des images non carrées et des orientations EXIF différentes.
+Les chemins du modèle et du corpus ci-dessous désignent des fichiers
+locaux. Exécuter depuis la racine du dépôt. Choisir un dossier de travail
+neuf hors dépôt.
+
+```powershell
+$model = 'D:\AIModels\sface\face_recognition_sface_2021dec.onnx'
+$photos = 'D:\ValidationR3b\photos'
+$work = Join-Path $env:TEMP ('ImageCatalog-R3b-' + [guid]::NewGuid())
+New-Item -ItemType Directory -Path $work | Out-Null
+$catalog = Join-Path $work 'r3b.imc'
+$repeat = Join-Path $work 'r3b-repeat.imc'
+
+Get-FileHash -Algorithm SHA256 $model
+dotnet run --project ImageCatalog.Cli -c Release -- --catalog $catalog --create-catalog
+dotnet run --project ImageCatalog.Cli -c Release -- --catalog $catalog --directory $photos --index-only --detect-faces --recursive
+dotnet run --project ImageCatalog.Cli -c Release -- --catalog $catalog --backup-catalog $repeat
+dotnet run --project ImageCatalog.Cli -c Release -- --catalog $catalog --recognize-faces $model
+dotnet run --project ImageCatalog.Cli -c Release -- --catalog $catalog --recognize-faces $model
+dotnet run --project ImageCatalog.Cli -c Release -- --catalog $repeat --recognize-faces $model
+
+py -3.12 -m venv (Join-Path $work 'venv')
+$python = Join-Path $work 'venv\Scripts\python.exe'
+& $python -m pip install 'onnxruntime==1.23.2' 'opencv-python==4.12.0.88'
+& $python tools/verify-sface-opencv.py --model $model --catalog $catalog --repeat-catalog $repeat --limit 30
+
+dotnet run --project ImageCatalog.Wpf.WindowsTests -c Debug
+dotnet run --project ImageCatalog.Wpf.WindowsTests -c Release
+dotnet run --project ImageCatalog.Wpf -c Release
+```
+
+- **V1a.** Vérifier l’empreinte
+  `0ba9fbfa01b5270c96627c4ef784da859931e02f04419c829e83484087c34e79`.
+  Attendre un fournisseur Ready, `Calculated = Persisted > 0` au premier
+  passage et `Calculated = Persisted = 0` au second, avec réutilisation
+  des représentations persistées. Les deux catalogues issus du même index
+  doivent produire des vecteurs reproductibles. Le script contrôle par
+  lecture SQLite 128 float32 finies et une norme non nulle.
+- **V1b.** Le script transmet les cinq points dans l’ordre stocké
+  (œil droit, œil gauche, nez, bouche droite, bouche gauche), dénormalise
+  séparément chaque axe et utilise l’image orientée. OpenCV produit
+  l’alignement de référence et le tenseur RGB planaire 112 × 112 sur
+  `[0,255]`. Le rapport compare ONNX Runtime à OpenCV avec ce même
+  alignement, puis le vecteur CLI persisté au résultat de référence. Une
+  différence sur le même tenseur indique un écart de moteur ou de format
+  d’entrée. Un écart supplémentaire sur le parcours complet invite à
+  examiner décodage, orientation, transformation et interpolation. Pour
+  le même tenseur, des écarts relatifs de l’ordre de 0,1 % ou une distance
+  cosinus de l’ordre de 10⁻⁵ sont des repères de diagnostic, cohérents avec
+  l’accumulation d’arrondis float32. Inspecter les écarts supérieurs, sans
+  imposer l’égalité binaire. Pour le parcours complet, examiner la
+  distribution et les cas atypiques avant de fixer une tolérance.
+- **V1c.** Relancer le script avec `--labels` pointant sur un CSV local
+  `relative_path,sort_order,label`, pour un catalogue de test à racine
+  unique. Utiliser des labels anonymes et plusieurs vues de chaque personne.
+  Le rapport donne les distributions des cosinus intra- et inter-labels,
+  sans afficher les labels, chemins, photographies ou vecteurs. Examiner
+  la séparation et les cas ambigus. Ce contrôle ne définit aucun seuil
+  de reconnaissance et ne calibre aucune fiabilité d’association.
+- **V2.** Attendre le code 0 des deux suites WPF natives. Dans WPF, ouvrir
+  le catalogue du test avec embeddings et une copie de travail d’un
+  catalogue v8 avec associations manuelles. Vérifier la migration v9 de
+  la copie, les associations manuelles, la galerie et les régions faciales.
+  Exécuter une détection sur une photo de test et vérifier l’affichage
+  des régions. Travailler sur une copie distincte des données de production.
+
+La validation ne requiert aucun téléversement de corpus ni de vecteur.
+Le script est un outil local de mesure, sans écriture dans SQLite.

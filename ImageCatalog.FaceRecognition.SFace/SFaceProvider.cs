@@ -30,7 +30,7 @@ public sealed class SFaceProvider : LocalFaceProvider, IFaceRepresentationProvid
         ExecuteAsync((resource, cancellation) => RunRepresentation((InferenceSession)resource, rgb, cancellation), token);
 
     /// <summary>Copies the 128 floats before releasing native outputs and the session reservation.</summary>
-    private static ValueTask<OperationResult<IReadOnlyList<float>>> RunRepresentation(
+    private ValueTask<OperationResult<IReadOnlyList<float>>> RunRepresentation(
         InferenceSession session, float[] rgb, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
@@ -43,7 +43,7 @@ public sealed class SFaceProvider : LocalFaceProvider, IFaceRepresentationProvid
             using var output = session.Run(options, ["data"], [input], ["fc1"]);
             var values = output.Single().GetTensorDataAsSpan<float>().ToArray();
             token.ThrowIfCancellationRequested();
-            return ValueTask.FromResult(ModelDescriptor.IsValidRepresentation(values)
+            return ValueTask.FromResult(Descriptor.IsValidRepresentation(values)
                 ? OperationResult<IReadOnlyList<float>>.Success(Array.AsReadOnly(values))
                 : OperationResult<IReadOnlyList<float>>.Failure(OperationStatus.IncompatibleOutput));
         }

@@ -260,7 +260,7 @@ internal static class IncrementalRecognitionTests
         byte[] graph = Convert.FromBase64String("CAg6jAEKNQoFc2hhcGUSA2ZjMSIPQ29uc3RhbnRPZlNoYXBlKhYKBXZhbHVlKgoIARABIgQAAIA/oAEEEglzeW50aGV0aWMqEAgCEAc4ATiAAUIFc2hhcGVaHgoEZGF0YRIWChQIARIQCgIIAQoCCAMKAghwCgIIcGIWCgNmYzESDwoNCAESCQoCCAEKAwiAAUICEA0=");
         string path = Path.Combine(folder, "native-representation.onnx");
         await File.WriteAllBytesAsync(path, graph);
-        var descriptor = new ProviderDescriptor("test", "1", "constant", Convert.ToHexString(SHA256.HashData(graph)), graph.Length, 1);
+        var descriptor = new ProviderDescriptor("test", "1", "constant", Convert.ToHexString(SHA256.HashData(graph)), graph.Length, 1, 128);
         await using var native = new SFaceProvider(path, null, false, descriptor, null);
         assert(await native.InitializeAsync() == ProviderStatus.Ready &&
             (await native.RepresentAsync([1])).Status == OperationStatus.InvalidInput,
@@ -270,6 +270,15 @@ internal static class IncrementalRecognitionTests
         await native.DisposeAsync();
         assert(result is { Status: OperationStatus.Success, Value.Count: 128 } && result.Value.All(x => x == 1) && replay.Value!.SequenceEqual(result.Value),
             "Native inference returns a finite detached vector that survives provider disposal.");
+        foreach (int? dimensions in (int?[])[null, 127, 256])
+        {
+            var incompatible = new ProviderDescriptor(descriptor.Provider, descriptor.ImplementationVersion, descriptor.Model,
+                descriptor.Sha256, descriptor.ModelBytes, descriptor.ContractVersion, dimensions);
+            await using var candidate = new SFaceProvider(path, null, false, incompatible, null);
+            assert(await candidate.InitializeAsync() == ProviderStatus.Ready &&
+                await candidate.RepresentAsync(new float[3 * 112 * 112]) is { Status: OperationStatus.IncompatibleOutput, Value: null },
+                "The instance descriptor cannot misrepresent a 128-component native output.");
+        }
     }
 
     /// <summary>Waits for both independent observations before publishing the contested occurrence.</summary>
@@ -309,6 +318,32 @@ internal static class IncrementalRecognitionTests
                 """);
         }
         var migrated = CatalogStore.Open(catalog.Path);
+        var original = Descriptor;
+        var historical = migrated.FindRecognitionProvider(original.Identity);
+        assert(historical?.RecognitionProviderId == provider && historical.Descriptor.RepresentationDimensions is null &&
+            migrated.RegisterRecognitionProvider(historical.Descriptor) == historical,
+            "The historical v8 registration remains readable and idempotent after migration.");
+        long before = migrated.WriteCount;
+        bool rejected = false;
+        try { migrated.RegisterRecognitionProvider(original); }
+        catch (InvalidDataException) { rejected = true; }
+        assert(rejected && migrated.WriteCount == before,
+            "Declaring dimensions under the same historical identity is rejected without a commit.");
+        var replacement = new ProviderDescriptor(original.Provider, original.ImplementationVersion, original.Model, original.Sha256,
+            original.ModelBytes, original.ContractVersion + 1, original.RepresentationDimensions);
+        var registered = migrated.RegisterRecognitionProvider(replacement);
+        assert(registered.RecognitionProviderId != provider && registered.Descriptor.RepresentationDimensions == original.RepresentationDimensions &&
+            migrated.FindRecognitionProvider(replacement.Identity) == registered &&
+            migrated.FindRecognitionProvider(original.Identity) == historical,
+            "A new contract registers independently and leaves the historical entry untouched.");
+        var differentDimensions = new ProviderDescriptor(replacement.Provider, replacement.ImplementationVersion, replacement.Model,
+            replacement.Sha256, replacement.ModelBytes, replacement.ContractVersion, 128);
+        rejected = false;
+        try { migrated.RegisterRecognitionProvider(differentDimensions); }
+        catch (InvalidDataException) { rejected = true; }
+        assert(rejected && migrated.FindRecognitionProvider(replacement.Identity) == registered,
+            "An incompatible dimension change under the new identity is also rejected.");
+
         var states = migrated.ReadRecognitionPhoto(provider, photo).Faces.Select(face => face.Processing).ToArray();
         assert(states.Count(state => state.State == RecognitionProcessingState.Completed) == 2 &&
             states.Count(state => state.State == RecognitionProcessingState.Obsolete) == 1 &&

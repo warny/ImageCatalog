@@ -1426,3 +1426,9 @@ La fraîcheur est relative au dernier index. Les photos entièrement fraîches
 évitent les accès NAS. Le rapport sépare leur nombre de celui des originaux
 dont le stamp a été contrôlé. La reconnaissance autonome accepte uniquement
 le catalogue et le chemin du modèle.
+
+Une dimension ajoutée ou modifiée est un changement de contrat qui exige
+une nouvelle identité technique. Une inscription v8 reste consultable avec
+une dimension absente. La réinscription d’un descripteur incompatible sous
+la même identité est refusée. La validation des résultats SFace utilise le
+descripteur de l’instance active. Voir le [protocole de validation locale](docs/catalogue-sqlite.md#validation-locale-r3b-sous-windows).
