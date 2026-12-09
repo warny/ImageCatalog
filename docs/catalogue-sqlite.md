@@ -606,3 +606,31 @@ actuellement une date de confirmation. Le schéma ne porte
 ni refus humain durable par paire ni provenance automatique avec fiabilité.
 Ces champs et leur indexation seront à concevoir avec les mécanismes de
 validation. R3b ne modifie pas les associations.
+
+### Mesures SQLite R3b
+
+Une exécution synthétique Release sur Linux, en millisecondes. La colonne
+Lecture mesure le cumul des lectures par photo, et Publication le cumul
+des transactions de publication. Le rejeu frais ne calcule aucun vecteur.
+La reprise supprime d’abord un seul état et ne reconstruit que cet état.
+
+| Catalogue | Photos lues | Visages par photo | Sélection | Lecture | Publication | Rejeu frais | Reprise | Commits initiaux |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| 1 photo | 1 | 1 | 5,1 | 6,5 | 30,0 | 2,9 | 21,2 | 1 |
+| 1 photo | 1 | 5 | 5,0 | 3,8 | 41,2 | 2,0 | 11,3 | 1 |
+| 1 photo | 1 | 20 | 2,6 | 2,0 | 5,3 | 2,7 | 11,1 | 1 |
+| 500 photos | 500 | 1 | 2,8 | 1 439,1 | 4 239,3 | 715,1 | 977,2 | 500 |
+| 50 000 photos | 100 | 1 | 2,5 | 361,4 | 1 554,3 | 690,9 | 484,5 | 100 |
+
+Ces mesures ponctuelles incluent le coût de la machine partagée et ne
+permettent pas de comparer directement les latences avec la PR #20.
+Le coût fixe d’une transaction reste sensible pour les photos à un visage.
+Le delta de mémoire résidente observé était d’environ 46 Mo pour le scénario
+500 photos et 6,4 Mo pour l’échantillon du grand catalogue. Ces deltas sont
+globaux au processus. Le banc SQLite ne lit aucun original et n’exécute
+aucune inférence. Les tests fonctionnels vérifient séparément les nombres
+de lectures et d’inférences sur un raster synthétique.
+
+```bash
+dotnet run --project ImageCatalog.Tests -c Release -- --incremental-recognition-benchmark
+```
