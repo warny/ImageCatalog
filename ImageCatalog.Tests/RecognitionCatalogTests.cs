@@ -9,7 +9,7 @@ namespace ImageCatalog.Tests;
 /// <summary>Exercises the additive recognition migration and the catalog-only optimistic protocol.</summary>
 internal static class RecognitionCatalogTests
 {
-    internal static readonly ProviderDescriptor Descriptor = new("fixture", "1", "model", new string('a', 64), 100, 1);
+    internal static readonly ProviderDescriptor Descriptor = new("fixture", "1", "model", new string('a', 64), 100, 1, 2);
 
     /// <summary>Uses synthetic data and removes the original before recognition operations.</summary>
     internal static async Task RunAsync(string temporary, Action<bool, string> assert)

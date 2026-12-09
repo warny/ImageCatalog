@@ -634,3 +634,41 @@ de lectures et d’inférences sur un raster synthétique.
 ```bash
 dotnet run --project ImageCatalog.Tests -c Release -- --incremental-recognition-benchmark
 ```
+
+### Contrat de publication stabilisé
+
+La migration 009 enregistre la dimension de représentation dans le
+descripteur du fournisseur. Les fournisseurs v8 importés sans dimension
+restent compatibles avec les états historiques. Un fournisseur qui publie un
+vecteur doit déclarer sa dimension et conserver cette déclaration pour une
+identité technique donnée. SFace stocke 128 float32 bruts en ordre
+little-endian. La publication impose la dimension exacte, des valeurs finies
+et au moins une composante non nulle. Un futur calcul de similarité pourra
+normaliser à la lecture. La migration 009 finale est destinée aux catalogues
+v8 et aux nouvelles créations. Un catalogue d’essai créé avec le schéma v9
+antérieur de cette PR doit repartir de sa sauvegarde v8 ou être recréé.
+
+Après les contrôles communs de photo et de génération, les deux API
+appliquent les mêmes règles. Un rejeu strict, y compris un vecteur identique
+octet pour octet, retourne `Unchanged`. Si une représentation fraîche
+existe déjà et que la demande diffère, `AlreadyFresh` conserve le vecteur,
+le jeton et le diagnostic. Ce cas inclut l’enregistrement d’un échec ou d’un
+état sans vecteur via l’API historique. En l’absence de représentation fraîche,
+une écriture non idempotente nécessite le jeton courant. Le remplacement
+volontaire d’une représentation fraîche passe par une invalidation explicite.
+
+Le plafond d’importation et de publication est de 512 occurrences par
+photographie. Si des données incohérentes produisent davantage de lignes
+applicables, la lecture est bornée à 513 et la photographie est signalée
+avant décodage. Le reste du catalogue continue.
+
+La réutilisation se fonde sur un index à jour. Pour préserver le parcours
+NAS, une photographie entièrement fraîche n’entraîne aucune interrogation
+du fichier. Le rapport compte ces cas dans `UnverifiedFreshPhotos`. Les
+photos traitées avec deux contrôles concordants du stamp entrent dans
+`VerifiedOriginals`. `ReusedWithVerifiedStamp` compte les occurrences
+réutilisées sur ces seules photos. Une réindexation est nécessaire après
+modification externe. Pour une validation avec le modèle officiel, lancer le
+parcours CLI sur un catalogue de test et vérifier les compteurs Calculated,
+Persisted puis Reused au second passage. La comparaison numérique avec
+OpenCV et les essais natifs Windows restent des validations distinctes.

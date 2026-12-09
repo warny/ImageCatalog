@@ -13,6 +13,11 @@ public sealed class RecognitionRun
     public int Skipped { get; internal set; }
     public int NoDetection { get; internal set; }
     public int PendingContinuity { get; internal set; }
+    public int TooManyOccurrences { get; internal set; }
+    public int UnverifiedFreshPhotos { get; internal set; }
+    public int VerifiedOriginals { get; internal set; }
+    public int ReusedWithVerifiedStamp { get; internal set; }
+    public int AlreadyFresh { get; internal set; }
     public int Reused { get; internal set; }
     public int Calculated { get; internal set; }
     public int Persisted { get; internal set; }
@@ -74,14 +79,17 @@ public sealed class IncrementalRecognition
             summary.Skipped++;
             if (photo.Status == RecognitionPhotoStatus.NoDetection) summary.NoDetection++;
             if (photo.Status == RecognitionPhotoStatus.PendingContinuity) summary.PendingContinuity++;
+            if (photo.Status == RecognitionPhotoStatus.TooManyOccurrences) summary.TooManyOccurrences++;
             return;
         }
 
         var work = photo.Faces.Where(face => face.Processing is not { State: RecognitionProcessingState.Completed, HasRepresentation: true }).ToArray();
-        summary.Reused += photo.Faces.Count - work.Length;
+        int reused = photo.Faces.Count - work.Length;
+        summary.Reused += reused;
         if (work.Length == 0)
         {
             summary.Skipped++;
+            if (reused != 0) summary.UnverifiedFreshPhotos++;
             return;
         }
         summary.ToProcess++;
@@ -113,6 +121,8 @@ public sealed class IncrementalRecognition
         }
 
         if (!MatchesOriginal(photo, summary)) return;
+        summary.VerifiedOriginals++;
+        summary.ReusedWithVerifiedStamp += reused;
         token.ThrowIfCancellationRequested();
         var outcomes = catalog.PublishRecognitionPhoto(photo, prepared, token);
         foreach (var result in prepared)
@@ -123,6 +133,7 @@ public sealed class IncrementalRecognition
                     if (result.Failure is null) summary.Persisted++;
                     else summary.FailuresPersisted++;
                     break;
+                case RecognitionWriteResult.AlreadyFresh: summary.AlreadyFresh++; break;
                 case RecognitionWriteResult.Unchanged: summary.Unchanged++; break;
                 case RecognitionWriteResult.Purged: summary.Purged++; summary.Refused++; break;
                 default: summary.Refused++; break;
@@ -165,7 +176,7 @@ public sealed class IncrementalRecognition
         switch (result.Status)
         {
             case OperationStatus.Success:
-                if (result.Value is { Count: >= 1 and <= 4096 } values && values.All(float.IsFinite))
+                if (result.Value is { } values && provider.Descriptor.IsValidRepresentation(values))
                 {
                     summary.Calculated++;
                     return new(id, values);

@@ -23,10 +23,10 @@ public sealed partial class CatalogStore
             }
             var id = identifiers.Next();
             Execute(db, tx, """
-                INSERT INTO RecognitionProvider(RecognitionProviderId,Provider,ImplementationVersion,Model,ModelSha256,ModelBytes,ContractVersion,TechnicalIdentity) VALUES($id,$provider,$implementation,$model,$hash,$size,$contract,$identity)
+                INSERT INTO RecognitionProvider(RecognitionProviderId,Provider,ImplementationVersion,Model,ModelSha256,ModelBytes,ContractVersion,TechnicalIdentity,RepresentationDimensions) VALUES($id,$provider,$implementation,$model,$hash,$size,$contract,$identity,$dimensions)
                 """, ("$id", Bytes(id)), ("$provider", descriptor.Provider), ("$implementation", descriptor.ImplementationVersion),
                 ("$model", descriptor.Model), ("$hash", descriptor.Sha256), ("$size", descriptor.ModelBytes),
-                ("$contract", descriptor.ContractVersion), ("$identity", descriptor.Identity));
+                ("$contract", descriptor.ContractVersion), ("$identity", descriptor.Identity), ("$dimensions", descriptor.RepresentationDimensions));
             return (Provider: new RegisteredRecognitionProvider(id, descriptor), Changed: true);
         }, token, result => result.Changed).Provider;
     }
@@ -43,12 +43,12 @@ public sealed partial class CatalogStore
     private static RegisteredRecognitionProvider? ReadRecognitionProvider(SqliteConnection db, SqliteTransaction? tx, string identity)
     {
         using var cmd = Command(db, tx, """
-            SELECT RecognitionProviderId,Provider,ImplementationVersion,Model,ModelSha256,ModelBytes,ContractVersion
+            SELECT RecognitionProviderId,Provider,ImplementationVersion,Model,ModelSha256,ModelBytes,ContractVersion,RepresentationDimensions
             FROM RecognitionProvider WHERE TechnicalIdentity=$identity
             """, [("$identity", identity)]);
         using var row = cmd.ExecuteReader();
         return !row.Read() ? null : new(Id((byte[])row[0]),
-            new(row.GetString(1), row.GetString(2), row.GetString(3), row.GetString(4), row.GetInt32(5), row.GetInt32(6)));
+            new(row.GetString(1), row.GetString(2), row.GetString(3), row.GetString(4), row.GetInt32(5), row.GetInt32(6), row.IsDBNull(7) ? null : row.GetInt32(7)));
     }
 
     /// <summary>Captures a current occurrence from SQLite without opening the original or its companions.</summary>
@@ -98,7 +98,7 @@ public sealed partial class CatalogStore
     }
 
     /// <summary>Publishes a prepared attempt only for a current observation and a matching version when changing state.</summary>
-    /// <remarks>An equivalent state returns Unchanged without validating the expected version.</remarks>
+    /// <remarks>An exact replay is unchanged. An existing fresh representation is preserved, including on failure.</remarks>
     /// <exception cref="KeyNotFoundException">The provider is not registered in this catalog.</exception>
     public RecognitionWriteResult RecordRecognitionProcessing(Guid providerId, RecognitionObservation observation,
         Guid? expectedVersion, RecognitionFailure? failure = null, CancellationToken token = default)
@@ -125,7 +125,16 @@ public sealed partial class CatalogStore
     {
         var state = failure.HasValue ? RecognitionProcessingState.RetryableFailure : RecognitionProcessingState.Completed;
         var current = snapshot ?? ReadRecognitionProcessing(db, tx, providerId, observation);
-        if (current.State == state && current.Failure == failure && (representation is null || current.HasRepresentation))
+        if (current is { State: RecognitionProcessingState.Completed, HasRepresentation: true })
+        {
+            bool exact = representation is not null && Scalar(db, tx, """
+                SELECT 1 FROM RecognitionProcessing WHERE RecognitionProviderId=$provider
+                    AND FaceOccurrenceId=$face AND Representation=$representation
+                """, ("$provider", Bytes(providerId)), ("$face", Bytes(observation.FaceOccurrenceId)),
+                ("$representation", representation)) is not null;
+            return exact ? RecognitionWriteResult.Unchanged : RecognitionWriteResult.AlreadyFresh;
+        }
+        if (representation is null && current.State == state && current.Failure == failure)
             return RecognitionWriteResult.Unchanged;
         if (current.VersionId != expectedVersion) return RecognitionWriteResult.Conflict;
         using var owned = command is null ? CreateRecognitionWrite(db, tx) : null;

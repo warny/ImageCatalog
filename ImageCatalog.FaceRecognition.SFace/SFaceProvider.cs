@@ -23,7 +23,7 @@ public sealed class SFaceProvider : LocalFaceProvider, IFaceRepresentationProvid
 
     public static ProviderDescriptor ModelDescriptor { get; } = new("opencv-sface", "2",
         "face_recognition_sface_2021dec.onnx", "0ba9fbfa01b5270c96627c4ef784da859931e02f04419c829e83484087c34e79",
-        38696353, 1);
+        38696353, 1, 128);
 
     /// <summary>Computes a representation from one aligned RGB image in channel-first layout.</summary>
     public Task<OperationResult<IReadOnlyList<float>>> RepresentAsync(float[] rgb, CancellationToken token = default) =>
@@ -43,7 +43,7 @@ public sealed class SFaceProvider : LocalFaceProvider, IFaceRepresentationProvid
             using var output = session.Run(options, ["data"], [input], ["fc1"]);
             var values = output.Single().GetTensorDataAsSpan<float>().ToArray();
             token.ThrowIfCancellationRequested();
-            return ValueTask.FromResult(values.Length == 128 && values.All(float.IsFinite)
+            return ValueTask.FromResult(ModelDescriptor.IsValidRepresentation(values)
                 ? OperationResult<IReadOnlyList<float>>.Success(Array.AsReadOnly(values))
                 : OperationResult<IReadOnlyList<float>>.Failure(OperationStatus.IncompatibleOutput));
         }

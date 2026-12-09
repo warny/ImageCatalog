@@ -1,5 +1,7 @@
 ALTER TABLE RecognitionProvider ADD COLUMN PurgeGeneration INTEGER NOT NULL DEFAULT 0
     CHECK(typeof(PurgeGeneration)='integer' AND PurgeGeneration>=0);
+ALTER TABLE RecognitionProvider ADD COLUMN RepresentationDimensions INTEGER
+    CHECK(RepresentationDimensions IS NULL OR (typeof(RepresentationDimensions)='integer' AND RepresentationDimensions BETWEEN 1 AND 4096));
 ALTER TABLE RecognitionProcessing ADD COLUMN ContentVersion INTEGER
     CHECK(ContentVersion IS NULL OR (typeof(ContentVersion)='integer' AND ContentVersion>0));
 ALTER TABLE RecognitionProcessing ADD COLUMN EffectiveOrientation INTEGER

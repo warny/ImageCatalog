@@ -6,6 +6,8 @@ namespace ImageCatalog.Index;
 
 public sealed partial class CatalogStore
 {
+    internal const int MaximumRecognitionOccurrences = 512;
+
     /// <summary>Reads the next bounded page of photograph identifiers without retaining a SQLite cursor.</summary>
     public IReadOnlyList<Guid> ListRecognitionPhotographs(long afterRow, int limit, out long lastRow)
     {
@@ -34,9 +36,9 @@ public sealed partial class CatalogStore
     }
 
     /// <summary>Reads common dependencies and occurrence states in the caller's transaction.</summary>
-    private RecognitionPhoto ReadRecognitionPhoto(SqliteConnection db, SqliteTransaction tx, Guid providerId, Guid photographId, long? capturedGeneration = null)
+    private RecognitionPhoto ReadRecognitionPhoto(SqliteConnection db, SqliteTransaction tx, Guid providerId, Guid photographId, (long Generation, int? Dimensions)? capturedProvider = null)
     {
-        long generation = capturedGeneration ?? RequireRecognitionProvider(db, tx, providerId);
+        var (generation, dimensions) = capturedProvider ?? ReadRecognitionRegistration(db, tx, providerId);
         RecognitionPhoto photo;
         using (var command = Command(db, tx, """
             SELECT p.Revision,p.ContentVersion,coalesce(p.Orientation,1),p.ContentVerificationPending,p.Availability,
@@ -54,6 +56,7 @@ public sealed partial class CatalogStore
             photo = new(RecognitionPhotoStatus.Ready, photographId)
             {
                 ProviderId = providerId,
+                RepresentationDimensions = dimensions,
                 Path = System.IO.Path.Combine(row.GetString(6), row.GetString(5)),
                 Stamp = new(row.GetInt64(7), row.GetInt64(8)),
                 Width = checked((uint)row.GetInt64(10)),
@@ -75,8 +78,8 @@ public sealed partial class CatalogStore
             FROM FaceOccurrence o LEFT JOIN RecognitionProcessing s
                 ON s.FaceOccurrenceId=o.FaceOccurrenceId AND s.RecognitionProviderId=$provider
             WHERE o.DetectionId=$detection AND o.PhotographId=$photo AND o.IsIgnored=0
-            ORDER BY o.SortOrder
-            """, [("$provider", Bytes(providerId)), ("$detection", Bytes(observation.DetectionId)), ("$photo", Bytes(photographId))]);
+            ORDER BY o.SortOrder LIMIT $limit
+            """, [("$provider", Bytes(providerId)), ("$detection", Bytes(observation.DetectionId)), ("$photo", Bytes(photographId)), ("$limit", MaximumRecognitionOccurrences + 1)]);
         using var rows = faces.ExecuteReader();
         var result = new List<RecognitionFace>();
         while (rows.Read())
@@ -86,7 +89,8 @@ public sealed partial class CatalogStore
                 new(Point(rows, 1), Point(rows, 3), Point(rows, 5), Point(rows, 7), Point(rows, 9));
             result.Add(new(face, ReadRecognitionState(rows, 11, face), points));
         }
-        return photo with { Faces = result.AsReadOnly() };
+        return result.Count > MaximumRecognitionOccurrences ? new(RecognitionPhotoStatus.TooManyOccurrences, photographId) :
+            photo with { Faces = result.AsReadOnly() };
     }
 
     /// <summary>Publishes accepted results in one short transaction with independent per-face conflicts.</summary>
@@ -96,22 +100,22 @@ public sealed partial class CatalogStore
         ArgumentNullException.ThrowIfNull(photo);
         ArgumentNullException.ThrowIfNull(prepared);
         token.ThrowIfCancellationRequested();
-        if (photo.Observation is not { } expected || prepared.Count > 512) throw new ArgumentException("Observation invalide.");
+        if (photo.Observation is not { } expected || prepared.Count > MaximumRecognitionOccurrences) throw new ArgumentException("Observation invalide.");
         var selected = photo.Faces.ToDictionary(item => item.Observation.FaceOccurrenceId);
-        var results = prepared.ToDictionary(item => item.FaceOccurrenceId, item => EncodeRepresentation(item));
+        var results = prepared.ToDictionary(item => item.FaceOccurrenceId, item => EncodeRepresentation(item, photo.RepresentationDimensions));
         if (results.Keys.Any(id => !selected.ContainsKey(id))) throw new ArgumentException("Occurrence hors observation.");
         if (results.Count == 0) return new Dictionary<Guid, RecognitionWriteResult>();
 
         return Write((db, tx) =>
         {
-            long generation = RequireRecognitionProvider(db, tx, photo.ProviderId);
+            var registration = ReadRecognitionRegistration(db, tx, photo.ProviderId);
             if (expected.CatalogId != CatalogId) return Rejected(results, RecognitionWriteResult.Obsolete);
-            if (!MatchesGeneration(expected, photo.ProviderId, generation))
+            if (!MatchesGeneration(expected, photo.ProviderId, registration.Generation))
                 return Rejected(results, RecognitionWriteResult.Purged);
-            var current = ReadRecognitionPhoto(db, tx, photo.ProviderId, photo.PhotographId, generation);
+            var current = ReadRecognitionPhoto(db, tx, photo.ProviderId, photo.PhotographId, registration);
             if (current.Observation is not { } observed || observed.DetectionId != expected.DetectionId ||
                 observed.PhotographRevision != expected.PhotographRevision || observed.ContentVersion != expected.ContentVersion ||
-                observed.Orientation != expected.Orientation)
+                observed.Orientation != expected.Orientation || registration.Dimensions != photo.RepresentationDimensions)
                 return Rejected(results, RecognitionWriteResult.Obsolete);
 
             var latest = current.Faces.ToDictionary(face => face.Observation.FaceOccurrenceId);
@@ -122,14 +126,23 @@ public sealed partial class CatalogStore
                 token.ThrowIfCancellationRequested();
                 if (!latest.TryGetValue(id, out var face))
                     outcomes.Add(id, RecognitionWriteResult.Obsolete);
-                else if (face.Processing.VersionId != selected[id].Processing.VersionId)
-                    outcomes.Add(id, RecognitionWriteResult.Conflict);
                 else
-                    outcomes.Add(id, SaveRecognition(db, tx, photo.ProviderId, face.Observation, face.Processing.VersionId,
+                    outcomes.Add(id, SaveRecognition(db, tx, photo.ProviderId, face.Observation, selected[id].Processing.VersionId,
                         value.Failure, value.Bytes, face.Processing, command));
             }
             return outcomes;
         }, token, outcomes => outcomes.Values.Contains(RecognitionWriteResult.Saved));
+    }
+
+    /// <summary>Loads the immutable representation dimensions and purge generation in a single query.</summary>
+    private static (long Generation, int? Dimensions) ReadRecognitionRegistration(
+        SqliteConnection db, SqliteTransaction tx, Guid providerId)
+    {
+        using var cmd = Command(db, tx, "SELECT PurgeGeneration,RepresentationDimensions FROM RecognitionProvider WHERE RecognitionProviderId=$provider",
+            [("$provider", Bytes(providerId))]);
+        using var row = cmd.ExecuteReader();
+        if (!row.Read()) throw new KeyNotFoundException("Fournisseur technique non enregistré dans le catalogue.");
+        return (row.GetInt64(0), row.IsDBNull(1) ? null : row.GetInt32(1));
     }
 
     /// <summary>Returns a common failure for every prepared occurrence.</summary>
@@ -138,18 +151,21 @@ public sealed partial class CatalogStore
         prepared.Keys.ToDictionary(id => id, _ => status);
 
     /// <summary>Validates and serializes finite float32 values in canonical little-endian order before opening SQLite.</summary>
-    private static (RecognitionFailure? Failure, byte[]? Bytes) EncodeRepresentation(RecognitionPrepared item)
+    private static (RecognitionFailure? Failure, byte[]? Bytes) EncodeRepresentation(RecognitionPrepared item, int? dimensions)
     {
         if (item.Failure is { } failure && Enum.IsDefined(failure) && item.Values is null) return (failure, null);
-        if (item.Failure is not null || item.Values is not { Count: >= 1 and <= 4096 } values)
+        if (item.Failure is not null || dimensions is not { } size || item.Values is not { } values || values.Count != size)
             throw new ArgumentException("Résultat technique invalide.");
         var data = new byte[values.Count * sizeof(float)];
-        for (int i = 0; i < values.Count; i++)
+        bool nonzero = false;
+        for (int i = 0; i < size; i++)
         {
             float value = values[i];
             if (!float.IsFinite(value)) throw new ArgumentException("Valeur non finie.");
+            nonzero |= value != 0;
             BinaryPrimitives.WriteSingleLittleEndian(data.AsSpan(i * sizeof(float)), value);
         }
+        if (!nonzero) throw new ArgumentException("Norme nulle.");
         return (null, data);
     }
 }

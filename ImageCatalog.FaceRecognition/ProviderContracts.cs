@@ -5,7 +5,7 @@ public sealed record ProviderDescriptor
 {
     /// <summary>Validates identifiers, versions and resource bounds before a descriptor can be used.</summary>
     public ProviderDescriptor(string provider, string implementationVersion, string model,
-        string sha256, int modelBytes, int contractVersion)
+        string sha256, int modelBytes, int contractVersion, int? representationDimensions = null)
     {
         Provider = ValidateToken(provider, nameof(provider));
         ImplementationVersion = ValidateToken(implementationVersion, nameof(implementationVersion));
@@ -16,6 +16,8 @@ public sealed record ProviderDescriptor
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(modelBytes);
         ArgumentOutOfRangeException.ThrowIfGreaterThan(modelBytes, Array.MaxLength);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(contractVersion);
+        if (representationDimensions is < 1 or > 4096) throw new ArgumentOutOfRangeException(nameof(representationDimensions));
+        RepresentationDimensions = representationDimensions;
         Sha256 = sha256.ToLowerInvariant();
         ModelBytes = modelBytes;
         ContractVersion = contractVersion;
@@ -27,6 +29,21 @@ public sealed record ProviderDescriptor
     public string Sha256 { get; }
     public int ModelBytes { get; }
     public int ContractVersion { get; }
+    public int? RepresentationDimensions { get; }
+
+    /// <summary>Validates an unnormalized vector for cosine comparison without squaring its values.</summary>
+    public bool IsValidRepresentation(IReadOnlyList<float>? values)
+    {
+        if (values is null || values.Count != RepresentationDimensions) return false;
+        bool nonzero = false;
+        for (int i = 0; i < values.Count; i++)
+        {
+            float value = values[i];
+            if (!float.IsFinite(value)) return false;
+            nonzero |= value != 0;
+        }
+        return nonzero;
+    }
 
     public string Identity => FormattableString.Invariant($"{Provider}/{Model}@{Sha256}/implementation={ImplementationVersion}/contract={ContractVersion}");
 

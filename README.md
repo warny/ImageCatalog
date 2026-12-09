@@ -268,3 +268,8 @@ dotnet run --project ImageCatalog.Cli -c Release -- --catalog /chemin/photos.imc
 Le JSON distingue les représentations réutilisées, calculées, publiées et
 refusées. Les représentations sont conservées dans le catalogue et ses
 sauvegardes. Voir le [cycle R3b](docs/catalogue-sqlite.md#reconnaissance-incrémentale-r3b).
+
+La reconnaissance est une commande autonome. Actualiser préalablement
+l’index lorsque des fichiers ont changé. Les photos entièrement fraîches
+n’entraînent aucun accès à l’original. Le rapport distingue ce cas des
+originaux dont le stamp a été vérifié durant le passage.

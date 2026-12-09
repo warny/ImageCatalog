@@ -28,7 +28,7 @@ public sealed partial class CatalogStore
     internal IReadOnlyList<IndexedOccurrence> ImportDetection(Guid photographId, PhotoFaceDetection detection, long expectedRevision, bool allowHistorical = false, byte[]? xmpHash = null,
         CatalogDetectionObservation? observed = null, byte[]? replacedXmpVersion = null)
     {
-        if (detection.Width == 0 || detection.Height == 0 || detection.Occurrences.Count > 512 ||
+        if (detection.Width == 0 || detection.Height == 0 || detection.Occurrences.Count > MaximumRecognitionOccurrences ||
             string.IsNullOrWhiteSpace(detection.Detector))
             throw new InvalidDataException("Détection hors des limites du catalogue.");
         var key = DetectionKey(detection);

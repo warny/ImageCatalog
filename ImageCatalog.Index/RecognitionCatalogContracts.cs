@@ -36,12 +36,14 @@ public enum RecognitionWriteResult
     Unchanged,
     Conflict,
     Obsolete,
-    Purged
+    Purged,
+    /// <summary>A different request is unnecessary because the current valid representation is preserved.</summary>
+    AlreadyFresh
 }
 
 
 /// <summary>Describes why a catalog photograph can or cannot enter the recognition pipeline.</summary>
-public enum RecognitionPhotoStatus { Ready, Missing, Unavailable, PendingContinuity, NoDetection }
+public enum RecognitionPhotoStatus { Ready, Missing, Unavailable, PendingContinuity, NoDetection, TooManyOccurrences }
 
 /// <summary>Captures a face and its state within the same snapshot as its photograph.</summary>
 public sealed record RecognitionFace(RecognitionObservation Observation, RecognitionProcessing Processing, FaceLandmarks? Landmarks);
@@ -56,6 +58,7 @@ public sealed record RecognitionPhoto(RecognitionPhotoStatus Status, Guid Photog
     public IReadOnlyList<RecognitionFace> Faces { get; internal init; } = [];
     internal RecognitionObservation? Observation { get; init; }
     internal Guid ProviderId { get; init; }
+    internal int? RepresentationDimensions { get; init; }
 }
 
 /// <summary>Pairs a prepared finite vector or bounded failure with its occurrence identity.</summary>

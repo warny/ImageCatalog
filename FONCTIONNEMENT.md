@@ -1411,3 +1411,18 @@ encore applicables sont réutilisés sans lecture de l’original. Les erreurs
 d’accès restent des diagnostics de passage. Un échec de préparation ou
 d’inférence peut être enregistré et retenté au prochain passage. Voir les
 [détails du schéma et de la reprise](docs/catalogue-sqlite.md#reconnaissance-incrémentale-r3b).
+
+### Stabilisation des représentations R3b
+
+La dimension d’une représentation est enregistrée avec le contrat du
+fournisseur. SFace produit 128 float32 bruts. Le fournisseur, l’orchestrateur et
+la publication rejettent les valeurs non finies et les vecteurs nuls. Les
+résultats frais restent protégés même lorsqu’un appel historique signale un
+échec. Un rejeu exact est distingué d’un résultat différent déjà couvert par
+un vecteur frais. Le catalogue refuse une sélection incohérente de plus de
+512 faces avant l’accès au fichier.
+
+La fraîcheur est relative au dernier index. Les photos entièrement fraîches
+évitent les accès NAS. Le rapport sépare leur nombre de celui des originaux
+dont le stamp a été contrôlé. La reconnaissance autonome accepte uniquement
+le catalogue et le chemin du modèle.

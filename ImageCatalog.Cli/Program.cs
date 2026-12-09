@@ -11,8 +11,13 @@ using ImageCatalog.FaceRecognition.SFace;
 using ImageCatalog.RecognitionPipeline;
 
 return await Parser.Default.ParseArguments<Options>(args).MapResult(
-    Run,
-    errors => Task.FromResult(errors.All(error => error is HelpRequestedError or VersionRequestedError) ? 0 : 1));
+    options => options.RecognitionModel is null ? Run(options) :
+        Parser.Default.ParseArguments<RecognitionOptions>(args).MapResult(_ => Run(options), ParseFailure),
+    ParseFailure);
+
+/// <summary>Returns a successful exit only for parser-generated help and version requests.</summary>
+static Task<int> ParseFailure(IEnumerable<Error> errors) =>
+    Task.FromResult(errors.All(error => error is HelpRequestedError or VersionRequestedError) ? 0 : 1);
 
 /// <summary>
 /// Application entry point for the Image Catalog CLI tool.
@@ -27,10 +32,7 @@ static async Task<int> Run(Options o)
     {
         if (o.RecognitionModel is { } model)
         {
-            if (o.Catalog is null || o.DryRun || o.IndexOnly || o.FacesOnly || o.DetectFaces || o.CreateCatalog ||
-                o.BackupCatalog is not null || o.RestoreCatalog is not null || !string.IsNullOrEmpty(o.Directory))
-                throw new ArgumentException("--recognize-faces exige --catalog et constitue un traitement autonome du catalogue.");
-            var recognitionCatalog = CatalogStore.Open(o.Catalog);
+            var recognitionCatalog = CatalogStore.Open(o.Catalog!);
             await using var provider = new SFaceProvider(model);
             var result = await new IncrementalRecognition(recognitionCatalog, provider).RunAsync(stop.Token);
             Console.WriteLine(JsonSerializer.Serialize(result, new JsonSerializerOptions
@@ -39,7 +41,7 @@ static async Task<int> Run(Options o)
             }));
             return result.ProviderStatus == ProviderStatus.Ready &&
                 result.ReadErrors + result.DecodeErrors + result.PreparationErrors + result.InferenceErrors +
-                result.IncompatibleOutputs + result.ProviderErrors + result.SourceChanged + result.Refused == 0 ? 0 : 1;
+                result.IncompatibleOutputs + result.ProviderErrors + result.SourceChanged + result.Refused + result.TooManyOccurrences == 0 ? 0 : 1;
         }
 
         var catalogCommand = RunCatalogCommand(o);

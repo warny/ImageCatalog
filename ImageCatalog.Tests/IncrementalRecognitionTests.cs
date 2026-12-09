@@ -57,10 +57,26 @@ internal static class IncrementalRecognitionTests
         assert(initial is { Persisted: 3, Calculated: 3, Reused: 0 } && reads == 1 && provider.Calls == 3 &&
             catalog.WriteCount == before + 1, "Three faces reuse one raster and commit one transaction.");
         var fresh = catalog.ReadRecognitionPhoto(id, photo);
+        var freshFace = fresh.Faces[0];
+        Guid freshId = freshFace.Observation.FaceOccurrenceId;
+        assert(catalog.RecordRecognitionProcessing(id, catalog.ObserveRecognition(freshId)!, freshFace.Processing.VersionId,
+                RecognitionFailure.OperationFailed) == RecognitionWriteResult.AlreadyFresh &&
+            catalog.PublishRecognitionPhoto(fresh, [new(freshId, [1, 2])])[freshId] == RecognitionWriteResult.Unchanged &&
+            catalog.PublishRecognitionPhoto(fresh, [new(freshId, [2, 1])])[freshId] == RecognitionWriteResult.AlreadyFresh &&
+            catalog.WriteCount == before + 1,
+            "Both APIs preserve a fresh vector, distinguish exact replay and avoid commits.");
+        foreach (float[] invalid in (float[][])[[0, 0], [1], [1, 2, 3], [float.NaN, 1], [1, float.PositiveInfinity]])
+        {
+            bool rejected = false;
+            try { catalog.PublishRecognitionPhoto(fresh, [new(freshId, invalid)]); }
+            catch (ArgumentException) { rejected = true; }
+            assert(rejected && catalog.WriteCount == before + 1, "The persistence boundary rejects invalid vectors.");
+        }
+
         using (var db = Connect(catalog.Path))
             Execute(db, "UPDATE Photograph SET Title='Title',Description='Description',Revision=Revision+1");
         var repeated = await pipeline.RunAsync();
-        assert(repeated is { Reused: 3, Calculated: 0, Persisted: 0 } && reads == 1 && provider.Calls == 3 &&
+        assert(repeated is { Reused: 3, Calculated: 0, Persisted: 0, UnverifiedFreshPhotos: 1, VerifiedOriginals: 0 } && reads == 1 && provider.Calls == 3 &&
             catalog.WriteCount == before + 1 && catalog.ReadRecognitionPhoto(id, photo).Faces.Select(x => x.Processing)
                 .SequenceEqual(fresh.Faces.Select(x => x.Processing)), "Editorial modifications preserve tokens, vectors and timestamps.");
         assert(catalog.PublishRecognitionPhoto(fresh, Results(fresh, 1)).Values.All(x => x == RecognitionWriteResult.Obsolete),
@@ -107,8 +123,8 @@ internal static class IncrementalRecognitionTests
         gate.SetResult();
         var competing = await Task.WhenAll(competitors).WaitAsync(TimeSpan.FromSeconds(10));
         assert(competing.Count(x => x == RecognitionWriteResult.Saved) == 1 &&
-            competing.Count(x => x == RecognitionWriteResult.Conflict) == 1,
-            "Two connections observing the same token cannot both publish.");
+            competing.Count(x => x == RecognitionWriteResult.Unchanged) == 1,
+            "An exact concurrent replay observes the result without issuing a second write.");
 
         catalog.PruneRecognitionProcessing(id, 1000);
         var rollback = catalog.ReadRecognitionPhoto(id, photo);
@@ -136,9 +152,24 @@ internal static class IncrementalRecognitionTests
         var migrationSource = catalog.ReadRecognitionPhoto(id, photo);
         catalog.PublishRecognitionPhoto(migrationSource,
             [new(migrationSource.Faces[0].Observation.FaceOccurrenceId, null, RecognitionFailure.OperationFailed),
-             new(migrationSource.Faces[1].Observation.FaceOccurrenceId, [1]),
-             new(migrationSource.Faces[2].Observation.FaceOccurrenceId, [1])]);
+             new(migrationSource.Faces[1].Observation.FaceOccurrenceId, [1, 0]),
+             new(migrationSource.Faces[2].Observation.FaceOccurrenceId, [1, 0])]);
 
+        using (var db = Connect(catalog.Path))
+            Execute(db, "UPDATE Photograph SET ContentVersion=ContentVersion+1,Revision=Revision+1");
+        var obsolete = catalog.ReadRecognitionPhoto(id, photo);
+        var replacement = obsolete.Faces[1];
+        assert(replacement.Processing is { State: RecognitionProcessingState.Obsolete, HasRepresentation: true } &&
+            catalog.PublishRecognitionPhoto(obsolete, [new(replacement.Observation.FaceOccurrenceId, [2, 0])])
+                [replacement.Observation.FaceOccurrenceId] == RecognitionWriteResult.Saved,
+            "An obsolete vector can be replaced under a current observation and matching token.");
+        var finalFace = catalog.ReadRecognitionPhoto(id, photo).Faces[2];
+        var latestPhoto = catalog.ReadRecognitionPhoto(id, photo);
+        catalog.PublishRecognitionPhoto(latestPhoto, [new(finalFace.Observation.FaceOccurrenceId, [3, 0])]);
+
+        await CheckOccurrenceLimitAsync(catalog, photo, pipeline, provider, assert);
+        CheckAlignment(assert);
+        await CheckExifOrientationAsync(folder, assert);
         await CheckNativeRepresentationAsync(folder, assert);
         CheckV8Migration(catalog, id, photo, assert);
         var migrated = CatalogStore.Open(catalog.Path);
@@ -146,15 +177,87 @@ internal static class IncrementalRecognitionTests
         using (var db = Connect(catalog.Path))
             Execute(db, "UPDATE Photograph SET Orientation=6,Revision=Revision+1");
         assert(migrated.ReadRecognitionPhoto(id, photo).Faces.All(x => x.Processing.State == RecognitionProcessingState.Obsolete) &&
-            migrated.PublishRecognitionPhoto(snapshot, Results(snapshot, 2)).Values.All(x => x == RecognitionWriteResult.Obsolete),
+            migrated.PublishRecognitionPhoto(snapshot, snapshot.Faces.Select(face =>
+                new RecognitionPrepared(face.Observation.FaceOccurrenceId, null, RecognitionFailure.OperationFailed)).ToArray())
+                .Values.All(x => x == RecognitionWriteResult.Obsolete),
             "A different effective orientation invalidates freshness and an outstanding publication.");
+    }
+
+    /// <summary>Checks defensive admission before any inference on an inconsistent imported detection.</summary>
+    private static async Task CheckOccurrenceLimitAsync(CatalogStore catalog, Guid photo,
+        IncrementalRecognition pipeline, SyntheticProvider provider, Action<bool, string> assert)
+    {
+        string photoId = Convert.ToHexString(photo.ToByteArray(bigEndian: true));
+        using var db = Connect(catalog.Path);
+        Execute(db, $"""
+            WITH RECURSIVE n(i) AS (SELECT 3 UNION ALL SELECT i+1 FROM n WHERE i<512)
+            INSERT INTO FaceOccurrence(FaceOccurrenceId,DetectionId,PhotographId,SortOrder,X,Y,Width,Height,Confidence)
+            SELECT randomblob(16),CurrentDetectionId,PhotographId,n.i,0.1,0.1,0.5,0.5,0.8
+            FROM Photograph CROSS JOIN n WHERE PhotographId=X'{photoId}'
+            """);
+        int before = provider.Calls;
+        var report = await pipeline.RunAsync();
+        assert(report is { TooManyOccurrences: 1, Calculated: 0, Skipped: 1 } && provider.Calls == before,
+            "An oversized selection is skipped before decoding or inference.");
+        Execute(db, $"DELETE FROM FaceOccurrence WHERE PhotographId=X'{photoId}' AND SortOrder>=3");
+    }
+
+    /// <summary>Checks planar channel layout and normalized coordinates on a non-square, multicolor raster.</summary>
+    private static void CheckAlignment(Action<bool, string> assert)
+    {
+        const int width = 168, height = 120, edge = 112;
+        byte[] pixels = new byte[width * height * 3];
+        for (int y = 0; y < height; y++)
+        for (int x = 0; x < width; x++)
+        {
+            int offset = 3 * (y * width + x);
+            pixels[offset] = (byte)x;
+            pixels[offset + 1] = (byte)y;
+            pixels[offset + 2] = 173;
+        }
+        // The landmark pattern matches the canonical 112px coordinates after separate x/y scaling.
+        var landmarks = new FaceLandmarks(new(38.2946f / width, 51.6963f / height),
+            new(73.5318f / width, 51.5014f / height), new(56.0252f / width, 71.7366f / height),
+            new(41.5493f / width, 92.3655f / height), new(70.7299f / width, 92.2041f / height));
+        var tensor = new AlignedFaceImage(pixels, width, height).Prepare(landmarks);
+        const int center = 64 * edge + 48;
+        assert(tensor[center] == 48 && tensor[center + edge * edge] == 64 && tensor[center + 2 * edge * edge] == 173,
+            "Non-square geometry and separate R, G and B channels reach the intended tensor location.");
+    }
+
+    /// <summary>Checks that the recognition raster uses the same oriented dimensions as the detection.</summary>
+    private static async Task CheckExifOrientationAsync(string folder, Action<bool, string> assert)
+    {
+        foreach (ushort orientation in (ushort[])[1, 6])
+        {
+            string path = Path.Combine(folder, $"orientation-{orientation}.jpg");
+            using (var image = new MagickImage(MagickColors.Blue, 168, 120))
+            {
+                var exif = new ExifProfile();
+                exif.SetValue(ExifTag.Orientation, orientation);
+                image.SetProfile(exif);
+                image.Orientation = (Orientation)orientation;
+                image.Write(path);
+            }
+            var snapshot = new RecognitionPhoto(RecognitionPhotoStatus.Ready, Guid.NewGuid())
+            {
+                Path = path,
+                Width = orientation == 1 ? 168u : 120u,
+                Height = orientation == 1 ? 120u : 168u
+            };
+            var raster = await AlignedFaceImage.OpenAsync(snapshot, default);
+            var tensor = raster.Prepare(Landmarks);
+            int sample = 56 * 112 + 56;
+            assert(tensor[sample] <= 2 && tensor[2 * 112 * 112 + sample] >= 253,
+                "Recognition samples the correctly oriented non-square EXIF raster.");
+        }
     }
 
     /// <summary>Runs the actual CPU provider with a constant non-biometric ONNX fixture.</summary>
     private static async Task CheckNativeRepresentationAsync(string folder, Action<bool, string> assert)
     {
-        // This graph produces 128 zeros from ConstantOfShape and declares the SFace input signature.
-        byte[] graph = Convert.FromBase64String("CAg6iQEKHQoFc2hhcGUSA2ZjMSIPQ29uc3RhbnRPZlNoYXBlEglzeW50aGV0aWMqEAgCEAc4ATiAAUIFc2hhcGVaHgoEZGF0YRIWChQIARIQCgIIAQoCCAMKAghwCgIIcFoTCgVzaGFwZRIKCggIBxIECgIIAmIWCgNmYzESDwoNCAESCQoCCAEKAwiAAUICEA0=");
+        // A nonzero constant output validates the native path without using biometric data.
+        byte[] graph = Convert.FromBase64String("CAg6jAEKNQoFc2hhcGUSA2ZjMSIPQ29uc3RhbnRPZlNoYXBlKhYKBXZhbHVlKgoIARABIgQAAIA/oAEEEglzeW50aGV0aWMqEAgCEAc4ATiAAUIFc2hhcGVaHgoEZGF0YRIWChQIARIQCgIIAQoCCAMKAghwCgIIcGIWCgNmYzESDwoNCAESCQoCCAEKAwiAAUICEA0=");
         string path = Path.Combine(folder, "native-representation.onnx");
         await File.WriteAllBytesAsync(path, graph);
         var descriptor = new ProviderDescriptor("test", "1", "constant", Convert.ToHexString(SHA256.HashData(graph)), graph.Length, 1);
@@ -163,8 +266,9 @@ internal static class IncrementalRecognitionTests
             (await native.RepresentAsync([1])).Status == OperationStatus.InvalidInput,
             "The native CPU provider validates its input tensor dimensions.");
         var result = await native.RepresentAsync(new float[3 * 112 * 112]);
+        var replay = await native.RepresentAsync(new float[3 * 112 * 112]);
         await native.DisposeAsync();
-        assert(result is { Status: OperationStatus.Success, Value.Count: 128 } && result.Value.All(x => x == 0),
+        assert(result is { Status: OperationStatus.Success, Value.Count: 128 } && result.Value.All(x => x == 1) && replay.Value!.SequenceEqual(result.Value),
             "Native inference returns a finite detached vector that survives provider disposal.");
     }
 
@@ -172,12 +276,12 @@ internal static class IncrementalRecognitionTests
     private static async Task<RecognitionWriteResult> CompeteAsync(CatalogStore store, RecognitionPhoto snapshot, Guid face, Task start)
     {
         await start;
-        return store.PublishRecognitionPhoto(snapshot, [new(face, [1])])[face];
+        return store.PublishRecognitionPhoto(snapshot, [new(face, [1, 0])])[face];
     }
 
     /// <summary>Emits one finite neutral vector per observed occurrence.</summary>
     private static RecognitionPrepared[] Results(RecognitionPhoto photo, float value) =>
-        photo.Faces.Select(face => new RecognitionPrepared(face.Observation.FaceOccurrenceId, [value])).ToArray();
+        photo.Faces.Select(face => new RecognitionPrepared(face.Observation.FaceOccurrenceId, [value, 0])).ToArray();
 
     /// <summary>Recreates exact v8 DDL with a mixture of current and obsolete historical states.</summary>
     private static void CheckV8Migration(CatalogStore catalog, Guid provider, Guid photo, Action<bool, string> assert)
