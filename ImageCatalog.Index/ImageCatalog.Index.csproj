@@ -3,6 +3,7 @@
     <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.15" />
     <ProjectReference Include="../ImageCatalog.Core/ImageCatalog.Core.csproj" />
     <ProjectReference Include="../ImageCatalog.Formats/ImageCatalog.Formats.csproj" />
+    <ProjectReference Include="../ImageCatalog.FaceRecognition/ImageCatalog.FaceRecognition.csproj" />
     <EmbeddedResource Include="Migrations/*.sql" />
     <InternalsVisibleTo Include="ImageCatalog.Tests" />
   </ItemGroup>

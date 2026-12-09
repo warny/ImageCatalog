@@ -4,8 +4,9 @@ Les migrations [001](../ImageCatalog.Index/Migrations/001.sql) à
 [004](../ImageCatalog.Index/Migrations/004.sql) restent les définitions
 historiques. La [migration 005](../ImageCatalog.Index/Migrations/005.sql)
 définit les tables à clés UUID. Les migrations [006](../ImageCatalog.Index/Migrations/006.sql)
-et [007](../ImageCatalog.Index/Migrations/007.sql) portent le schéma courant à la
-version 7. Les identifiants UUID occupent 16 octets en ordre
+et [007](../ImageCatalog.Index/Migrations/007.sql) portent le schéma à la
+version 7. La [migration 008](../ImageCatalog.Index/Migrations/008.sql) ajoute
+le registre technique et les états de traitement au schéma v8. Les identifiants UUID occupent 16 octets en ordre
 réseau RFC 9562. Les chemins
 relatifs suivent la casse native de l’OS. Les ticks de l’original et du XMP sont
 stockés indépendamment. Les dates de prise de vue EXIF n’acquièrent pas de fuseau.
@@ -65,6 +66,25 @@ erDiagram
         blob Image
         text ExtractorVersion
     }
+    RecognitionProvider {
+        UUID_BLOB RecognitionProviderId PK
+        text Provider
+        text ImplementationVersion
+        text Model
+        text ModelSha256
+        integer ModelBytes
+        integer ContractVersion
+        text TechnicalIdentity UK
+    }
+    RecognitionProcessing {
+        UUID_BLOB RecognitionProviderId PK,FK
+        UUID_BLOB FaceOccurrenceId PK,FK
+        UUID_BLOB RecognitionProcessingVersionId
+        integer PhotographRevision
+        integer State
+        integer Diagnostic
+        integer UpdatedUtc
+    }
     Person {
         UUID_BLOB PersonId PK
         UUID_BLOB RepresentativeFaceOccurrenceId FK
@@ -118,6 +138,8 @@ erDiagram
     Detection o|--o| Photograph : "résultat courant"
     Detection ||--o{ FaceOccurrence : contient
     FaceOccurrence ||--o| FacePortrait : représente
+    RecognitionProvider ||--o{ RecognitionProcessing : versionne
+    FaceOccurrence ||--o{ RecognitionProcessing : reçoit
     FaceOccurrence o|--o| Person : "portrait représentatif"
     Person ||--o{ PersonName : nomme
     Person ||--o{ PersonAssociation : confirme
@@ -381,3 +403,61 @@ le nom principal dans cette même transaction. Les compteurs globaux disposent
 d’une consultation indépendante et les données de portrait ne font pas partie
 de cet instantané. Le benchmark Personnes mesure séparément les pages groupées
 et le calcul des compteurs.
+
+### Registre technique et états de traitement
+
+La clé métier du registre est l’identité technique R1, calculée depuis les
+jetons bornés du fournisseur, de l’implémentation et du modèle, l’empreinte
+hexadécimale minuscule et la version de contrat. La taille exacte est conservée
+séparément et doit correspondre lors d’une réinscription. Les deux tables
+utilisent `WITHOUT ROWID`. La clé composite fournisseur/occurrence permet
+la lecture et la purge par fournisseur. L’index inverse sur l’occurrence
+accélère la suppression de ses dépendances techniques.
+
+La révision de photographie est volontairement conservatrice. Un changement
+de révision peut invalider un état même si les pixels n’ont pas changé.
+La lecture d’état, l’écriture et la purge vérifient le fournisseur dans la
+même transaction. Un UUID inconnu lève `KeyNotFoundException`. La recherche
+d’un descripteur par identité technique retourne simplement `null`.
+
+L’écriture vérifie l’observation avant l’idempotence. `Unchanged` signifie
+qu’un état équivalent est déjà présent pour cette observation, même si le
+jeton fourni est ancien. Une mutation exige le jeton courant. Le jeton nul
+désigne l’absence d’une ligne actuelle, sans suivi des absences successives.
+Les requêtes ne possèdent pas d’identifiant persistant. Les états obsolètes
+restent consultables lorsqu’une observation courante désigne la même occurrence.
+Un traitement historique ne protège pas de lui-même une occurrence contre
+le nettoyage métier. Une suppression technique n’a aucun chemin de cascade
+vers une entité métier.
+
+La dépendance Index → FaceRecognition réutilise le descripteur validé. SFace
+et ONNX demeurent extérieurs à cette persistance. Une table de résultats
+spécialisés est reportée jusqu’à la définition du format et de ses garanties.
+
+#### Mesures R2b sous Linux x64
+
+Mesures locales sur des catalogues synthétiques avec une occurrence courante
+par photographie, sans ouvrir d’image. Chaque scénario inscrit un fournisseur,
+écrit 100 états distincts, les lit et rejoue les 100 écritures. Temps en ms.
+
+| Photos | Création v8 | Sauvegarde SQLite brute | Ouverture avec migration et sauvegarde validée | Inscription | 100 écritures | 100 lectures | 100 rejeux |
+|---:|---:|---:|---:|---:|---:|---:|---:|
+| 100 | 242 | 17 | 70 | 10 | 823 | 153 | 223 |
+| 500 | 17 | 5 | 40 | 5 | 1 195 | 204 | 293 |
+| 5 000 | 19 | 71 | 341 | 13 | 957 | 195 | 250 |
+| 50 000 | 15 | 57 | 2 120 | 6 | 651 | 220 | 450 |
+
+La sauvegarde brute a été mesurée séparément. La migration complète inclut
+sa propre sauvegarde préalable ainsi que les validations. Après checkpoint,
+le schéma ajoute 16 Kio et la charge échantillonnée ajoute 8 Kio dans chaque
+scénario. On compte 101 commits pour l’inscription et les écritures, puis zéro
+commit supplémentaire pour les rejeux, qui gardent chacun une transaction
+de vérification. La première mesure inclut le démarrage du processus de test
+et la machine partageait sa charge avec des publications. Ces chiffres
+ne décrivent aucun traitement de reconnaissance.
+
+Les écritures et les rejeux utilisent une connexion et une transaction par
+appel. Une future intégration incrémentale R3 pourra regrouper les écritures,
+avec vérification individuelle de l’observation et de la version et contrôle
+de l’annulation avant commit. La stabilisation F6 conserve l’API unitaire
+en attendant un appelant qui justifie ce regroupement.
