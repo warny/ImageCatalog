@@ -13,9 +13,9 @@ using ImageCatalog.Formats;
 using ImageCatalog.Ollama;
 using ImageMagick;
 
-if (args is ["--verify-local-sface", var sfacePath])
+if (args is ["--verify-local-sface", _] or ["--verify-local-sface", _, "--warnings"])
 {
-    Environment.ExitCode = await ImageCatalog.Tests.SFaceDiagnostic.RunAsync(sfacePath);
+    Environment.ExitCode = await ImageCatalog.Tests.SFaceDiagnostic.RunAsync(args[1], warnings: args.Length == 3);
     return;
 }
 

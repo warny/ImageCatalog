@@ -45,10 +45,39 @@ inference. Synthetic graph tests verify enforcement of the expected
 signature. Direct observation of the pinned graph requires the owner-supplied
 file, which was unavailable for this change.
 
-The diagnostic JSON distinguishes integrity, signature compatibility, runtime
-version when obtainable, initialization and shutdown times, process working-set
-and managed-heap deltas, and exit code. Initialization includes reading and
-hashing the model. The memory deltas are process-wide snapshots across the
-diagnostic, not peak or per-session measurements. Exit code 3 also covers an
-opened graph with incompatible ports. A close failure returns 1 and reports
-only the exception type.
+### Comparing session log levels on Windows
+
+Run the following twice against the explicitly supplied model. Use separate
+processes and alternate their order to compare several runs. Compare
+`SessionCreationMilliseconds` independently of `ModelVerificationMilliseconds`.
+Native warnings about initializers may occur in the Warning run. The two
+runs do not establish that logging caused a delay without repeatable results
+on the official file.
+
+```powershell
+$model = 'D:\AIModels\sface\face_recognition_sface_2021dec.onnx'
+dotnet run --project ImageCatalog.Tests -c Release -- --verify-local-sface $model
+dotnet run --project ImageCatalog.Tests -c Release -- --verify-local-sface $model --warnings
+```
+
+ONNX Runtime 1.23.2 uses the session-local
+[LogSeverityLevel](https://github.com/microsoft/onnxruntime/blob/v1.23.2/csharp/src/Microsoft.ML.OnnxRuntime/SessionOptions.shared.cs)
+option. The default Error threshold preserves errors. The opt-in Warning
+threshold also emits warnings. The
+[versioned InferenceSession source](https://github.com/microsoft/onnxruntime/blob/v1.23.2/csharp/src/Microsoft.ML.OnnxRuntime/InferenceSession.shared.cs)
+exposes inputs, outputs and overridable initializers in separate metadata
+collections. A synthetic model with an overridable shape initializer verifies
+this separation and runs without supplying a replacement value.
+
+The JSON adds the expected signature, observed metadata even after a
+signature rejection, reason codes, initializer count, session opening and
+acceptance flags, and phase timings. A phase that was never entered has a
+null duration. `ClosureMilliseconds` measures provider shutdown after
+initialization. `RejectedSessionClosureMilliseconds` measures disposal of an
+opened session that was rejected during initialization. `TotalMilliseconds`
+ends before printing the report. The working-set and managed-heap deltas are
+process-wide snapshots across the diagnostic. They do not measure peak
+memory. Exit codes remain 0 for a compatible model, 2 for an absent file or
+configuration, 3 for a graph rejected during opening or signature validation,
+and 1 for other failures including cleanup. The report uses portable phase
+names and exception types, without native traces or the model path.

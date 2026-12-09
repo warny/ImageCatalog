@@ -9,26 +9,26 @@ namespace ImageCatalog.Tests;
 /// <summary>Reports the offline provider check without including paths or model data.</summary>
 internal static class SFaceDiagnostic
 {
-    /// <summary>Verifies, opens, inspects and closes the configured provider before reporting the outcome.</summary>
-    internal static async Task<int> RunAsync(string path)
+    /// <summary>Runs a fresh provider for each report so retries cannot report observations from another attempt.</summary>
+    internal static async Task<int> RunAsync(string path, bool warnings = false, TextWriter? output = null,
+        ProviderDescriptor? descriptor = null)
     {
-        var provider = new SFaceProvider(path);
+        var attempt = new SFaceLoadReport();
+        var provider = new SFaceProvider(path, null, warnings, descriptor ?? SFaceProvider.ModelDescriptor, attempt);
         long initialWorkingSet = Environment.WorkingSet;
         long initialManagedBytes = GC.GetTotalMemory(false);
         var timer = Stopwatch.StartNew();
         var status = ProviderStatus.NotInitialized;
-        OperationResult<ModelMetadata>? metadata = null;
         string? runtime = null;
-        string closure = "Closed";
+        string? closeError = null;
         string? error = null;
         double initializationMs;
+        double closureMs;
         try
         {
             status = await provider.InitializeAsync();
-            if (status is ProviderStatus.Ready or ProviderStatus.IncompatibleModel or ProviderStatus.IncompatibleSignature)
+            if (attempt.SessionOpened || status == ProviderStatus.IncompatibleModel)
                 runtime = OrtEnv.Instance().GetVersionString();
-            if (status == ProviderStatus.Ready)
-                metadata = await provider.ReadMetadataAsync();
         }
         catch (Exception ex)
         {
@@ -37,40 +37,58 @@ internal static class SFaceDiagnostic
         finally
         {
             initializationMs = timer.Elapsed.TotalMilliseconds;
-            timer.Restart();
+            var closeTimer = Stopwatch.StartNew();
             try { await provider.DisposeAsync(); }
-            catch (Exception ex) { closure = ex.GetType().Name; }
+            catch (Exception ex) { closeError = ex.GetType().Name; }
+            closureMs = closeTimer.Elapsed.TotalMilliseconds;
         }
 
-        bool? signature = status == ProviderStatus.IncompatibleSignature ? false : metadata?.Value?.IsSFaceCompatible;
-        int exitCode = error is not null || closure != "Closed" ? 1 : status switch
+        bool? signature = attempt.SignatureErrors is { } reasons ? reasons.Count == 0 : null;
+        bool closureFailed = closeError is not null || attempt.RejectedSessionCloseError is not null;
+        int exitCode = error is not null || closureFailed ? 1 : status switch
         {
             ProviderStatus.Ready when signature == true => 0,
             ProviderStatus.NotConfigured or ProviderStatus.Missing => 2,
             ProviderStatus.IncompatibleModel or ProviderStatus.IncompatibleSignature => 3,
             _ => 1
         };
-        Console.WriteLine(JsonSerializer.Serialize(new
+        await (output ?? Console.Out).WriteLineAsync(JsonSerializer.Serialize(new
         {
             Provider = provider.Descriptor.Identity,
             Runtime = runtime,
+            LogSeverity = warnings ? "Warning" : "Error",
             Status = status.ToString(),
-            Integrity = status switch
+            Integrity = attempt.Verification switch
             {
-                ProviderStatus.Ready or ProviderStatus.IncompatibleModel or ProviderStatus.IncompatibleSignature or
-                    ProviderStatus.NativeUnavailable => "Verified",
+                ProviderStatus.Ready => "Verified",
                 ProviderStatus.WrongSize or ProviderStatus.Truncated or ProviderStatus.Changed or
                     ProviderStatus.WrongHash => "Rejected",
                 _ => "Unavailable"
             },
+            SessionOpened = attempt.SessionOpened,
+            SessionAccepted = status == ProviderStatus.Ready,
             SignatureCompatible = signature,
-            MetadataStatus = metadata?.Status.ToString(),
-            Metadata = metadata?.Value,
+            ExpectedSignature = ModelMetadata.ExpectedSignature,
+            SignatureErrors = attempt.SignatureErrors,
+            MetadataStatus = attempt.Metadata is null ? null : "Success",
+            Metadata = attempt.Metadata is { } observed ? new { observed.Inputs, observed.Outputs, observed.IsSFaceCompatible } : null,
+            OverridableInitializerCount = attempt.Metadata?.OverridableInitializers.Count,
             InitializationMilliseconds = initializationMs,
-            ClosureMilliseconds = timer.Elapsed.TotalMilliseconds,
+            ModelVerificationMilliseconds = attempt.Duration("ModelVerification"),
+            SessionOptionsMilliseconds = attempt.Duration("SessionOptions"),
+            SessionOptionsClosureMilliseconds = attempt.Duration("SessionOptionsClosure"),
+            SessionCreationMilliseconds = attempt.Duration("SessionCreation"),
+            MetadataInspectionMilliseconds = attempt.Duration("MetadataInspection"),
+            SignatureValidationMilliseconds = attempt.Duration("SignatureValidation"),
+            RejectedSessionClosureMilliseconds = attempt.Duration("RejectedSessionClosure"),
+            ClosureMilliseconds = closureMs,
+            TotalMilliseconds = timer.Elapsed.TotalMilliseconds,
             WorkingSetDeltaBytes = Environment.WorkingSet - initialWorkingSet,
             ManagedHeapDeltaBytes = GC.GetTotalMemory(false) - initialManagedBytes,
-            Closure = closure,
+            Closure = closureFailed ? "Failed" : "Closed",
+            CloseError = closeError,
+            attempt.RejectedSessionCloseError,
+            attempt.FailedPhase,
             Error = error,
             ExitCode = exitCode
         }));

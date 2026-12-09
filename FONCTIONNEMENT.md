@@ -1355,14 +1355,25 @@ initialiseurs à surcharge éventuelle exposés séparément par ONNX Runtime ne
 sont pas des entrées obligatoires. Un graphe illisible et une signature
 incompatible sont distingués. Une session rejetée est libérée avant le retour.
 
-Le diagnostic local vérifie l’intégrité, ouvre la session et lit les
-métadonnées détachées via `ExecuteAsync`. Il indique la version native si le
-runtime a pu être consulté, la compatibilité, les durées d’initialisation
-(lecture, empreinte et ouverture) et de fermeture, ainsi que les variations
-de mémoire du processus. Les tests ordinaires utilisent des graphes
-synthétiques à sortie constante et les tests de cycle de vie R2a. L’inspection
-du fichier officiel reste optionnelle. Voir les [sources et le diagnostic
-hors ligne](ImageCatalog.FaceRecognition.SFace/Models/SOURCES.md).
+Le diagnostic local crée un fournisseur à usage unique et restitue une copie
+managée des métadonnées de la tentative. Une signature rejetée conserve ses
+ports observés et les motifs du rejet après la fermeture native. Les
+initialiseurs surchargeables sont comptés séparément des entrées obligatoires.
+Les valeurs initialisées ne sont ni extraites ni modifiées. Les opérations du
+fournisseur réutilisable continuent de passer par la réservation de
+`LocalFaceProvider`.
+
+La journalisation native de la session SFace utilise le seuil Error par
+défaut. L’option `--warnings` remet le seuil Warning pour cette session.
+Les erreurs de création de graphe, d’inspection et de fermeture sont
+distinguées. Si l’inspection puis la fermeture échouent, les deux exceptions
+sont conservées dans cet ordre. Le rapport ordinaire indique uniquement les
+types d’exception et les phases. Les durées de vérification, configuration,
+création, inspection, validation et fermeture sont distinctes. Les phases non
+exécutées ont une valeur JSON `null`. Les deltas de mémoire sont des
+observations globales du processus. Les tests ordinaires utilisent des graphes
+synthétiques et couvrent le cycle de vie, les signatures et le diagnostic.
+Voir les [commandes et le contrat du rapport](ImageCatalog.FaceRecognition.SFace/Models/SOURCES.md).
 
 Les dimensions `PhotoFaceDetection.Width/Height` décrivent le repère complet
 après orientation EXIF, en pixels. Les rectangles et points utilisent ce
