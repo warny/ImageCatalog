@@ -13,4 +13,7 @@
   <ItemGroup>
     <None Update="FaceFixtures/*.jpg" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../ImageCatalog.RecognitionPipeline/ImageCatalog.RecognitionPipeline.csproj" />
+  </ItemGroup>
 </Project>

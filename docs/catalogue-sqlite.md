@@ -501,3 +501,108 @@ tout en contrôlant chaque observation et chaque jeton, en renvoyant le
 résultat individuel des conflits et en annulant le lot sur erreur SQLite
 ou annulation avant commit. Préserver l’idempotence et mesurer les plans
 d’exécution avant d’introduire un index. R3a conserve le schéma v8.
+
+## Reconnaissance incrémentale R3b
+
+### Audit et schéma v9
+
+Le v8 stockait uniquement des états techniques, des jetons et des diagnostics.
+La sauvegarde automatique précède la [migration additive 009](../ImageCatalog.Index/Migrations/009.sql).
+Seules les lignes dont la révision v8 est encore courante, rattachées à la
+détection applicable et sans continuité en attente, reçoivent une version de
+contenu et une orientation validées. Les autres gardent leurs états et leurs
+jetons avec des dépendances NULL. La migration ne lit aucun original.
+Les catalogues v8 ne contiennent aucun vecteur à migrer.
+
+La représentation v9 est un BLOB de float32 en ordre little-endian, lié au
+fournisseur et à l’occurrence. Le premier contrat calculant des vecteurs
+SFace est identifié par l’implémentation 2. Un ancien état Completed sans
+représentation reste consultable et doit être calculé pour la reconnaissance.
+
+L’API unitaire capture les générations des fournisseurs dans la même
+observation, puis vérifie la génération avant toute écriture ou réponse
+idempotente. L’API groupée capture uniquement celle du fournisseur demandé.
+Les deux protègent la révision, le contenu, l’orientation et la détection.
+Le jeton d’une occurrence protège les remplacements. La purge des détections
+peut cascader vers les états techniques lorsqu’une occurrence est éligible.
+Les protections métier existantes continuent de s’appliquer.
+
+### Fraîcheur, purge et transactions
+
+Une modification éditoriale change la révision et bloque une ancienne
+publication. Les nouveaux lecteurs réutilisent les vecteurs compatibles
+sans modifier leur jeton. L’orientation effective est une dépendance
+technique. Un changement d’orientation observé pendant l’indexation retire
+la détection courante afin de recalculer la géométrie. Un déplacement vérifié
+préserve les résultats liés à une détection restée applicable. Une continuité
+en attente suspend le traitement. Un fournisseur ou contrat différent crée
+un espace de résultats indépendant.
+
+`PruneRecognitionProcessing` est une maintenance bornée à 1 000 lignes
+par appel et ne valide aucune écriture à vide.
+`InvalidateRecognitionProcessing` supprime un lot et incrémente
+atomiquement la génération du fournisseur, même à vide. Le compteur ne
+peut revenir à zéro après un dépassement ou un rollback. Il empêche
+aussi un ancien travail ayant observé un jeton nul de publier, y compris
+depuis un autre processus. Les états non supprimés restent frais.
+L’enregistrement d’un même descripteur conserve l’identité et le compteur.
+Aucune opération publique ne supprime l’inscription du fournisseur.
+
+Le moteur matérialise les observations et ferme la transaction avant tout
+accès au fichier. Le décodage borné traite une photo à la fois et oriente une
+seule fois les pixels. La préparation aligne cinq points sur la mire de
+référence OpenCV et produit un tenseur RGB planaire. Les occurrences sans
+points complets sont signalées comme non préparables. La publication
+revérifie les préconditions communes dans une transaction. Un conflit de
+jeton local écarte uniquement l’occurrence concernée. L’annulation observée
+avant commit ou une erreur SQLite annule toutes les écritures de cette
+photo. Un commit déjà validé reste durable.
+
+Le moteur compare la taille et la date de modification de l’original au
+stamp indexé avant l’ouverture et avant la publication. Cette vérification
+détecte les modifications visibles, sous réserve de la précision et des
+caches du système de fichiers. Un remplacement préservant exactement la
+taille et la date, ou intervenant après le dernier contrôle, peut rester
+invisible jusqu’à une observation ultérieure. Aucun hash redondant de
+chaque fichier n’est ajouté. Un catalogue périmé doit être réindexé pour
+que ses détections et dépendances reflètent les modifications externes.
+
+### Préparer le regroupement et la validation humaine
+
+L’identité métier et ses noms sont indépendants des résultats techniques.
+Le catalogue sait déjà créer un UUID Person sans ligne PersonName. Une
+personne pourra rester anonyme et disposer de plusieurs
+représentations, sélectionnées selon leur utilité comme références. La
+purge et le recalcul des vecteurs ne réaffectent aucune personne et
+n’effacent ni nom ni correction humaine. Une nouvelle détection peut
+rendre une association historique inapplicable à l’image courante, selon
+les règles de continuité existantes.
+
+Pour une reprise du regroupement, un futur consommateur peut comparer les
+UUID de fournisseur, d’occurrence et de version publiés avec son propre
+état durable, et revalider la fraîcheur sur la détection courante. Une
+suppression ne laisse pas de jeton individuel. La génération explicite
+signale une invalidation, tandis que la maintenance ordinaire et les
+cascades exigent une réconciliation des identifiants pour détecter les
+disparitions. Le choix du curseur, de l’index et de la stratégie de
+réconciliation reste ouvert. Une API bornée de lecture des valeurs sera
+nécessaire lorsque le rapprochement consommera ces données. Une représentation n’est comparable qu’à
+l’intérieur d’un contrat technique compatible.
+
+La future décision d’association devra porter sa propre provenance, son
+score de fiabilité et son état de validation humaine. Le score de similarité
+brut et la qualité du vecteur resteront distincts du score de décision.
+Les décisions confirmées ou rejetées manuellement devront être durablement
+protégées, indépendamment du modèle. La qualité d’une référence devra être
+évaluée séparément, même lorsque son association a été confirmée.
+
+Deux seuils seront nécessaires, l’un pour l’admission et l’autre pour la
+vérification. Une seule association automatique fragile et non validée
+devra suffire à signaler une personne. La moyenne peut masquer ce cas.
+Les références fragiles ne doivent pas propager de nouvelles associations.
+La réévaluation technique devra distinguer une proposition automatique à
+recalculer d’une décision humaine à préserver. PersonAssociation exige
+actuellement une date de confirmation. Le schéma ne porte
+ni refus humain durable par paire ni provenance automatique avec fiabilité.
+Ces champs et leur indexation seront à concevoir avec les mécanismes de
+validation. R3b ne modifie pas les associations.

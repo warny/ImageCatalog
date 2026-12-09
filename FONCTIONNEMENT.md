@@ -698,7 +698,7 @@ accompagnent le [script SQL versionné](ImageCatalog.Index/Migrations/001.sql).
 La création explicite réserve un nouveau fichier et installe le schéma initial
 dans une transaction. La base contient une seule ligne `CatalogInfo` avec
 `CatalogId` permanent. `application_id` identifie ImageCatalog et `user_version` correspond à la
-version enregistrée dans `CatalogInfo`. Le schéma courant est la version 8.
+version enregistrée dans `CatalogInfo`. Le schéma courant est la version 9.
 La [migration 002](ImageCatalog.Index/Migrations/002.sql) ajoute la révision
 relationnelle, l’état technique et la dépendance au compagnon. La
 [migration 003](ImageCatalog.Index/Migrations/003.sql) ajoute l’empreinte du
@@ -730,7 +730,7 @@ concordance des versions avant toute migration, puis vérifie la structure cible
 et l’intégrité dans la transaction avant de la valider. Les contrôles incluent
 `quick_check` et les clés étrangères.
 
-L’extension officielle est `.imc` et le contenu reste SQLite v8. WPF
+L’extension officielle est `.imc` et le contenu est SQLite v9. WPF
 complète l’extension dans le dialogue de création. Le CLI la complète pour
 une nouvelle destination de création, de sauvegarde ou de restauration.
 L’ouverture accepte aussi `.sqlite`, `.sqlite3` et `.db`, sans tenir compte
@@ -1393,3 +1393,21 @@ résultats, associations et portraits.
 
 L’audit [G1 à G3 pour R3b](docs/catalogue-sqlite.md#préparation-de-r3b)
 précise l’invalidation, la purge concurrente et les accès SQLite groupés.
+
+## Orchestration de la reconnaissance incrémentale R3b
+
+La CLI lance une passe autonome sur les détections courantes du catalogue
+avec `--catalog … --recognize-faces …`. Le moteur partagé travaille sur une
+photographie et un raster orienté à la fois. Il prépare les visages à partir
+des cinq points de la détection et publie les résultats d’une même photographie
+dans une transaction. Une détection absente est signalée. La détection reste
+utilisable séparément. WPF conserve ses points d’entrée existants.
+
+Le schéma v9 sépare les dépendances techniques (fournisseur, version de
+contenu, orientation, détection et occurrence) des préconditions de
+publication (révision et jeton). La purge d’invalidation modifie aussi une
+génération persistante par fournisseur. Après interruption, les vecteurs
+encore applicables sont réutilisés sans lecture de l’original. Les erreurs
+d’accès restent des diagnostics de passage. Un échec de préparation ou
+d’inférence peut être enregistré et retenté au prochain passage. Voir les
+[détails du schéma et de la reprise](docs/catalogue-sqlite.md#reconnaissance-incrémentale-r3b).

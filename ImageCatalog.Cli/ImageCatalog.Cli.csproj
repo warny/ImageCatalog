@@ -14,5 +14,7 @@
     <ItemGroup>
       <ProjectReference Include="..\ImageCatalog.Faces\ImageCatalog.Faces.csproj" />
       <ProjectReference Include="..\ImageCatalog.Index\ImageCatalog.Index.csproj" />
+      <ProjectReference Include="../ImageCatalog.RecognitionPipeline/ImageCatalog.RecognitionPipeline.csproj" />
+      <ProjectReference Include="../ImageCatalog.FaceRecognition.SFace/ImageCatalog.FaceRecognition.SFace.csproj" />
     </ItemGroup>
 </Project>

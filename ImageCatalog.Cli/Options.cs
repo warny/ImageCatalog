@@ -11,6 +11,9 @@ public sealed class Options
 {
     [Option("catalog", HelpText = "Local ImageCatalog (.imc; legacy .sqlite, .sqlite3 and .db are supported).")]
     public string? Catalog { get; set; }
+
+    [Option("recognize-faces", HelpText = "Process existing catalog detections with the explicitly supplied local SFace model.")]
+    public string? RecognitionModel { get; set; }
     [Option("storage-root", HelpText = "Permanent ancestor for the selected indexing directory.")]
     public string? StorageRoot { get; set; }
     [Option("create-catalog", HelpText = "Create a new catalog (defaults to .imc when no extension is given).")]

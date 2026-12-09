@@ -6,6 +6,9 @@ using ImageCatalog.Core;
 using ImageCatalog.Formats;
 using ImageCatalog.Ollama;
 using ImageCatalog.Index;
+using ImageCatalog.FaceRecognition;
+using ImageCatalog.FaceRecognition.SFace;
+using ImageCatalog.RecognitionPipeline;
 
 return await Parser.Default.ParseArguments<Options>(args).MapResult(
     Run,
@@ -22,6 +25,23 @@ static async Task<int> Run(Options o)
     Console.CancelKeyPress += cancel;
     try
     {
+        if (o.RecognitionModel is { } model)
+        {
+            if (o.Catalog is null || o.DryRun || o.IndexOnly || o.FacesOnly || o.DetectFaces || o.CreateCatalog ||
+                o.BackupCatalog is not null || o.RestoreCatalog is not null || !string.IsNullOrEmpty(o.Directory))
+                throw new ArgumentException("--recognize-faces exige --catalog et constitue un traitement autonome du catalogue.");
+            var recognitionCatalog = CatalogStore.Open(o.Catalog);
+            await using var provider = new SFaceProvider(model);
+            var result = await new IncrementalRecognition(recognitionCatalog, provider).RunAsync(stop.Token);
+            Console.WriteLine(JsonSerializer.Serialize(result, new JsonSerializerOptions
+            {
+                Converters = { new System.Text.Json.Serialization.JsonStringEnumConverter() }
+            }));
+            return result.ProviderStatus == ProviderStatus.Ready &&
+                result.ReadErrors + result.DecodeErrors + result.PreparationErrors + result.InferenceErrors +
+                result.IncompatibleOutputs + result.ProviderErrors + result.SourceChanged + result.Refused == 0 ? 0 : 1;
+        }
+
         var catalogCommand = RunCatalogCommand(o);
         if (catalogCommand is not null) return catalogCommand.Value;
         if (o.IndexOnly && (o.Catalog is null || o.FacesOnly || o.SaveFaceCache || o.Force || o.DryRun || o.ForceFaceDetection))
