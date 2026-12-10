@@ -62,7 +62,8 @@ internal static class FaceSimilarityTests
             snapshot.FindOccurrence(faces[0])?.ContentVersion > 0 && snapshot.FindOccurrence(faces[0])?.ProcessingVersionId != Guid.Empty,
             "Only fresh, valid representations enter the snapshot. Invalid rows are counted separately.");
         var tied = new[] { faces[1], faces[2] }.Order().ToArray();
-        assert(snapshot.Search(faces[0], 1).Single().Occurrence.FaceOccurrenceId == tied[0] &&
+        assert(snapshot.Search(faces[0], 1).Single() is { } first && first.Occurrence.FaceOccurrenceId == tied[0] &&
+            first.CatalogId == store.CatalogId && first.ProviderId == registered.RecognitionProviderId &&
             snapshot.Search(faces[0], 99, .5).Select(x => x.Occurrence.FaceOccurrenceId).SequenceEqual(tied) &&
             snapshot.Search(faces[0], 99).Last().Similarity == 0 &&
             snapshot.Search(Guid.NewGuid(), 3).Count == 0 && store.WriteCount == commits,

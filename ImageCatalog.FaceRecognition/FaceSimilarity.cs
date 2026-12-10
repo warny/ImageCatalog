@@ -37,7 +37,7 @@ public sealed record SimilarityOccurrence(Guid PhotographId, Guid DetectionId, G
     long ContentVersion, int EffectiveOrientation, Guid ProcessingVersionId);
 
 /// <summary>Returns a raw score and durable references without returning a vector.</summary>
-public sealed record SimilarityCandidate(SimilarityOccurrence Occurrence, double Similarity);
+public sealed record SimilarityCandidate(Guid CatalogId, Guid ProviderId, SimilarityOccurrence Occurrence, double Similarity);
 
 /// <summary>Owns a detached, point-in-time set of representations for one catalog and provider.</summary>
 /// <remarks>References can become stale. A future publisher must verify them against the live catalog.</remarks>
@@ -86,9 +86,9 @@ public sealed class FaceSimilaritySnapshot
             if (score < minimum) continue;
             var rank = (score, id);
             if (best.Count < count)
-                best.Enqueue(new(entry.Occurrence, score), rank);
+                best.Enqueue(new(CatalogId, ProviderId, entry.Occurrence, score), rank);
             else if (best.TryPeek(out _, out var worst) && WorstFirst.Compare(rank, worst) > 0)
-                best.EnqueueDequeue(new(entry.Occurrence, score), rank);
+                best.EnqueueDequeue(new(CatalogId, ProviderId, entry.Occurrence, score), rank);
         }
         var result = new SimilarityCandidate[best.Count];
         for (int i = result.Length - 1; i >= 0; i--) result[i] = best.Dequeue();
