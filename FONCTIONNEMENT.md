@@ -1432,3 +1432,10 @@ une nouvelle identité technique. Une inscription v8 reste consultable avec
 une dimension absente. La réinscription d’un descripteur incompatible sous
 la même identité est refusée. La validation des résultats SFace utilise le
 descripteur de l’instance active. Voir le [protocole de validation locale](docs/catalogue-sqlite.md#validation-locale-r3b-sous-windows).
+
+Le propriétaire a validé sur Windows le calcul officiel SFace, la
+persistance et le rejeu de douze embeddings. La comparaison numérique
+avec OpenCV et les mesures de reproductibilité sont consignées dans le
+[catalogue SQLite](docs/catalogue-sqlite.md#résultats-windows-du-10-décembre-2026).
+Le comparateur Python journalise les erreurs ONNX Runtime par défaut et
+réactive les avertissements avec `--warnings`. V1c est reportée à R4a.

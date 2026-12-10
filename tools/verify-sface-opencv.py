@@ -118,6 +118,7 @@ def main():
     parser.add_argument("--catalog", type=Path, required=True)
     parser.add_argument("--repeat-catalog", type=Path)
     parser.add_argument("--labels", type=Path)
+    parser.add_argument("--warnings", action="store_true", help="Enable ONNX Runtime warnings.")
     parser.add_argument("--limit", type=int, default=30, choices=range(1, 101), metavar="1..100")
     args = parser.parse_args()
     with args.model.open("rb") as source:
@@ -136,7 +137,9 @@ def main():
         with args.labels.open(newline="", encoding="utf-8-sig") as source:
             for row in csv.DictReader(source):
                 labels[(row["relative_path"], int(row["sort_order"]))] = row["label"]
-    session = ort.InferenceSession(str(args.model), providers=["CPUExecutionProvider"])
+    options = ort.SessionOptions()
+    options.log_severity_level = 2 if args.warnings else 3  # Warning or Error, scoped to this session.
+    session = ort.InferenceSession(str(args.model), sess_options=options, providers=["CPUExecutionProvider"])
     recognizer = cv2.FaceRecognizerSF.create(str(args.model), "")
     result = compare(sample, recognizer, session, repeated, labels)
     print(json.dumps(dict(opencv=cv2.__version__, onnxruntime=ort.__version__, **result), indent=2))

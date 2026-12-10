@@ -751,3 +751,32 @@ dotnet run --project ImageCatalog.Wpf -c Release
 
 La validation ne requiert aucun téléversement de corpus ni de vecteur.
 Le script est un outil local de mesure, sans écriture dans SQLite.
+
+#### Résultats Windows du 10 décembre 2026
+
+Le propriétaire a exécuté le protocole au commit
+`6315c7589722d00b58d486a73769147e35e121f2`. Le SHA-256 du modèle officiel
+est conforme. Le catalogue SQLite v9 a été créé et quatre photos ont livré
+douze visages. Le premier passage a calculé et persisté douze embeddings
+sans erreur. Le rejeu a réutilisé les douze embeddings sans calcul, sans
+publication et sans contrôle des originaux. Le calcul indépendant sur la
+sauvegarde a calculé et persisté douze embeddings.
+
+| Comparaison OpenCV 4.12.0 / ONNX Runtime 1.23.2 | Mesure |
+|---|---:|
+| Même tenseur, distance cosinus maximale | 7,143174940438257 × 10⁻¹³ |
+| Même tenseur, erreur relative L2 maximale | 1,2201926269014393 × 10⁻⁶ |
+| Parcours complet, distance cosinus maximale | 0,00031560452377821235 |
+| Parcours complet, distance cosinus médiane | 0,00009704716805386537 |
+| Parcours complet, erreur relative L2 maximale | 0,025429526622414305 |
+| Parcours complet, écart absolu maximal | 0,05671226978302002 |
+
+L’erreur relative L2 et l’écart absolu sont nuls pour les répétitions ONNX
+Runtime et pour les calculs ImageCatalog sur les deux catalogues. V1a et V1b
+sont validées sur ce corpus. Les mesures caractérisent la concordance
+numérique entre implémentations sur les mêmes visages. Un taux de réussite
+de reconnaissance nécessiterait un corpus annoté et un protocole distinct.
+V1c est reportée à R4a.
+
+Le script utilise le niveau ONNX Runtime Error pour sa session CPU. Ajouter
+`--warnings` pour activer le niveau Warning. Les erreurs restent visibles.
