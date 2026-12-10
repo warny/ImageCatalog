@@ -38,7 +38,7 @@ static async Task<int> Run(Options o)
         {
             if (!Guid.TryParse(occurrence, out Guid target))
                 throw new ArgumentException("UUID d’occurrence invalide.");
-            var store = CatalogStore.Open(o.Catalog!, migrate: false);
+            var store = CatalogStore.Open(o.Catalog!, integrityCheck: false, migrate: false);
             var snapshot = store.ReadFaceSimilaritySnapshot(o.SimilarityProvider!, stop.Token);
             var source = snapshot.FindOccurrence(target);
             Console.WriteLine(JsonSerializer.Serialize(new

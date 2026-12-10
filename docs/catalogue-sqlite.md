@@ -860,8 +860,10 @@ ORDER BY p.PhotographRowId,o.SortOrder;
 `--similar-occurrence UUID --similarity-provider IDENTITÉ --catalog photos.imc`
 renvoie le score brut et les références sans vecteur. `--similarity-top`
 vaut 10 par défaut. `--similarity-minimum` accepte un score entre -1 et 1.
-Le code 2 indique une cible absente de l’instantané. Aucun modèle ou
-original n’est nécessaire.
+Le code 2 indique une cible absente de l’instantané. La commande valide
+le schéma et l’identité à l’ouverture. Elle contrôle les représentations
+éligibles pendant la lecture sans lancer de contrôle intégral SQLite.
+Aucun modèle ou original n’est nécessaire.
 
 ### V1c sur corpus annoté
 
