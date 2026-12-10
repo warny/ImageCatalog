@@ -46,8 +46,9 @@ internal static class StateStoreRetryTests
         if (failures < 4)
         {
             await store.SaveAsync(state, default);
-            assert(attempts == failures + 1 && delays == failures &&
-                (await store.LoadAsync("retry", default)).Context == "new", "Replacement succeeds on the expected attempt");
+            assert(attempts == failures + 1 && delays == failures,
+                $"Replacement with {failures} injected failures uses the expected attempts and delays (observed {attempts} and {delays})");
+            assert((await store.LoadAsync("retry", default)).Context == "new", "Replacement publishes the serialized snapshot");
         }
         else
         {

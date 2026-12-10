@@ -133,7 +133,8 @@ internal static class RecoveryTests
             await store.SaveAsync(new RunState { ConfigurationKey = "terminal" }, default);
             assert(false, "Replacement of a directory should fail");
         }
-        catch (IOException) { }
+        // Windows reports replacement of a directory as access denied.
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
         Directory.Delete(path);
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
         await store.SaveAsync(new RunState { ConfigurationKey = "terminal" }, timeout.Token);

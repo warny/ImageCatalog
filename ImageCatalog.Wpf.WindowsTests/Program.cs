@@ -26,6 +26,7 @@ internal static partial class Program
         if (args.Contains("--network-worker", StringComparer.Ordinal))
             return RunNetworkWorker(args.Contains("--shell-diagnostics", StringComparer.Ordinal));
 
+        bool background = args.Contains("--background", StringComparer.Ordinal);
         var application = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         application.Resources.MergedDictionaries.Add(new()
         {
@@ -35,9 +36,10 @@ internal static partial class Program
         {
             try
             {
-                await CheckControlsAsync();
-                await CheckMetadataControlsAsync();
-                await CheckPeopleWorkspaceAsync();
+                if (background) Console.WriteLine("Mode arrière-plan : événements WPF et ouverture programmée de l’infobulle, sans entrée système.");
+                await CheckControlsAsync(background);
+                await CheckMetadataControlsAsync(background);
+                await CheckPeopleWorkspaceAsync(background);
                 await CheckThumbnailProvidersAsync();
                 CheckFaceOverlayRendering();
                 await CheckWorkerLifetimeAsync();
@@ -56,7 +58,7 @@ internal static partial class Program
     }
 
     /// <summary>Checks path bindings, focus, routed keys, popup state, and the realized tree selection.</summary>
-    private static async Task CheckControlsAsync()
+    private static async Task CheckControlsAsync(bool background)
     {
         var location = Directory.CreateTempSubdirectory("imagecatalog-navigation-");
         try
@@ -80,14 +82,18 @@ internal static partial class Program
             panel.Children.Add(pathView);
             panel.Children.Add(fallback);
             panel.Children.Add(treeView);
-            var window = new Window { Width = 520, Height = 360, Content = panel, Title = "ImageCatalog navigation tests" };
+            var window = new Window
+            {
+                Width = 520, Height = 360, Content = panel, Title = "ImageCatalog navigation tests",
+                ShowActivated = !background
+            };
             try
             {
                 window.Show();
-                window.Activate();
+                if (!background) window.Activate();
                 var input = (TextBox)pathView.FindName("PathBox");
                 var popup = (Popup)pathView.FindName("SuggestionsPopup");
-                Focus(input);
+                if (!background) Focus(input);
                 await directoryTree.InitializeAsync();
 
                 input.SetCurrentValue(TextBox.TextProperty, Path.Combine(location.FullName, "Pho"));
@@ -98,7 +104,7 @@ internal static partial class Program
                     "Arrow selects the suggestion through the preview route");
                 Check(RaiseKey(input, Key.Tab).Handled && !popup.IsOpen && session.Current is null &&
                     input.Text == photos.FullName + Path.DirectorySeparatorChar, "Tab inserts a path and keeps focus");
-                Check(input.IsKeyboardFocused, "Completion preserves focus on the path field");
+                if (!background) Check(input.IsKeyboardFocused, "Completion preserves focus on the path field");
                 Check(RaiseKey(input, Key.Enter).Handled, "Enter is consumed before default button routing");
                 await WaitAsync(() => session.Current?.Path == photos.FullName);
                 var actualTree = FindVisual<TreeView>(treeView)!;
@@ -118,29 +124,17 @@ internal static partial class Program
                 Check(RaiseKey(input, Key.Escape).Handled && !popup.IsOpen, "Escape dismisses completion");
                 input.SetCurrentValue(TextBox.TextProperty, Path.Combine(location.FullName, "P"));
                 await WaitAsync(() => popup.IsOpen);
-                Focus(fallback);
+                if (background)
+                {
+                    input.RaiseEvent(new KeyboardFocusChangedEventArgs(Keyboard.PrimaryDevice, Environment.TickCount, input, fallback)
+                        { RoutedEvent = Keyboard.LostKeyboardFocusEvent });
+                }
+                else Focus(fallback);
                 await WaitAsync(() => !popup.IsOpen);
                 Check(runner.Calls == 0 && session.Current?.Path == photos.FullName,
                     "Moving focus to another control dismisses the popup without navigating or analyzing");
 
-                Focus(input);
-                input.SetCurrentValue(TextBox.TextProperty, Path.Combine(location.FullName, "Pho"));
-                await WaitAsync(() => popup.IsOpen);
-                NativeInput.Press(window, input, Key.Down);
-                await WaitAsync(() => suggestions.Selected is not null);
-                NativeInput.Press(window, input, Key.Tab);
-                await WaitAsync(() => input.Text == photos.FullName + Path.DirectorySeparatorChar);
-                NativeInput.Press(window, input, Key.Enter);
-                await WaitAsync(() => !session.IsLoading && input.Text == photos.FullName);
-                Check(input.IsKeyboardFocused && runner.Calls == 0, "Full native Tab and Enter never activate the Analyse default button");
-
-                input.SetCurrentValue(TextBox.TextProperty, Path.Combine(location.FullName, "Pho"));
-                await WaitAsync(() => popup.IsOpen);
-                var list = FindVisual<ListBox>(popup.Child)!;
-                await WaitAsync(() => list.ItemContainerGenerator.ContainerFromIndex(0) is ListBoxItem);
-                NativeInput.Click(window, (ListBoxItem)list.ItemContainerGenerator.ContainerFromIndex(0));
-                await WaitAsync(() => !popup.IsOpen && input.Text == photos.FullName + Path.DirectorySeparatorChar);
-                Check(input.IsKeyboardFocused && runner.Calls == 0, "A native click completes without navigating or triggering analysis");
+                if (!background) await CheckNativeCompletionAsync(window, input, popup, photos.FullName, suggestions, session, runner);
 
                 var selectedFolder = directoryTree.SelectedNode!;
                 for (int i = 0; i < 160; i++) Directory.CreateDirectory(Path.Combine(photos.FullName, $"Folder {i:D3}"));
@@ -149,24 +143,58 @@ internal static partial class Program
                 await selectedFolder.LoadAsync(refresh: true);
                 actualTree.UpdateLayout();
                 var lastNode = selectedFolder.Children.Single(child => child.FullPath == last.FullName);
+                await WaitAsync(() => FindContainer(actualTree, selectedFolder) is { IsExpanded: true } parent &&
+                    parent.Items.Contains(lastNode) && parent.ItemContainerGenerator.ContainerFromIndex(0) is TreeViewItem);
                 Check(FindContainer(actualTree, lastNode) is null, "Far folder is not realized before navigation");
                 input.SetCurrentValue(TextBox.TextProperty, last.FullName);
-                NativeInput.Press(window, input, Key.Enter);
-                await WaitAsync(() => ReferenceEquals(actualTree.SelectedItem, lastNode));
-                Check(FindContainer(actualTree, lastNode) is not null && input.IsKeyboardFocused && runner.Calls == 0,
-                    "Navigation realizes a far node and preserves focus and idle analysis");
+                PressEnter(window, input, background);
+                await WaitAsync(() => ReferenceEquals(actualTree.SelectedItem, lastNode) &&
+                    FindContainer(actualTree, lastNode) is not null);
+                Check(runner.Calls == 0, "Navigation to a far node leaves analysis idle");
+                if (!background) Check(input.IsKeyboardFocused, "Navigation preserves keyboard focus");
 
                 input.SetCurrentValue(TextBox.TextProperty, @"\\NAS");
-                NativeInput.Press(window, input, Key.Enter);
+                PressEnter(window, input, background);
                 await WaitAsync(() => actualTree.SelectedItem is DirectoryNode { Name: "NAS", Kind: DirectoryNodeKind.Server } server &&
                     server.Children.Any(child => child.Name == "Photos"));
                 Check(session.Current?.Path == last.FullName && runner.Calls == 0,
-                    "Native Enter on a server opens its shares without replacing the current physical folder");
-
+                    "Enter on a server opens its shares without replacing the current physical folder");
             }
             finally { window.Close(); }
         }
         finally { location.Delete(recursive: true); }
+    }
+
+    /// <summary>Checks completion through native keyboard and mouse input on the foreground window.</summary>
+    private static async Task CheckNativeCompletionAsync(Window window, TextBox input, Popup popup, string photosPath,
+        DirectoryAutocompleteViewModel suggestions, DirectorySession session, TestRunner runner)
+    {
+        Focus(input);
+        string prefix = Path.Combine(Path.GetDirectoryName(photosPath)!, "Pho");
+        input.SetCurrentValue(TextBox.TextProperty, prefix);
+        await WaitAsync(() => popup.IsOpen);
+        NativeInput.Press(window, input, Key.Down);
+        await WaitAsync(() => suggestions.Selected is not null);
+        NativeInput.Press(window, input, Key.Tab);
+        await WaitAsync(() => input.Text == photosPath + Path.DirectorySeparatorChar);
+        NativeInput.Press(window, input, Key.Enter);
+        await WaitAsync(() => !session.IsLoading && input.Text == photosPath);
+        Check(input.IsKeyboardFocused && runner.Calls == 0, "Full native Tab and Enter never activate the Analyse default button");
+
+        input.SetCurrentValue(TextBox.TextProperty, prefix);
+        await WaitAsync(() => popup.IsOpen);
+        var list = FindVisual<ListBox>(popup.Child)!;
+        await WaitAsync(() => list.ItemContainerGenerator.ContainerFromIndex(0) is ListBoxItem);
+        NativeInput.Click(window, (ListBoxItem)list.ItemContainerGenerator.ContainerFromIndex(0));
+        await WaitAsync(() => !popup.IsOpen && input.Text == photosPath + Path.DirectorySeparatorChar);
+        Check(input.IsKeyboardFocused && runner.Calls == 0, "A native click completes without navigating or triggering analysis");
+    }
+
+    /// <summary>Validates the address through the input route available in the selected test mode.</summary>
+    private static void PressEnter(Window window, TextBox input, bool background)
+    {
+        if (background) Check(RaiseKey(input, Key.Enter).Handled, "Enter is consumed by the path field");
+        else NativeInput.Press(window, input, Key.Enter);
     }
 
     /// <summary>Checks that disposing a provider enumerator awaits native-thread cleanup.</summary>

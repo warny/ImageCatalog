@@ -49,6 +49,7 @@ public sealed partial class CatalogStore
             if (version >= 6) ApplyScript(db, tx, 6);
             if (version >= 7) ApplyScript(db, tx, 7);
             if (version >= 8) ApplyScript(db, tx, 8);
+            if (version >= 9) ApplyScript(db, tx, 9);
         }
         return ReadSchemaSnapshot(db, tx);
     }

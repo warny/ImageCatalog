@@ -33,6 +33,8 @@ Tests de navigation sous Windows, sur un bureau interactif. Les tests clavier et
 
 ```powershell
 dotnet run --project ImageCatalog.Wpf.WindowsTests -c Release
+# Intégration WPF en arrière-plan, sans activation des fenêtres ni entrée système
+dotnet run --project ImageCatalog.Wpf.WindowsTests -c Release -- --background
 # Test facultatif des fournisseurs natifs et des partages d’un serveur autorisé
 $env:IMAGECATALOG_TEST_UNC_SERVER = 'NAS'
 dotnet run --project ImageCatalog.Wpf.WindowsTests -c Release -- --network --shell-diagnostics
@@ -194,7 +196,7 @@ ImageCatalog.Cli --catalog photos.imc --backup-catalog sauvegarde.imc
 ImageCatalog.Cli --catalog restaure.imc --restore-catalog sauvegarde.imc
 ```
 
-Les nouveaux catalogues utilisent l’extension `.imc` et le format SQLite v8.
+Les nouveaux catalogues utilisent l’extension `.imc` et le format SQLite v9.
 Le CLI complète l’extension pour les nouvelles destinations de création,
 de sauvegarde et de restauration. Les fichiers `.sqlite`, `.sqlite3` et
 `.db` restent ouvrables sous leur nom d’origine. WPF valide le chemin
@@ -210,7 +212,7 @@ n’ont pas changé. Utilisez `--rebuild-catalog-search` pour reconstruire FTS5.
 Les dossiers imbriqués réutilisent les identifiants déjà enregistrés.
 La commande `--estimate-detection-cleanup` estime l’historique supprimable
 avant l’action explicite `--prune-detections`. Une ouverture normale migre
-les catalogues SQLite v1 à v7 vers le schéma v8 en conservant leurs données.
+les catalogues SQLite v1 à v8 vers le schéma v9 en conservant leurs données.
 Les identifiants sont des UUID binaires de 16 octets en ordre réseau.
 Le type déclaré SQLite `UUID_BLOB` a l’affinité BLOB. Les nouveaux identifiants
 générés sont des UUIDv7 et les UUID existants conservent leurs octets.
@@ -255,3 +257,21 @@ Le diagnostic hors ligne R3a vérifie aussi la signature ONNX attendue sur le
 runtime CPU. Le fichier officiel doit être fourni localement par le propriétaire.
 Le diagnostic utilise le niveau ONNX Error par défaut. Ajouter `--warnings`
 pour comparer les temps de création de session avec les avertissements natifs.
+
+### Reconnaissance incrémentale
+
+Indexer les détections avec `--index-only --detect-faces`, puis lancer une
+passe distincte avec le modèle officiel fourni localement.
+
+```bash
+dotnet run --project ImageCatalog.Cli -c Release -- --catalog /chemin/photos.imc --recognize-faces /chemin/face_recognition_sface_2021dec.onnx
+```
+
+Le JSON distingue les représentations réutilisées, calculées, publiées et
+refusées. Les représentations sont conservées dans le catalogue et ses
+sauvegardes. Voir le [cycle R3b](docs/catalogue-sqlite.md#reconnaissance-incrémentale-r3b).
+
+La reconnaissance est une commande autonome. Actualiser préalablement
+l’index lorsque des fichiers ont changé. Les photos entièrement fraîches
+n’entraînent aucun accès à l’original. Le rapport distingue ce cas des
+originaux dont le stamp a été vérifié durant le passage.

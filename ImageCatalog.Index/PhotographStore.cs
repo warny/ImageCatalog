@@ -252,7 +252,11 @@ public sealed partial class CatalogStore
             VerifyObservedLocation(db, tx, root, relative, expected);
             byte[] generated = Bytes(identifiers.Next());
             var key = PathKey(relative);
-            if (expected is not null && data.ContinuesMovedOriginal == false)
+            bool orientationChanged = expected is not null && data.TechnicalState == 1 &&
+                Scalar(db, tx, "SELECT coalesce(Orientation,1) FROM Photograph WHERE PhotographId=$id",
+                    ("$id", Bytes(expected.PhotographId))) is long previousOrientation &&
+                previousOrientation != (data.Orientation ?? 1);
+            if (expected is not null && (data.ContinuesMovedOriginal == false || orientationChanged))
                 MarkCurrentReplaced(db, tx, Bytes(expected.PhotographId));
             bool authoritative = data.MetadataState is CatalogMetadataState.Valid or CatalogMetadataState.Absent;
             var id = Id((byte[])Scalar(db, tx, """
@@ -261,7 +265,7 @@ public sealed partial class CatalogStore
                 VALUES($id,$root,$relative,$key,$name,$length,$stamp,0,$state,$utc,$orientation,$capture,$width,$height,$technical)
                 ON CONFLICT(StorageRootId,PathKey) DO UPDATE SET
                     RelativePath=excluded.RelativePath, FileName=excluded.FileName, Availability=0,
-                    CurrentDetectionId=CASE WHEN $continuity=1 OR ($continuity IS NULL AND FileLength=excluded.FileLength AND LastWriteUtc=excluded.LastWriteUtc)
+                    CurrentDetectionId=CASE WHEN NOT $orientationChanged AND ($continuity=1 OR ($continuity IS NULL AND FileLength=excluded.FileLength AND LastWriteUtc=excluded.LastWriteUtc))
                         THEN CurrentDetectionId ELSE NULL END,
                     ContentHash=CASE WHEN $continuity=1 OR ($continuity IS NULL AND FileLength=excluded.FileLength AND LastWriteUtc=excluded.LastWriteUtc)
                         THEN ContentHash ELSE NULL END,
@@ -282,7 +286,7 @@ public sealed partial class CatalogStore
                 """, ("$id", generated), ("$root", Bytes(root.StorageRootId)), ("$relative", relative), ("$key", key),
                 ("$name", System.IO.Path.GetFileName(relative)), ("$length", data.Stamp.Length), ("$stamp", data.Stamp.ModifiedTicks),
                 ("$state", (int)data.MetadataState), ("$continuity", data.ContinuesMovedOriginal is { } proof ? (proof ? 1 : 0) : null), ("$technical", data.TechnicalState), ("$width", (long?)data.Width),
-                ("$height", (long?)data.Height), ("$orientation", data.Orientation), ("$capture", data.CaptureDate), ("$utc", Now()))!);
+                ("$height", (long?)data.Height), ("$orientation", data.Orientation), ("$orientationChanged", orientationChanged), ("$capture", data.CaptureDate), ("$utc", Now()))!);
             var idBytes = Bytes(id);
             if (authoritative)
             {

@@ -49,6 +49,12 @@ if (args is ["--people-workspace-benchmark"] or ["--people-workspace-benchmark",
     return;
 }
 
+if (args is ["--incremental-recognition-benchmark"])
+{
+    ImageCatalog.Tests.IncrementalRecognitionBenchmark.Run();
+    return;
+}
+
 if (args is ["--recognition-catalog-benchmark"])
 {
     ImageCatalog.Tests.RecognitionCatalogBenchmark.Run();
@@ -391,6 +397,7 @@ try
     await ImageCatalog.Tests.PhotoCatalogTests.RunAsync(root, Assert);
     await ImageCatalog.Tests.PeopleWorkspaceTests.RunAsync(root, Assert);
     await ImageCatalog.Tests.RecognitionCatalogTests.RunAsync(root, Assert);
+    await ImageCatalog.Tests.IncrementalRecognitionTests.RunAsync(root, Assert);
     await ImageCatalog.Tests.FaceProviderTests.RunAsync(root, Assert);
     await ImageCatalog.Tests.FaceOperationTests.RunAsync(root, Assert);
     ImageCatalog.Tests.CatalogPrefixTests.Run(root, Assert);
@@ -400,7 +407,11 @@ try
             await ImageCatalog.Tests.RecoveryTests.BenchmarkAsync(root, exifPath, size, Assert);
     Console.WriteLine($"PASS : {checks} vérifications (formats, XMP, pipeline, reprise, échec et HTTP Ollama simulé).");
 }
-finally { Directory.Delete(root, true); }
+finally
+{
+    Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+    Directory.Delete(root, true);
+}
 
 /// <summary>Verifies exact titles across Ollama, checkpoint resume and XMP.</summary>
 static async Task CheckTitleLengthsAsync(string root, string source, IImageFileFactory factory,

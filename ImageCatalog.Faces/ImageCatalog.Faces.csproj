@@ -6,4 +6,7 @@
         <PackageReference Include="Magick.NET-Q8-AnyCPU" Version="15.1.0" />
         <None Update="Models/*" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="ImageCatalog.RecognitionPipeline" />
+  </ItemGroup>
 </Project>

@@ -283,7 +283,7 @@ Un fournisseur exécute au plus une découverte native à la fois, avec une file
 
 La navigation, l’autocomplétion, les listes de partages par serveur et la découverte réseau ont des générations distinctes. Une liste de partages retournée tardivement ne remplace pas celle d’une actualisation plus récente. Chaque catégorie d’accès dispose de deux créneaux de scan et de quatre créneaux pour lister les sous-dossiers. L’autocomplétion utilise au plus deux créneaux. Continuer à taper pendant une navigation conserve le texte saisi même si cette navigation publie son dossier.
 
-`ImageCatalog.Wpf.WindowsTests` utilise une fenêtre WPF et un Dispatcher STA. Il vérifie le binding du champ, le focus, le Popup, les touches routées, la sélection dans le vrai `TreeView` et la libération du worker. L’option `--network` teste les fournisseurs natifs de la machine. Avec `IMAGECATALOG_TEST_UNC_SERVER`, le test interroge aussi les partages du serveur désigné. Les tests de données simulées se lancent séparément avec `ImageCatalog.Wpf.Tests`.
+`ImageCatalog.Wpf.WindowsTests` utilise des fenêtres WPF et un Dispatcher STA. Il vérifie le binding du champ, le focus, le Popup, les touches routées, la sélection dans le vrai `TreeView` et la libération du worker. L’option `--background` affiche les fenêtres sans les activer et exerce les événements routés, la fermeture sur perte de focus simulée et l’ouverture programmée de l’infobulle. Le mode par défaut couvre également le focus réel et les entrées clavier et souris natives au premier plan. L’option `--network` teste les fournisseurs natifs de la machine. Avec `IMAGECATALOG_TEST_UNC_SERVER`, le test interroge aussi les partages du serveur désigné. Les tests de données simulées se lancent séparément avec `ImageCatalog.Wpf.Tests`.
 
 Références Microsoft pour la [découverte Function Discovery](https://learn.microsoft.com/windows/win32/api/functiondiscoveryapi/nn-functiondiscoveryapi-ifunctiondiscovery), [Shell.NameSpace](https://learn.microsoft.com/windows/win32/shell/shell-namespace), [WNetOpenEnum](https://learn.microsoft.com/windows/win32/api/winnetwk/nf-winnetwk-wnetopenenumw), [WNetEnumResource](https://learn.microsoft.com/windows/win32/api/winnetwk/nf-winnetwk-wnetenumresourcew), [WNetCloseEnum](https://learn.microsoft.com/windows/win32/api/winnetwk/nf-winnetwk-wnetcloseenum), [NetShareEnum](https://learn.microsoft.com/windows/win32/api/lmshare/nf-lmshare-netshareenum), [NetApiBufferFree](https://learn.microsoft.com/windows/win32/api/lmapibuf/nf-lmapibuf-netapibufferfree) et [NetServerEnum](https://learn.microsoft.com/windows/win32/api/lmserver/nf-lmserver-netserverenum).
 
@@ -698,7 +698,7 @@ accompagnent le [script SQL versionné](ImageCatalog.Index/Migrations/001.sql).
 La création explicite réserve un nouveau fichier et installe le schéma initial
 dans une transaction. La base contient une seule ligne `CatalogInfo` avec
 `CatalogId` permanent. `application_id` identifie ImageCatalog et `user_version` correspond à la
-version enregistrée dans `CatalogInfo`. Le schéma courant est la version 8.
+version enregistrée dans `CatalogInfo`. Le schéma courant est la version 9.
 La [migration 002](ImageCatalog.Index/Migrations/002.sql) ajoute la révision
 relationnelle, l’état technique et la dépendance au compagnon. La
 [migration 003](ImageCatalog.Index/Migrations/003.sql) ajoute l’empreinte du
@@ -730,7 +730,7 @@ concordance des versions avant toute migration, puis vérifie la structure cible
 et l’intégrité dans la transaction avant de la valider. Les contrôles incluent
 `quick_check` et les clés étrangères.
 
-L’extension officielle est `.imc` et le contenu reste SQLite v8. WPF
+L’extension officielle est `.imc` et le contenu est SQLite v9. WPF
 complète l’extension dans le dialogue de création. Le CLI la complète pour
 une nouvelle destination de création, de sauvegarde ou de restauration.
 L’ouverture accepte aussi `.sqlite`, `.sqlite3` et `.db`, sans tenir compte
@@ -1393,3 +1393,57 @@ résultats, associations et portraits.
 
 L’audit [G1 à G3 pour R3b](docs/catalogue-sqlite.md#préparation-de-r3b)
 précise l’invalidation, la purge concurrente et les accès SQLite groupés.
+
+## Orchestration de la reconnaissance incrémentale R3b
+
+La CLI lance une passe autonome sur les détections courantes du catalogue
+avec `--catalog … --recognize-faces …`. Le moteur partagé travaille sur une
+photographie et un raster orienté à la fois. Il prépare les visages à partir
+des cinq points de la détection et publie les résultats d’une même photographie
+dans une transaction. Une détection absente est signalée. La détection reste
+utilisable séparément. WPF conserve ses points d’entrée existants.
+
+Le schéma v9 sépare les dépendances techniques (fournisseur, version de
+contenu, orientation, détection et occurrence) des préconditions de
+publication (révision et jeton). La purge d’invalidation modifie aussi une
+génération persistante par fournisseur. Après interruption, les vecteurs
+encore applicables sont réutilisés sans lecture de l’original. Les erreurs
+d’accès restent des diagnostics de passage. Un échec de préparation ou
+d’inférence peut être enregistré et retenté au prochain passage. Voir les
+[détails du schéma et de la reprise](docs/catalogue-sqlite.md#reconnaissance-incrémentale-r3b).
+
+### Stabilisation des représentations R3b
+
+La dimension d’une représentation est enregistrée avec le contrat du
+fournisseur. SFace produit 128 float32 bruts. Le fournisseur, l’orchestrateur et
+la publication rejettent les valeurs non finies et les vecteurs nuls. Les
+résultats frais restent protégés même lorsqu’un appel historique signale un
+échec. Un rejeu exact est distingué d’un résultat différent déjà couvert par
+un vecteur frais. Le catalogue refuse une sélection incohérente de plus de
+512 faces avant l’accès au fichier.
+
+La fraîcheur est relative au dernier index. Les photos entièrement fraîches
+évitent les accès NAS. Le rapport sépare leur nombre de celui des originaux
+dont le stamp a été contrôlé. La reconnaissance autonome accepte uniquement
+le catalogue et le chemin du modèle.
+
+Une dimension ajoutée ou modifiée est un changement de contrat qui exige
+une nouvelle identité technique. Une inscription v8 reste consultable avec
+une dimension absente. La réinscription d’un descripteur incompatible sous
+la même identité est refusée. La validation des résultats SFace utilise le
+descripteur de l’instance active. Voir le [protocole de validation locale](docs/catalogue-sqlite.md#validation-locale-r3b-sous-windows).
+
+Le propriétaire a validé sur Windows le calcul officiel SFace, la
+persistance et le rejeu de douze embeddings. La comparaison numérique
+avec OpenCV et les mesures de reproductibilité sont consignées dans le
+[catalogue SQLite](docs/catalogue-sqlite.md#résultats-windows-du-10-décembre-2026).
+Le comparateur Python journalise les erreurs ONNX Runtime par défaut et
+réactive les avertissements avec `--warnings`. Le protocole PowerShell
+interrompt la validation si l’empreinte du modèle diffère ou si une commande
+native échoue. Les tests moteur acceptent l’erreur d’accès Windows lors du
+remplacement volontairement invalide d’un répertoire, adaptent le chemin du
+test d’échec de sauvegarde à la limite SQLite de Windows et vident les pools
+SQLite avant de supprimer leurs fixtures. Pour la validation WPF,
+`--background` couvre l’intégration des contrôles sans activation. La
+validation des entrées système nécessite un bureau Windows interactif et
+la fenêtre au premier plan. V1c est reportée à R4a.

@@ -3,7 +3,7 @@ using Microsoft.ML.OnnxRuntime;
 namespace ImageCatalog.FaceRecognition.SFace;
 
 /// <summary>Validates an optional OpenCV Zoo SFace model and owns a reusable CPU session.</summary>
-public sealed class SFaceProvider : LocalFaceProvider
+public sealed class SFaceProvider : LocalFaceProvider, IFaceRepresentationProvider
 {
     private readonly string? path;
     private readonly string? baseDirectory;
@@ -21,9 +21,37 @@ public sealed class SFaceProvider : LocalFaceProvider
         (this.path, this.baseDirectory, this.warnings, this.report) = (path, baseDirectory, warnings, report);
     }
 
-    public static ProviderDescriptor ModelDescriptor { get; } = new("opencv-sface", "1",
+    public static ProviderDescriptor ModelDescriptor { get; } = new("opencv-sface", "2",
         "face_recognition_sface_2021dec.onnx", "0ba9fbfa01b5270c96627c4ef784da859931e02f04419c829e83484087c34e79",
-        38696353, 1);
+        38696353, 1, 128);
+
+    /// <summary>Computes a representation from one aligned RGB image in channel-first layout.</summary>
+    public Task<OperationResult<IReadOnlyList<float>>> RepresentAsync(float[] rgb, CancellationToken token = default) =>
+        ExecuteAsync((resource, cancellation) => RunRepresentation((InferenceSession)resource, rgb, cancellation), token);
+
+    /// <summary>Copies the 128 floats before releasing native outputs and the session reservation.</summary>
+    private ValueTask<OperationResult<IReadOnlyList<float>>> RunRepresentation(
+        InferenceSession session, float[] rgb, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        if (rgb.Length != 3 * 112 * 112)
+            return ValueTask.FromResult(OperationResult<IReadOnlyList<float>>.Failure(OperationStatus.InvalidInput));
+        try
+        {
+            using var input = OrtValue.CreateTensorValueFromMemory(rgb, [1L, 3L, 112L, 112L]);
+            using var options = new RunOptions();
+            using var output = session.Run(options, ["data"], [input], ["fc1"]);
+            var values = output.Single().GetTensorDataAsSpan<float>().ToArray();
+            token.ThrowIfCancellationRequested();
+            return ValueTask.FromResult(Descriptor.IsValidRepresentation(values)
+                ? OperationResult<IReadOnlyList<float>>.Success(Array.AsReadOnly(values))
+                : OperationResult<IReadOnlyList<float>>.Failure(OperationStatus.IncompatibleOutput));
+        }
+        catch (OnnxRuntimeException)
+        {
+            return ValueTask.FromResult(OperationResult<IReadOnlyList<float>>.Failure(OperationStatus.NativeError));
+        }
+    }
 
     /// <summary>Reads model signatures after a successful initialization without running inference.</summary>
     public Task<OperationResult<ModelMetadata>> ReadMetadataAsync(CancellationToken cancellationToken = default) =>

@@ -1,0 +1,7 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <ProjectReference Include="../ImageCatalog.Index/ImageCatalog.Index.csproj" />
+    <ProjectReference Include="../ImageCatalog.Faces/ImageCatalog.Faces.csproj" />
+    <InternalsVisibleTo Include="ImageCatalog.Tests" />
+  </ItemGroup>
+</Project>

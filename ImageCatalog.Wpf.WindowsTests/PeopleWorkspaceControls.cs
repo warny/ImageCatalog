@@ -14,7 +14,7 @@ namespace ImageCatalog.Wpf.WindowsTests;
 internal static partial class Program
 {
     /// <summary>Checks the actual WPF workspace, asynchronous catalog load and virtualized selection controls.</summary>
-    private static async Task CheckPeopleWorkspaceAsync()
+    private static async Task CheckPeopleWorkspaceAsync(bool background)
     {
         var folder = Directory.CreateTempSubdirectory("imagecatalog-people-window-");
         try
@@ -29,7 +29,7 @@ internal static partial class Program
             using var catalog = new CatalogWorkspaceViewModel(new PeopleCatalogLocation(store.Path), directory, settings, errors);
             await catalog.Connection.InitializeAsync();
             var window = new PeopleWindow(catalog, store, new FaceDetectionCache(),
-                new FaceDetectionRestoreService("test-model"), errors);
+                new FaceDetectionRestoreService("test-model"), errors) { ShowActivated = !background };
             try
             {
                 window.Show();

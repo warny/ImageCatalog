@@ -11,6 +11,9 @@ public sealed class Options
 {
     [Option("catalog", HelpText = "Local ImageCatalog (.imc; legacy .sqlite, .sqlite3 and .db are supported).")]
     public string? Catalog { get; set; }
+
+    [Option("recognize-faces", HelpText = "Process existing catalog detections with the explicitly supplied local SFace model.")]
+    public string? RecognitionModel { get; set; }
     [Option("storage-root", HelpText = "Permanent ancestor for the selected indexing directory.")]
     public string? StorageRoot { get; set; }
     [Option("create-catalog", HelpText = "Create a new catalog (defaults to .imc when no extension is given).")]
@@ -165,4 +168,14 @@ public sealed class Options
     /// </summary>
     [Option("sidecar-naming", Default = AnalysisDefaults.Naming, HelpText = "stem : photo.xmp ; append : photo.jpg.xmp.")]
     public string Naming { get; set; } = AnalysisDefaults.Naming;
+}
+
+/// <summary>Defines the exclusive option set for a standalone catalog recognition pass.</summary>
+internal sealed class RecognitionOptions
+{
+    [Option("catalog", Required = true, HelpText = "Local ImageCatalog database.")]
+    public string Catalog { get; set; } = "";
+
+    [Option("recognize-faces", Required = true, HelpText = "Explicit path to the local SFace model.")]
+    public string Model { get; set; } = "";
 }

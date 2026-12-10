@@ -501,3 +501,304 @@ tout en contrôlant chaque observation et chaque jeton, en renvoyant le
 résultat individuel des conflits et en annulant le lot sur erreur SQLite
 ou annulation avant commit. Préserver l’idempotence et mesurer les plans
 d’exécution avant d’introduire un index. R3a conserve le schéma v8.
+
+## Reconnaissance incrémentale R3b
+
+### Audit et schéma v9
+
+Le v8 stockait uniquement des états techniques, des jetons et des diagnostics.
+La sauvegarde automatique précède la [migration additive 009](../ImageCatalog.Index/Migrations/009.sql).
+Seules les lignes dont la révision v8 est encore courante, rattachées à la
+détection applicable et sans continuité en attente, reçoivent une version de
+contenu et une orientation validées. Les autres gardent leurs états et leurs
+jetons avec des dépendances NULL. La migration ne lit aucun original.
+Les catalogues v8 ne contiennent aucun vecteur à migrer.
+
+La représentation v9 est un BLOB de float32 en ordre little-endian, lié au
+fournisseur et à l’occurrence. Le premier contrat calculant des vecteurs
+SFace est identifié par l’implémentation 2. Un ancien état Completed sans
+représentation reste consultable et doit être calculé pour la reconnaissance.
+
+L’API unitaire capture les générations des fournisseurs dans la même
+observation, puis vérifie la génération avant toute écriture ou réponse
+idempotente. L’API groupée capture uniquement celle du fournisseur demandé.
+Les deux protègent la révision, le contenu, l’orientation et la détection.
+Le jeton d’une occurrence protège les remplacements. La purge des détections
+peut cascader vers les états techniques lorsqu’une occurrence est éligible.
+Les protections métier existantes continuent de s’appliquer.
+
+### Fraîcheur, purge et transactions
+
+Une modification éditoriale change la révision et bloque une ancienne
+publication. Les nouveaux lecteurs réutilisent les vecteurs compatibles
+sans modifier leur jeton. L’orientation effective est une dépendance
+technique. Un changement d’orientation observé pendant l’indexation retire
+la détection courante afin de recalculer la géométrie. Un déplacement vérifié
+préserve les résultats liés à une détection restée applicable. Une continuité
+en attente suspend le traitement. Un fournisseur ou contrat différent crée
+un espace de résultats indépendant.
+
+`PruneRecognitionProcessing` est une maintenance bornée à 1 000 lignes
+par appel et ne valide aucune écriture à vide.
+`InvalidateRecognitionProcessing` supprime un lot et incrémente
+atomiquement la génération du fournisseur, même à vide. Le compteur ne
+peut revenir à zéro après un dépassement ou un rollback. Il empêche
+aussi un ancien travail ayant observé un jeton nul de publier, y compris
+depuis un autre processus. Les états non supprimés restent frais.
+L’enregistrement d’un même descripteur conserve l’identité et le compteur.
+Aucune opération publique ne supprime l’inscription du fournisseur.
+
+Le moteur matérialise les observations et ferme la transaction avant tout
+accès au fichier. Le décodage borné traite une photo à la fois et oriente une
+seule fois les pixels. La préparation aligne cinq points sur la mire de
+référence OpenCV et produit un tenseur RGB planaire. Les occurrences sans
+points complets sont signalées comme non préparables. La publication
+revérifie les préconditions communes dans une transaction. Un conflit de
+jeton local écarte uniquement l’occurrence concernée. L’annulation observée
+avant commit ou une erreur SQLite annule toutes les écritures de cette
+photo. Un commit déjà validé reste durable.
+
+Le moteur compare la taille et la date de modification de l’original au
+stamp indexé avant l’ouverture et avant la publication. Cette vérification
+détecte les modifications visibles, sous réserve de la précision et des
+caches du système de fichiers. Un remplacement préservant exactement la
+taille et la date, ou intervenant après le dernier contrôle, peut rester
+invisible jusqu’à une observation ultérieure. Aucun hash redondant de
+chaque fichier n’est ajouté. Un catalogue périmé doit être réindexé pour
+que ses détections et dépendances reflètent les modifications externes.
+
+### Préparer le regroupement et la validation humaine
+
+L’identité métier et ses noms sont indépendants des résultats techniques.
+Le catalogue sait déjà créer un UUID Person sans ligne PersonName. Une
+personne pourra rester anonyme et disposer de plusieurs
+représentations, sélectionnées selon leur utilité comme références. La
+purge et le recalcul des vecteurs ne réaffectent aucune personne et
+n’effacent ni nom ni correction humaine. Une nouvelle détection peut
+rendre une association historique inapplicable à l’image courante, selon
+les règles de continuité existantes.
+
+Pour une reprise du regroupement, un futur consommateur peut comparer les
+UUID de fournisseur, d’occurrence et de version publiés avec son propre
+état durable, et revalider la fraîcheur sur la détection courante. Une
+suppression ne laisse pas de jeton individuel. La génération explicite
+signale une invalidation, tandis que la maintenance ordinaire et les
+cascades exigent une réconciliation des identifiants pour détecter les
+disparitions. Le choix du curseur, de l’index et de la stratégie de
+réconciliation reste ouvert. Une API bornée de lecture des valeurs sera
+nécessaire lorsque le rapprochement consommera ces données. Une représentation n’est comparable qu’à
+l’intérieur d’un contrat technique compatible.
+
+La future décision d’association devra porter sa propre provenance, son
+score de fiabilité et son état de validation humaine. Le score de similarité
+brut et la qualité du vecteur resteront distincts du score de décision.
+Les décisions confirmées ou rejetées manuellement devront être durablement
+protégées, indépendamment du modèle. La qualité d’une référence devra être
+évaluée séparément, même lorsque son association a été confirmée.
+
+Deux seuils seront nécessaires, l’un pour l’admission et l’autre pour la
+vérification. Une seule association automatique fragile et non validée
+devra suffire à signaler une personne. La moyenne peut masquer ce cas.
+Les références fragiles ne doivent pas propager de nouvelles associations.
+La réévaluation technique devra distinguer une proposition automatique à
+recalculer d’une décision humaine à préserver. PersonAssociation exige
+actuellement une date de confirmation. Le schéma ne porte
+ni refus humain durable par paire ni provenance automatique avec fiabilité.
+Ces champs et leur indexation seront à concevoir avec les mécanismes de
+validation. R3b ne modifie pas les associations.
+
+### Mesures SQLite R3b
+
+Une exécution synthétique Release sur Linux, en millisecondes. La colonne
+Lecture mesure le cumul des lectures par photo, et Publication le cumul
+des transactions de publication. Le rejeu frais ne calcule aucun vecteur.
+La reprise supprime d’abord un seul état et ne reconstruit que cet état.
+
+| Catalogue | Photos lues | Visages par photo | Sélection | Lecture | Publication | Rejeu frais | Reprise | Commits initiaux |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| 1 photo | 1 | 1 | 5,1 | 6,5 | 30,0 | 2,9 | 21,2 | 1 |
+| 1 photo | 1 | 5 | 5,0 | 3,8 | 41,2 | 2,0 | 11,3 | 1 |
+| 1 photo | 1 | 20 | 2,6 | 2,0 | 5,3 | 2,7 | 11,1 | 1 |
+| 500 photos | 500 | 1 | 2,8 | 1 439,1 | 4 239,3 | 715,1 | 977,2 | 500 |
+| 50 000 photos | 100 | 1 | 2,5 | 361,4 | 1 554,3 | 690,9 | 484,5 | 100 |
+
+Ces mesures ponctuelles incluent le coût de la machine partagée et ne
+permettent pas de comparer directement les latences avec la PR #20.
+Le coût fixe d’une transaction reste sensible pour les photos à un visage.
+Le delta de mémoire résidente observé était d’environ 46 Mo pour le scénario
+500 photos et 6,4 Mo pour l’échantillon du grand catalogue. Ces deltas sont
+globaux au processus. Le banc SQLite ne lit aucun original et n’exécute
+aucune inférence. Les tests fonctionnels vérifient séparément les nombres
+de lectures et d’inférences sur un raster synthétique.
+
+```bash
+dotnet run --project ImageCatalog.Tests -c Release -- --incremental-recognition-benchmark
+```
+
+### Contrat de publication stabilisé
+
+La migration 009 enregistre la dimension de représentation dans le
+descripteur du fournisseur. Les fournisseurs v8 importés sans dimension
+restent compatibles avec les états historiques. Un fournisseur qui publie un
+vecteur doit déclarer sa dimension et conserver cette déclaration pour une
+identité technique donnée. SFace stocke 128 float32 bruts en ordre
+little-endian. La publication impose la dimension exacte, des valeurs finies
+et au moins une composante non nulle. Un futur calcul de similarité pourra
+normaliser à la lecture. La migration 009 finale est destinée aux catalogues
+v8 et aux nouvelles créations. Un catalogue d’essai créé avec le schéma v9
+antérieur de cette PR doit repartir de sa sauvegarde v8 ou être recréé.
+
+Après les contrôles communs de photo et de génération, les deux API
+appliquent les mêmes règles. Un rejeu strict, y compris un vecteur identique
+octet pour octet, retourne `Unchanged`. Si une représentation fraîche
+existe déjà et que la demande diffère, `AlreadyFresh` conserve le vecteur,
+le jeton et le diagnostic. Ce cas inclut l’enregistrement d’un échec ou d’un
+état sans vecteur via l’API historique. En l’absence de représentation fraîche,
+une écriture non idempotente nécessite le jeton courant. Le remplacement
+volontaire d’une représentation fraîche passe par une invalidation explicite.
+
+Le plafond d’importation et de publication est de 512 occurrences par
+photographie. Si des données incohérentes produisent davantage de lignes
+applicables, la lecture est bornée à 513 et la photographie est signalée
+avant décodage. Le reste du catalogue continue.
+
+La réutilisation se fonde sur un index à jour. Pour préserver le parcours
+NAS, une photographie entièrement fraîche n’entraîne aucune interrogation
+du fichier. Le rapport compte ces cas dans `UnverifiedFreshPhotos`. Les
+photos traitées avec deux contrôles concordants du stamp entrent dans
+`VerifiedOriginals`. `ReusedWithVerifiedStamp` compte les occurrences
+réutilisées sur ces seules photos. Une réindexation est nécessaire après
+modification externe. Pour une validation avec le modèle officiel, lancer le
+parcours CLI sur un catalogue de test et vérifier les compteurs Calculated,
+Persisted puis Reused au second passage. La comparaison numérique avec
+OpenCV et les essais natifs Windows restent des validations distinctes.
+
+L’ajout ou la modification de la dimension exige une nouvelle identité
+technique. Faire évoluer la version de contrat ou d’implémentation lorsque
+les représentations cessent d’être compatibles. La dimension reste un
+attribut immuable du descripteur enregistré. Elle ne modifie pas le format
+de la chaîne d’identité. Les inscriptions v8 sans dimension restent
+consultables. SFace conserve l’identité d’implémentation 2 de R3b.
+
+### Validation locale R3b sous Windows
+
+Utiliser un dossier autorisé contenant des photos avec détections et cinq
+points, incluant des images non carrées et des orientations EXIF différentes.
+Les chemins du modèle et du corpus ci-dessous désignent des fichiers
+locaux. Exécuter depuis la racine du dépôt. Choisir un dossier de travail
+neuf hors dépôt. L’installation Python doit pouvoir accéder à un index de
+paquets. Pour les tests WPF, utiliser un bureau Windows interactif et garder
+la fenêtre de test au premier plan. La compilation WPF requiert l’accès au
+SDK Windows local.
+
+```powershell
+$ErrorActionPreference = 'Stop'
+function Invoke-R3bNative {
+    $command, $arguments = $args
+    & $command @arguments
+    if ($LASTEXITCODE -ne 0) {
+        throw "Échec de $command (code $LASTEXITCODE)."
+    }
+}
+
+$model = 'D:\AIModels\sface\face_recognition_sface_2021dec.onnx'
+$photos = 'D:\ValidationR3b\photos'
+$work = Join-Path $env:TEMP ('ImageCatalog-R3b-' + [guid]::NewGuid())
+New-Item -ItemType Directory -Path $work | Out-Null
+$catalog = Join-Path $work 'r3b.imc'
+$repeat = Join-Path $work 'r3b-repeat.imc'
+
+$hash = Get-FileHash -Algorithm SHA256 $model
+$hash
+if ($hash.Hash -ne '0ba9fbfa01b5270c96627c4ef784da859931e02f04419c829e83484087c34e79') {
+    throw 'Empreinte SHA-256 du modèle SFace inattendue.'
+}
+Invoke-R3bNative dotnet run --project ImageCatalog.Cli -c Release '--' --catalog $catalog --create-catalog
+Invoke-R3bNative dotnet run --project ImageCatalog.Cli -c Release '--' --catalog $catalog --directory $photos --index-only --detect-faces --recursive
+Invoke-R3bNative dotnet run --project ImageCatalog.Cli -c Release '--' --catalog $catalog --backup-catalog $repeat
+Invoke-R3bNative dotnet run --project ImageCatalog.Cli -c Release '--' --catalog $catalog --recognize-faces $model
+Invoke-R3bNative dotnet run --project ImageCatalog.Cli -c Release '--' --catalog $catalog --recognize-faces $model
+Invoke-R3bNative dotnet run --project ImageCatalog.Cli -c Release '--' --catalog $repeat --recognize-faces $model
+
+Invoke-R3bNative py -3.12 -m venv (Join-Path $work 'venv')
+$python = Join-Path $work 'venv\Scripts\python.exe'
+Invoke-R3bNative $python -m pip install 'onnxruntime==1.23.2' 'opencv-python==4.12.0.88'
+Invoke-R3bNative $python tools/verify-sface-opencv.py --model $model --catalog $catalog --repeat-catalog $repeat --limit 30
+
+Invoke-R3bNative dotnet run --project ImageCatalog.Wpf.WindowsTests -c Debug
+Invoke-R3bNative dotnet run --project ImageCatalog.Wpf.WindowsTests -c Release
+Invoke-R3bNative dotnet run --project ImageCatalog.Wpf -c Release
+```
+
+- **V1a.** Vérifier l’empreinte
+  `0ba9fbfa01b5270c96627c4ef784da859931e02f04419c829e83484087c34e79`.
+  Attendre un fournisseur Ready, `Calculated = Persisted > 0` au premier
+  passage et `Calculated = Persisted = 0` au second, avec réutilisation
+  des représentations persistées. Les deux catalogues issus du même index
+  doivent produire des vecteurs reproductibles. Le script contrôle par
+  lecture SQLite 128 float32 finies et une norme non nulle.
+- **V1b.** Le script transmet les cinq points dans l’ordre stocké
+  (œil droit, œil gauche, nez, bouche droite, bouche gauche), dénormalise
+  séparément chaque axe et utilise l’image orientée. OpenCV produit
+  l’alignement de référence et le tenseur RGB planaire 112 × 112 sur
+  `[0,255]`. Le rapport compare ONNX Runtime à OpenCV avec ce même
+  alignement, puis le vecteur CLI persisté au résultat de référence. Une
+  différence sur le même tenseur indique un écart de moteur ou de format
+  d’entrée. Un écart supplémentaire sur le parcours complet invite à
+  examiner décodage, orientation, transformation et interpolation. Pour
+  le même tenseur, des écarts relatifs de l’ordre de 0,1 % ou une distance
+  cosinus de l’ordre de 10⁻⁵ sont des repères de diagnostic, cohérents avec
+  l’accumulation d’arrondis float32. Inspecter les écarts supérieurs, sans
+  imposer l’égalité binaire. Pour le parcours complet, examiner la
+  distribution et les cas atypiques avant de fixer une tolérance.
+- **V1c.** Relancer le script avec `--labels` pointant sur un CSV local
+  `relative_path,sort_order,label`, pour un catalogue de test à racine
+  unique. Utiliser des labels anonymes et plusieurs vues de chaque personne.
+  Le rapport donne les distributions des cosinus intra- et inter-labels,
+  sans afficher les labels, chemins, photographies ou vecteurs. Examiner
+  la séparation et les cas ambigus. Ce contrôle ne définit aucun seuil
+  de reconnaissance et ne calibre aucune fiabilité d’association.
+- **V2.** Attendre le code 0 des deux suites WPF natives. Dans WPF, ouvrir
+  le catalogue du test avec embeddings et une copie de travail d’un
+  catalogue v8 avec associations manuelles. Vérifier la migration v9 de
+  la copie, les associations manuelles, la galerie et les régions faciales.
+  Exécuter une détection sur une photo de test et vérifier l’affichage
+  des régions. Travailler sur une copie distincte des données de production.
+
+La validation ne requiert aucun téléversement de corpus ni de vecteur.
+Le script est un outil local de mesure, sans écriture dans SQLite.
+
+Pour exécuter l’intégration WPF en arrière-plan, ajouter `-- --background`
+aux deux commandes `ImageCatalog.Wpf.WindowsTests`. Le mode couvre les
+événements routés, les contrôles et les données de l’infobulle. La validation
+des entrées système de V2 s’exécute avec les commandes d’origine au premier
+plan.
+
+#### Résultats Windows du 10 décembre 2026
+
+Le propriétaire a exécuté le protocole au commit
+`6315c7589722d00b58d486a73769147e35e121f2`. Le SHA-256 du modèle officiel
+est conforme. Le catalogue SQLite v9 a été créé et quatre photos ont livré
+douze visages. Le premier passage a calculé et persisté douze embeddings
+sans erreur. Le rejeu a réutilisé les douze embeddings sans calcul, sans
+publication et sans contrôle des originaux. Le calcul indépendant sur la
+sauvegarde a calculé et persisté douze embeddings.
+
+| Comparaison OpenCV 4.12.0 / ONNX Runtime 1.23.2 | Mesure |
+|---|---:|
+| Même tenseur, distance cosinus maximale | 7,143174940438257 × 10⁻¹³ |
+| Même tenseur, erreur relative L2 maximale | 1,2201926269014393 × 10⁻⁶ |
+| Parcours complet, distance cosinus maximale | 0,00031560452377821235 |
+| Parcours complet, distance cosinus médiane | 0,00009704716805386537 |
+| Parcours complet, erreur relative L2 maximale | 0,025429526622414305 |
+| Parcours complet, écart absolu maximal | 0,05671226978302002 |
+
+L’erreur relative L2 et l’écart absolu sont nuls pour les répétitions ONNX
+Runtime et pour les calculs ImageCatalog sur les deux catalogues. V1a et V1b
+sont validées sur ce corpus. Les mesures caractérisent la concordance
+numérique entre implémentations sur les mêmes visages. Un taux de réussite
+de reconnaissance nécessiterait un corpus annoté et un protocole distinct.
+V1c est reportée à R4a.
+
+Le script utilise le niveau ONNX Runtime Error pour sa session CPU. Ajouter
+`--warnings` pour activer le niveau Warning. Les erreurs restent visibles.
