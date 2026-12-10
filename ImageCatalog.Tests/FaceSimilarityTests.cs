@@ -13,6 +13,7 @@ internal static class FaceSimilarityTests
     internal static void Run(string root, Action<bool, string> assert)
     {
         CheckNumerics(assert);
+        CheckSFaceDimensions(assert);
         CheckReferenceSearch(assert);
         string folder = Directory.CreateDirectory(Path.Combine(root, "similarity")).FullName;
         var store = CatalogStore.Create(Path.Combine(folder, "similarity.imc"));
@@ -38,8 +39,11 @@ internal static class FaceSimilarityTests
         }
         var separate = store.ReadRecognitionPhoto(alternate.RecognitionProviderId, photos[0]);
         store.PublishRecognitionPhoto(separate, [new(faces[0], [1, 0])]);
-        assert(store.ReadFaceSimilaritySnapshot(alternate.Descriptor.Identity).Search(faces[0], 5).Count == 0,
-            "An equal-dimensional provider remains a distinct singleton snapshot.");
+        var singleton = store.ReadFaceSimilaritySnapshot(alternate.Descriptor.Identity);
+        var absentId = faces[1];
+        assert(singleton.FindOccurrence(faces[0]) is not null && singleton.Search(faces[0], 5).Count == 0 &&
+            singleton.FindOccurrence(absentId) is null && singleton.Search(absentId, 5).Count == 0,
+            "An absent target is distinct from a current target with no eligible neighbors.");
 
         Execute(db, $"""
             UPDATE Photograph SET Title='Edited',Revision=Revision+1 WHERE PhotographId={SqlId(photos[0])};
@@ -129,6 +133,79 @@ internal static class FaceSimilarityTests
         }
         assert(maximumError < 2e-7, "Float32 normalization is close to the raw double-norm strategy.");
         Console.WriteLine(FormattableString.Invariant($"R4a maximum float32-normalized score error: {maximumError:G6}"));
+    }
+
+    /// <summary>Exercises SFace-sized vectors against a scaled decimal reference and independent full sorting.</summary>
+    private static void CheckSFaceDimensions(Action<bool, string> assert)
+    {
+        var provider = new ProviderDescriptor("numeric", "1", "fixture", Contract.Sha256, 100, 1, 128);
+        var signed = Enumerable.Range(1, 128).Select(i => (i % 2 == 0 ? 1f : -1f) * i).ToArray();
+        var close = signed.Select((x, i) => i == 31 ? x + .001f : x).ToArray();
+        var cancellation = Enumerable.Repeat(1f, 128).ToArray();
+        var nearOrthogonal = Enumerable.Range(0, 128).Select(i => i % 2 == 0 ? -1f : 1f).ToArray();
+        nearOrthogonal[127] += .0001f;
+        var extreme = Enumerable.Range(0, 128).Select(i => i % 3 == 0 ? float.MaxValue : -float.Epsilon).ToArray();
+        var subnormal = Enumerable.Range(0, 128).Select(i => i % 2 == 0 ? float.Epsilon : -float.Epsilon).ToArray();
+        (float[] Left, float[] Right)[] cases =
+        [
+            (signed, close), (signed, signed.Select(value => -value).ToArray()),
+            (signed, signed.Select(value => 2 * value).ToArray()),
+            (cancellation, nearOrthogonal), (extreme, subnormal), (subnormal, subnormal),
+            (extreme, extreme.Select(value => -value).ToArray())
+        ];
+        double referenceError = 0, normalizedError = 0;
+        var random = new Random(900);
+        for (int i = 0; i < 507; i++)
+        {
+            var (left, right) = i < cases.Length ? cases[i] :
+                (Enumerable.Range(0, 128).Select(_ => (float)(random.NextDouble() * 2 - 1)).ToArray(),
+                 Enumerable.Range(0, 128).Select(_ => (float)(random.NextDouble() * 2 - 1)).ToArray());
+            double raw = new SimilarityVector(provider, left).Cosine(new(provider, right));
+            referenceError = double.Max(referenceError, double.Abs(raw - ReferenceCosine128(left, right)));
+            normalizedError = double.Max(normalizedError, double.Abs(raw - NormalizedFloatCosine(left, right)));
+            if (!double.IsFinite(raw) || raw is < -1 or > 1) throw new InvalidDataException("Invalid 128-dimensional score.");
+        }
+        assert(referenceError < 2e-14 && normalizedError < 2e-7,
+            "128-dimensional scores remain finite and close to scaled decimal and normalized float32 references.");
+        Console.WriteLine(FormattableString.Invariant($"R4a dim=128 pairs=507 decimal_max_error={referenceError:G8} normalized_float32_max_error={normalizedError:G8}"));
+
+        var query = new SimilarityOccurrence(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), 1, 1, Guid.NewGuid());
+        var nearTies = Enumerable.Range(0, 16).Select(i =>
+        {
+            var vector = signed.ToArray();
+            vector[63] += .001f * (i / 2 + 1);
+            return (Occurrence: query with { FaceOccurrenceId = Guid.NewGuid() }, Values: vector);
+        }).ToArray();
+        var snapshot = new FaceSimilaritySnapshot(Guid.NewGuid(), Guid.NewGuid(), provider, 0,
+            nearTies.Select(entry => (entry.Occurrence, new SimilarityVector(provider, entry.Values)))
+                .Append((query, new(provider, signed))), 0);
+        var expected = nearTies.OrderByDescending(entry => ReferenceCosine128(signed, entry.Values))
+            .ThenBy(entry => entry.Occurrence.FaceOccurrenceId).Take(9).Select(entry => entry.Occurrence).ToArray();
+        assert(snapshot.Search(query.FaceOccurrenceId, 9).Select(entry => entry.Occurrence).SequenceEqual(expected),
+            "Close 128-dimensional scores and exact ties sort like the decimal full-ranking reference.");
+    }
+
+    /// <summary>Scales by each vector's largest component and accumulates the reference products in decimal.</summary>
+    private static double ReferenceCosine128(float[] left, float[] right)
+    {
+        double leftScale = left.Max(x => double.Abs(x)), rightScale = right.Max(x => double.Abs(x));
+        decimal dot = 0, lhs = 0, rhs = 0;
+        for (int i = 0; i < left.Length; i++)
+        {
+            decimal a = (decimal)(left[i] / leftScale), b = (decimal)(right[i] / rightScale);
+            dot += a * b;
+            lhs += a * a;
+            rhs += b * b;
+        }
+        return double.Clamp((double)dot / double.Sqrt((double)(lhs * rhs)), -1, 1);
+    }
+
+    /// <summary>Computes a dot product after independently rounding normalized components to float32.</summary>
+    private static double NormalizedFloatCosine(float[] left, float[] right)
+    {
+        double normLeft = double.Sqrt(left.Sum(value => (double)value * value));
+        double normRight = double.Sqrt(right.Sum(value => (double)value * value));
+        return left.Zip(right).Sum(pair => (double)(float)(pair.First / normLeft) * (float)(pair.Second / normRight));
     }
 
     /// <summary>Checks the bounded queue against independent full sorting, including faces from the same photo.</summary>

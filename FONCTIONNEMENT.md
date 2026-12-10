@@ -1490,3 +1490,10 @@ Le classement utilise la similarité cosinus brute avec un départage par
 UUID. Les résultats d’un instantané peuvent devenir historiques après sa
 construction. La commande ouvre le catalogue en lecture et n’initialise
 aucun modèle. Voir les [contrats R4a](docs/catalogue-sqlite.md#recherche-exacte-r4a).
+
+Pour distinguer une cible indisponible d’une cible sans voisin, utiliser
+`FindOccurrence` avant d’interpréter une liste vide. La CLI traduit la
+cible indisponible par le code 2. Toute future publication devra revalider
+la cible et les candidats utilisés, la génération du fournisseur et
+les décisions humaines. Le mode V1c autonome lit et valide les embeddings
+persistés sans accès aux photos ni initialisation du moteur d’inférence.

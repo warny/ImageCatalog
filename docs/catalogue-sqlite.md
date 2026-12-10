@@ -828,11 +828,15 @@ toujours pas les vecteurs.
 L’instantané est lié à un catalogue, une inscription, une identité
 technique et une génération. Chaque occurrence conserve photo, détection,
 version du contenu, orientation et jeton de traitement. Les recherches
-successives réutilisent l’instantané sans accès SQLite ou NAS. Les
-références peuvent devenir obsolètes. Une future publication devra les
-revérifier dans sa transaction. Une purge ordinaire peut retirer des
-lignes sans modifier la génération, ce qui impose de vérifier également
-la présence et le jeton des résultats.
+successives réutilisent l’instantané sans accès SQLite ou NAS.
+
+Un `SimilarityCandidate` isolé ne suffit pas pour publier une
+association. R4b devra conserver les dépendances de la cible et de
+chaque candidat utilisé, le catalogue, le fournisseur, la génération
+et les jetons de traitement associés à la décision. La publication
+devra revérifier ces éléments dans sa transaction, y compris les
+suppressions ordinaires, la génération d’invalidation, le contenu et
+les modifications des associations humaines.
 
 ### Scoring et commande locale
 
@@ -860,32 +864,52 @@ ORDER BY p.PhotographRowId,o.SortOrder;
 `--similar-occurrence UUID --similarity-provider IDENTITÉ --catalog photos.imc`
 renvoie le score brut et les références sans vecteur. `--similarity-top`
 vaut 10 par défaut. `--similarity-minimum` accepte un score entre -1 et 1.
-Le code 2 indique une cible absente de l’instantané. La commande valide
+`Search` renvoie une liste vide pour une cible absente ou sans voisin
+admissible. `FindOccurrence` distingue les deux cas. En CLI, une cible
+absente produit `Target: null` et le code 2, tandis qu’une cible présente
+sans voisin produit le code 0. R4b devra traiter l’absence de vecteur
+comme une indisponibilité, avant toute décision de création de personne.
+
+La commande valide
 le schéma et l’identité à l’ouverture. Elle contrôle les représentations
 éligibles pendant la lecture sans lancer de contrôle intégral SQLite.
 Aucun modèle ou original n’est nécessaire.
 
 ### V1c sur corpus annoté
 
-Suivre le protocole Windows de préparation du catalogue, puis annoter
-localement les occurrences avec `relative_path,sort_order,label` dans
-un CSV UTF-8. Utiliser une racine unique, des labels anonymes et plusieurs
-prises de vue par personne. Les chemins relatifs et indices correspondent
-aux valeurs SQLite. Pour les retrouver, projeter `p.RelativePath` et
-`o.SortOrder` avec la requête ci-dessus. Choisir un ensemble comprenant
-des paires intra-personne et inter-personnes.
+Pour évaluer les représentations déjà persistées, utiliser le mode
+autonome sur un catalogue v9. Python et NumPy suffisent. Le script
+n’importe OpenCV et ONNX Runtime qu’en mode de comparaison complète.
+Le fichier du modèle et les photographies d’origine sont inutiles pour
+le mode autonome.
+
+Le CSV UTF-8 conserve le format `relative_path,sort_order,label`.
+Utiliser un catalogue de test avec une seule racine, les chemins relatifs
+stockés dans SQLite et des labels anonymes. Prévoir plusieurs vues de
+chaque personne et plusieurs personnes. Le script contrôle la racine
+unique, refuse les clés ambiguës même si l’autre occurrence se trouve
+hors de la fenêtre d’échantillonnage et rejette les lignes CSV dupliquées.
+Le compteur hors échantillon est la différence entre les ensembles de
+clés fournies et trouvées.
 
 ```powershell
-& $python tools/verify-sface-opencv.py --model $model --catalog $catalog --labels "$work\labels.csv" --limit 100 --threshold 0.3 --threshold 0.5 --threshold 0.7
+$catalog = 'D:\ValidationR4a\photos.imc'
+$labels = 'D:\ValidationR4a\labels.csv'
+py -3.12 -m pip install numpy
+py -3.12 tools/verify-sface-opencv.py --annotations-only --catalog $catalog --labels $labels --limit 100 --threshold 0.3 --threshold 0.5 --threshold 0.7
 ```
 
-Le rapport signale les annotations en dehors de l’échantillon, refuse
-les doublons et indique les types de paires absents. Il agrège minimum,
-p10, médiane, p90, maximum, recouvrement et nombres d’admissions et de
-rejets incorrects pour les seuils exploratoires. Les seuils de cette
-commande n’établissent ni probabilité ni calibration. Conserver les
-photos, annotations et vecteurs hors dépôt. Aucun corpus annoté réel
-n’a été exécuté dans l’environnement de développement.
+Le rapport fournit le nombre d’occurrences et de labels, le nombre de
+paires dans chaque catégorie, leurs minimums, p10, médianes, p90 et
+maximums, le recouvrement et les erreurs par seuil exploratoire. Les
+catégories sans paire sont explicites. Le seuil n’exprime aucune
+probabilité et ne fixe pas de décision de reconnaissance. Conserver
+les photos, annotations et vecteurs hors dépôt. Le mode autonome a été
+testé sur un catalogue synthétique. Le corpus annoté réel reste à évaluer.
+
+Le mode de comparaison complète reste accessible en retirant
+`--annotations-only` et en fournissant `--model`, avec OpenCV et ONNX
+Runtime installés. Il vérifie l’empreinte officielle avant inférence.
 
 ### Suite R4b
 
@@ -928,7 +952,13 @@ nécessaire pour ce plan.
 Sur 1 000 paires synthétiques, l’écart maximal entre le cosinus brut avec
 norme double et une normalisation arrondie en float32 avec produit double
 a été de 6,38 × 10⁻⁸. Le moteur conserve le vecteur brut et une norme
-pour éviter cet arrondi supplémentaire. Ces mesures n’incluent aucune
+pour éviter cet arrondi supplémentaire. Sur 507 paires à 128 dimensions,
+l’écart absolu maximal est de 3,05 × 10⁻¹⁶ par rapport à une référence
+décimale après mise à l’échelle et de 3,58 × 10⁻⁸ par rapport à la
+normalisation float32. Le classement top-K des scores proches et des
+égalités a aussi été vérifié avec la référence décimale.
+
+Ces mesures n’incluent aucune
 inférence. Le temps par requête croît avec le nombre d’occurrences, et
 le classement garde au plus K entrées candidates.
 
