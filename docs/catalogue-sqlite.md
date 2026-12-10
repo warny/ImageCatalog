@@ -802,3 +802,99 @@ V1c est reportée à R4a.
 
 Le script utilise le niveau ONNX Runtime Error pour sa session CPU. Ajouter
 `--warnings` pour activer le niveau Warning. Les erreurs restent visibles.
+
+## Recherche exacte R4a
+
+### Lecture et durée de vie
+
+Le schéma v9 fournit déjà la clé primaire
+`RecognitionProcessing(RecognitionProviderId, FaceOccurrenceId)`. Une
+requête paramétrée joint ce fournisseur, les occurrences et les photos,
+sans requête individuelle. Le prédicat commun de validité vérifie la
+détection courante, l’absence d’ignorance, la disponibilité et la
+continuité. La lecture exige un état Completed, un BLOB et des versions
+de contenu et d’orientation concordantes. La révision de publication et
+la génération de purge restent indépendantes de la fraîcheur.
+
+L’identité, la génération et les lignes sont lues dans une transaction
+SQLite en lecture. Le type et la taille sont contrôlés dans SQL avant de
+transférer les octets. Les BLOB copiés sont décodés explicitement en
+float32 little-endian après fermeture de la connexion. Les dimensions
+incorrectes, valeurs non finies et normes nulles sont comptées dans
+`InvalidRepresentations`. Les lignes absentes et obsolètes sont écartées
+sans figurer dans ce compteur. Les projections ordinaires ne lisent
+toujours pas les vecteurs.
+
+L’instantané est lié à un catalogue, une inscription, une identité
+technique et une génération. Chaque occurrence conserve photo, détection,
+version du contenu, orientation et jeton de traitement. Les recherches
+successives réutilisent l’instantané sans accès SQLite ou NAS. Les
+références peuvent devenir obsolètes. Une future publication devra les
+revérifier dans sa transaction. Une purge ordinaire peut retirer des
+lignes sans modifier la génération, ce qui impose de vérifier également
+la présence et le jeton des résultats.
+
+### Scoring et commande locale
+
+Le moteur conserve les vecteurs bruts en float32 et précalcule leurs normes
+en double. Les produits sont convertis en double avant multiplication.
+Le cosinus est borné à [-1, 1]. Des contrats techniques distincts sont
+incomparables, même à dimension égale. La recherche exhaustive utilise une
+file de priorité de K candidats. L’ordre est décroissant par score, puis
+croissant par UUID .NET. La cible elle-même est exclue. Les autres
+occurrences de la même photo restent éligibles.
+
+Pour trouver une identité et un UUID avec une connexion SQLite en lecture
+seule, utiliser les requêtes suivantes. Les BLOB des UUID sont en ordre
+réseau. Guid accepte aussi les 32 caractères hexadécimaux sans séparateur.
+
+```sql
+SELECT TechnicalIdentity, RepresentationDimensions
+FROM RecognitionProvider WHERE RepresentationDimensions IS NOT NULL;
+SELECT p.FileName, o.SortOrder, hex(o.FaceOccurrenceId) AS Occurrence
+FROM Photograph p JOIN FaceOccurrence o USING(PhotographId)
+WHERE p.CurrentDetectionId=o.DetectionId AND o.IsIgnored=0
+ORDER BY p.PhotographRowId,o.SortOrder;
+```
+
+`--similar-occurrence UUID --similarity-provider IDENTITÉ --catalog photos.imc`
+renvoie le score brut et les références sans vecteur. `--similarity-top`
+vaut 10 par défaut. `--similarity-minimum` accepte un score entre -1 et 1.
+Le code 2 indique une cible absente de l’instantané. Aucun modèle ou
+original n’est nécessaire.
+
+### V1c sur corpus annoté
+
+Suivre le protocole Windows de préparation du catalogue, puis annoter
+localement les occurrences avec `relative_path,sort_order,label` dans
+un CSV UTF-8. Utiliser une racine unique, des labels anonymes et plusieurs
+prises de vue par personne. Les chemins relatifs et indices correspondent
+aux valeurs SQLite. Pour les retrouver, projeter `p.RelativePath` et
+`o.SortOrder` avec la requête ci-dessus. Choisir un ensemble comprenant
+des paires intra-personne et inter-personnes.
+
+```powershell
+& $python tools/verify-sface-opencv.py --model $model --catalog $catalog --labels "$work\labels.csv" --limit 100 --threshold 0.3 --threshold 0.5 --threshold 0.7
+```
+
+Le rapport signale les annotations en dehors de l’échantillon, refuse
+les doublons et indique les types de paires absents. Il agrège minimum,
+p10, médiane, p90, maximum, recouvrement et nombres d’admissions et de
+rejets incorrects pour les seuils exploratoires. Les seuils de cette
+commande n’établissent ni probabilité ni calibration. Conserver les
+photos, annotations et vecteurs hors dépôt. Aucun corpus annoté réel
+n’a été exécuté dans l’environnement de développement.
+
+### Suite R4b
+
+`Person` peut déjà exister sans `PersonName`. Les écritures existantes
+de confirmation et d’édition restent les chemins manuels. La vue
+`ApplicablePersonAssociation` porte leur applicabilité actuelle, et les
+tables de fusion et d’opérations conservent l’historique des corrections.
+R4b devra distinguer une proposition automatique d’une confirmation, et
+conserver durablement les rejets et corrections humains. Une
+réévaluation devra citer les versions techniques qu’elle a utilisées,
+respecter les fusions et scissions, distinguer la qualité de référence
+de la fiabilité d’une association, et éviter la propagation des
+associations fragiles. R4a n’écrit aucune association et ne fixe pas de
+seuil d’admission ou d’alerte.

@@ -1476,3 +1476,17 @@ migration ordinaire conserve un identifiant aléatoire. Pour la validation WPF,
 `--background` couvre l’intégration des contrôles sans activation. La
 validation des entrées système nécessite un bureau Windows interactif et
 la fenêtre au premier plan. V1c est reportée à R4a.
+
+## Recherche de similarité faciale R4a
+
+La commande `--similar-occurrence` charge les représentations actuelles
+d’un seul fournisseur dans un instantané détaché. La lecture groupée valide
+le type, la taille et la valeur des BLOB. Une représentation invalide est
+comptée séparément. La recherche compare les vecteurs en mémoire et renvoie
+les occurrences candidates avec leurs références techniques. Les noms et
+les associations de personnes n’entrent pas dans le calcul.
+
+Le classement utilise la similarité cosinus brute avec un départage par
+UUID. Les résultats d’un instantané peuvent devenir historiques après sa
+construction. La commande ouvre le catalogue en lecture et n’initialise
+aucun modèle. Voir les [contrats R4a](docs/catalogue-sqlite.md#recherche-exacte-r4a).

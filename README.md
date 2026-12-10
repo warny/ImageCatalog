@@ -278,3 +278,18 @@ La reconnaissance est une commande autonome. Actualiser préalablement
 l’index lorsque des fichiers ont changé. Les photos entièrement fraîches
 n’entraînent aucun accès à l’original. Le rapport distingue ce cas des
 originaux dont le stamp a été vérifié durant le passage.
+
+### Similarité faciale sur un catalogue existant
+
+Exécuter avec l’identité technique exacte de `RecognitionProvider` et
+l’UUID d’une occurrence connue. La commande ouvre un catalogue v9 sans
+le migrer et fonctionne avec les représentations déjà calculées.
+
+```bash
+dotnet run --project ImageCatalog.Cli -c Release -- --catalog photos.imc --similar-occurrence UUID --similarity-provider 'IDENTITÉ' --similarity-top 10
+```
+
+Le seuil facultatif `--similarity-minimum` filtre le score cosinus brut.
+Le code 2 indique que l’occurrence cible est absente de l’instantané
+exploitable. Les résultats incluent les références du catalogue et du
+fournisseur. Voir la [sélection des identifiants et le protocole V1c](docs/catalogue-sqlite.md#recherche-exacte-r4a).

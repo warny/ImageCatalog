@@ -5,6 +5,7 @@ import csv
 import hashlib
 import itertools
 import json
+import math
 from pathlib import Path
 import sqlite3
 
@@ -73,7 +74,7 @@ def summarize(values):
                 median=np.median(samples, axis=0).tolist(), maximum=samples.max(axis=0).tolist())
 
 
-def compare(sample, recognizer, session, repeated, labels):
+def compare(sample, recognizer, session, repeated, labels, thresholds):
     """Compare engines on one OpenCV tensor, then compare the independently aligned CLI output."""
     same_tensor, full_path, repeat, reference_repeat = [], [], [], []
     annotated = []
@@ -107,7 +108,52 @@ def compare(sample, recognizer, session, repeated, labels):
         metrics=["cosine_distance", "relative_l2", "max_absolute"],
         same_tensor=summarize(same_tensor), full_path=summarize(full_path),
         repeated_reference_input=summarize(reference_repeat), repeated_cli_catalog=summarize(repeat),
-        same_label_cosine=summarize(same_person), different_label_cosine=summarize(different_person),
+        annotations=annotation_report(annotated, len(labels), same_person, different_person, thresholds) if labels else None,
+    )
+
+
+
+def read_labels(path):
+    """Reject duplicate assignments, invalid rows and missing anonymous labels."""
+    labels = {}
+    with path.open(newline="", encoding="utf-8-sig") as source:
+        reader = csv.DictReader(source)
+        if reader.fieldnames != ["relative_path", "sort_order", "label"]:
+            raise ValueError("Expected relative_path,sort_order,label CSV header.")
+        for row in reader:
+            relative, order, label = row["relative_path"], int(row["sort_order"]), row["label"]
+            key = (relative, order)
+            if None in row or not relative.strip() or order < 0 or not label.strip():
+                raise ValueError(f"Invalid annotation at CSV line {reader.line_num}.")
+            if key in labels:
+                raise ValueError(f"Duplicate or conflicting annotation at CSV line {reader.line_num}.")
+            labels[key] = label
+    if not labels:
+        raise ValueError("The annotations CSV is empty.")
+    return labels
+
+
+def annotation_report(annotated, supplied, same, different, thresholds):
+    """Summarize anonymous pair distributions and exploratory threshold mistakes."""
+    def distribution(scores):
+        if not scores:
+            return dict(count=0, minimum=None, p10=None, median=None, p90=None, maximum=None)
+        return dict(zip(("count", "minimum", "p10", "median", "p90", "maximum"),
+                        [len(scores), *np.quantile(scores, [0, .1, .5, .9, 1]).tolist()]))
+
+    overlap = None
+    if same and different:
+        lower, upper = max(min(same), min(different)), min(max(same), max(different))
+        if lower <= upper:
+            overlap = [lower, upper]
+    return dict(
+        annotated_occurrences=len(annotated), outside_sample=supplied - len(annotated),
+        distinct_labels=len({label for label, _ in annotated}),
+        missing_pair_types=[name for name, scores in (("same_label", same), ("different_labels", different)) if not scores],
+        same_label_cosine=distribution(same), different_label_cosine=distribution(different), overlap=overlap,
+        thresholds=[dict(minimum=threshold, false_rejections=sum(score < threshold for score in same),
+                         false_admissions=sum(score >= threshold for score in different))
+                    for threshold in sorted(set(thresholds))],
     )
 
 
@@ -118,6 +164,7 @@ def main():
     parser.add_argument("--catalog", type=Path, required=True)
     parser.add_argument("--repeat-catalog", type=Path)
     parser.add_argument("--labels", type=Path)
+    parser.add_argument("--threshold", type=float, action="append", help="Exploratory cosine threshold; repeat for several values.")
     parser.add_argument("--warnings", action="store_true", help="Enable ONNX Runtime warnings.")
     parser.add_argument("--limit", type=int, default=30, choices=range(1, 101), metavar="1..100")
     args = parser.parse_args()
@@ -132,16 +179,20 @@ def main():
         repeated = {row[0]: row[-1] for row in read_sample(args.repeat_catalog, args.limit)}
         if repeated.keys() != {row[0] for row in sample}:
             parser.error("Repeated catalog does not have the same sampled occurrence IDs.")
-    labels = {}
-    if args.labels:
-        with args.labels.open(newline="", encoding="utf-8-sig") as source:
-            for row in csv.DictReader(source):
-                labels[(row["relative_path"], int(row["sort_order"]))] = row["label"]
+    thresholds = args.threshold or [.2, .4, .6, .8]
+    if any(not math.isfinite(value) or not -1 <= value <= 1 for value in thresholds):
+        parser.error("Cosine thresholds must be finite values between -1 and 1.")
+    if args.threshold and not args.labels:
+        parser.error("--threshold requires --labels.")
+    try:
+        labels = read_labels(args.labels) if args.labels else {}
+    except (OSError, ValueError, AttributeError, TypeError) as error:
+        parser.error(str(error))
     options = ort.SessionOptions()
     options.log_severity_level = 2 if args.warnings else 3  # Warning or Error, scoped to this session.
     session = ort.InferenceSession(str(args.model), sess_options=options, providers=["CPUExecutionProvider"])
     recognizer = cv2.FaceRecognizerSF.create(str(args.model), "")
-    result = compare(sample, recognizer, session, repeated, labels)
+    result = compare(sample, recognizer, session, repeated, labels, thresholds)
     print(json.dumps(dict(opencv=cv2.__version__, onnxruntime=ort.__version__, **result), indent=2))
 
 

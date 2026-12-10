@@ -49,6 +49,12 @@ if (args is ["--people-workspace-benchmark"] or ["--people-workspace-benchmark",
     return;
 }
 
+if (args is ["--face-similarity-benchmark"])
+{
+    ImageCatalog.Tests.FaceSimilarityBenchmark.Run();
+    return;
+}
+
 if (args is ["--incremental-recognition-benchmark"])
 {
     ImageCatalog.Tests.IncrementalRecognitionBenchmark.Run();
@@ -398,6 +404,7 @@ try
     await ImageCatalog.Tests.PeopleWorkspaceTests.RunAsync(root, Assert);
     await ImageCatalog.Tests.RecognitionCatalogTests.RunAsync(root, Assert);
     await ImageCatalog.Tests.IncrementalRecognitionTests.RunAsync(root, Assert);
+    ImageCatalog.Tests.FaceSimilarityTests.Run(root, Assert);
     await ImageCatalog.Tests.FaceProviderTests.RunAsync(root, Assert);
     await ImageCatalog.Tests.FaceOperationTests.RunAsync(root, Assert);
     ImageCatalog.Tests.CatalogPrefixTests.Run(root, Assert);

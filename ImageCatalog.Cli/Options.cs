@@ -12,6 +12,15 @@ public sealed class Options
     [Option("catalog", HelpText = "Local ImageCatalog (.imc; legacy .sqlite, .sqlite3 and .db are supported).")]
     public string? Catalog { get; set; }
 
+    [Option("similar-occurrence", HelpText = "Find technical neighbors of this occurrence UUID in a read-only catalog.")]
+    public string? SimilarOccurrence { get; set; }
+    [Option("similarity-provider", HelpText = "Exact technical provider identity for a similarity query.")]
+    public string? SimilarityProvider { get; set; }
+    [Option("similarity-top", Default = 10)]
+    public int SimilarityTop { get; set; }
+    [Option("similarity-minimum")]
+    public double? SimilarityMinimum { get; set; }
+
     [Option("recognize-faces", HelpText = "Process existing catalog detections with the explicitly supplied local SFace model.")]
     public string? RecognitionModel { get; set; }
     [Option("storage-root", HelpText = "Permanent ancestor for the selected indexing directory.")]
@@ -178,4 +187,15 @@ internal sealed class RecognitionOptions
 
     [Option("recognize-faces", Required = true, HelpText = "Explicit path to the local SFace model.")]
     public string Model { get; set; } = "";
+}
+
+
+/// <summary>Limits the read-only similarity operation to its own command-line options.</summary>
+internal sealed class SimilarityOptions
+{
+    [Option("catalog", Required = true)] public string Catalog { get; set; } = "";
+    [Option("similar-occurrence", Required = true)] public string Occurrence { get; set; } = "";
+    [Option("similarity-provider", Required = true)] public string Provider { get; set; } = "";
+    [Option("similarity-top", Default = 10)] public int Top { get; set; }
+    [Option("similarity-minimum")] public double? Minimum { get; set; }
 }

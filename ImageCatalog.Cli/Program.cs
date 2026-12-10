@@ -11,7 +11,11 @@ using ImageCatalog.FaceRecognition.SFace;
 using ImageCatalog.RecognitionPipeline;
 
 return await Parser.Default.ParseArguments<Options>(args).MapResult(
-    options => options.RecognitionModel is null ? Run(options) :
+    options => options.SimilarOccurrence is not null || options.SimilarityProvider is not null ||
+        args.Any(arg => arg is "--similarity-top" or "--similarity-minimum" ||
+            arg.StartsWith("--similarity-top=", StringComparison.Ordinal) || arg.StartsWith("--similarity-minimum=", StringComparison.Ordinal))
+        ? Parser.Default.ParseArguments<SimilarityOptions>(args).MapResult(_ => Run(options), ParseFailure)
+        : options.RecognitionModel is null ? Run(options) :
         Parser.Default.ParseArguments<RecognitionOptions>(args).MapResult(_ => Run(options), ParseFailure),
     ParseFailure);
 
@@ -30,6 +34,23 @@ static async Task<int> Run(Options o)
     Console.CancelKeyPress += cancel;
     try
     {
+        if (o.SimilarOccurrence is { } occurrence)
+        {
+            if (!Guid.TryParse(occurrence, out Guid target))
+                throw new ArgumentException("UUID d’occurrence invalide.");
+            var store = CatalogStore.Open(o.Catalog!, migrate: false);
+            var snapshot = store.ReadFaceSimilaritySnapshot(o.SimilarityProvider!, stop.Token);
+            var source = snapshot.FindOccurrence(target);
+            Console.WriteLine(JsonSerializer.Serialize(new
+            {
+                snapshot.CatalogId, snapshot.ProviderId, Provider = snapshot.Provider.Identity,
+                Dimensions = snapshot.Provider.RepresentationDimensions, snapshot.PurgeGeneration,
+                snapshot.Count, snapshot.InvalidRepresentations, Target = source,
+                Candidates = snapshot.Search(target, o.SimilarityTop, o.SimilarityMinimum, stop.Token)
+            }));
+            return source is null ? 2 : 0;
+        }
+
         if (o.RecognitionModel is { } model)
         {
             var recognitionCatalog = CatalogStore.Open(o.Catalog!);
