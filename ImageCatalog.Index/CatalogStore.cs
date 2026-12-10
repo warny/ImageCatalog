@@ -66,7 +66,11 @@ public sealed partial class CatalogStore : IPhotographCatalog
     }
 
     /// <summary>Validates an existing catalog without creating or replacing a file.</summary>
-    public static CatalogStore Open(string path, bool integrityCheck = true, bool migrate = true)
+    public static CatalogStore Open(string path, bool integrityCheck = true, bool migrate = true) =>
+        Open(path, integrityCheck, migrate, migrationBackupId: null);
+
+    /// <summary>Opens a catalog with an optional fixed backup identifier for migration tests.</summary>
+    internal static CatalogStore Open(string path, bool integrityCheck, bool migrate, Guid? migrationBackupId)
     {
         var store = new CatalogStore(ValidatePath(path));
         using var db = store.Connect(readOnly: true);
@@ -79,7 +83,7 @@ public sealed partial class CatalogStore : IPhotographCatalog
         {
             if (!migrate) throw new InvalidDataException("Le catalogue doit être ouvert hors simulation pour être migré.");
             db.Close();
-            prefix = store.Upgrade(id);
+            prefix = store.Upgrade(id, migrationBackupId);
         }
         store.identifiers = new(prefix!.Value);
         store.CatalogId = id;
@@ -87,7 +91,7 @@ public sealed partial class CatalogStore : IPhotographCatalog
     }
 
     /// <summary>Applies an additive migration atomically, retaining data from the draft schema.</summary>
-    private int Upgrade(Guid expectedId)
+    private int Upgrade(Guid expectedId, Guid? migrationBackupId)
     {
         using var db = Connect();
         // Rebuild mutually referencing tables with FK actions disabled on this private connection.
@@ -100,7 +104,7 @@ public sealed partial class CatalogStore : IPhotographCatalog
         if (version == SchemaVersion) return ReadPrefix(db, tx);
         // BEGIN IMMEDIATE already holds the writer slot; the backup connection reads the exact
         // committed state this transaction is about to migrate, including committed WAL pages.
-        BackupBeforeMigration(version, id);
+        BackupBeforeMigration(version, id, migrationBackupId ?? Guid.NewGuid());
         for (int next = version + 1; next <= 4; next++) ApplyScript(db, tx, next);
         Execute(db, tx, "UPDATE CatalogInfo SET SchemaVersion=$version,ModifiedUtc=$utc",
             ("$version", SchemaVersion), ("$utc", Now()));
@@ -130,9 +134,9 @@ public sealed partial class CatalogStore : IPhotographCatalog
             ? (int)prefix : throw new InvalidDataException("Préfixe de catalogue invalide.");
 
     /// <summary>Preserves the original schema with SQLite online backup before applying structural changes.</summary>
-    private void BackupBeforeMigration(int version, Guid expectedId)
+    private void BackupBeforeMigration(int version, Guid expectedId, Guid backupId)
     {
-        var path = Path + $".avant-v{version}-{Guid.NewGuid():N}.sqlite";
+        var path = Path + $".avant-v{version}-{backupId:N}.sqlite";
         using (File.Open(path, FileMode.CreateNew, FileAccess.Write, FileShare.None)) { }
         try
         {

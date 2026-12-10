@@ -297,6 +297,20 @@ La virtualisation et le recyclage du TreeView avaient été retirés dans `03bec
 
 Les sondes Windows facultatives distinguent une fenêtre d’observation de 15 secondes par API du retour effectif de l’appel. Un processus de test séparé applique une limite externe de 45 secondes et signale un échec si un appel ne retourne pas. La fermeture forcée du processus de test ne confirme pas une libération coopérative. `--network --shell-diagnostics` affiche le type, le nom, le chemin renvoyé par le Shell et l’acceptation ou le rejet de chaque entrée. Le Shell peut exposer des objets qui ne représentent pas un ordinateur UNC et que l’Explorateur affiche néanmoins. Les tests de contrôle Windows incluent des pressions et relâchements complets via `SendInput` dans une fenêtre de test au premier plan.
 
+`--metadata-only` cible le scénario de métadonnées et `--metadata-diagnostics`
+affiche les états du popup, du chargement et des liaisons dans les deux modes.
+`--metadata-default-popup` requiert le survol natif et son association avec
+`--background` est rejetée. Les deux modes vérifient la publication et les
+notifications du modèle, l’identité du DataContext et le titre visible lu par
+`TextRange`. Le clic natif attend la réalisation, la mesure, l’arrangement,
+le HWND et le focus, puis s’exécute dans le même tour du Dispatcher.
+Le test de navigation prépare les sous-dossiers avant le chargement de
+l’arborescence et contrôle qu’un nœud hors écran est réalisé à sa sélection.
+Le test de la vue détaillée attend la réalisation et les métadonnées de la
+première ligne avant de vérifier son recyclage après défilement.
+Le [protocole de répétition et le décompte portable](VERIFICATION.md#campagne-de-stabilité-des-popups-natifs)
+précisent la couverture de chaque mode.
+
 ## Consultation des métadonnées
 
 Le lecteur XMP de consultation ouvre les compagnons en lecture seule et limite le XML à 512 K caractères, sans DTD ni résolution externe. Il lit les attributs et éléments RDF, y compris Alt, Bag et Seq, pour une seule ressource. La sélection privilégie une description sans identifiant, puis celle dont l’identifiant correspond au nom de l’image, puis une ressource unique. Pour un texte multilingue, l’ordre est fr-FR, autres variantes françaises, x-default, puis la première valeur disponible dans le document. L’index du dossier résout les conventions stem et append et signale les autres compagnons et les collisions sans fusion des documents.
@@ -326,6 +340,19 @@ Les coordonnées et l’altitude GPS sont normalisées avec leurs références d
 Les titres et descriptions XMP indiquent la langue de la valeur affichée. La valeur `x-default` apparaît sur une ligne séparée lorsqu’elle diffère. L’ordre de lecture reste fr-FR, autres variantes françaises, x-default, puis première valeur disponible. Le writer continue à actualiser x-default sans supprimer les variantes existantes. Afficher x-default en priorité changerait le choix des textes localisés venant d’autres logiciels, même hors réanalyse.
 
 Les avertissements structurels XMP et les XML durablement invalides peuvent utiliser le cache si les deux empreintes restent vérifiables et stables. Les erreurs d’accès transitoires et les lectures instables restent hors cache. Une invalidation explicite rend les fichiers réparés relisibles même sans changement d’empreinte. Le budget de 4 Mio estime les données retenues dans le cache. Il ne couvre pas la mémoire globale du module, les fiches visibles ou les buffers de lecture.
+
+### Diagnostic natif de l’infobulle de métadonnées
+
+Le scénario Windows déclenche l’ouverture par un mouvement de souris
+natif et attend le rendu du titre dans le popup visible. Son placement de
+test évite le recouvrement du pointeur et sa durée est fixée sur le contrôle
+du scénario. Le délai des assertions reste de cinq secondes. Le test
+consulte les inlines rendus, les liaisons et le modèle chargé pour distinguer
+une fermeture, une annulation de lecture et un défaut de propagation.
+Le clic natif sur l’autocomplétion attend la réalisation et la disposition de
+la ligne dans une source de présentation native, ainsi que le focus du champ.
+Le harnais distingue la génération du conteneur de son aptitude au clic.
+Les commandes de reproduction figurent dans [VERIFICATION.md](VERIFICATION.md).
 
 ## Détection locale des visages
 
@@ -1441,9 +1468,11 @@ Le comparateur Python journalise les erreurs ONNX Runtime par défaut et
 réactive les avertissements avec `--warnings`. Le protocole PowerShell
 interrompt la validation si l’empreinte du modèle diffère ou si une commande
 native échoue. Les tests moteur acceptent l’erreur d’accès Windows lors du
-remplacement volontairement invalide d’un répertoire, adaptent le chemin du
-test d’échec de sauvegarde à la limite SQLite de Windows et vident les pools
-SQLite avant de supprimer leurs fixtures. Pour la validation WPF,
+remplacement volontairement invalide d’un répertoire et vident les pools
+SQLite avant de supprimer leurs fixtures. Le test d’échec de sauvegarde
+occupe la destination exacte avec un identifiant injecté et vérifie que
+le catalogue reste en v7 et que la destination est préservée. Le chemin de
+migration ordinaire conserve un identifiant aléatoire. Pour la validation WPF,
 `--background` couvre l’intégration des contrôles sans activation. La
 validation des entrées système nécessite un bureau Windows interactif et
 la fenêtre au premier plan. V1c est reportée à R4a.

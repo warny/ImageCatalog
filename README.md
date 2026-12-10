@@ -40,6 +40,9 @@ $env:IMAGECATALOG_TEST_UNC_SERVER = 'NAS'
 dotnet run --project ImageCatalog.Wpf.WindowsTests -c Release -- --network --shell-diagnostics
 ```
 
+Le [protocole des tests WPF](VERIFICATION.md#infobulle-de-métadonnées-sous-windows)
+décrit les options de diagnostic et la campagne au premier plan.
+
 Dans **Paramètres**, renseignez l’adresse Ollama et un modèle vision utilisable sur le serveur. Le mode **Simulation** enregistre les analyses sans écrire de fichiers XMP. **Analyser** reprend automatiquement le dernier état compatible, y compris après un redémarrage. **Forcer une réanalyse** démarre avec un nouveau fichier d’état. La barre de statut indique le chemin effectivement utilisé. Le bouton **Annuler l’analyse** conserve les points de reprise écrits.
 
 Les préférences d’analyse sont enregistrées dans `%LocalAppData%\ImageCatalog\preferences.json`. Le chemin du fichier d’état est relatif au dossier des images par défaut. Choisissez un chemin local absolu pour conserver l’état sur le poste, par exemple si les images sont sur un NAS.
