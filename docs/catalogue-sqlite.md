@@ -898,3 +898,38 @@ respecter les fusions et scissions, distinguer la qualité de référence
 de la fiabilité d’une association, et éviter la propagation des
 associations fragiles. R4a n’écrit aucune association et ne fixe pas de
 seuil d’admission ou d’alerte.
+
+### Mesures et précision
+
+Banc Release sur Debian 13 x64, .NET 10.0.15, Xeon Platinum 8573C avec
+deux processeurs visibles. Vecteurs synthétiques de 128 composantes.
+Chaque scénario mesure un premier passage puis neuf passages chauds.
+Les temps ci-dessous sont en millisecondes. Les allocations sont cumulées
+pour le chargement d’un instantané et diffèrent de sa mémoire résidente.
+
+| Occurrences | Lecture médiane | Décodage médian | Préparation médiane | Top 10 médian / p90 | Top 10 moyen sur 20 appels, médiane | Classement complet médian | Allocation par chargement |
+|---:|---:|---:|---:|---:|---:|---:|---:|
+| 100 | 1,40 | 0,44 | 0,59 | 0,07 / 0,10 | 0,08 | 0,11 | 0,17 Mo |
+| 500 | 3,49 | 2,36 | 2,65 | 0,33 / 0,71 | 0,35 | 0,66 | 0,76 Mo |
+| 1 000 | 6,82 | 0,34 | 0,92 | 0,38 / 0,52 | 0,41 | 0,65 | 1,50 Mo |
+| 2 500 | 11,58 | 0,77 | 2,36 | 0,74 / 0,97 | 0,75 | 1,61 | 3,82 Mo |
+| 5 000 | 18,44 | 1,45 | 3,30 | 1,54 / 1,91 | 1,43 | 3,47 | 7,64 Mo |
+
+À 5 000 occurrences, le premier passage a mesuré 1,94 ms d’ouverture,
+19,97 ms de lecture, 1,47 ms de décodage et 4,82 ms de préparation. Le
+p90 de lecture était de 68,02 ms. Ce premier passage suit la création du
+catalogue de test et utilise le cache système disponible. Le plan SQLite
+utilise la clé primaire de RecognitionProcessing et les index existants
+d’occurrence et de détection courante. Aucun index supplémentaire n’est
+nécessaire pour ce plan.
+
+Sur 1 000 paires synthétiques, l’écart maximal entre le cosinus brut avec
+norme double et une normalisation arrondie en float32 avec produit double
+a été de 6,38 × 10⁻⁸. Le moteur conserve le vecteur brut et une norme
+pour éviter cet arrondi supplémentaire. Ces mesures n’incluent aucune
+inférence. Le temps par requête croît avec le nombre d’occurrences, et
+le classement garde au plus K entrées candidates.
+
+```bash
+dotnet run --project ImageCatalog.Tests -c Release -- --face-similarity-benchmark
+```
