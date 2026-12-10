@@ -1,6 +1,7 @@
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Documents;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
@@ -20,7 +21,7 @@ namespace ImageCatalog.Wpf.WindowsTests;
 internal static partial class Program
 {
     /// <summary>Checks badge, native hover, async binding, detail recycling and nonmodal navigation feedback.</summary>
-    private static async Task CheckMetadataControlsAsync()
+    private static async Task CheckMetadataControlsAsync(bool background)
     {
         var folder = Directory.CreateTempSubdirectory("imagecatalog-metadata-controls-");
         try
@@ -51,11 +52,15 @@ internal static partial class Program
             layout.Children.Add(treeView);
             layout.Children.Add(statusView);
             layout.Children.Add(imageView);
-            var window = new Window { Width = 900, Height = 620, Content = layout, Title = "ImageCatalog metadata tests" };
+            var window = new Window
+            {
+                Width = 900, Height = 620, Content = layout, Title = "ImageCatalog metadata tests",
+                ShowActivated = !background
+            };
             try
             {
                 window.Show();
-                window.Activate();
+                if (!background) window.Activate();
                 await tree.InitializeAsync();
                 await directory.SelectAsync(folder.FullName);
                 await WaitAsync(() => gallery.ImageCount == images.Length && gallery.Images[0].Metadata?.HasXmp == true &&
@@ -68,12 +73,27 @@ internal static partial class Program
 
                 var tooltipTarget = Controls<StackPanel>(tile).First(panel => panel.ToolTip is ToolTip);
                 var tooltip = (ToolTip)tooltipTarget.ToolTip;
-                ToolTipService.SetInitialShowDelay(tooltipTarget, 0);
-                NativeInput.Move(window, Controls<TextBlock>(tile).Single(label => label.Text == "0000.jpg"));
+                if (background)
+                {
+                    tooltip.PlacementTarget = tooltipTarget;
+                    tooltip.IsOpen = true;
+                }
+                else
+                {
+                    ToolTipService.SetInitialShowDelay(tooltipTarget, 0);
+                    NativeInput.Move(window, Controls<TextBlock>(tile).Single(label => label.Text == "0000.jpg"));
+                }
                 await WaitAsync(() => tooltip.IsOpen && metadataLoader.Reads == 1);
-                Check(gallery.Images[0].Metadata!.IsLoading, "The real tooltip requests asynchronous data after hover");
+                Check(gallery.Images[0].Metadata!.IsLoading, "Opening the tooltip requests asynchronous metadata");
                 metadataLoader.Release.TrySetResult();
-                await WaitAsync(() => Controls<TextBlock>(tooltip).Any(block => block.Text.Contains("Titre de test", StringComparison.Ordinal)));
+                var tooltipContent = (DependencyObject)tooltip.Content;
+                await WaitAsync(() => Controls<TextBlock>(tooltipContent).Any(block =>
+                    new TextRange(block.ContentStart, block.ContentEnd).Text.Contains("Titre de test", StringComparison.Ordinal)));
+                if (background)
+                {
+                    tooltip.IsOpen = false;
+                    tooltip.ClearValue(ToolTip.PlacementTargetProperty);
+                }
 
                 await mode.ShowDetails.ExecuteAsync();
                 await WaitAsync(() => Controls<ImageDetailsView>(imageView).Any());

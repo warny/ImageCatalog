@@ -331,12 +331,20 @@ internal static class RecognitionCatalogTests
                 "A failure after the first additive statement rolls the migration back to v7.");
         }
 
-        // The original filename fits; the generated sibling backup exceeds the filesystem component limit.
-        var blocked = CatalogStore.Create(Path.Combine(folder, new string('b', 235) + ".imc"));
+        // Leave room for the original WAL, while exceeding the Windows SQLite path
+        // limit or the Unix filesystem component limit with the generated backup.
+        int stemLength = OperatingSystem.IsWindows() ? 245 - folder.Length - 1 - ".imc".Length : 235;
+        var blocked = CatalogStore.Create(Path.Combine(folder, new string('b', stemLength) + ".imc"));
         using (var db = Connect(blocked.Path))
         {
             Downgrade(db);
-            Reject<IOException>(() => CatalogStore.Open(blocked.Path));
+            try
+            {
+                CatalogStore.Open(blocked.Path);
+                assert(false, "An inaccessible backup path must prevent migration.");
+            }
+            catch (IOException) { }
+            catch (SqliteException ex) when (OperatingSystem.IsWindows() && ex.SqliteErrorCode == 14) { }
             assert((long)Scalar(db, "PRAGMA user_version")! == 7 &&
                 (long)Scalar(db, "SELECT SchemaVersion FROM CatalogInfo")! == 7, "Backup failure prevents any upgrade.");
         }

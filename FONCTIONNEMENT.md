@@ -283,7 +283,7 @@ Un fournisseur exécute au plus une découverte native à la fois, avec une file
 
 La navigation, l’autocomplétion, les listes de partages par serveur et la découverte réseau ont des générations distinctes. Une liste de partages retournée tardivement ne remplace pas celle d’une actualisation plus récente. Chaque catégorie d’accès dispose de deux créneaux de scan et de quatre créneaux pour lister les sous-dossiers. L’autocomplétion utilise au plus deux créneaux. Continuer à taper pendant une navigation conserve le texte saisi même si cette navigation publie son dossier.
 
-`ImageCatalog.Wpf.WindowsTests` utilise une fenêtre WPF et un Dispatcher STA. Il vérifie le binding du champ, le focus, le Popup, les touches routées, la sélection dans le vrai `TreeView` et la libération du worker. L’option `--network` teste les fournisseurs natifs de la machine. Avec `IMAGECATALOG_TEST_UNC_SERVER`, le test interroge aussi les partages du serveur désigné. Les tests de données simulées se lancent séparément avec `ImageCatalog.Wpf.Tests`.
+`ImageCatalog.Wpf.WindowsTests` utilise des fenêtres WPF et un Dispatcher STA. Il vérifie le binding du champ, le focus, le Popup, les touches routées, la sélection dans le vrai `TreeView` et la libération du worker. L’option `--background` affiche les fenêtres sans les activer et exerce les événements routés, la fermeture sur perte de focus simulée et l’ouverture programmée de l’infobulle. Le mode par défaut couvre également le focus réel et les entrées clavier et souris natives au premier plan. L’option `--network` teste les fournisseurs natifs de la machine. Avec `IMAGECATALOG_TEST_UNC_SERVER`, le test interroge aussi les partages du serveur désigné. Les tests de données simulées se lancent séparément avec `ImageCatalog.Wpf.Tests`.
 
 Références Microsoft pour la [découverte Function Discovery](https://learn.microsoft.com/windows/win32/api/functiondiscoveryapi/nn-functiondiscoveryapi-ifunctiondiscovery), [Shell.NameSpace](https://learn.microsoft.com/windows/win32/shell/shell-namespace), [WNetOpenEnum](https://learn.microsoft.com/windows/win32/api/winnetwk/nf-winnetwk-wnetopenenumw), [WNetEnumResource](https://learn.microsoft.com/windows/win32/api/winnetwk/nf-winnetwk-wnetenumresourcew), [WNetCloseEnum](https://learn.microsoft.com/windows/win32/api/winnetwk/nf-winnetwk-wnetcloseenum), [NetShareEnum](https://learn.microsoft.com/windows/win32/api/lmshare/nf-lmshare-netshareenum), [NetApiBufferFree](https://learn.microsoft.com/windows/win32/api/lmapibuf/nf-lmapibuf-netapibufferfree) et [NetServerEnum](https://learn.microsoft.com/windows/win32/api/lmserver/nf-lmserver-netserverenum).
 
@@ -1438,4 +1438,12 @@ persistance et le rejeu de douze embeddings. La comparaison numérique
 avec OpenCV et les mesures de reproductibilité sont consignées dans le
 [catalogue SQLite](docs/catalogue-sqlite.md#résultats-windows-du-10-décembre-2026).
 Le comparateur Python journalise les erreurs ONNX Runtime par défaut et
-réactive les avertissements avec `--warnings`. V1c est reportée à R4a.
+réactive les avertissements avec `--warnings`. Le protocole PowerShell
+interrompt la validation si l’empreinte du modèle diffère ou si une commande
+native échoue. Les tests moteur acceptent l’erreur d’accès Windows lors du
+remplacement volontairement invalide d’un répertoire, adaptent le chemin du
+test d’échec de sauvegarde à la limite SQLite de Windows et vident les pools
+SQLite avant de supprimer leurs fixtures. Pour la validation WPF,
+`--background` couvre l’intégration des contrôles sans activation. La
+validation des entrées système nécessite un bureau Windows interactif et
+la fenêtre au premier plan. V1c est reportée à R4a.

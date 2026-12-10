@@ -407,7 +407,11 @@ try
             await ImageCatalog.Tests.RecoveryTests.BenchmarkAsync(root, exifPath, size, Assert);
     Console.WriteLine($"PASS : {checks} vérifications (formats, XMP, pipeline, reprise, échec et HTTP Ollama simulé).");
 }
-finally { Directory.Delete(root, true); }
+finally
+{
+    Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+    Directory.Delete(root, true);
+}
 
 /// <summary>Verifies exact titles across Ollama, checkpoint resume and XMP.</summary>
 static async Task CheckTitleLengthsAsync(string root, string source, IImageFileFactory factory,

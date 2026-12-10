@@ -686,9 +686,21 @@ Utiliser un dossier autorisé contenant des photos avec détections et cinq
 points, incluant des images non carrées et des orientations EXIF différentes.
 Les chemins du modèle et du corpus ci-dessous désignent des fichiers
 locaux. Exécuter depuis la racine du dépôt. Choisir un dossier de travail
-neuf hors dépôt.
+neuf hors dépôt. L’installation Python doit pouvoir accéder à un index de
+paquets. Pour les tests WPF, utiliser un bureau Windows interactif et garder
+la fenêtre de test au premier plan. La compilation WPF requiert l’accès au
+SDK Windows local.
 
 ```powershell
+$ErrorActionPreference = 'Stop'
+function Invoke-R3bNative {
+    $command, $arguments = $args
+    & $command @arguments
+    if ($LASTEXITCODE -ne 0) {
+        throw "Échec de $command (code $LASTEXITCODE)."
+    }
+}
+
 $model = 'D:\AIModels\sface\face_recognition_sface_2021dec.onnx'
 $photos = 'D:\ValidationR3b\photos'
 $work = Join-Path $env:TEMP ('ImageCatalog-R3b-' + [guid]::NewGuid())
@@ -696,22 +708,26 @@ New-Item -ItemType Directory -Path $work | Out-Null
 $catalog = Join-Path $work 'r3b.imc'
 $repeat = Join-Path $work 'r3b-repeat.imc'
 
-Get-FileHash -Algorithm SHA256 $model
-dotnet run --project ImageCatalog.Cli -c Release -- --catalog $catalog --create-catalog
-dotnet run --project ImageCatalog.Cli -c Release -- --catalog $catalog --directory $photos --index-only --detect-faces --recursive
-dotnet run --project ImageCatalog.Cli -c Release -- --catalog $catalog --backup-catalog $repeat
-dotnet run --project ImageCatalog.Cli -c Release -- --catalog $catalog --recognize-faces $model
-dotnet run --project ImageCatalog.Cli -c Release -- --catalog $catalog --recognize-faces $model
-dotnet run --project ImageCatalog.Cli -c Release -- --catalog $repeat --recognize-faces $model
+$hash = Get-FileHash -Algorithm SHA256 $model
+$hash
+if ($hash.Hash -ne '0ba9fbfa01b5270c96627c4ef784da859931e02f04419c829e83484087c34e79') {
+    throw 'Empreinte SHA-256 du modèle SFace inattendue.'
+}
+Invoke-R3bNative dotnet run --project ImageCatalog.Cli -c Release '--' --catalog $catalog --create-catalog
+Invoke-R3bNative dotnet run --project ImageCatalog.Cli -c Release '--' --catalog $catalog --directory $photos --index-only --detect-faces --recursive
+Invoke-R3bNative dotnet run --project ImageCatalog.Cli -c Release '--' --catalog $catalog --backup-catalog $repeat
+Invoke-R3bNative dotnet run --project ImageCatalog.Cli -c Release '--' --catalog $catalog --recognize-faces $model
+Invoke-R3bNative dotnet run --project ImageCatalog.Cli -c Release '--' --catalog $catalog --recognize-faces $model
+Invoke-R3bNative dotnet run --project ImageCatalog.Cli -c Release '--' --catalog $repeat --recognize-faces $model
 
-py -3.12 -m venv (Join-Path $work 'venv')
+Invoke-R3bNative py -3.12 -m venv (Join-Path $work 'venv')
 $python = Join-Path $work 'venv\Scripts\python.exe'
-& $python -m pip install 'onnxruntime==1.23.2' 'opencv-python==4.12.0.88'
-& $python tools/verify-sface-opencv.py --model $model --catalog $catalog --repeat-catalog $repeat --limit 30
+Invoke-R3bNative $python -m pip install 'onnxruntime==1.23.2' 'opencv-python==4.12.0.88'
+Invoke-R3bNative $python tools/verify-sface-opencv.py --model $model --catalog $catalog --repeat-catalog $repeat --limit 30
 
-dotnet run --project ImageCatalog.Wpf.WindowsTests -c Debug
-dotnet run --project ImageCatalog.Wpf.WindowsTests -c Release
-dotnet run --project ImageCatalog.Wpf -c Release
+Invoke-R3bNative dotnet run --project ImageCatalog.Wpf.WindowsTests -c Debug
+Invoke-R3bNative dotnet run --project ImageCatalog.Wpf.WindowsTests -c Release
+Invoke-R3bNative dotnet run --project ImageCatalog.Wpf -c Release
 ```
 
 - **V1a.** Vérifier l’empreinte
@@ -751,6 +767,12 @@ dotnet run --project ImageCatalog.Wpf -c Release
 
 La validation ne requiert aucun téléversement de corpus ni de vecteur.
 Le script est un outil local de mesure, sans écriture dans SQLite.
+
+Pour exécuter l’intégration WPF en arrière-plan, ajouter `-- --background`
+aux deux commandes `ImageCatalog.Wpf.WindowsTests`. Le mode couvre les
+événements routés, les contrôles et les données de l’infobulle. La validation
+des entrées système de V2 s’exécute avec les commandes d’origine au premier
+plan.
 
 #### Résultats Windows du 10 décembre 2026
 

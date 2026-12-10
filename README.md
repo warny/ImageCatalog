@@ -33,6 +33,8 @@ Tests de navigation sous Windows, sur un bureau interactif. Les tests clavier et
 
 ```powershell
 dotnet run --project ImageCatalog.Wpf.WindowsTests -c Release
+# Intégration WPF en arrière-plan, sans activation des fenêtres ni entrée système
+dotnet run --project ImageCatalog.Wpf.WindowsTests -c Release -- --background
 # Test facultatif des fournisseurs natifs et des partages d’un serveur autorisé
 $env:IMAGECATALOG_TEST_UNC_SERVER = 'NAS'
 dotnet run --project ImageCatalog.Wpf.WindowsTests -c Release -- --network --shell-diagnostics
