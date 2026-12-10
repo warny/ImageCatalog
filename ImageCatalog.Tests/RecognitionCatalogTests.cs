@@ -331,22 +331,18 @@ internal static class RecognitionCatalogTests
                 "A failure after the first additive statement rolls the migration back to v7.");
         }
 
-        // Leave room for the original WAL, while exceeding the Windows SQLite path
-        // limit or the Unix filesystem component limit with the generated backup.
-        int stemLength = OperatingSystem.IsWindows() ? 245 - folder.Length - 1 - ".imc".Length : 235;
-        var blocked = CatalogStore.Create(Path.Combine(folder, new string('b', stemLength) + ".imc"));
+        // Occupy the actual backup destination so CreateNew fails regardless of path limits.
+        var blocked = CatalogStore.Create(Path.Combine(folder, "blocked.imc"));
+        Guid backupId = Guid.NewGuid();
+        string blockedBackup = blocked.Path + $".avant-v7-{backupId:N}.sqlite";
+        File.WriteAllText(blockedBackup, "occupied");
         using (var db = Connect(blocked.Path))
         {
             Downgrade(db);
-            try
-            {
-                CatalogStore.Open(blocked.Path);
-                assert(false, "An inaccessible backup path must prevent migration.");
-            }
-            catch (IOException) { }
-            catch (SqliteException ex) when (OperatingSystem.IsWindows() && ex.SqliteErrorCode == 14) { }
+            Reject<IOException>(() => CatalogStore.Open(blocked.Path, integrityCheck: true, migrate: true, migrationBackupId: backupId));
             assert((long)Scalar(db, "PRAGMA user_version")! == 7 &&
-                (long)Scalar(db, "SELECT SchemaVersion FROM CatalogInfo")! == 7, "Backup failure prevents any upgrade.");
+                (long)Scalar(db, "SELECT SchemaVersion FROM CatalogInfo")! == 7 &&
+                File.ReadAllText(blockedBackup) == "occupied", "Backup failure prevents any upgrade and preserves the existing destination.");
         }
 
         var direct = CatalogStore.Create(Path.Combine(folder, "direct.imc"));

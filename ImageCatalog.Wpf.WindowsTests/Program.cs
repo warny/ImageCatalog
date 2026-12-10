@@ -4,6 +4,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
+using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Threading;
 using ImageCatalog.Core;
@@ -27,6 +28,12 @@ internal static partial class Program
             return RunNetworkWorker(args.Contains("--shell-diagnostics", StringComparer.Ordinal));
 
         bool background = args.Contains("--background", StringComparer.Ordinal);
+        bool useDefaultPopup = args.Contains("--metadata-default-popup", StringComparer.Ordinal);
+        if (background && useDefaultPopup)
+        {
+            Console.Error.WriteLine("--metadata-default-popup requiert le survol natif et ne peut pas être combiné avec --background.");
+            return 2;
+        }
         var application = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         application.Resources.MergedDictionaries.Add(new()
         {
@@ -37,8 +44,16 @@ internal static partial class Program
             try
             {
                 if (background) Console.WriteLine("Mode arrière-plan : événements WPF et ouverture programmée de l’infobulle, sans entrée système.");
+                bool metadataDiagnostics = args.Contains("--metadata-diagnostics", StringComparer.Ordinal);
+                if (args.Contains("--metadata-only", StringComparer.Ordinal))
+                {
+                    await CheckMetadataControlsAsync(background, metadataDiagnostics, useDefaultPopup);
+                    Console.WriteLine("PASS : intégration des métadonnées WPF.");
+                    application.Shutdown(0);
+                    return;
+                }
                 await CheckControlsAsync(background);
-                await CheckMetadataControlsAsync(background);
+                await CheckMetadataControlsAsync(background, metadataDiagnostics, useDefaultPopup);
                 await CheckPeopleWorkspaceAsync(background);
                 await CheckThumbnailProvidersAsync();
                 CheckFaceOverlayRendering();
@@ -65,6 +80,8 @@ internal static partial class Program
         {
             var photos = Directory.CreateDirectory(Path.Combine(location.FullName, "Photos été"));
             await File.WriteAllTextAsync(Path.Combine(photos.FullName, "photo.jpg"), "navigation fixture");
+            for (int i = 0; i < 160; i++) Directory.CreateDirectory(Path.Combine(photos.FullName, $"Folder {i:D3}"));
+            var last = Directory.CreateDirectory(Path.Combine(photos.FullName, "ZZZ outside viewport"));
             var browser = new DirectoryBrowser();
             var network = new NetworkLocations(new TestShares());
             using var session = new DirectorySession(browser);
@@ -137,10 +154,8 @@ internal static partial class Program
                 if (!background) await CheckNativeCompletionAsync(window, input, popup, photos.FullName, suggestions, session, runner);
 
                 var selectedFolder = directoryTree.SelectedNode!;
-                for (int i = 0; i < 160; i++) Directory.CreateDirectory(Path.Combine(photos.FullName, $"Folder {i:D3}"));
-                var last = Directory.CreateDirectory(Path.Combine(photos.FullName, "ZZZ outside viewport"));
                 selectedFolder.IsExpanded = true;
-                await selectedFolder.LoadAsync(refresh: true);
+                await selectedFolder.LoadAsync();
                 actualTree.UpdateLayout();
                 var lastNode = selectedFolder.Children.Single(child => child.FullPath == last.FullName);
                 await WaitAsync(() => FindContainer(actualTree, selectedFolder) is { IsExpanded: true } parent &&
@@ -182,10 +197,7 @@ internal static partial class Program
         Check(input.IsKeyboardFocused && runner.Calls == 0, "Full native Tab and Enter never activate the Analyse default button");
 
         input.SetCurrentValue(TextBox.TextProperty, prefix);
-        await WaitAsync(() => popup.IsOpen);
-        var list = FindVisual<ListBox>(popup.Child)!;
-        await WaitAsync(() => list.ItemContainerGenerator.ContainerFromIndex(0) is ListBoxItem);
-        NativeInput.Click(window, (ListBoxItem)list.ItemContainerGenerator.ContainerFromIndex(0));
+        await ClickAutocompleteSuggestionAsync(window, popup, input);
         await WaitAsync(() => !popup.IsOpen && input.Text == photosPath + Path.DirectorySeparatorChar);
         Check(input.IsKeyboardFocused && runner.Calls == 0, "A native click completes without navigating or triggering analysis");
     }
@@ -311,11 +323,67 @@ internal static partial class Program
     }
 
     /// <summary>Waits for an asynchronous binding or native callback without blocking the dispatcher.</summary>
-    private static async Task WaitAsync(Func<bool> ready)
+    private static async Task WaitAsync(Func<bool> ready, Func<string>? describe = null)
     {
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-        while (!ready()) await Task.Delay(20, deadline.Token);
+        try
+        {
+            while (!ready()) await Task.Delay(20, deadline.Token);
+        }
+        catch (OperationCanceledException ex) when (deadline.IsCancellationRequested && describe is not null)
+        {
+            if (!ready()) throw new TimeoutException(describe(), ex);
+        }
     }
+
+    /// <summary>Waits for the actual popup row, then performs a native click on the same dispatcher turn.</summary>
+    private static async Task ClickAutocompleteSuggestionAsync(Window window, Popup popup, TextBox input)
+    {
+        ListBox? list = null;
+        ListBoxItem? row = null;
+        int opened = 0, closed = 0;
+        EventHandler onOpened = (_, _) => opened++;
+        EventHandler onClosed = (_, _) => closed++;
+        popup.Opened += onOpened;
+        popup.Closed += onClosed;
+        /// <summary>Reports the popup layout, native presentation source and input focus.</summary>
+        string Snapshot() =>
+            $"popupOpen={popup.IsOpen}; opened={opened}; closed={closed}; listPresent={list is not null}; " +
+            $"generator={list?.ItemContainerGenerator.Status}; rowPresent={row is not null}; " +
+            $"loaded={row?.IsLoaded}; visible={row?.IsVisible}; width={row?.ActualWidth}; height={row?.ActualHeight}; " +
+            $"measureValid={row?.IsMeasureValid}; arrangeValid={row?.IsArrangeValid}; " +
+            $"presentationSource={row is not null && PresentationSource.FromVisual(row) is not null}; " +
+            $"windowActive={window.IsActive}; inputFocused={input.IsKeyboardFocused}; " +
+            $"rowFocused={row?.IsKeyboardFocusWithin}; focusedElement={Keyboard.FocusedElement?.GetType().Name}";
+        try
+        {
+            await WaitAsync(() =>
+            {
+                list = popup.Child is { } content ? FindVisual<ListBox>(content) : null;
+                row = list?.ItemContainerGenerator.ContainerFromIndex(0) as ListBoxItem;
+                if (!popup.IsOpen || row is null || !IsNativeVisualReady(row) || !window.IsActive || !input.IsKeyboardFocused)
+                    return false;
+
+                try { NativeInput.Click(window, row); }
+                catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception)
+                {
+                    throw new InvalidOperationException("Native autocomplete click failed. " + Snapshot(), ex);
+                }
+                return true;
+            }, () => "Autocomplete row never became ready for native input. " + Snapshot());
+        }
+        finally
+        {
+            popup.Opened -= onOpened;
+            popup.Closed -= onClosed;
+        }
+    }
+
+    /// <summary>Checks realized WPF layout and an attached native window without forcing a layout pass.</summary>
+    private static bool IsNativeVisualReady(FrameworkElement element) =>
+        element.IsLoaded && element.IsVisible && element.ActualWidth > 0 && element.ActualHeight > 0 &&
+        element.IsMeasureValid && element.IsArrangeValid &&
+        PresentationSource.FromVisual(element) is HwndSource source && source.Handle != IntPtr.Zero;
 
     /// <summary>Finds the rendered control of the requested type.</summary>
     private static T? FindVisual<T>(DependencyObject root) where T : DependencyObject
