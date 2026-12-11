@@ -1584,3 +1584,25 @@ regroupées. Une erreur globale, une annulation ou un refus de
 publication pendant la reconnaissance empêche le passage à l’étape
 suivante. Les conflits du regroupement sont signalés dans son bilan.
 Voir le [protocole Windows](docs/reconnaissance-wpf.md).
+
+## Galerie de validation des identités
+
+La galerie Personnes conserve ses rangées virtualisées, ses raccourcis
+et sa sélection par occurrence. Elle propose **Portraits élargis**,
+**Visages** et **Photos complètes**. Le cadrage par défaut multiplie le
+rectangle facial par 1,8 et le translate aux bords de l’image, dans le
+repère orienté, avant de l’arrondir en pixels. Le cadrage, la taille des
+tuiles et le zoom du visualiseur constituent des réglages indépendants.
+
+Les images détaillées sont produites uniquement à partir d’originaux
+dont l’empreinte, la version et l’orientation sont compatibles avec la
+détection. Les miniatures externes restent des aperçus et les portraits
+SQLite servent de repli explicite. Une cellule recyclée annule son
+abonnement et un décodage partagé reste actif pour ses autres
+consommateurs. Le cache de rasters détaillés ajoute 32 Mio au workspace
+et réutilise les créneaux locaux et distants des miniatures.
+
+Le tri chronologique ou par statut précède la pagination. Le visualiseur
+conserve l’identifiant de l’occurrence ouverte depuis la galerie.
+Les préférences d’affichage sont persistées avec celles de l’application.
+Voir les [contrats de présentation et le protocole Windows](docs/validation-identites.md).
