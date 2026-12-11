@@ -55,6 +55,8 @@ public sealed class SettingsViewModel : ViewModel
         if (writing) return;
         writing = true;
         Edit.Refresh();
+        var finished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        presentationWrite = finished.Task;
         var updated = Current with { ShowFaceRegions = !Current.ShowFaceRegions };
         try
         {
@@ -64,6 +66,58 @@ public sealed class SettingsViewModel : ViewModel
         finally
         {
             writing = false;
+            presentationWrite = null;
+            finished.SetResult();
+            Edit.Refresh();
+            if (galleryDirty) UiTasks.Start(SavePeopleGalleryAsync, errors);
+        }
+    }
+
+    private bool galleryDirty;
+    private Task? galleryWrite;
+    private Task? presentationWrite;
+
+    /// <summary>Updates the live gallery settings, including when a preferences write is in flight.</summary>
+    internal void UpdatePeopleGallery(PeopleGalleryPreferences value)
+    {
+        if (Current.PeopleGallery == value) return;
+        galleryDirty = true;
+        SetCurrent(Current with { PeopleGallery = value });
+    }
+
+    /// <summary>Saves the latest gallery snapshot after slider changes settle or the window closes.</summary>
+    internal async Task SavePeopleGalleryAsync()
+    {
+        if (presentationWrite is { } presentation) await presentation;
+        if (galleryWrite is { } pending)
+        {
+            await pending;
+            return;
+        }
+        if (!galleryDirty || writing) return;
+        writing = true;
+        var finished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        galleryWrite = finished.Task;
+        Edit.Refresh();
+        try
+        {
+            while (galleryDirty)
+            {
+                galleryDirty = false;
+                await store.SaveAsync(Current);
+            }
+        }
+        catch (Exception ex) when (DirectorySession.IsFileError(ex))
+        {
+            galleryDirty = true;
+            Error = $"Préférences de galerie non enregistrées. {ex.Message}";
+            Notify(nameof(Error));
+        }
+        finally
+        {
+            writing = false;
+            galleryWrite = null;
+            finished.SetResult();
             Edit.Refresh();
         }
     }
@@ -92,7 +146,11 @@ public sealed class SettingsViewModel : ViewModel
             var initial = Current;
             var editor = new SettingsEditor(initial, store, errors);
             if (!dialog.Edit(editor) || editor.SavedPreferences is not { } saved) return;
-            SetCurrent(saved.DetectFaces == initial.DetectFaces ? saved with { DetectFaces = Current.DetectFaces } : saved);
+            SetCurrent(saved with
+            {
+                DetectFaces = saved.DetectFaces == initial.DetectFaces ? Current.DetectFaces : saved.DetectFaces,
+                PeopleGallery = Current.PeopleGallery
+            });
             Error = null;
             Notify(nameof(Error));
         }
@@ -100,6 +158,7 @@ public sealed class SettingsViewModel : ViewModel
         {
             writing = false;
             Edit.Refresh();
+            if (galleryDirty) UiTasks.Start(SavePeopleGalleryAsync, errors);
         }
     }
 }
