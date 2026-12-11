@@ -20,7 +20,15 @@ internal static partial class Program
         try
         {
             var store = CatalogStore.Create(Path.Combine(folder.FullName, "people.imc"));
-            store.CreatePersonWithFaces("Jeanne", []);
+            string imagePath = Path.Combine(folder.FullName, "validation.png");
+            using (var picture = new ImageMagick.MagickImage(ImageMagick.MagickColors.Coral, 120, 80))
+                picture.Write(imagePath);
+            var root = store.GetOrAddRoot(folder.FullName);
+            await new CatalogIndexer(store, root).RunAsync([imagePath], default);
+            var photo = store.FindPhotographId(imagePath)!.Value;
+            var detected = store.ImportDetection(photo, PhotoFaceDetection.FromInference(imagePath, SourceStamp.Read(imagePath),
+                120, 80, "test-model", [new(new(.1f, .2f, .2f, .4f), .82f), new(new(.6f, .2f, .2f, .4f), .91f)]));
+            var jeanne = store.CreatePersonWithFaces("Jeanne", detected.Select(face => face.FaceOccurrenceId).ToArray());
             store.CreatePersonWithFaces(null, []);
             using var directory = new DirectorySession(new DirectoryBrowser());
             var errors = new PeopleErrorPresenter();
@@ -46,6 +54,16 @@ internal static partial class Program
                 Check(VirtualizingPanel.GetIsVirtualizing(rows) &&
                     VirtualizingPanel.GetVirtualizationMode(rows) == VirtualizationMode.Recycling,
                     "People workspace uses native multi-selection and virtualized recycling.");
+                var presentation = (ComboBox)faces.FindName("Presentation");
+                var crop = (Slider)faces.FindName("Crop");
+                var zoom = (Slider)faces.FindName("Zoom");
+                Check(presentation.Items.Count == 3 && presentation.SelectedIndex == 0 && crop.IsEnabled,
+                    "Validation starts with expanded portraits and enables its independent crop slider.");
+                presentation.SelectedIndex = 2;
+                Check(!crop.IsEnabled && zoom.IsEnabled, "Full photos keep tile sizing without enabling the crop slider.");
+                presentation.SelectedIndex = 0;
+                Check(crop.IsEnabled && faces.FindName("Sort") is ComboBox { Items.Count: 3 },
+                    "Expanded portraits restore the crop control and expose the three sort modes.");
                 var ribbon = (RibbonView)window.FindName("Actions");
                 Check(ribbon.VisibleTabs.Take(5).Select(tab => tab.Title).SequenceEqual(
                     ["Accueil", "Personnes", "Associations", "Traitements", "Affichage"]),
@@ -100,13 +118,39 @@ internal static partial class Program
                     "The shared ribbon can collapse and the photograph viewer is available.");
                 var edit = ribbon.VisibleTabs[1].Groups.SelectMany(group => group.Items).Single(item => item.Label == "Fiche d’identité");
                 Check(edit.Command.CanExecute(null), "An identity edit is enabled for a selected catalog entry.");
+                people.SelectedItem = people.Items.OfType<PersonRow>().Single(row => row.Summary.PersonId == jeanne);
+                ribbon.Tabs.SelectMany(tab => tab.Groups).SelectMany(group => group.Items)
+                    .Single(item => item.CommandId == "people.faces").Command.Execute(null);
+                var reopenedFaces = (FacePortraitGallery)window.FindName("Faces");
+                await WaitAsync(() => reopenedFaces.Count == 2);
+                var second = store.ListOccurrences(new(PhotographId: photo))
+                    .Single(row => row.FaceOccurrenceId == detected[1].FaceOccurrenceId);
+                string accessibleName = new FaceRow(second, "Jeanne").Label;
+                await WaitAsync(() => Controls<Button>(reopenedFaces).Any(button =>
+                    System.Windows.Automation.AutomationProperties.GetName(button) == accessibleName));
+                var cell = Controls<Button>(reopenedFaces).First(button =>
+                    System.Windows.Automation.AutomationProperties.GetName(button) == accessibleName);
+                cell.RaiseEvent(new System.Windows.RoutedEventArgs(Button.ClickEvent));
+                var reopenedPresentation = (ComboBox)reopenedFaces.FindName("Presentation");
+                reopenedPresentation.SelectedIndex = 1;
+                reopenedPresentation.SelectedIndex = 2;
+                Check(reopenedFaces.SelectedFace?.Summary.FaceOccurrenceId == second.FaceOccurrenceId,
+                    "Changing presentation twice preserves the exact selected occurrence.");
+                cell.RaiseEvent(new System.Windows.Input.MouseButtonEventArgs(System.Windows.Input.Mouse.PrimaryDevice, 0,
+                    System.Windows.Input.MouseButton.Left) { RoutedEvent = Control.MouseDoubleClickEvent });
+                var viewerFaces = (ListBox)window.FindName("ViewerFaces");
+                await WaitAsync(() => viewerFaces.SelectedItem is FaceRow row && row.Summary.FaceOccurrenceId == second.FaceOccurrenceId);
+                Check(viewerFaces.Items.Count == 2, "Opening a gallery cell selects its precise region among multiple faces on the photo.");
+                ribbon.Tabs.SelectMany(tab => tab.Groups).SelectMany(group => group.Items)
+                    .Single(item => item.CommandId == "people.faces").Command.Execute(null);
+                await WaitAsync(() => reopenedFaces.Count == 2);
                 ((TextBox)window.FindName("PersonSearch")).Text = "introuvable";
                 Check(people.SelectedItem is null && ribbon.VisibleTabs.Count == 5, "A new search clears the editable directory selection immediately.");
                 people.SelectedIndex = -1;
                 Check(!edit.Command.CanExecute(null), "An identity edit is disabled after clearing selection.");
                 Check(errors.Last is null, "The people window loads a catalog without binding or operation errors.");
             }
-            finally { window.Close(); }
+            finally { window.Close(); await settings.SavePeopleGalleryAsync(); }
         }
         finally { folder.Delete(recursive: true); }
     }
