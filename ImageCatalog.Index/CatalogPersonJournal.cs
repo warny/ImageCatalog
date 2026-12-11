@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Microsoft.Data.Sqlite;
 
 namespace ImageCatalog.Index;
@@ -7,20 +8,31 @@ namespace ImageCatalog.Index;
 public sealed partial class CatalogStore
 {
     /// <summary>Retains the exact SQLite value classes needed to reverse a relationship edit.</summary>
-    private sealed record JournalValue(byte[]? Blob = null, long? Integer = null, string? Text = null)
+    private sealed record JournalValue(byte[]? Blob = null, long? Integer = null, string? Text = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] double? Real = null)
     {
-        internal object? Value => (object?)Blob ?? (object?)Integer ?? Text;
+        internal object? Value => (object?)Blob ?? (object?)Integer ?? (object?)Text ?? Real;
     }
 
     /// <summary>Stores both identities and their relationships, with separate read-only applicability evidence.</summary>
     private sealed record RelationshipSnapshot(JournalValue[][] People, JournalValue[][] Names,
-        JournalValue[][] Associations, JournalValue[][] Redirects, JournalValue[][] Dependencies);
+        JournalValue[][] Associations, JournalValue[][] Redirects, JournalValue[][] Dependencies)
+    {
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public GroupingJournal? Grouping { get; init; }
+
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public JournalValue[][]? EncounteredHumanConflicts { get; init; }
+    }
+
+    /// <summary>Versions the read-only grouping dependencies without altering legacy fingerprints.</summary>
+    private sealed record GroupingJournal(int Version, JournalValue[][] Rejections, JournalValue[][] AutomaticProofs, JournalValue[][] MovedHumanConflicts);
 
     /// <summary>Captures all fields the merge can affect and enough context to reject an obsolete undo.</summary>
-    private static RelationshipSnapshot CaptureRelationship(SqliteConnection db, SqliteTransaction tx, Guid source, Guid target)
+    private static RelationshipSnapshot CaptureRelationship(SqliteConnection db, SqliteTransaction tx, Guid source, Guid target, bool includeGrouping = true)
     {
         var keys = new (string, object?)[] { ("$from", Bytes(source)), ("$to", Bytes(target)) };
-        return new(
+        var snapshot = new RelationshipSnapshot(
             ReadRows(db, tx, "SELECT * FROM Person WHERE PersonId IN ($from,$to) ORDER BY PersonId", keys),
             ReadRows(db, tx, "SELECT * FROM PersonName WHERE PersonId IN ($from,$to) ORDER BY PersonNameId", keys),
             ReadRows(db, tx, "SELECT * FROM PersonAssociation WHERE PersonId IN ($from,$to) ORDER BY PersonAssociationId", keys),
@@ -35,7 +47,41 @@ public sealed partial class CatalogStore
                 LEFT JOIN FaceOccurrence f ON f.FaceOccurrenceId=a.FaceOccurrenceId
                 WHERE a.PersonId IN ($from,$to) ORDER BY a.PersonAssociationId
                 """, keys));
+        if (!includeGrouping) return snapshot;
+        return snapshot with
+        {
+            Grouping = new(1, ReadRows(db, tx, """
+                SELECT r.FaceOccurrenceId,r.PersonId,r.CreatedUtc FROM GroupingRejection r
+                LEFT JOIN PersonMerge merge ON merge.SourcePersonId=r.PersonId
+                WHERE r.PersonId IN ($from,$to) OR merge.TargetPersonId IN ($from,$to)
+                   OR r.FaceOccurrenceId IN (SELECT FaceOccurrenceId FROM PersonAssociation WHERE PersonId IN ($from,$to))
+                ORDER BY r.FaceOccurrenceId,r.PersonId
+                """, keys), ReadRows(db, tx, """
+                SELECT decision.PersonAssociationId,decision.RecognitionProviderId,decision.OccurrenceId,decision.OriginalPersonId,
+                    decision.ProcessingVersionId,decision.Policy,decision.Kind,decision.Similarity,decision.Confidence,
+                    decision.Evidence,decision.EvaluatedUtc
+                FROM AutomaticAssociationDecision decision JOIN PersonAssociation a USING(PersonAssociationId)
+                WHERE a.PersonId IN ($from,$to) ORDER BY decision.PersonAssociationId
+                """, keys), ReadRows(db, tx, """
+                SELECT lower(hex(a.PersonAssociationId)),a.ConfirmedUtc
+                FROM PersonAssociation a JOIN GroupingRejection rejection USING(FaceOccurrenceId)
+                WHERE a.PersonId=$from AND a.ConfirmedUtc IS NOT NULL AND rejection.PersonId=$to
+                ORDER BY a.PersonAssociationId
+                """, keys))
+        };
     }
+
+    /// <summary>Records pairs of opposing decisions that first meet across the two merge branches.</summary>
+    private static JournalValue[][] CaptureEncounteredHumanConflicts(SqliteConnection db, SqliteTransaction tx, Guid source, Guid target) =>
+        ReadRows(db, tx, """
+            SELECT lower(hex(a.PersonAssociationId)),a.ConfirmedUtc,lower(hex(rejection.PersonId))
+            FROM PersonAssociation a JOIN GroupingRejection rejection USING(FaceOccurrenceId)
+            LEFT JOIN PersonMerge redirect ON redirect.SourcePersonId=rejection.PersonId
+            WHERE a.ConfirmedUtc IS NOT NULL AND (
+                (a.PersonId=$from AND coalesce(redirect.TargetPersonId,rejection.PersonId)=$to) OR
+                (a.PersonId=$to AND coalesce(redirect.TargetPersonId,rejection.PersonId)=$from))
+            ORDER BY a.PersonAssociationId,rejection.PersonId
+            """, [("$from", Bytes(source)), ("$to", Bytes(target))]);
 
     /// <summary>Encodes SQLite rows in stable order without converting binary identifiers to database strings.</summary>
     private static JournalValue[][] ReadRows(SqliteConnection db, SqliteTransaction tx, string sql,
@@ -54,6 +100,7 @@ public sealed partial class CatalogStore
                     byte[] blob => new(Blob: blob),
                     long number => new(Integer: number),
                     string text => new(Text: text),
+                    double real => new(Real: real),
                     _ => throw new InvalidDataException("Type inattendu dans le journal des personnes.")
                 };
             result.Add(fields);
@@ -77,7 +124,7 @@ public sealed partial class CatalogStore
         Execute(db, tx, "INSERT INTO PersonOperation VALUES($id,$source,$target,$kind,$now,$before,$after,NULL)",
             ("$id", Bytes(operation)), ("$source", Bytes(source)), ("$target", Bytes(target)), ("$kind", split ? 1 : 0),
             ("$now", Now()), ("$before", JsonSerializer.Serialize(before)),
-            ("$after", Fingerprint(CaptureRelationship(db, tx, source, target))));
+            ("$after", Fingerprint(CaptureRelationship(db, tx, source, target, before.Grouping is not null))));
         return operation;
     }
 

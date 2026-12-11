@@ -297,6 +297,7 @@ internal static class IncrementalRecognitionTests
     {
         using (var db = Connect(catalog.Path))
         {
+            RestoreV9PersonTables(db);
             Execute(db, """
                 CREATE TEMP TABLE oldProvider AS SELECT RecognitionProviderId,Provider,ImplementationVersion,Model,
                     ModelSha256,ModelBytes,ContractVersion,TechnicalIdentity FROM RecognitionProvider;

@@ -67,6 +67,12 @@ public sealed class FaceSimilaritySnapshot
     public SimilarityOccurrence? FindOccurrence(Guid occurrenceId) =>
         entries.TryGetValue(occurrenceId, out var entry) ? entry.Occurrence : null;
 
+    /// <summary>Enumerates detached reference metadata without exposing representation values.</summary>
+    public IEnumerable<SimilarityOccurrence> Occurrences => entries.Values.Select(entry => entry.Occurrence);
+
+    /// <summary>Compares two occurrences from the same snapshot with no ranking or allocation.</summary>
+    public double Compare(Guid left, Guid right) => entries[left].Vector.Cosine(entries[right].Vector);
+
     /// <summary>Finds exact neighbors using bounded top-K storage and stable occurrence-ID ordering for ties.</summary>
     public IReadOnlyList<SimilarityCandidate> Search(Guid occurrenceId, int count,
         double? minimum = null, CancellationToken token = default)

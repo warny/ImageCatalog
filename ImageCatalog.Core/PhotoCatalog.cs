@@ -57,15 +57,29 @@ public sealed record ConfirmedPhotographContext(SourceStamp SourceStamp, IReadOn
 
 /// <summary>Summarizes a person without loading the representative image bytes.</summary>
 public sealed record CatalogPersonSummary(Guid PersonId, string? PrimaryName, Guid? RepresentativeFaceOccurrenceId,
-    long PhotographCount, long HistoricalPhotographCount = 0, Guid? ExplicitRepresentativeFaceId = null, long OccurrenceCount = 0);
+    long PhotographCount, long HistoricalPhotographCount = 0, Guid? ExplicitRepresentativeFaceId = null, long OccurrenceCount = 0)
+{
+    public long FragileAssociations { get; init; }
+    public long AssociationsToReview { get; init; }
+    public long HumanConflicts { get; init; }
+    public bool RequiresAssociationReview => FragileAssociations != 0 || AssociationsToReview != 0 || HumanConflicts != 0;
+}
 
 /// <summary>Projects a face record with typed internal IDs and its separate portable XMP identifier.</summary>
 public sealed record CatalogOccurrenceSummary(Guid FaceOccurrenceId, Guid PhotographId, Guid DetectionId,
     string? XmpOccurrenceId, bool IsCurrent, bool IsIgnored, Guid? PersonId, bool HasPortrait,
     FaceRectangle Rectangle, float Confidence, PortraitAvailability PortraitAvailability, Guid? AssociationId = null, string? RelativePath = null, PersonAssociationExpectation? Expectation = null, string? PersonName = null, bool VerificationPending = false, long ContentVersion = 0)
 {
+    public AutomaticFaceStatus AutomaticStatus { get; init; }
+    public double? AssociationSimilarity { get; init; }
+    public bool IsHumanConfirmed { get; init; }
+    public bool IsHumanAssociation { get; init; }
+    public bool HasHumanConflict { get; init; }
     public bool CanAssociate => IsCurrent && !VerificationPending && !IsIgnored && PersonId is null;
 }
+
+/// <summary>Identifies automatic links and unassigned ambiguity separately from human ownership.</summary>
+public enum AutomaticFaceStatus { None, Founder, Solid, Fragile, NeedsReview, Ambiguous, HistoricalAmbiguity, ReferencesUnavailable }
 
 /// <summary>Filters face consultation independently by lifecycle and confirmed annotations.</summary>
 public sealed record CatalogOccurrenceQuery(Guid? PhotographId = null, Guid? PersonId = null,

@@ -347,7 +347,7 @@ internal static class RecognitionCatalogTests
 
         var direct = CatalogStore.Create(Path.Combine(folder, "direct.imc"));
         assert(CatalogStore.Open(direct.Path).CatalogId == direct.CatalogId,
-            "A directly created v9 catalog passes the same structural validation as a migration.");
+            "A directly created v10 catalog passes the same structural validation as a migration.");
         using (var db = Connect(direct.Path))
             Reject<SqliteException>(() => Execute(db, """
                 INSERT INTO RecognitionProvider(RecognitionProviderId,Provider,ImplementationVersion,Model,ModelSha256,ModelBytes,ContractVersion,TechnicalIdentity) VALUES(randomblob(16),'fixture','1','model','not-a-hash',100,1,'bad')
@@ -372,13 +372,62 @@ internal static class RecognitionCatalogTests
         {
             Execute(db, "DROP INDEX IX_RecognitionProcessing_FaceOccurrence");
             Reject<InvalidDataException>(() => CatalogStore.Open(bad.Path));
-            assert((long)Scalar(db, "PRAGMA user_version")! == 9, "An incompatible v9 index is rejected without repair or version change.");
+            assert((long)Scalar(db, "PRAGMA user_version")! == 10, "An incompatible v10 index is rejected without repair or version change.");
         }
     }
 
     /// <summary>Produces a v7 fixture from equivalent business DDL by removing only the two additive tables.</summary>
-    internal static void Downgrade(SqliteConnection db) =>
+    internal static void Downgrade(SqliteConnection db)
+    {
+        RestoreV9PersonTables(db);
         Execute(db, "DROP TABLE RecognitionProcessing; DROP TABLE RecognitionProvider; PRAGMA user_version=7; UPDATE CatalogInfo SET SchemaVersion=7");
+    }
+
+    /// <summary>Restores the exact legacy DDL for migration fixtures built using the current API.</summary>
+    internal static void RestoreV9PersonTables(SqliteConnection db)
+    {
+        if (Scalar(db, "SELECT 1 FROM sqlite_schema WHERE name='GroupingEpoch'") is null) return;
+        var assembly = typeof(CatalogStore).Assembly;
+        string Read(string name)
+        {
+            using var stream = assembly.GetManifestResourceStream(assembly.GetManifestResourceNames().Single(resource => resource.EndsWith(name)))!;
+            using var reader = new StreamReader(stream);
+            return reader.ReadToEnd();
+        }
+
+        string tables = Read(".005.sql"), objects = Read(".005-objects.sql");
+        var names = new List<string>();
+        using (var command = db.CreateCommand())
+        {
+            command.CommandText = "SELECT name FROM sqlite_schema WHERE type='trigger' AND name GLOB 'GroupingEpoch_*'";
+            using var rows = command.ExecuteReader();
+            while (rows.Read()) names.Add(rows.GetString(0));
+        }
+        foreach (var name in names) Execute(db, "DROP TRIGGER " + name);
+        Execute(db, """
+            DROP VIEW GroupingAssociationReview;
+            DROP TABLE GroupingAmbiguity;
+            DROP TABLE GroupingRejection;
+            DROP TABLE AutomaticAssociationDecision;
+            DROP TABLE GroupingEpoch;
+            DROP VIEW ApplicablePersonAssociation;
+            DROP TRIGGER Person_Representative;
+            DROP TRIGGER Person_RepresentativeInsert;
+            DROP TRIGGER PersonAssociation_RepresentativeDelete;
+            DROP TRIGGER PersonAssociation_RepresentativeUpdate;
+            ALTER TABLE PersonAssociation RENAME TO PersonAssociationPrevious;
+            """);
+        Execute(db, tables[tables.IndexOf("CREATE TABLE PersonAssociation", StringComparison.Ordinal)..
+            tables.IndexOf("CREATE TABLE Keyword", StringComparison.Ordinal)]);
+        Execute(db, "INSERT INTO PersonAssociation SELECT * FROM PersonAssociationPrevious; DROP TABLE PersonAssociationPrevious");
+        Execute(db, objects[objects.IndexOf("CREATE UNIQUE INDEX UX_PersonAssociation_Face", StringComparison.Ordinal)..
+            objects.IndexOf("CREATE INDEX IX_PhotographKeyword_Keyword", StringComparison.Ordinal)]);
+        Execute(db, objects[objects.IndexOf("CREATE TRIGGER Person_Representative BEFORE", StringComparison.Ordinal)..
+            objects.IndexOf("CREATE TRIGGER Photograph_SearchDelete", StringComparison.Ordinal)]);
+        Execute(db, objects[objects.IndexOf("CREATE VIEW ApplicablePersonAssociation", StringComparison.Ordinal)..
+            objects.IndexOf("CREATE INDEX IX_Photograph_CurrentDetection", StringComparison.Ordinal)]);
+        Execute(db, "PRAGMA user_version=9; UPDATE CatalogInfo SET SchemaVersion=9");
+    }
 
     /// <summary>Opens a non-pooled fixture connection with foreign keys enabled.</summary>
     internal static SqliteConnection Connect(string path)

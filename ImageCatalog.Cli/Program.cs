@@ -11,7 +11,9 @@ using ImageCatalog.FaceRecognition.SFace;
 using ImageCatalog.RecognitionPipeline;
 
 return await Parser.Default.ParseArguments<Options>(args).MapResult(
-    options => options.SimilarOccurrence is not null || options.SimilarityProvider is not null ||
+    options => options.GroupPeoplePolicy is not null
+        ? Parser.Default.ParseArguments<GroupingOptions>(args).MapResult(_ => Run(options), ParseFailure)
+        : options.SimilarOccurrence is not null || options.SimilarityProvider is not null ||
         args.Any(arg => arg is "--similarity-top" or "--similarity-minimum" ||
             arg.StartsWith("--similarity-top=", StringComparison.Ordinal) || arg.StartsWith("--similarity-minimum=", StringComparison.Ordinal))
         ? Parser.Default.ParseArguments<SimilarityOptions>(args).MapResult(_ => Run(options), ParseFailure)
@@ -34,6 +36,15 @@ static async Task<int> Run(Options o)
     Console.CancelKeyPress += cancel;
     try
     {
+        if (o.GroupPeoplePolicy is { } policyFile)
+        {
+            var policy = PersonGroupingPolicy.Load(policyFile);
+            var store = CatalogStore.Open(o.Catalog!);
+            var result = store.GroupPeople(policy, stop.Token);
+            Console.WriteLine(JsonSerializer.Serialize(result));
+            return result.Cancelled ? 130 : result.Conflicts == 0 ? 0 : 1;
+        }
+
         if (o.SimilarOccurrence is { } occurrence)
         {
             if (!Guid.TryParse(occurrence, out Guid target))

@@ -16,7 +16,8 @@ internal interface IPortraitRow { Guid? PortraitId { get; } }
 internal sealed record PersonRow(CatalogPersonSummary Summary) : IPortraitRow
 {
     public Guid? PortraitId => Summary.RepresentativeFaceOccurrenceId;
-    public string Label => Summary.PrimaryName ?? $"Sans nom · {Summary.PersonId.ToString("N")[^6..]}";
+    public string Label => (Summary.PrimaryName ?? $"Sans nom · {Summary.PersonId.ToString("N")[^6..]}") +
+        (Summary.RequiresAssociationReview ? " · Liens signalés" : "");
 }
 
 /// <summary>Describes a selectable catalog occurrence with explicit history and availability.</summary>
@@ -24,7 +25,21 @@ internal sealed record FaceRow(CatalogOccurrenceSummary Summary, string? Person)
 {
     public Guid? PortraitId => Summary.FaceOccurrenceId;
     public string Label => $"{(Person ?? "Sans association")} · {(Summary.VerificationPending ? "Continuité à vérifier" : Summary.IsCurrent ? "Courant" : "Historique")}" +
-        $"{(Summary.IsIgnored ? " · Ignoré" : "")} · {Summary.Confidence:P0}" +
+        $"{(Summary.IsIgnored ? " · Ignoré" : "")} · Détection {Summary.Confidence:P0}" +
+        (Summary.AutomaticStatus switch
+        {
+            AutomaticFaceStatus.Founder or AutomaticFaceStatus.Solid => " · Automatique",
+            AutomaticFaceStatus.Fragile => " · Automatique fragile",
+            AutomaticFaceStatus.NeedsReview => " · Preuve automatique historique ou à réexaminer",
+            AutomaticFaceStatus.Ambiguous => " · Dernière évaluation : attribution ambiguë",
+            AutomaticFaceStatus.HistoricalAmbiguity => " · Ambiguïté historique",
+            AutomaticFaceStatus.ReferencesUnavailable => " · Attribution différée lors du dernier regroupement",
+            _ => ""
+        }) +
+        (Summary.IsHumanAssociation ? " · Manuel" : "") +
+        (Summary.IsHumanConfirmed ? " · Validé humainement" : "") +
+        (Summary.HasHumanConflict ? " · Décisions humaines contradictoires" : "") +
+        (Summary.AssociationSimilarity is { } similarity ? $" · Cosinus {similarity:F4}" : "") +
         (Summary.PortraitAvailability switch
         {
             PortraitAvailability.Unavailable => " · Original inaccessible",
@@ -105,6 +120,7 @@ internal sealed class PeopleWorkspace : ViewModel, IDisposable
             result.Associations.Select(item => new AssociationRow(item.Association,
                 $"{new PersonRow(new(item.Association.PersonId, item.Name, null, 0)).Label} · " +
                 $"{(item.Association.FaceOccurrenceId is null ? "Photo entière" : "Visage")}" +
+                (item.HumanConfirmed ? "" : " · Automatique") +
                 (item.Association.AppliesToCurrentContent ? "" : " · Historique"))).ToArray(),
             location is null ? null : CreatePhotoRow(location), result.Geometry);
     }

@@ -11,7 +11,7 @@ public sealed record PeopleProjectionQuery(string Search, bool? Named, int Offse
     CatalogOccurrenceQuery Occurrences, long Cursor, Guid? Photograph, int Limit, bool IncludeHistorical, PeopleProjectionView View);
 
 /// <summary>Pairs an editable association with its display name from the same observation.</summary>
-public sealed record NamedPeopleAssociation(ConfirmedPersonAssociation Association, string? Name);
+public sealed record NamedPeopleAssociation(ConfirmedPersonAssociation Association, string? Name, bool HumanConfirmed = true);
 
 /// <summary>Groups the directory and the active tab's materialized relational data.</summary>
 public sealed record CatalogPeopleProjection(IReadOnlyList<CatalogPersonSummary> Directory,
@@ -54,7 +54,7 @@ public sealed partial class CatalogStore
     {
         var faces = ListOccurrences(db, tx, new(PhotographId: photo, Current: true, Limit: limit));
         var geometry = faces.FirstOrDefault() is { } first ? PortraitSource(db, tx, first.FaceOccurrenceId) : null;
-        using var cmd = Command(db, tx, "SELECT " + AssociationExpectationColumns + ",n.DisplayName" + AssociationExpectationFrom +
+        using var cmd = Command(db, tx, "SELECT " + AssociationExpectationColumns + ",n.DisplayName,a.ConfirmedUtc IS NOT NULL" + AssociationExpectationFrom +
             " LEFT JOIN PersonName n ON n.PersonId=a.PersonId AND n.IsPrimary=1 WHERE a.PhotographId=$photo ORDER BY a.PersonAssociationId",
             [("$photo", Bytes(photo))]);
         var links = new List<NamedPeopleAssociation>();
@@ -68,7 +68,7 @@ public sealed partial class CatalogStore
                 {
                     AppliesToCurrentContent = expected.AppliesToCurrentContent,
                     Expectation = expected
-                }, Text(rows, 9)));
+                }, Text(rows, 9), rows.GetBoolean(10)));
             }
         }
         return new(directory, faces, [], [], links, PhotographLocation(db, tx, photo), geometry);

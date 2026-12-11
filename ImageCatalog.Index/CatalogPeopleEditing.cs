@@ -209,6 +209,24 @@ public sealed partial class CatalogStore : ICatalogPeopleEditor
     /// <summary>Applies or removes exclusion from the anonymous review queue without deleting face data.</summary>
     public void SetFacesIgnored(IReadOnlyList<Guid> faces, bool ignore) => SetFacesIgnored(faces, ignore, null, default);
 
+    /// <summary>Humanly confirms the displayed automatic links, preserving their identifiers and evaluations.</summary>
+    public void ConfirmAutomaticFaces(IReadOnlyList<CatalogOccurrenceSummary> observed, CancellationToken token = default) =>
+        WritePeople((db, tx) =>
+        {
+            ValidateFaces(db, tx, observed, token);
+            foreach (var face in observed)
+            {
+                token.ThrowIfCancellationRequested();
+                if (face.PersonId is not { } person ||
+                    ConfirmGroupingFace(db, tx, person, face.FaceOccurrenceId, face.AssociationId) is not { } photo)
+                    throw StaleObservation();
+                RefreshSearch(db, tx, photo);
+            }
+            return observed.Count != 0;
+        }, _ => new(CatalogPeopleChangeKind.Association, observed.Select(face => face.PersonId!.Value).Distinct().ToArray(),
+            observed.Select(face => face.PhotographId).Distinct().ToArray(), observed.Select(face => face.FaceOccurrenceId).ToArray()),
+            token, changed => changed);
+
     /// <summary>Changes review status only for faces still matching the observed selection.</summary>
     public void SetFacesIgnored(IReadOnlyList<Guid> faces, bool ignore, IReadOnlyList<CatalogOccurrenceSummary>? observed, CancellationToken token) => WritePeople((db, tx) =>
     {
@@ -293,6 +311,7 @@ public sealed partial class CatalogStore : ICatalogPeopleEditor
             {
                 if (Id(existing) != person)
                     throw new InvalidOperationException("Ce visage appartient déjà à une autre personne. Réaffectez-le explicitement.");
+                if (ConfirmGroupingFace(db, tx, person, face) is { } confirmedPhoto) affected.Add(confirmedPhoto);
                 continue;
             }
             if (owner is null)
@@ -306,6 +325,7 @@ public sealed partial class CatalogStore : ICatalogPeopleEditor
                 RETURNING PhotographId
                 """, ("$id", Bytes(identifiers.Next())), ("$person", Bytes(person)), ("$face", Bytes(face)), ("$now", Now()));
             if (photo is not byte[] key) throw new InvalidOperationException("La sélection contient un visage ignoré ou devenu historique.");
+            RetireGroupingAmbiguity(db, tx, face);
             affected.Add(Id(key));
         }
         foreach (var photo in affected) RefreshSearch(db, tx, photo);

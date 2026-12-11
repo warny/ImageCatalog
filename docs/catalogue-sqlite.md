@@ -965,3 +965,251 @@ le classement garde au plus K entrées candidates.
 ```bash
 dotnet run --project ImageCatalog.Tests -c Release -- --face-similarity-benchmark
 ```
+
+## Regroupement incrémental R4b
+
+### Audit et migration v10
+
+La relation PersonAssociation porte l’unicité effective par occurrence.
+La migration conserve ses colonnes dans le même ordre et toutes les valeurs
+historiques. Elle ajoute l’origine automatique 2 et autorise la date de
+confirmation absente pour cette origine. Une confirmation humaine renseigne
+la date sans effacer l’origine automatique. Les métadonnées automatiques
+sont dans AutomaticAssociationDecision, avec politique, preuve technique,
+date et score éventuellement absent. L’indice de fiabilité reste NULL.
+Le fondateur possède un vecteur validé, sans score d’auto-similarité.
+
+La migration sauvegarde le catalogue avant de recréer la table, ses contraintes,
+ses index et les déclencheurs de portrait. Le format positionnel, les
+empreintes et les valeurs des journaux v9 sont préservés. Les décisions
+automatiques sont immuables et leur enregistrement survit à la suppression
+ou à la restauration d’un lien effectif. Un journal de fusion peut donc
+restaurer son association et retrouver son évaluation par identifiant.
+La fusion explicite déplace les liens et conserve les rejets historiques.
+Un rejet visant une personne absorbée s’applique à sa destination active
+tant que la redirection existe. Une correction humaine reste prioritaire.
+
+Les anciens lecteurs de noms confirmés, le texte FTS dérivé des noms et
+le contrat de lecture des annotations confirmées filtrent sur ConfirmedUtc.
+Le filtre relationnel et les projections Personnes et du visualiseur
+montrent les liens effectifs, avec leur statut automatique. Ces liens
+ne déterminent pas de nom pour Ollama ou les XMP avant confirmation.
+La présence applicable au contenu et la robustesse de la décision
+automatique sont deux informations distinctes. Les alertes comptent les
+liens fragiles et techniquement à revoir.
+
+### Politique et reprise
+
+La CLI et WPF chargent le même JSON et prennent une copie immuable de la
+politique pour toute la campagne. Les valeurs 0,35, 0,40 et 0,02 sont
+respectivement les seuils exploratoires d’admission, de référence fiable
+et de marge. Les deux premiers appartiennent à [-1, 1], le dernier à
+[0, 2]. Le seuil fiable doit être au moins égal à celui d’admission.
+Une égalité au seuil est admise. Une égalité entre personnes reste
+ambiguë, même avec une marge de zéro. Une marge exactement égale au
+minimum positif est admise. Le fournisseur doit être inscrit et déclarer
+ses dimensions. Les décisions gardent le fournisseur, les paramètres
+et la version 2 de l’algorithme.
+
+Le parcours ordonne les photos puis les visages par UUID. Un visage sans
+candidat admissible peut créer une personne anonyme et son lien fondateur dans
+la même transaction. Le paramètre JSON `AllowNewPeopleWithoutReferences`
+détermine si l’absence d’ancrages chez d’autres personnes bloque cette création.
+
+- Avec `false` (par défaut), un report est possible si une personne avec au
+  moins une occurrence courante non ignorée n’a aucun ancrage admissible.
+  Une photo temporairement indisponible, une purge en attente de recalcul,
+  un autre fournisseur ou des preuves obsolètes peuvent produire ce cas.
+  Un rejet humain de la paire exclut cette destination.
+- Avec `true`, un visage sans candidature admissible peut fonder une
+  nouvelle personne même dans ce cas. Cela permet de poursuivre si des
+  références restent indisponibles, au prix d’un risque de doublon.
+  Une ambiguïté entre des candidats comparables reste sans attribution.
+
+Le rapport distingue `PeopleWithoutCurrentOccurrences` (uniquement des
+occurrences historiques ou ignorées), `PeopleWithoutValidEmbeddings`
+(occurrence courante, mais aucun vecteur exploitable dans l’instantané
+du fournisseur choisi) et `PeopleWithoutAdmissibleAnchors` (vecteur
+exploitable sans ancrage admissible, par exemple pour cause de preuve
+obsolète ou de contradiction humaine). Leur somme donne
+`PeopleWithoutReferences`. Les profils qui n’ont jamais eu de lien facial
+sont hors de ces compteurs. Les personnes uniquement historiques restent
+dans le catalogue et ne bloquent pas les nouvelles créations dans les deux
+modes. Les personnes manuelles et automatiques suivent les mêmes règles
+de disponibilité. Le nom et le statut de confirmation ne garantissent pas
+la disponibilité d’un vecteur.
+
+Le score d’une personne est le maximum des cosinus de ses références
+admissibles. La campagne classe les personnes distinctes après exclusion
+des paires rejetées et calcule la marge sur les deux premières, même si
+la deuxième reste sous le seuil d’admission. Ainsi, avec 0,351 et 0,349,
+la marge de 0,002 est insuffisante pour une politique exigeant 0,02.
+La meilleure candidature doit elle-même atteindre le seuil d’admission
+et satisfaire la garde d’ancrage. Une égalité entre personnes reste
+ambiguë et un écart exactement égal au minimum positif est admis. Une
+marge insuffisante ou un ancrage incompatible produit une ambiguïté,
+sans création d’identité.
+
+Un ancrage est un fondateur dont le propriétaire et le contrat facial
+sont compatibles, ou une confirmation humaine courante disposant d’un
+vecteur frais et sans contradiction issue d’une fusion. En présence de
+plusieurs ancrages, l’UUID du visage départage de façon stable. Un lien
+automatique solide doit avoir atteint le seuil fiable sur son meilleur
+score et sur l’ancrage. Sa preuve dépend à la fois des références du
+gagnant et des références concurrentes utilisées pour la marge. Une
+visite itérative mémoïsée, bornée par le graphe des preuves accessibles,
+écarte les cycles et propage l’obsolescence des dépendances. Les liens
+fragiles restent consultables et ne servent jamais de références.
+
+La version 2 de l’algorithme conserve les liens de version 1. Les
+comparaisons réalisées sous d’autres seuils ou une autre version restent à
+réexaminer et sortent des références admissibles. Le choix du mode de
+création est enregistré dans la politique v2 et n’invalide pas les
+comparaisons antérieures régies par les mêmes seuils. Après purge, un
+fondateur peut être utilisé dès le recalcul pour le même fournisseur,
+la même occurrence, la même détection, la même version du contenu et la
+même orientation, sans réécriture de sa preuve. Les liens issus d’une
+comparaison conservent leur preuve d’origine et doivent être réexaminés
+si les dépendances techniques ont changé. Une nouvelle détection crée
+de nouveaux identifiants. Les confirmations et les rejets historiques
+ne sont pas transférés automatiquement. La redistribution globale et
+les fusions automatiques restent dans R4c.
+
+L’annuaire affiche le dernier état enregistré et contrôle localement
+la fraîcheur technique directe. Il ne valide pas en arrière-plan le
+graphe ni les seuils d’une politique. WPF et CLI présentent le même
+bilan de campagne pour l’évaluation sous la politique choisie. Les
+ambiguïtés historiques restent consultables. Un rattachement retire
+l’ancienne ambiguïté de la file active, même après dissociation.
+Une purge, une invalidation, une nouvelle détection ou un changement
+direct des références rend la preuve obsolète. La campagne réévalue
+les visages sans association et conserve les évaluations identiques
+sans écriture. Le catalogue conserve la dernière preuve d’ambiguïté
+par occurrence. Le libellé de report indique le résultat du dernier
+regroupement, même si un ancrage redevient disponible entre deux
+campagnes. La disponibilité est réévaluée au regroupement suivant.
+
+La galerie distingue la confiance du détecteur, le cosinus brut d’une
+comparaison et l’état de validation humaine. Les fondateurs n’ont pas
+de cosinus. La fiabilité de l’association reste à NULL tant qu’aucune
+méthode n’est validée.
+
+### Concurrence et opérations humaines
+
+La campagne matérialise les représentations et l’état relationnel dans
+le même instantané de lecture et ferme SQLite avant de comparer.
+Les déclencheurs de l’époque GroupingEpoch couvrent les changements de
+photos, occurrences, représentations, propriétaires, fusions, rejets et
+décisions. Chaque écriture par photo vérifie l’époque et la génération
+du fournisseur sous verrou SQLite. Cette protection globale détecte
+aussi l’apparition d’une nouvelle référence concurrente, y compris si
+elle n’était pas dans le résultat de recherche. Un changement de
+catalogue interrompt la campagne avec un bilan de conflit. Les photos
+déjà validées sont conservées. Aucune réattribution implicite n’a lieu.
+
+La dissociation et la réaffectation manuelles mémorisent un rejet
+pour l’ancienne paire visage/personne. Une réaffectation est confirmée
+humainement. Une nouvelle confirmation explicite sur une même identité
+prévaut sur le veto de cette paire pour le lien actif, avec conservation
+du rejet historique. Une fusion qui rapproche des décisions opposées
+enregistre leur rencontre avec l’identifiant du lien et la date de
+confirmation concernée. Les rencontres suivent les redirections lors de
+fusions successives. Tant que le conflit subsiste, le lien humain est
+conservé et son visage est exclu des références. Une nouvelle attribution
+explicite peut résoudre le conflit et demeure prioritaire lors d’une
+fusion ultérieure, sauf rencontre avec un autre rejet. L’annulation
+retire les rencontres issues de la fusion annulée. Les anciens journaux
+sans rencontre explicite restent lisibles. Leurs marqueurs existants et
+les dates des redirections servent de repli.
+
+Le journal versionné des nouvelles fusions et scissions inclut les
+rejets pertinents ainsi que les preuves automatiques concernées par
+les liens. Les fusions déplacent les liens et redirigent les identités.
+Les rejets et preuves ne changent pas de propriétaire historique et
+restent à leur emplacement. L’annulation vérifie leur empreinte avant
+de restaurer les liens et redirections. Les anciens journaux conservent
+leur forme et leur empreinte d’origine.
+
+Pour exclure une occurrence du traitement, dissocier le lien puis
+utiliser **Ignorer les visages**. La réactivation passe par **Rétablir les
+visages**. Le regroupement conserve les identités et les noms lors d’une
+purge ou d’un changement de fournisseur.
+
+### Validation par partition sur le corpus local
+
+Le propriétaire a fourni les agrégats V1c de 12 occurrences sur quatre
+photos, huit personnes, quatre paires intra-personne et 62 inter-personnes.
+Le minimum intra-personne était d’environ 0,375132, le maximum inter-personnes
+d’environ 0,349451. Cette série ne calibre aucune probabilité.
+
+Sous PowerShell, depuis le dépôt, utiliser une destination inédite. La
+restauration fait une copie SQLite cohérente, ouvre et migre uniquement
+la copie. Adapter les chemins et vérifier que l’identité SFace correspond
+au fournisseur enregistré. Le CSV comporte les colonnes
+`relative_path,sort_order,label`. Les annotations servent uniquement à
+la comparaison.
+
+```powershell
+$source = 'E:\Validation\sface-avant-regroupement.imc'
+$catalog = 'E:\Validation\sface-r4b.imc'
+$policy = 'E:\Validation\r4b-policy.json'
+$labels = 'E:\Validation\annotations.csv'
+$provider = 'opencv-sface/face_recognition_sface_2021dec.onnx@0ba9fbfa01b5270c96627c4ef784da859931e02f04419c829e83484087c34e79/implementation=1/contract=1'
+@{
+    ProviderIdentity = $provider
+    AdmissionThreshold = 0.35
+    ReliableReferenceThreshold = 0.40
+    MinimumCandidateMargin = 0.02
+    AllowNewPeopleWithoutReferences = $false
+} | ConvertTo-Json | Set-Content -Encoding utf8 $policy
+
+dotnet run --project ImageCatalog.Cli -c Release -- --catalog $catalog --restore-catalog $source
+if ($LASTEXITCODE -ne 0) { throw 'Échec de la copie ou de la migration' }
+$groupingJson = dotnet run --project ImageCatalog.Cli -c Release --no-build -- --catalog $catalog --group-people $policy
+if ($LASTEXITCODE -ne 0) { throw 'Échec du regroupement' }
+$partitionJson = py -3.12 tools/verify-person-grouping.py --catalog $catalog --labels $labels
+if ($LASTEXITCODE -ne 0) { throw 'Échec de la comparaison' }
+$grouping = ($groupingJson -join "`n") | ConvertFrom-Json
+$partition = ($partitionJson -join "`n") | ConvertFrom-Json
+$grouping
+$partition
+$replay = dotnet run --project ImageCatalog.Cli -c Release --no-build -- --catalog $catalog --group-people $policy
+if ($LASTEXITCODE -ne 0 -or ($replay | ConvertFrom-Json).Transactions -ne 0) { throw 'Le rejeu a échoué ou a écrit' }
+```
+
+Attendre huit groupes, quatre associations par comparaison, quatre paires
+correctement réunies et 62 séparations correctes. Le rapport doit compter
+zéro fusion incorrecte, zéro séparation incorrecte, zéro occurrence sans
+personne et une association fragile. En cas d’écart, examiner les scores
+et les décisions, y compris la paire faible et les ambiguïtés éventuelles,
+avec les seuils de la politique testée. Le second passage doit signaler zéro transaction utile. Le
+comparateur ne renvoie que des agrégats et compare l’égalité des
+appartenances, indépendamment des UUID générés. Pour examiner l’ordre,
+préparer un autre catalogue de test avec les mêmes occurrences et une
+séquence d’indexation différente, puis comparer ses partitions. Le
+catalogue annoté réel n’a pas été exécuté dans cet environnement.
+
+### Mesures synthétiques
+
+Le benchmark utilise un catalogue local Linux x64 en Release, avec une
+occurrence par photo et un groupe dense. Il traite d’abord toutes les
+occurrences sauf cinq, ajoute les cinq restantes, puis rejoue la campagne
+complète. Les mesures de stabilisation isolent, lors du rejeu, la phase
+de validation du graphe et de préparation des références. Le total du
+rejeu inclut également les lectures SQLite et le décodage des preuves.
+
+| Occurrences | Rejeu complet (ms) | Validation et préparation des références (ms) | Transactions au rejeu |
+| ---: | ---: | ---: | ---: |
+| 100 | 9,9 | 0,52 | 0 |
+| 500 | 26,9 | 1,67 | 0 |
+| 1 000 | 73,7 | 4,21 | 0 |
+| 2 500 | 150,5 | 2,14 | 0 |
+| 5 000 | 168,3 | 8,60 | 0 |
+
+Chaque ajout de cinq occurrences a réalisé cinq transactions. La
+publication SQLite domine toujours la phase initiale pour ce scénario
+à une occurrence par photo.
+
+```powershell
+dotnet run --project ImageCatalog.Tests -c Release -- --person-grouping-benchmark
+```
