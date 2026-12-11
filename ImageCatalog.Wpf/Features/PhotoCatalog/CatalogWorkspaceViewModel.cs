@@ -11,7 +11,7 @@ using Microsoft.Win32;
 namespace ImageCatalog.Wpf.Features.PhotoCatalog;
 
 /// <summary>Manages explicit catalog selection and one cancellable indexing operation.</summary>
-public sealed class CatalogWorkspaceViewModel : ViewModel, IDisposable
+public sealed partial class CatalogWorkspaceViewModel : ViewModel, IDisposable
 {
     private readonly DirectorySession directory;
     private CancellationTokenSource? active;
@@ -19,7 +19,10 @@ public sealed class CatalogWorkspaceViewModel : ViewModel, IDisposable
     private string? indexStatus;
     private bool recursive;
     public CatalogConnectionViewModel Connection { get; }
-    public bool IsIndexing => active is not null;
+    internal Func<bool>? IsAnalysisRunning { get; set; }
+    public string? SelectedDirectory => directory.Current?.Path;
+    public bool IsIndexing => Volatile.Read(ref active) is not null;
+    internal bool IsPeopleEditing { get; set; }
     public string Status => indexStatus ?? Connection.Status;
     public string? PermanentRoot { get; private set; }
     public string RootHint => PermanentRoot ?? "Racine résolue automatiquement";
@@ -47,8 +50,8 @@ public sealed class CatalogWorkspaceViewModel : ViewModel, IDisposable
     {
         Connection = new(location, settings);
         this.directory = directory;
-        Open = new(() => ChooseAsync(create: false), () => active is null && !Connection.IsValidating, errors);
-        Create = new(() => ChooseAsync(create: true), () => active is null && !Connection.IsValidating, errors);
+        Open = new(() => ChooseAsync(create: false), () => CanRun, errors);
+        Create = new(() => ChooseAsync(create: true), () => CanRun, errors);
         Index = new(() => IndexAsync(), CanIndex, errors);
         IndexPeople = new(() => IndexAsync(forceFaces: true), CanIndex, errors);
         Cancel = new(() => active?.Cancel(), () => active is { IsCancellationRequested: false });
@@ -97,7 +100,7 @@ public sealed class CatalogWorkspaceViewModel : ViewModel, IDisposable
     /// <summary>Captures the selected directory and indexes off the dispatcher.</summary>
     private async Task IndexAsync(bool forceFaces = false)
     {
-        if (directory.Current is not { } current) return;
+        if (!CanRun || directory.Current is not { } current) return;
         if (!Connection.IsConnected)
         {
             var choice = System.Windows.MessageBox.Show(
@@ -111,58 +114,26 @@ public sealed class CatalogWorkspaceViewModel : ViewModel, IDisposable
         var permanentRoot = PermanentRoot;
         var detect = forceFaces || Connection.IndexFaces;
         bool append = Connection.Settings.Current.Naming == "append";
-        using var request = new CancellationTokenSource();
-        active = request;
-        var completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        indexingFinished = completion;
-        Refresh();
         string label = forceFaces ? "Indexation des personnes" : "Catalogue";
-        var progress = new Progress<(int Done, int Total)>(value =>
+        await RunCatalogOperationAsync(store, async (token, progress) =>
         {
-            if (ReferenceEquals(active, request)) SetStatus($"{label} · {value.Done}/{value.Total}");
-        });
-        try
-        {
-            SetStatus($"{label}…");
             var result = await Task.Run(async () =>
             {
-                try { _ = store.ListStorageRoots(limit: 1); }
-                catch (Exception ex) when (CatalogConnectionViewModel.IsConnectionError(ex))
-                { throw new CatalogConnectionException(store.Path, ex, store); }
-                var files = recurse ? ImageSelection.Enumerate(current.Path, request.Token, recursive: true) : current.Files;
+                var files = recurse ? ImageSelection.Enumerate(current.Path, token, recursive: true) : current.Files;
                 using var model = new LazyCatalogDetector<YuNetFaceDetector>(() => new());
                 var indexer = new CatalogIndexer(store, store.ResolveRoot(current.Path, create: true, permanentRoot)!, append,
                     detect ? YuNetFaceDetector.Identity() : null, detect ? model : null,
                     detect ? new FacePreviewExtractor() : null);
-                return await indexer.RunAsync(files, request.Token, message => System.Diagnostics.Trace.TraceWarning(message),
-                    (done, total) => ((IProgress<(int, int)>)progress).Report((done, total)));
-            }, request.Token);
-            SetStatus($"{label} · {result.Created} ajoutées, {result.Updated} actualisées, {result.Errors} erreurs");
-        }
-        catch (OperationCanceledException) when (request.IsCancellationRequested)
-        {
-            SetStatus("Indexation annulée");
-        }
-        catch (CatalogConnectionException ex)
-        {
-            Connection.ReportUnavailable(ex);
-        }
-        catch
-        {
-            SetStatus("Catalogue indisponible ou indexation interrompue");
-            throw;
-        }
-        finally
-        {
-            active = null;
-            indexingFinished = null;
-            completion.SetResult();
-            Refresh();
-        }
+                return await indexer.RunAsync(files, token, message => System.Diagnostics.Trace.TraceWarning(message),
+                    (done, total) => progress.Report(new(label, done, total)));
+            }, token);
+            return $"{label} · {result.Created} ajoutées, {result.Updated} actualisées, {result.Errors} erreurs";
+        });
     }
 
     /// <summary>Checks whether the current directory can be indexed.</summary>
-    private bool CanIndex() => active is null && !Connection.IsValidating && directory.Current is not null;
+    private bool CanIndex() => CanRun && directory.Current is not null;
+    private bool CanRun => active is null && !IsPeopleEditing && !Connection.IsValidating && IsAnalysisRunning?.Invoke() != true;
 
     /// <summary>Updates the indexer's status text.</summary>
     private void SetStatus(string status)
@@ -175,8 +146,11 @@ public sealed class CatalogWorkspaceViewModel : ViewModel, IDisposable
     private void OnDirectoryChanged(object? sender, EventArgs args) => Refresh();
 
     /// <summary>Reevaluates commands after a selection or run transition.</summary>
-    private void Refresh()
+    internal void Refresh()
     {
+        Notify(nameof(SelectedDirectory));
+        Notify(nameof(IsIndexing));
+        Notify(nameof(CanRunRecognition));
         Open.Refresh();
         Create.Refresh();
         Index.Refresh();

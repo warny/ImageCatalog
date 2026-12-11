@@ -56,6 +56,38 @@ internal static partial class Program
                         !string.IsNullOrWhiteSpace(item.Description) && item.Description != item.Label &&
                         !System.Windows.Media.Geometry.Parse(item.IconPath).IsEmpty()),
                     "Every ribbon command has a distinct ID, meaningful help and a valid vector icon.");
+                var treatments = commands.Where(item => item.CommandId is "catalog.index-people" or "people.embeddings"
+                    or "people.group" or "people.recognize").ToArray();
+                var scope = (ComboBox)window.FindName("ScopePicker");
+                Check(treatments.Length == 4 && scope.Items.Count == 3 && scope.SelectedIndex == 0 &&
+                    commands.Any(item => item.CommandId == "people.recognition-settings"),
+                    "The native workspace exposes all treatments, scopes and recognition settings.");
+                scope.SelectedIndex = 2;
+                var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                var operation = catalog.RunCatalogOperationAsync(catalog.Connection.FaceCatalog!.Store, async (token, progress) =>
+                {
+                    progress.Report(new("Test de la progression", 2, 4));
+                    entered.SetResult();
+                    await Task.Delay(Timeout.Infinite, token);
+                    return "Terminé";
+                });
+                await entered.Task;
+                await WaitAsync(() => catalog.Progress is { Done: 2, Total: 4 });
+                Check(treatments.All(item => !item.Command.CanExecute(null)) && !scope.IsEnabled &&
+                    !catalog.Open.CanExecute(null) && catalog.Cancel.CanExecute(null), "A campaign disables competing commands and leaves Stop enabled.");
+                window.Close();
+                Check(catalog.IsIndexing, "Closing People leaves the campaign owned by the shared workspace.");
+                await catalog.Cancel.ExecuteAsync();
+                await operation;
+                Check(!catalog.IsIndexing && catalog.Status.Contains("annulé"), "Stop waits for the operation to unwind after the People window closes.");
+                window = new PeopleWindow(catalog, catalog.Connection.FaceCatalog!.Store, new FaceDetectionCache(),
+                    new FaceDetectionRestoreService("test-model"), errors) { ShowActivated = !background };
+                window.Show();
+                people = (ListBox)window.FindName("People");
+                await WaitAsync(() => people.Items.Count == 2);
+                people.SelectedIndex = 0;
+                ribbon = (RibbonView)window.FindName("Actions");
+                await WaitAsync(() => ribbon.VisibleTabs.Count > 5);
                 Check(ribbon.VisibleTabs.Last().Title == "Outils de personne", "The visible person selection exposes contextual tools.");
                 ribbon.IsCollapsed = true;
                 Check(ribbon.IsCollapsed && window.FindName("AssociationPreview") is PersonPhotoViewer,

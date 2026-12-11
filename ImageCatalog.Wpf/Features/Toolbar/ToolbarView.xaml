@@ -22,7 +22,7 @@
                         <MenuItem Header="Indexer aussi les visages" IsCheckable="True"
                                   IsChecked="{Binding Catalog.Connection.IndexFaces, Mode=TwoWay}"/>
                         <MenuItem Header="Indexer le dossier courant" Command="{Binding Catalog.Index}"/>
-                        <MenuItem Header="Arrêter l’indexation SQLite" Command="{Binding Catalog.Cancel}"/>
+                        <MenuItem Header="Arrêter le traitement du catalogue" Command="{Binding Catalog.Cancel}"/>
                     </MenuItem>
                 </Menu>
                 <TextBlock Text="{Binding Catalog.Status}" ToolTip="{Binding Catalog.Status}" MaxWidth="260" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>

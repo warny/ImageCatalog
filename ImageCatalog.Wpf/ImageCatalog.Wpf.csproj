@@ -6,6 +6,8 @@
     <EnableWindowsTargeting>true</EnableWindowsTargeting>
   </PropertyGroup>
   <ItemGroup>
+    <ProjectReference Include="../ImageCatalog.RecognitionPipeline/ImageCatalog.RecognitionPipeline.csproj" />
+    <ProjectReference Include="../ImageCatalog.FaceRecognition.SFace/ImageCatalog.FaceRecognition.SFace.csproj" />
     <InternalsVisibleTo Include="ImageCatalog.Wpf.WindowsTests" />
     <ProjectReference Include="../ImageCatalog.Formats/ImageCatalog.Formats.csproj" />
     <ProjectReference Include="../ImageCatalog.Ollama/ImageCatalog.Ollama.csproj" />

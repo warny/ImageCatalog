@@ -120,7 +120,7 @@ public sealed class CatalogConnectionViewModel(ICatalogLocation location, Settin
             Settings.DetectFaces = true;
             IndexFaces = true;
             UseInAnalysis = true;
-            SetState(CatalogConnectionState.Connected, "Catalogue connecté");
+            SetState(CatalogConnectionState.Connected, $"Catalogue connecté · SQLite v{CatalogStore.SchemaVersion}");
         }
         catch (Exception ex) when (IsConnectionError(ex))
         {

@@ -1,0 +1,135 @@
+using System.Diagnostics;
+using ImageCatalog.Core;
+using ImageCatalog.FaceRecognition;
+using ImageCatalog.Faces;
+using ImageCatalog.Index;
+using ImageCatalog.RecognitionPipeline;
+namespace ImageCatalog.Wpf.Features.PhotoCatalog;
+
+/// <summary>Identifies the destructive-free selection shown before starting a recognition campaign.</summary>
+public enum RecognitionScope { Folder, RecursiveFolder, Catalog }
+
+/// <summary>Names the stages requested by the user.</summary>
+internal enum CatalogTreatment { Detect, Represent, Group, Complete }
+
+/// <summary>Reports a stage and optionally a measured completed/total ratio.</summary>
+public sealed record CampaignProgress(string Text, int Done = 0, int? Total = null)
+{
+    public bool IsIndeterminate => Total is null;
+    public int Maximum => Math.Max(1, Total ?? 1);
+}
+
+/// <summary>Runs the existing engines in order against one catalog and one captured selection.</summary>
+internal static class CatalogRecognitionWorkflow
+{
+    /// <summary>Owns and preflights the provider, retaining partial results if a later phase fails.</summary>
+    internal static async Task<string> RunAsync(CatalogStore store, CatalogTreatment treatment, PersonGroupingPolicy policy,
+        IReadOnlyList<RecognitionScopePhoto> selection, IFaceRepresentationProvider? provider,
+        Func<Task<(CatalogIndexResult Result, IReadOnlyList<Guid> Added)>> index,
+        IProgress<CampaignProgress> progress, CancellationToken token)
+    {
+        await using var ownedProvider = provider;
+        if (provider is not null)
+        {
+            progress.Report(new("Validation du modèle SFace"));
+            var status = await provider.InitializeAsync(token).ConfigureAwait(false);
+            if (status != ProviderStatus.Ready) return ProviderMessage(status);
+        }
+
+        string Prefix(int stage) => treatment == CatalogTreatment.Complete ? $"Étape {stage}/3 · " : "";
+        List<string> summary = [];
+        Guid[] ids = selection.Select(photo => photo.PhotographId).ToArray();
+        if (treatment is CatalogTreatment.Detect or CatalogTreatment.Complete)
+        {
+            token.ThrowIfCancellationRequested();
+            progress.Report(new(Prefix(1) + "Indexation et détection"));
+            token.ThrowIfCancellationRequested();
+            var (report, added) = await index().ConfigureAwait(false);
+            ids = ids.Concat(added).Distinct().ToArray();
+            summary.Add($"Détection · {report.Created} ajoutées, {report.Updated} actualisées, {report.Reused} réutilisées, {report.Errors} erreurs");
+            if (report.Errors != 0 && report.Created + report.Updated + report.Reused == 0)
+                return string.Join(" | ", summary) + " · traitement interrompu.";
+        }
+        if (provider is not null)
+        {
+            token.ThrowIfCancellationRequested();
+            string label = Prefix(2) + "Reconnaissance";
+            progress.Report(new(label, 0, ids.Length));
+            var stats = new ForwardProgress<RecognitionProgress>(value => progress.Report(new(
+                $"{label} · {value.ToProcess} à traiter, {value.Reused} réutilisées, {value.Calculated} calculées, {value.Persisted} persistées, {value.Errors} erreurs",
+                value.Examined, value.Total)));
+            var result = await new IncrementalRecognition(store, provider).RunAsync(ids, stats, token).ConfigureAwait(false);
+            if (result.ProviderStatus != ProviderStatus.Ready)
+                return string.Join(" | ", summary.Append(ProviderMessage(result.ProviderStatus)));
+            summary.Add($"Reconnaissance · {result.Examined} examinées, {result.Reused} réutilisées, {result.Calculated} calculées, {result.Persisted} persistées, " +
+                $"{result.NoDetection} sans détection, {result.PendingContinuity} continuités à vérifier, {result.ReadErrors} erreurs de lecture, " +
+                $"{result.DecodeErrors} de décodage, {result.PreparationErrors} de préparation, {result.InferenceErrors} d’inférence, " +
+                $"{result.IncompatibleOutputs} sorties incompatibles, {result.ProviderErrors} erreurs fournisseur, {result.SourceChanged} sources modifiées, {result.Refused} refus de publication");
+            if (result.Refused != 0 || result.ProviderErrors != 0)
+                return string.Join(" | ", summary) + " · reconnaissance partielle, traitement interrompu.";
+        }
+        if (treatment is CatalogTreatment.Group or CatalogTreatment.Complete)
+        {
+            token.ThrowIfCancellationRequested();
+            string label = Prefix(3) + "Regroupement";
+            var stats = new ForwardProgress<PersonGroupingProgress>(value => progress.Report(new(
+                $"{label} · {value.Phase} : {value.Created} créations, {value.Associated} associations, {value.Fragile} fragiles, {value.Ambiguous} ambiguïtés, {value.Deferred} reports",
+                value.Examined, value.Total)));
+            var result = store.GroupPeople(policy, ids.ToHashSet(), stats, token);
+            token.ThrowIfCancellationRequested();
+            summary.Add($"Regroupement · {result.Created} personnes, {result.Associated} associations, {result.Fragile} fragiles, " +
+                $"{result.Ambiguous} ambiguïtés, {result.Deferred} reports, {result.HumanConflicts} contradictions humaines, " +
+                $"{result.Conflicts} conflits de publication, {result.Transactions} transactions");
+        }
+        return string.Join(" | ", summary);
+    }
+
+    /// <summary>Processes the frozen paths with existing detection and storage-root rules.</summary>
+    internal static async Task<(CatalogIndexResult Result, IReadOnlyList<Guid> Added)> IndexAsync(
+        CatalogStore store, IReadOnlyList<RecognitionScopePhoto> selection, string[] discovery, StorageRoot? indexRoot,
+        bool append, IProgress<CampaignProgress> progress, CancellationToken token, bool complete = false)
+    {
+        var comparer = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
+        using var model = new LazyCatalogDetector<YuNetFaceDetector>(() => new());
+        IEnumerable<(StorageRoot Root, string[] Paths)> batches = indexRoot is not null
+            ? [(indexRoot, selection.Select(photo => photo.Path).Concat(discovery).Distinct(comparer).ToArray())]
+            : selection.GroupBy(photo => photo.Root).Select(group => (group.Key, group.Select(photo => photo.Path).ToArray()));
+        var work = batches.ToArray();
+        int total = work.Sum(batch => batch.Paths.Length);
+        int done = 0;
+        var indexed = new HashSet<Guid>();
+        var result = new CatalogIndexResult(0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+        string label = (complete ? "Étape 1/3 · " : "") + "Indexation et détection";
+        foreach (var batch in work)
+        {
+            token.ThrowIfCancellationRequested();
+            var indexer = new CatalogIndexer(store, batch.Root, append, YuNetFaceDetector.Identity(), model, new FacePreviewExtractor());
+            var next = await indexer.RunAsync(batch.Paths, token, message => Trace.TraceWarning(message),
+                (count, _) => progress.Report(new(label, done + count, total)), indexed: id => indexed.Add(id)).ConfigureAwait(false);
+            done += batch.Paths.Length;
+            result = new(result.Created + next.Created, result.Updated + next.Updated, result.Reused + next.Reused,
+                result.Errors + next.Errors, result.XmpReads + next.XmpReads, result.DirectoryScans + next.DirectoryScans,
+                result.Inferences + next.Inferences, result.Portraits + next.Portraits, result.PortraitBytes + next.PortraitBytes,
+                result.HeaderOpens + next.HeaderOpens);
+        }
+        return (result, indexed.ToArray());
+    }
+
+    /// <summary>Maps technical model states to actionable UI messages.</summary>
+    internal static string ProviderMessage(ProviderStatus status) => status switch
+    {
+        ProviderStatus.NotConfigured => "Configurez le modèle SFace dans les paramètres.",
+        ProviderStatus.Missing => "Fichier du modèle SFace introuvable.",
+        ProviderStatus.WrongHash => "Empreinte du modèle SFace incorrecte.",
+        ProviderStatus.IncompatibleModel or ProviderStatus.IncompatibleSignature => "Le modèle SFace est incompatible.",
+        ProviderStatus.NativeUnavailable => "Le runtime natif ONNX est indisponible.",
+        _ => $"Modèle SFace indisponible ({status})."
+    };
+
+    /// <summary>Transforms engine progress on the worker before throttled UI dispatch.</summary>
+    private sealed class ForwardProgress<T>(Action<T> report) : IProgress<T>
+    {
+        /// <inheritdoc />
+        public void Report(T value) => report(value);
+    }
+}
