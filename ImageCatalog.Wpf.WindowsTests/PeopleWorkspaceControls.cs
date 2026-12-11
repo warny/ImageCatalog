@@ -62,6 +62,12 @@ internal static partial class Program
                 Check(treatments.Length == 4 && scope.Items.Count == 3 && scope.SelectedIndex == 0 &&
                     commands.Any(item => item.CommandId == "people.recognition-settings"),
                     "The native workspace exposes all treatments, scopes and recognition settings.");
+                var settingsWindow = new SettingsWindow(new SettingsEditor(settings.Current,
+                    new PreferencesStore(Path.Combine(folder.FullName, "recognition-settings.json"))));
+                Check(settingsWindow.FindName("SFaceModelBox") is TextBox && settingsWindow.FindName("AdmissionBox") is TextBox &&
+                    settingsWindow.FindName("ReliableBox") is TextBox && settingsWindow.FindName("MarginBox") is TextBox,
+                    "The native settings expose the model path and all numeric thresholds.");
+                settingsWindow.Close();
                 scope.SelectedIndex = 2;
                 var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
                 var operation = catalog.RunCatalogOperationAsync(catalog.Connection.FaceCatalog!.Store, async (token, progress) =>

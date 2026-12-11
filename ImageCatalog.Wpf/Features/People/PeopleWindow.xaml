@@ -29,7 +29,7 @@
   </Border></DataTemplate>
  </Window.Resources>
  <DockPanel Margin="16">
-  <TextBlock DockPanel.Dock="Top" Text="{Binding IndexStatus}" Foreground="#475569" TextTrimming="CharacterEllipsis"/>
+  <TextBlock DockPanel.Dock="Top" Text="{Binding IndexStatus}" ToolTip="{Binding IndexStatus}" Foreground="#475569" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
   <ribbon:RibbonView x:Name="Actions" DockPanel.Dock="Top" Margin="0,0,0,10"/>
   <StackPanel x:Name="CampaignControls" DockPanel.Dock="Top" Margin="0,0,0,8">
    <WrapPanel>

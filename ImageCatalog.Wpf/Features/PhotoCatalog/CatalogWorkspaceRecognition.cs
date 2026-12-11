@@ -137,11 +137,14 @@ public sealed partial class CatalogWorkspaceViewModel
         /// <inheritdoc />
         public void Report(CampaignProgress value)
         {
-            string section = value.Text.Split('·', 2)[0];
+            var text = value.Text.AsSpan();
+            int separator = text.IndexOf('·');
+            var section = separator < 0 ? text : text[..separator];
             long now = Stopwatch.GetTimestamp();
-            if (phase == section && Stopwatch.GetElapsedTime(last, now).TotalMilliseconds < 100) return;
+            bool samePhase = section.Equals(phase.AsSpan(), StringComparison.Ordinal);
+            if (samePhase && Stopwatch.GetElapsedTime(last, now).TotalMilliseconds < 100) return;
             last = now;
-            phase = section;
+            if (!samePhase) phase = section.ToString();
             dispatcher.Report(value);
         }
     }
