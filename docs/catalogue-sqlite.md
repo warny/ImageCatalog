@@ -1083,3 +1083,28 @@ appartenances, indépendamment des UUID générés. Pour examiner l’ordre,
 préparer un autre catalogue de test avec les mêmes occurrences et une
 séquence d’indexation différente, puis comparer ses partitions. Le
 catalogue annoté réel n’a pas été exécuté dans cet environnement.
+
+### Mesures synthétiques
+
+Le benchmark utilise un catalogue local Linux x64, en Release, avec une
+occurrence par photo et un groupe dense. Il traite d’abord toutes les
+occurrences sauf cinq, ajoute les cinq restantes, puis rejoue la campagne
+complète. Les mesures en millisecondes et les allocations cumulées
+de la phase initiale proviennent d’une seule exécution.
+
+| Occurrences | Initial (ms) | Instantané (ms) | Décision (ms) | Publication (ms) | Allocations (Mio) | Ajout de 5 (ms) | Rejeu (ms) |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 100 | 359,2 | 22,2 | 27,1 | 271,5 | 3,3 | 45,6 | 14,7 |
+| 500 | 1 555,3 | 11,2 | 111,8 | 1 429,7 | 17,2 | 47,1 | 29,8 |
+| 1 000 | 2 728,6 | 19,2 | 283,2 | 2 421,9 | 38,8 | 98,4 | 82,4 |
+| 2 500 | 7 456,5 | 15,4 | 1 568,5 | 5 863,3 | 142,2 | 112,0 | 71,3 |
+| 5 000 | 19 312,5 | 66,2 | 6 388,7 | 12 842,2 | 427,1 | 167,3 | 191,2 |
+
+La colonne décision agrège le classement et la vérification de cohérence.
+L’instantané comprend les lectures relationnelles et vectorielles. Chaque
+ajout a réalisé cinq transactions et chaque rejeu zéro. La publication
+domine la phase initiale sur ce scénario à une occurrence par photo.
+
+```powershell
+dotnet run --project ImageCatalog.Tests -c Release -- --person-grouping-benchmark
+```
