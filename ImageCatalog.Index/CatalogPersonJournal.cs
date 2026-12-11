@@ -8,9 +8,10 @@ namespace ImageCatalog.Index;
 public sealed partial class CatalogStore
 {
     /// <summary>Retains the exact SQLite value classes needed to reverse a relationship edit.</summary>
-    private sealed record JournalValue(byte[]? Blob = null, long? Integer = null, string? Text = null)
+    private sealed record JournalValue(byte[]? Blob = null, long? Integer = null, string? Text = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] double? Real = null)
     {
-        internal object? Value => (object?)Blob ?? (object?)Integer ?? Text;
+        internal object? Value => (object?)Blob ?? (object?)Integer ?? (object?)Text ?? Real;
     }
 
     /// <summary>Stores both identities and their relationships, with separate read-only applicability evidence.</summary>
@@ -54,8 +55,8 @@ public sealed partial class CatalogStore
                 ORDER BY r.FaceOccurrenceId,r.PersonId
                 """, keys), ReadRows(db, tx, """
                 SELECT decision.PersonAssociationId,decision.RecognitionProviderId,decision.OccurrenceId,decision.OriginalPersonId,
-                    decision.ProcessingVersionId,decision.Policy,decision.Kind,cast(decision.Similarity AS TEXT),
-                    cast(decision.Confidence AS TEXT),decision.Evidence,decision.EvaluatedUtc
+                    decision.ProcessingVersionId,decision.Policy,decision.Kind,decision.Similarity,decision.Confidence,
+                    decision.Evidence,decision.EvaluatedUtc
                 FROM AutomaticAssociationDecision decision JOIN PersonAssociation a USING(PersonAssociationId)
                 WHERE a.PersonId IN ($from,$to) ORDER BY decision.PersonAssociationId
                 """, keys), ReadRows(db, tx, """
@@ -84,6 +85,7 @@ public sealed partial class CatalogStore
                     byte[] blob => new(Blob: blob),
                     long number => new(Integer: number),
                     string text => new(Text: text),
+                    double real => new(Real: real),
                     _ => throw new InvalidDataException("Type inattendu dans le journal des personnes.")
                 };
             result.Add(fields);

@@ -1114,15 +1114,17 @@ d’environ 0,349451. Cette série ne calibre aucune probabilité.
 
 Sous PowerShell, depuis le dépôt, utiliser une destination inédite. La
 restauration fait une copie SQLite cohérente, ouvre et migre uniquement
-la copie. Remplacer les chemins et l’identité technique par les valeurs
-locales. Les annotations servent uniquement à la comparaison.
+la copie. Adapter les chemins et vérifier que l’identité SFace correspond
+au fournisseur enregistré. Le CSV comporte les colonnes
+`relative_path,sort_order,label`. Les annotations servent uniquement à
+la comparaison.
 
 ```powershell
 $source = 'E:\Validation\sface-avant-regroupement.imc'
 $catalog = 'E:\Validation\sface-r4b.imc'
 $policy = 'E:\Validation\r4b-policy.json'
 $labels = 'E:\Validation\annotations.csv'
-$provider = 'IDENTITÉ_TECHNIQUE_ENREGISTRÉE'
+$provider = 'opencv-sface/face_recognition_sface_2021dec.onnx@0ba9fbfa01b5270c96627c4ef784da859931e02f04419c829e83484087c34e79/implementation=1/contract=1'
 @{
     ProviderIdentity = $provider
     AdmissionThreshold = 0.35
@@ -1151,24 +1153,24 @@ catalogue annoté réel n’a pas été exécuté dans cet environnement.
 
 ### Mesures synthétiques
 
-Le benchmark utilise un catalogue local Linux x64, en Release, avec une
+Le benchmark utilise un catalogue local Linux x64 en Release, avec une
 occurrence par photo et un groupe dense. Il traite d’abord toutes les
 occurrences sauf cinq, ajoute les cinq restantes, puis rejoue la campagne
-complète. Les mesures en millisecondes et les allocations cumulées
-de la phase initiale proviennent d’une seule exécution.
+complète. Les mesures de stabilisation isolent, lors du rejeu, la phase
+de validation du graphe et de préparation des références. Le total du
+rejeu inclut également les lectures SQLite et le décodage des preuves.
 
-| Occurrences | Initial (ms) | Instantané (ms) | Décision (ms) | Publication (ms) | Allocations (Mio) | Ajout de 5 (ms) | Rejeu (ms) |
-| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 100 | 359,2 | 22,2 | 27,1 | 271,5 | 3,3 | 45,6 | 14,7 |
-| 500 | 1 555,3 | 11,2 | 111,8 | 1 429,7 | 17,2 | 47,1 | 29,8 |
-| 1 000 | 2 728,6 | 19,2 | 283,2 | 2 421,9 | 38,8 | 98,4 | 82,4 |
-| 2 500 | 7 456,5 | 15,4 | 1 568,5 | 5 863,3 | 142,2 | 112,0 | 71,3 |
-| 5 000 | 19 312,5 | 66,2 | 6 388,7 | 12 842,2 | 427,1 | 167,3 | 191,2 |
+| Occurrences | Rejeu complet (ms) | Validation et préparation des références (ms) | Transactions au rejeu |
+| ---: | ---: | ---: | ---: |
+| 100 | 9,9 | 0,52 | 0 |
+| 500 | 26,9 | 1,67 | 0 |
+| 1 000 | 73,7 | 4,21 | 0 |
+| 2 500 | 150,5 | 2,14 | 0 |
+| 5 000 | 168,3 | 8,60 | 0 |
 
-La colonne décision agrège le classement et la vérification de cohérence.
-L’instantané comprend les lectures relationnelles et vectorielles. Chaque
-ajout a réalisé cinq transactions et chaque rejeu zéro. La publication
-domine la phase initiale sur ce scénario à une occurrence par photo.
+Chaque ajout de cinq occurrences a réalisé cinq transactions. La
+publication SQLite domine toujours la phase initiale pour ce scénario
+à une occurrence par photo.
 
 ```powershell
 dotnet run --project ImageCatalog.Tests -c Release -- --person-grouping-benchmark
