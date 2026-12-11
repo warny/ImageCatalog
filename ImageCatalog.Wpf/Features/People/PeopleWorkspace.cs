@@ -28,7 +28,8 @@ internal sealed record FaceRow(CatalogOccurrenceSummary Summary, string? Person)
         $"{(Summary.IsIgnored ? " · Ignoré" : "")} · Détection {Summary.Confidence:P0}" +
         (Summary.AutomaticStatus switch
         {
-            AutomaticFaceStatus.Founder or AutomaticFaceStatus.Solid => " · Automatique",
+            AutomaticFaceStatus.Founder => " · Fondateur automatique",
+            AutomaticFaceStatus.Solid => " · Dernière preuve automatique solide",
             AutomaticFaceStatus.Fragile => " · Automatique fragile",
             AutomaticFaceStatus.NeedsReview => " · Preuve automatique historique ou à réexaminer",
             AutomaticFaceStatus.Ambiguous => " · Dernière évaluation : attribution ambiguë",
@@ -77,6 +78,7 @@ internal sealed class PeopleWorkspace : ViewModel, IDisposable
 {
     private readonly ThumbnailLoader thumbnails = new();
     internal PeoplePortraitLoader Portraits { get; }
+    internal PeopleValidationImages ValidationImages { get; }
     private readonly CatalogWorkspaceViewModel catalog;
     private readonly FaceDetectionCache faces;
     private readonly FaceDetectionRestoreService restore;
@@ -93,6 +95,7 @@ internal sealed class PeopleWorkspace : ViewModel, IDisposable
         Store = store;
         thumbnails.OpenAcrossDirectories();
         Portraits = new(store);
+        ValidationImages = new(store, thumbnails, Portraits);
         this.catalog = catalog;
         this.faces = faces;
         this.restore = restore;
@@ -176,6 +179,7 @@ internal sealed class PeopleWorkspace : ViewModel, IDisposable
     public void Dispose()
     {
         catalog.PropertyChanged -= OnCatalogStatus;
+        ValidationImages.Dispose();
         Portraits.Dispose();
         _ = thumbnails.CloseDirectoryAsync();
     }

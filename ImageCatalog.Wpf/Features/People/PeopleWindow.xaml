@@ -16,12 +16,6 @@
    <Setter Property="ScrollViewer.CanContentScroll" Value="True"/>
    <Setter Property="ScrollViewer.HorizontalScrollBarVisibility" Value="Disabled"/>
   </Style>
-  <DataTemplate x:Key="GalleryPortrait">
-   <Grid Background="#E5EBF3">
-    <TextBlock Text="&#xE77B;" FontFamily="Segoe MDL2 Assets" Foreground="#64748B" HorizontalAlignment="Center" VerticalAlignment="Center"/>
-    <Image Stretch="UniformToFill" Loaded="LoadPortrait" Unloaded="UnloadPortrait" DataContextChanged="ChangePortrait"/>
-   </Grid>
-  </DataTemplate>
   <DataTemplate x:Key="Portrait"><Border Width="56" Height="56" Margin="4" Background="#E5EBF3" CornerRadius="6">
    <Grid><TextBlock Text="&#xE77B;" FontFamily="Segoe MDL2 Assets" Foreground="#64748B" HorizontalAlignment="Center" VerticalAlignment="Center"/>
     <Image Stretch="Uniform" Loaded="LoadPortrait" Unloaded="UnloadPortrait" DataContextChanged="ChangePortrait"/>
@@ -112,7 +106,7 @@
          <Button Content="‹ Précédents" Tag="faces-" Click="Page"/><Button Content="Suivants ›" Tag="faces+" Click="Page"/>
          <Button Content="Ouvrir la fiche photo" Tag="photo" Click="SwitchScope"/>
         </WrapPanel>
-        <people:FacePortraitGallery x:Name="Faces" PortraitTemplate="{StaticResource GalleryPortrait}"/>
+        <people:FacePortraitGallery x:Name="Faces"/>
        </DockPanel>
       </TabItem>
       <TabItem Header="Photographies associées">

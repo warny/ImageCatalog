@@ -30,6 +30,7 @@ public sealed class PersonPhotoViewer : UserControl
     private IReadOnlyList<FaceRow> faces = [];
     private HashSet<Guid> selection = [];
     private BitmapSource? enlarged;
+    private BitmapSource? portraitFallback;
     private CancellationTokenSource? enlargement;
     private SourceStamp? enlargementStamp;
     private static readonly SemaphoreSlim EnlargementLane = new(1);
@@ -63,12 +64,13 @@ public sealed class PersonPhotoViewer : UserControl
         Unloaded += (_, _) => Attach(null);
     }
 
-    internal void SetPhoto(PhotoRow? value, PhotoFaceDetection? detection, IReadOnlyList<FaceRow> occurrences)
+    internal void SetPhoto(PhotoRow? value, PhotoFaceDetection? detection, IReadOnlyList<FaceRow> occurrences, BitmapSource? fallback = null)
     {
         bool changed = row?.Location.PhotographId != value?.Location.PhotographId;
         row = value;
         geometry = detection;
         faces = occurrences;
+        portraitFallback = fallback;
         if (changed) zoom.Value = 1;
         if (IsLoaded) Attach(value?.Thumbnail);
         RenderPhoto();
@@ -131,7 +133,8 @@ public sealed class PersonPhotoViewer : UserControl
             ThumbnailResult<BitmapSource> result;
             try { result = await Task.Run(() => BitmapThumbnailDecoder.ReadOriginal(source, token, ViewerLongEdge), token); }
             finally { EnlargementLane.Release(); }
-            if (!token.IsCancellationRequested && ReferenceEquals(request, enlargement) && thumbnail?.VerifiedPreviewStamp == source.Stamp)
+            if (!token.IsCancellationRequested && ReferenceEquals(request, enlargement) && thumbnail?.VerifiedPreviewStamp == source.Stamp &&
+                thumbnail.VerifiedPreviewOrientation == result.OriginalOrientation)
             {
                 enlarged = result.Pixels;
                 RenderPhoto();
@@ -158,15 +161,23 @@ public sealed class PersonPhotoViewer : UserControl
     {
         if (stage.Children.Count > 1) stage.Children.RemoveRange(1, stage.Children.Count - 1);
         var pixels = enlarged ?? thumbnail?.Preview;
-        image.Source = pixels;
+        image.Source = pixels ?? portraitFallback;
         stage.Width = image.Width = Math.Max(1, scroll.ActualWidth - SystemParameters.VerticalScrollBarWidth - 2) * zoom.Value;
         stage.Height = image.Height = Math.Max(1, scroll.ActualHeight - SystemParameters.HorizontalScrollBarHeight - 2) * zoom.Value;
-        status.Text = pixels is null ? (row?.Label is { Length: > 0 } availability ? availability : thumbnail?.Hint ?? "Aucune photographie")
-            : geometry is not null && thumbnail?.MatchesOriginalPreview(geometry) != true
-                ? "Aperçu affiché. Les régions exigent les pixels vérifiés de l’original."
-                : "";
-        if (pixels is null || geometry is null || regions.IsChecked != true || thumbnail?.MatchesOriginalPreview(geometry) != true) return;
-        foreach (var face in faces.OrderByDescending(row => row.Summary.Rectangle.Width * row.Summary.Rectangle.Height))
+        bool verified = geometry is not null && thumbnail?.MatchesOriginalPreview(geometry) == true &&
+            faces.Any(face => face.Summary.ValidationSource is { VerifiedGeometry: true } source
+                && source.Orientation == thumbnail.VerifiedPreviewOrientation);
+        status.Text = pixels is null && portraitFallback is not null ? "Portrait SQLite · aperçu de la photo indisponible"
+            : pixels is null ? (row?.Label is { Length: > 0 } availability ? availability : thumbnail?.Hint ?? "Aucune photographie")
+            : faces.Any(face => !face.Summary.IsCurrent && selection.Contains(face.Summary.FaceOccurrenceId))
+                ? "Occurrence historique. La photo affichée ne permet pas de localiser ce visage."
+                : geometry is not null && !verified
+                    ? "Aperçu affiché. Les régions exigent les pixels vérifiés de l’original."
+                    : "";
+        if (pixels is null || !verified || regions.IsChecked != true) return;
+        foreach (var face in faces.Where(face => face.Summary.ValidationSource is { VerifiedGeometry: true } source &&
+                     source.Orientation == thumbnail?.VerifiedPreviewOrientation)
+                     .OrderByDescending(row => row.Summary.Rectangle.Width * row.Summary.Rectangle.Height))
         {
             if (FaceOverlayLayout.Project(face.Summary.Rectangle, stage.Width, stage.Height, pixels.PixelWidth, pixels.PixelHeight) is not { } box) continue;
             bool confirmed = face.Summary.Expectation?.AppliesToCurrentContent == true;

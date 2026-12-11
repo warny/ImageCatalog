@@ -17,15 +17,6 @@ public partial class FacePortraitGallery : UserControl
     private int anchor = -1;
     private int active = -1;
 
-    public static readonly DependencyProperty PortraitTemplateProperty = DependencyProperty.Register(
-        nameof(PortraitTemplate), typeof(DataTemplate), typeof(FacePortraitGallery));
-
-    public DataTemplate? PortraitTemplate
-    {
-        get => (DataTemplate?)GetValue(PortraitTemplateProperty);
-        set => SetValue(PortraitTemplateProperty, value);
-    }
-
     internal int Count => faces.Count;
     internal FaceRow? SelectedFace => active >= 0 && active < faces.Count && selected.Contains(faces[active].Summary.FaceOccurrenceId)
         ? faces[active] : SelectedFaces.FirstOrDefault();
@@ -42,19 +33,36 @@ public partial class FacePortraitGallery : UserControl
     internal void SetPage(IReadOnlyList<FaceRow> value)
     {
         var focused = SelectedFace?.Summary.FaceOccurrenceId;
+        Guid? anchorId = anchor >= 0 && anchor < faces.Count ? faces[anchor].Summary.FaceOccurrenceId : null;
+        bool samePage = faces.Select(face => face.Summary.FaceOccurrenceId)
+            .SequenceEqual(value.Select(face => face.Summary.FaceOccurrenceId));
         faces = value;
         selected.IntersectWith(faces.Select(face => face.Summary.FaceOccurrenceId));
-        active = focused is { } id ? Array.FindIndex(faces.ToArray(), face => face.Summary.FaceOccurrenceId == id) : -1;
-        anchor = active;
-        LayoutRows();
+        var page = faces.ToArray();
+        active = focused is { } id ? Array.FindIndex(page, face => face.Summary.FaceOccurrenceId == id) : -1;
+        anchor = anchorId is { } start ? Array.FindIndex(page, face => face.Summary.FaceOccurrenceId == start) : active;
+        if (samePage)
+        {
+            for (int i = 0; i < tiles.Length; i++)
+            {
+                var old = tiles[i].Face;
+                tiles[i].ReplaceFace(faces[i]);
+                if (old.Summary.ValidationSource != faces[i].Summary.ValidationSource || old.Summary.HasPortrait != faces[i].Summary.HasPortrait)
+                    ReloadOccurrence(faces[i].Summary.FaceOccurrenceId);
+            }
+        }
+        else LayoutRows();
+        ReloadRetiredVisuals();
         UpdateSelection();
     }
 
+    /// <summary>Updates the virtualized grid and persists independent tile sizing.</summary>
     private void ChangeSize(object sender, RoutedEventArgs e)
     {
         if (Rows is null || Zoom is null) return;
         int available = ColumnCount();
         if (available != columns || Zoom.Value != tileSize) LayoutRows();
+        if (ReferenceEquals(sender, Zoom)) PublishPreferences();
     }
 
     private int ColumnCount() => Math.Max(1, (int)((Rows.ActualWidth - SystemParameters.VerticalScrollBarWidth - 4) / (Zoom.Value + 4)));
@@ -62,10 +70,25 @@ public partial class FacePortraitGallery : UserControl
     private void LayoutRows()
     {
         if (Rows is null || Zoom is null) return;
+        var scroll = FindScroll(Rows);
+        double previous = scroll?.VerticalOffset ?? 0;
+        int first = columns > 0 && tileSize > 0 ? (int)(previous / (tileSize + 4)) * columns : 0;
+        double within = tileSize > 0 ? previous % (tileSize + 4) : 0;
         tileSize = Zoom.Value;
         columns = ColumnCount();
         tiles = faces.Select((face, index) => new Tile(face, index, tileSize, selected.Contains(face.Summary.FaceOccurrenceId))).ToArray();
         Rows.ItemsSource = tiles.Chunk(columns).ToArray();
+        if (scroll is not null && first < tiles.Length)
+            scroll.ScrollToVerticalOffset(first / columns * (tileSize + 4) + within);
+    }
+
+    /// <summary>Finds the scrolling surface of the existing virtualizing list.</summary>
+    private static ScrollViewer? FindScroll(DependencyObject root)
+    {
+        if (root is ScrollViewer scroll) return scroll;
+        for (int i = 0; i < System.Windows.Media.VisualTreeHelper.GetChildrenCount(root); i++)
+            if (FindScroll(System.Windows.Media.VisualTreeHelper.GetChild(root, i)) is { } child) return child;
+        return null;
     }
 
     private void Pick(object sender, RoutedEventArgs e)
@@ -143,12 +166,29 @@ public partial class FacePortraitGallery : UserControl
     private sealed class Tile(FaceRow face, int index, double size, bool isSelected) : ViewModel
     {
         private bool selected = isSelected;
-        public FaceRow Face { get; } = face;
+        public FaceRow Face { get; private set; } = face;
+
+        /// <summary>Updates labels without reloading related pixels when source metadata stayed equal.</summary>
+        public void ReplaceFace(FaceRow value)
+        {
+            Face = value;
+            Notify(nameof(Face));
+            Notify(nameof(Hint));
+            Notify(nameof(ReviewBadge));
+        }
         public int Index { get; } = index;
         public double Size { get; } = size;
         public string Hint => $"{Face.Summary.RelativePath}\n{Face.Label}";
-        public string Status => Face.Summary.IsIgnored ? "Ignoré" : !Face.Summary.IsCurrent ? "Historique" :
-            Face.Summary.PortraitAvailability == PortraitAvailability.Stored ? "" : "Portrait indisponible";
+        public string ReviewBadge => Face.Summary.HasHumanConflict ? "Conflit humain" : Face.Summary.IsHumanConfirmed ? "Validation humaine" :
+            Face.Summary.IsIgnored ? "Ignoré" : Face.Summary.AutomaticStatus switch
+            {
+                AutomaticFaceStatus.NeedsReview => "À réexaminer",
+                AutomaticFaceStatus.Fragile => "Fragile",
+                AutomaticFaceStatus.Solid => "Lien solide",
+                AutomaticFaceStatus.Founder => "Fondateur",
+                AutomaticFaceStatus.Ambiguous or AutomaticFaceStatus.HistoricalAmbiguity => "Ambiguïté",
+                _ => Face.Summary.IsCurrent ? "" : "Historique"
+            };
         public bool IsSelected
         {
             get => selected;

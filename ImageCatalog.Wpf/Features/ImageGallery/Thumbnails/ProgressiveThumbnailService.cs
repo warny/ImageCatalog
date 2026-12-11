@@ -224,6 +224,18 @@ public sealed class ProgressiveThumbnailService<T>(
     private Task<SourceStamp> ReadStampAsync(string path, CancellationToken token) =>
         stamps.RunAsync(path, () => readStamp is null ? SourceStamp.Read(path) : readStamp(path), token, dedicated: true);
 
+    /// <summary>Probes a source in the same lanes used by progressive thumbnails.</summary>
+    internal Task<SourceStamp> ProbeAsync(string path, CancellationToken token) => ReadStampAsync(path, token);
+
+    /// <summary>Reuses an already decoded final preview for the exact stamped source.</summary>
+    internal ThumbnailResult<T>? FindOriginal(ThumbnailRequest request) =>
+        cache.TryGet(request.Path, out var result) && result is { Source: ThumbnailSource.Original, Quality: ThumbnailQuality.Final } &&
+        result.Request == request ? result : null;
+
+    /// <summary>Executes a bounded detailed decode in the existing original lanes.</summary>
+    internal Task<ThumbnailResult<T>> ReadDetailAsync(ThumbnailRequest request, Func<ThumbnailResult<T>> decode, CancellationToken token) =>
+        originals.RunAsync(request.Path, decode, token, dedicated: true);
+
     /// <summary>Invalidates the old pixels if a fresh source check confirms a change.</summary>
     private async Task VerifyStampAsync(ThumbnailRequest request, long scope, CancellationToken token)
     {
