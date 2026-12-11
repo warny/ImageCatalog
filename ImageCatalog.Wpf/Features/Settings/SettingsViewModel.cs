@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 using ImageCatalog.Wpf.Features.DirectoryNavigation;
 using ImageCatalog.Wpf.Infrastructure;
@@ -17,6 +18,7 @@ public sealed class SettingsViewModel : ViewModel
     private readonly IPreferencesStore store;
     private readonly ISettingsDialog dialog;
     private readonly IErrorPresenter? errors;
+    private bool writing;
 
     /// <summary>Creates a preferences editor backed by the local store.</summary>
     public SettingsViewModel(IPreferencesStore store, ISettingsDialog dialog, IErrorPresenter? errors = null)
@@ -24,7 +26,7 @@ public sealed class SettingsViewModel : ViewModel
         this.store = store;
         this.dialog = dialog;
         this.errors = errors;
-        Edit = new(EditSettings, errors: errors);
+        Edit = new(EditSettings, () => !writing, errors);
     }
 
     public CatalogPreferences Current { get; private set; } = new();
@@ -50,9 +52,20 @@ public sealed class SettingsViewModel : ViewModel
     /// <summary>Saves the presentation toggle independently of the face detection options.</summary>
     public async Task ToggleFaceRegionsAsync()
     {
+        if (writing) return;
+        writing = true;
+        Edit.Refresh();
         var updated = Current with { ShowFaceRegions = !Current.ShowFaceRegions };
-        await store.SaveAsync(updated);
-        SetCurrent(updated);
+        try
+        {
+            await store.SaveAsync(updated);
+            SetCurrent(Current with { ShowFaceRegions = updated.ShowFaceRegions });
+        }
+        finally
+        {
+            writing = false;
+            Edit.Refresh();
+        }
     }
 
     public string? Error { get; private set; }
@@ -72,12 +85,22 @@ public sealed class SettingsViewModel : ViewModel
     /// <summary>Opens the preferences dialog and applies its result only after it has been saved.</summary>
     private void EditSettings()
     {
-        var initial = Current;
-        var editor = new SettingsEditor(initial, store, errors);
-        if (!dialog.Edit(editor) || editor.SavedPreferences is not { } saved) return;
-        SetCurrent(saved.DetectFaces == initial.DetectFaces ? saved with { DetectFaces = Current.DetectFaces } : saved);
-        Error = null;
-        Notify(nameof(Error));
+        writing = true;
+        Edit.Refresh();
+        try
+        {
+            var initial = Current;
+            var editor = new SettingsEditor(initial, store, errors);
+            if (!dialog.Edit(editor) || editor.SavedPreferences is not { } saved) return;
+            SetCurrent(saved.DetectFaces == initial.DetectFaces ? saved with { DetectFaces = Current.DetectFaces } : saved);
+            Error = null;
+            Notify(nameof(Error));
+        }
+        finally
+        {
+            writing = false;
+            Edit.Refresh();
+        }
     }
 }
 
@@ -86,13 +109,19 @@ public sealed class SettingsEditor : ViewModel
 {
     private readonly IPreferencesStore store;
     private bool saving;
-    private readonly bool showFaceRegions;
+    private readonly CatalogPreferences initial;
+    private static readonly CultureInfo NumericCulture = CultureInfo.GetCultureInfo("fr-FR");
 
     /// <summary>Copies the active settings into editable fields.</summary>
     public SettingsEditor(CatalogPreferences preferences, IPreferencesStore store, IErrorPresenter? errors = null)
     {
         this.store = store;
-        showFaceRegions = preferences.ShowFaceRegions;
+        initial = preferences;
+        SFaceModelPath = preferences.Recognition.ModelPath ?? "";
+        AdmissionThreshold = preferences.Recognition.AdmissionThreshold.ToString(NumericCulture);
+        ReliableReferenceThreshold = preferences.Recognition.ReliableReferenceThreshold.ToString(NumericCulture);
+        MinimumCandidateMargin = preferences.Recognition.MinimumCandidateMargin.ToString(NumericCulture);
+        AllowNewPeopleWithoutReferences = preferences.Recognition.AllowNewPeopleWithoutReferences;
         Url = preferences.Url;
         Model = preferences.Model;
         Readers = preferences.Readers.ToString();
@@ -108,6 +137,19 @@ public sealed class SettingsEditor : ViewModel
         SaveFaceCache = preferences.SaveFaceCache;
         ForceFaceDetection = preferences.ForceFaceDetection;
         Save = new(SaveAsync, () => !saving, errors);
+    }
+
+    public string SFaceModelPath { get; set; }
+    public string AdmissionThreshold { get; set; }
+    public string ReliableReferenceThreshold { get; set; }
+    public string MinimumCandidateMargin { get; set; }
+    public bool AllowNewPeopleWithoutReferences { get; set; }
+
+    /// <summary>Updates the draft after a native model selection.</summary>
+    public void SelectSFaceModel(string path)
+    {
+        SFaceModelPath = path;
+        Notify(nameof(SFaceModelPath));
     }
 
     public string Url { get; set; }
@@ -141,11 +183,23 @@ public sealed class SettingsEditor : ViewModel
     public CatalogPreferences? SavedPreferences { get; private set; }
 
     /// <summary>Converts text fields to a validated immutable settings snapshot.</summary>
-    public CatalogPreferences CreatePreferences() => new(Url.Trim(), Model.Trim(),
-        Parse(Readers, "Lecteurs parallèles"), Parse(AiWorkers, "Traitements IA parallèles"),
-        Parse(QueueCapacity, "Capacité de la file"), Parse(ContextWindow, "Fenêtre de contexte"),
-        Parse(ContextBatchChars, "Taille des lots"), Parse(TimeoutSeconds, "Délai HTTP"),
-        Naming, StatePath.Trim(), DryRun, DetectFaces, SaveFaceCache, ForceFaceDetection, ShowFaceRegions: showFaceRegions);
+    public CatalogPreferences CreatePreferences() => initial with
+    {
+        Url = Url.Trim(), Model = Model.Trim(), Readers = Parse(Readers, "Lecteurs parallèles"),
+        AiWorkers = Parse(AiWorkers, "Traitements IA parallèles"), QueueCapacity = Parse(QueueCapacity, "Capacité de la file"),
+        ContextWindow = Parse(ContextWindow, "Fenêtre de contexte"), ContextBatchChars = Parse(ContextBatchChars, "Taille des lots"),
+        TimeoutSeconds = Parse(TimeoutSeconds, "Délai HTTP"), Naming = Naming, StatePath = StatePath.Trim(), DryRun = DryRun,
+        DetectFaces = DetectFaces, SaveFaceCache = SaveFaceCache, ForceFaceDetection = ForceFaceDetection,
+        Recognition = new(string.IsNullOrWhiteSpace(SFaceModelPath) ? null : SFaceModelPath.Trim(),
+            ParseThreshold(AdmissionThreshold, "Admission"), ParseThreshold(ReliableReferenceThreshold, "Référence fiable"),
+            ParseThreshold(MinimumCandidateMargin, "Marge minimale"), AllowNewPeopleWithoutReferences)
+    };
+
+    /// <summary>Reads French decimals and permits invariant decimal input from copied policies.</summary>
+    private static double ParseThreshold(string text, string label) =>
+        (double.TryParse(text, NumberStyles.Float, NumericCulture, out var value) ||
+         double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out value)) && double.IsFinite(value)
+            ? value : throw new ArgumentException($"{label} doit être un nombre fini.");
 
     /// <summary>Converts an integer field or identifies the invalid field.</summary>
     private static int Parse(string value, string label) =>
@@ -160,11 +214,12 @@ public sealed class SettingsEditor : ViewModel
         try
         {
             var preferences = CreatePreferences();
+            preferences.Validate();
             await store.SaveAsync(preferences);
             SavedPreferences = preferences;
             Saved?.Invoke(this, EventArgs.Empty);
         }
-        catch (Exception ex) when (DirectorySession.IsFileError(ex))
+        catch (Exception ex) when (ex is ArgumentException || DirectorySession.IsFileError(ex))
         {
             Error = ex.Message;
             Notify(nameof(Error));
