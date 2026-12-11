@@ -51,7 +51,7 @@ internal static class PersonGroupingBenchmark
             count, initialMs, allocated, initial.SnapshotMilliseconds, initial.DecisionMilliseconds,
             initial.PublicationMilliseconds, initial.Transactions, incrementalMs,
             incrementalTransactions = incremental.Transactions, replayMs = timer.Elapsed.TotalMilliseconds,
-            replayTransactions = replay.Transactions
+            replayTransactions = replay.Transactions, replay.ReferenceValidationMilliseconds
         }));
     }
 

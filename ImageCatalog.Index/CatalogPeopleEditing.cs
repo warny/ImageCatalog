@@ -325,6 +325,7 @@ public sealed partial class CatalogStore : ICatalogPeopleEditor
                 RETURNING PhotographId
                 """, ("$id", Bytes(identifiers.Next())), ("$person", Bytes(person)), ("$face", Bytes(face)), ("$now", Now()));
             if (photo is not byte[] key) throw new InvalidOperationException("La sélection contient un visage ignoré ou devenu historique.");
+            RetireGroupingAmbiguity(db, tx, face);
             affected.Add(Id(key));
         }
         foreach (var photo in affected) RefreshSearch(db, tx, photo);

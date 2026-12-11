@@ -1009,33 +1009,65 @@ Une égalité au seuil est admise. Une égalité entre personnes reste
 ambiguë, même avec une marge de zéro. Une marge exactement égale au
 minimum positif est admise. Le fournisseur doit être inscrit et déclarer
 ses dimensions. Les décisions gardent le fournisseur, les paramètres
-et la version 1 de l’algorithme.
+et la version 2 de l’algorithme.
 
-Le parcours ordonne les photos puis les visages par UUID. Un visage
-admissible sans candidat crée une personne anonyme et son lien fondateur
-dans la même transaction. Le score d’une personne est le maximum des
-cosinus de ses références admissibles. La campagne compare des personnes
-distinctes, puis vérifie la cohérence avec la plus ancienne référence
-d’ancrage selon l’UUID du visage. Les ancrages sont les fondateurs
-techniquement courants et les liens humains disposant d’un vecteur frais.
-Un lien automatique peut devenir référence seulement s’il atteint le
-seuil fiable à la fois sur son meilleur score et sur l’ancrage.
-Un résultat admis au seuil bas mais inférieur au seuil fiable reste
-fragile. Une marge insuffisante ou un ancrage incompatible produit une
-ambiguïté persistante, sans création d’identité. Les liens automatiques
-fragiles ne propagent pas le groupe. L’ordre peut modifier les résultats
-aux frontières des seuils.
+Le parcours ordonne les photos puis les visages par UUID. Un visage sans
+candidat admissible crée une personne anonyme et son lien fondateur dans
+la même transaction, sauf si une identité automatique existante est
+privée de ses ancrages et reste une destination possible. Dans ce cas,
+l’attribution est différée et le rapport indique les références
+indisponibles. Un rejet humain peut exclure cette destination.
 
-Les associations présentes ne sont pas redistribuées lors d’une reprise
-ou d’un changement de seuil. Les preuves dont le fournisseur, la
-génération, le vecteur, la cible ou une référence ont changé sont à
-réexaminer. Un fondateur techniquement inchangé conserve son rôle
-d’ancrage après un changement de seuil. Les résultats solides issus
-d’une autre politique sont écartés des références. Les ambiguïtés sont
-réévaluées. Une campagne identique conserve ses écritures inchangées.
-La réévaluation globale et les fusions automatiques restent dans R4c.
-Une nouvelle détection crée de nouveaux identifiants. Les confirmations
-et rejets historiques ne sont pas transférés automatiquement.
+Le score d’une personne est le maximum des cosinus de ses références
+admissibles. La campagne classe les personnes distinctes après exclusion
+des paires rejetées et calcule la marge sur les deux premières, même si
+la deuxième reste sous le seuil d’admission. Ainsi, avec 0,351 et 0,349,
+la marge de 0,002 est insuffisante pour une politique exigeant 0,02.
+La meilleure candidature doit elle-même atteindre le seuil d’admission
+et satisfaire la garde d’ancrage. Une égalité entre personnes reste
+ambiguë et un écart exactement égal au minimum positif est admis. Une
+marge insuffisante ou un ancrage incompatible produit une ambiguïté,
+sans création d’identité.
+
+Un ancrage est un fondateur dont le propriétaire et le contrat facial
+sont compatibles, ou une confirmation humaine courante disposant d’un
+vecteur frais et sans contradiction issue d’une fusion. En présence de
+plusieurs ancrages, l’UUID du visage départage de façon stable. Un lien
+automatique solide doit avoir atteint le seuil fiable sur son meilleur
+score et sur l’ancrage. Sa preuve dépend à la fois des références du
+gagnant et des références concurrentes utilisées pour la marge. Une
+visite itérative mémoïsée, bornée par le graphe des preuves accessibles,
+écarte les cycles et propage l’obsolescence des dépendances. Les liens
+fragiles restent consultables et ne servent jamais de références.
+
+La version 2 de l’algorithme conserve les liens de version 1. Les
+comparaisons réalisées sous une autre politique ou version restent à
+réexaminer et sortent des références admissibles. Après purge, un
+fondateur peut être utilisé dès le recalcul pour le même fournisseur,
+la même occurrence, la même détection, la même version du contenu et la
+même orientation, sans réécriture de sa preuve. Les liens issus d’une
+comparaison conservent leur preuve d’origine et doivent être réexaminés
+si les dépendances techniques ont changé. Une nouvelle détection crée
+de nouveaux identifiants. Les confirmations et les rejets historiques
+ne sont pas transférés automatiquement. La redistribution globale et
+les fusions automatiques restent dans R4c.
+
+L’annuaire affiche le dernier état enregistré et contrôle localement
+la fraîcheur technique directe. Il ne valide pas en arrière-plan le
+graphe ni les seuils d’une politique. WPF et CLI présentent le même
+bilan de campagne pour l’évaluation sous la politique choisie. Les
+ambiguïtés historiques restent consultables. Un rattachement retire
+l’ancienne ambiguïté de la file active, même après dissociation.
+Une purge, une invalidation, une nouvelle détection ou un changement
+direct des références rend la preuve obsolète. La campagne réévalue
+les visages sans association et conserve les évaluations identiques
+sans écriture. Le catalogue conserve la dernière preuve d’ambiguïté
+par occurrence.
+
+La galerie distingue la confiance du détecteur, le cosinus brut d’une
+comparaison et l’état de validation humaine. Les fondateurs n’ont pas
+de cosinus. La fiabilité de l’association reste à NULL tant qu’aucune
+méthode n’est validée.
 
 ### Concurrence et opérations humaines
 
@@ -1052,11 +1084,26 @@ déjà validées sont conservées. Aucune réattribution implicite n’a lieu.
 
 La dissociation et la réaffectation manuelles mémorisent un rejet
 pour l’ancienne paire visage/personne. Une réaffectation est confirmée
-humainement. Pour exclure une occurrence du traitement, dissocier le
-lien puis utiliser **Ignorer les visages**; la réactivation passe par
-**Rétablir les visages**. Une confirmation humaine conserve l’identifiant
-d’un lien automatique. Le regroupement conserve les identités et les
-noms lors d’une purge ou d’un changement de fournisseur.
+humainement. Une nouvelle confirmation explicite sur une même identité
+prévaut sur le veto de cette paire pour le lien actif, avec conservation
+du rejet historique. Si une fusion met en présence un rejet et une confirmation portant
+sur deux identités distinctes, le lien humain reste en place, la contradiction
+est signalée et ce visage est écarté comme référence. Une annulation
+admissible rétablit les redirections antérieures. L’utilisateur peut
+également dissocier ou réaffecter explicitement le lien.
+
+Le journal versionné des nouvelles fusions et scissions inclut les
+rejets pertinents ainsi que les preuves automatiques concernées par
+les liens. Les fusions déplacent les liens et redirigent les identités.
+Les rejets et preuves ne changent pas de propriétaire historique et
+restent à leur emplacement. L’annulation vérifie leur empreinte avant
+de restaurer les liens et redirections. Les anciens journaux conservent
+leur forme et leur empreinte d’origine.
+
+Pour exclure une occurrence du traitement, dissocier le lien puis
+utiliser **Ignorer les visages**. La réactivation passe par **Rétablir les
+visages**. Le regroupement conserve les identités et les noms lors d’une
+purge ou d’un changement de fournisseur.
 
 ### Validation par partition sur le corpus local
 
@@ -1065,14 +1112,32 @@ photos, huit personnes, quatre paires intra-personne et 62 inter-personnes.
 Le minimum intra-personne était d’environ 0,375132, le maximum inter-personnes
 d’environ 0,349451. Cette série ne calibre aucune probabilité.
 
-Sur une copie du catalogue contenant les embeddings avant regroupement,
-lancer la politique expérimentale sans fournir les annotations à la CLI.
-Comparer ensuite le résultat au CSV anonyme à racine unique.
+Sous PowerShell, depuis le dépôt, utiliser une destination inédite. La
+restauration fait une copie SQLite cohérente, ouvre et migre uniquement
+la copie. Remplacer les chemins et l’identité technique par les valeurs
+locales. Les annotations servent uniquement à la comparaison.
 
 ```powershell
+$source = 'E:\Validation\sface-avant-regroupement.imc'
+$catalog = 'E:\Validation\sface-r4b.imc'
+$policy = 'E:\Validation\r4b-policy.json'
+$labels = 'E:\Validation\annotations.csv'
+$provider = 'IDENTITÉ_TECHNIQUE_ENREGISTRÉE'
+@{
+    ProviderIdentity = $provider
+    AdmissionThreshold = 0.35
+    ReliableReferenceThreshold = 0.40
+    MinimumCandidateMargin = 0.02
+} | ConvertTo-Json | Set-Content -Encoding utf8 $policy
+
+dotnet run --project ImageCatalog.Cli -c Release -- --catalog $catalog --restore-catalog $source
+if ($LASTEXITCODE -ne 0) { throw 'Échec de la copie ou de la migration' }
 dotnet run --project ImageCatalog.Cli -c Release -- --catalog $catalog --group-people $policy
+if ($LASTEXITCODE -ne 0) { throw 'Échec du regroupement' }
 py -3.12 tools/verify-person-grouping.py --catalog $catalog --labels $labels
-dotnet run --project ImageCatalog.Cli -c Release -- --catalog $catalog --group-people $policy
+if ($LASTEXITCODE -ne 0) { throw 'Échec de la comparaison' }
+$replay = dotnet run --project ImageCatalog.Cli -c Release --no-build -- --catalog $catalog --group-people $policy
+if ($LASTEXITCODE -ne 0 -or ($replay | ConvertFrom-Json).Transactions -ne 0) { throw 'Le rejeu a échoué ou a écrit' }
 ```
 
 Attendre huit groupes, quatre paires correctement réunies et aucune

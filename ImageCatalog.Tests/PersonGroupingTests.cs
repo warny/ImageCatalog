@@ -95,9 +95,217 @@ internal static class PersonGroupingTests
             .InvalidateRecognitionProcessing(registration.RecognitionProviderId, 1));
         assert(vetoed.Invalidated == 1 && invalidation.ListPeople().Count == 0,
             "Invalidation between scoring and publication cannot orphan a created person.");
+        CheckMarginAndAmbiguity(work, assert);
+        CheckDependenciesAndReconciliation(work, assert);
+        CheckHumanConflicts(work, assert);
+        CheckCampaignEdits(work, assert);
+        CheckPhotoAtomicity(work, assert);
         CheckHistoricalMerge(work, assert);
         CheckMigrationRollback(work, assert);
     }
+
+    /// <summary>Checks an almost tied competitor below admission and the lifecycle of the saved warning.</summary>
+    private static void CheckMarginAndAmbiguity(string folder, Action<bool, string> assert)
+    {
+        var (store, ids) = Seed(folder, "margin", [Angle(double.Acos(.351)), Angle(-double.Acos(.349)), Angle(0)]);
+        var a = store.CreatePersonWithFaces("A", [ids[0]]);
+        var b = store.CreatePersonWithFaces("B", [ids[1]]);
+        CatalogOccurrenceSummary Face() => store.ListOccurrences(new()).Single(row => row.FaceOccurrenceId == ids[2]);
+        assert(store.GroupPeople(Policy) is { Ambiguous: 1, Created: 0 } && Face().AutomaticStatus == AutomaticFaceStatus.Ambiguous,
+            "The best score clears admission but a competitor below admission still contributes to the margin.");
+        assert(store.GroupPeople(Policy).Transactions == 0, "Identical ambiguity evidence results in no write.");
+        store.AssociateFaces(b, [ids[2]]);
+        store.Dissociate(Face().AssociationId!.Value);
+        assert(Face().AutomaticStatus == AutomaticFaceStatus.HistoricalAmbiguity,
+            "A manual decision followed by dissociation cannot resurrect an old ambiguity.");
+        assert(store.GroupPeople(Policy) is { Associated: 1, Fragile: 1 } && Face().PersonId == a &&
+            Face().AssociationSimilarity is > .3509 and < .3511 && !Face().IsHumanConfirmed,
+            "A human rejection excludes the competitor; the link exposes a cosine without claiming confirmation.");
+        assert(store.GroupPeople(Policy with { MinimumCandidateMargin = .001 }) is { Review: 1, Transactions: 0 },
+            "A changed policy does not redistribute an existing automatic assignment.");
+
+        var (edges, edgeFaces) = Seed(folder, "margin-edge", [Angle(double.Acos(.351)), Angle(-double.Acos(.349)), Angle(0)]);
+        edges.CreatePersonWithFaces(null, [edgeFaces[0]]);
+        edges.CreatePersonWithFaces(null, [edgeFaces[1]]);
+        var snapshot = edges.ReadFaceSimilaritySnapshot(Contract.Identity);
+        var best = snapshot.Search(edgeFaces[2], 2)[0].Similarity;
+        var runnerUp = snapshot.Search(edgeFaces[2], 2)[1].Similarity;
+        assert(edges.GroupPeople(Policy with { AdmissionThreshold = best, MinimumCandidateMargin = double.BitIncrement(best - runnerUp) })
+            is { Ambiguous: 1 }, "An increment above the actual margin remains ambiguous.");
+        assert(edges.GroupPeople(Policy with { AdmissionThreshold = best, MinimumCandidateMargin = best - runnerUp })
+            is { Associated: 1 }, "Exact positive margin and admission boundaries are inclusive.");
+
+        var (historic, historicFaces) = Seed(folder, "ambiguity-invalidation", [Angle(0), Angle(0), Angle(0)]);
+        var old = historic.CreatePersonWithFaces(null, [historicFaces[0]]);
+        historic.CreatePersonWithFaces(null, [historicFaces[1]]);
+        CatalogOccurrenceSummary Pending() => historic.ListOccurrences(new()).Single(row => row.FaceOccurrenceId == historicFaces[2]);
+        assert(historic.GroupPeople(Policy with { MinimumCandidateMargin = 0 }) is { Ambiguous: 1 },
+            "An exact tie is ambiguous even at zero margin.");
+        historic.MergePeople(historic.PreviewPersonMerge(old, historic.CreatePerson()), new(), default);
+        assert(Pending().AutomaticStatus == AutomaticFaceStatus.HistoricalAmbiguity &&
+            historic.GroupPeople(Policy) is { Ambiguous: 1 } && Pending().AutomaticStatus == AutomaticFaceStatus.Ambiguous,
+            "Changing a candidate's owner retires the old evaluation until the next campaign.");
+        historic.InvalidateRecognitionProcessing(historic.FindRecognitionProvider(Contract.Identity)!.RecognitionProviderId, 1);
+        assert(Pending().AutomaticStatus == AutomaticFaceStatus.HistoricalAmbiguity,
+            "Provider generation invalidation makes the ambiguity historical.");
+    }
+
+    /// <summary>Checks indirect reference loss and technical recovery of a founding anchor.</summary>
+    private static void CheckDependenciesAndReconciliation(string folder, Action<bool, string> assert)
+    {
+        float[][] vectors = [Angle(0), Angle(.1), Angle(.44), Angle(.87), Angle(1.35)];
+        var (store, ids) = Seed(folder, "dependency", vectors);
+        var a = store.CreatePersonWithFaces(null, [ids[0], ids[1]]);
+        using (var db = Connect(store.Path)) RemoveRepresentation(db, ids[4]);
+        assert(store.GroupPeople(Policy) is { Associated: 2, Protected: 2 },
+            "Multiple human anchors support a chain of solid references.");
+        using (var db = Connect(store.Path))
+        {
+            Execute(db, "CREATE TEMP TABLE saved_grouping_evidence AS SELECT OccurrenceId,Evidence FROM AutomaticAssociationDecision");
+            Execute(db, $"""
+                UPDATE AutomaticAssociationDecision SET Evidence=json_set(Evidence,'$.References[0].Occurrence',
+                    json((SELECT json_extract(Evidence,'$.Target') FROM saved_grouping_evidence WHERE OccurrenceId=X'{ids[3]:N}')),
+                    '$.References[0].Anchor',json('false'))
+                WHERE OccurrenceId=X'{ids[2]:N}'
+                """);
+            assert(store.GroupPeople(Policy) is { Review: 2, Transactions: 0 },
+                "Cyclic proof dependencies are rejected without recursing or changing ownership.");
+            Execute(db, """
+                UPDATE AutomaticAssociationDecision AS decision SET Evidence=(
+                    SELECT Evidence FROM saved_grouping_evidence saved WHERE saved.OccurrenceId=decision.OccurrenceId)
+                """);
+        }
+        using (var db = Connect(store.Path)) RemoveRepresentation(db, ids[2]);
+        Publish(store, ids[4], vectors[4]);
+        assert(store.GroupPeople(Policy) is { Review: 2, Created: 1, Ambiguous: 0 } &&
+            store.ListOccurrences(new()).Single(row => row.FaceOccurrenceId == ids[4]).PersonId != a,
+            "A solid whose intermediate dependency disappeared cannot propagate the group.");
+        var (founders, faces) = Seed(folder, "reconcile", [Angle(0), Angle(.1), Angle(.2)]);
+        using (var db = Connect(founders.Path)) RemoveRepresentation(db, faces[2]);
+        assert(founders.GroupPeople(Policy) is { Created: 1, Associated: 1 }, "Initial founder and comparison are persisted.");
+        var provider = founders.FindRecognitionProvider(Contract.Identity)!.RecognitionProviderId;
+        founders.InvalidateRecognitionProcessing(provider, 1);
+        founders.PruneRecognitionProcessing(provider, 1000);
+        Publish(founders, faces[2], Angle(.2));
+        assert(founders.GroupPeople(Policy) is { Created: 0, Deferred: 1, PeopleWithoutReferences: 1 } &&
+            founders.ListOccurrences(new()).Single(row => row.FaceOccurrenceId == faces[2]).AutomaticStatus == AutomaticFaceStatus.ReferencesUnavailable,
+            "An absent foundation defers a new identity, with an explicit reason.");
+        Publish(founders, faces[0], Angle(0));
+        Publish(founders, faces[1], Angle(.1));
+        assert(founders.GroupPeople(Policy) is { Created: 0, Associated: 1, Review: 1 } && founders.ListPeople().Count == 1,
+            "Technical recalculation restores the founding anchor but does not silently revalidate a scored decision.");
+        assert(founders.GroupPeople(Policy).Transactions == 0 &&
+            founders.ListOccurrences(new()).Single(row => row.FaceOccurrenceId == faces[0]).AutomaticStatus == AutomaticFaceStatus.Founder,
+            "Reconciliation is stable on replay and the projection recognizes recovered founders.");
+    }
+
+    /// <summary>Deletes one fixture embedding while preserving the original face and its historical links.</summary>
+    private static void RemoveRepresentation(Microsoft.Data.Sqlite.SqliteConnection db, Guid id) =>
+        Execute(db, $"DELETE FROM RecognitionProcessing WHERE FaceOccurrenceId=X'{id:N}'");
+
+    /// <summary>Publishes a replacement under the live occurrence and provider contract.</summary>
+    private static void Publish(CatalogStore store, Guid face, float[] vector)
+    {
+        var row = store.ListOccurrences(new()).Single(item => item.FaceOccurrenceId == face);
+        var provider = store.FindRecognitionProvider(Contract.Identity)!.RecognitionProviderId;
+        store.PublishRecognitionPhoto(store.ReadRecognitionPhoto(provider, row.PhotographId), [new(face, vector)]);
+    }
+
+    /// <summary>Exercises redirected rejections, explicit positive precedence and v10 undo dependencies.</summary>
+    private static void CheckHumanConflicts(string folder, Action<bool, string> assert)
+    {
+        var (store, ids) = Seed(folder, "human", [Angle(0), Angle(0), Angle(0)]);
+        var a = store.CreatePersonWithFaces(null, [ids[0]]);
+        var b = store.CreatePersonWithFaces(null, [ids[1]]);
+        CatalogOccurrenceSummary Face() => store.ListOccurrences(new()).Single(row => row.FaceOccurrenceId == ids[0]);
+        store.Dissociate(Face().AssociationId!.Value);
+        store.AssociateFaces(a, [ids[0]]);
+        assert(Face() is { IsHumanConfirmed: true, HasHumanConflict: false }, "An explicit new positive decision overrides the same-pair veto for the active link.");
+        store.ReassignMany(b, [Face().AssociationId!.Value]);
+        var operation = store.MergePeople(store.PreviewPersonMerge(a, b), new(), default);
+        assert(Face().HasHumanConflict, "A merge exposes a redirected veto without erasing either human decision.");
+        store.UndoPersonMerge(operation);
+        assert(Face() is { HasHumanConflict: false } && Face().PersonId == b && store.ResolvePersonId(a) == a,
+            "Undo reverses the contradiction without losing the source veto.");
+        var reversed = store.MergePeople(store.PreviewPersonMerge(b, a), new(), default);
+        assert(Face().HasHumanConflict && Face().PersonId == a, "Keeping the rejecting identity also exposes the contradiction.");
+        store.UndoPersonMerge(reversed);
+        assert(!Face().HasHumanConflict && Face().PersonId == b, "Reversing the merge restores the previous human decision.");
+        operation = store.MergePeople(store.PreviewPersonMerge(a, b), new(), default);
+        assert(Face().HasHumanConflict && Face().PersonId == b &&
+            store.GroupPeople(Policy) is { HumanConflicts: 1, Associated: 1 },
+            "The redirected veto is surfaced; the conflicting human link is never reassigned by the campaign.");
+        Reject<InvalidOperationException>(() => store.UndoPersonMerge(operation));
+        store.Dissociate(store.ListOccurrences(new()).Single(row => row.FaceOccurrenceId == ids[2]).AssociationId!.Value);
+        operation = store.MergePeople(store.PreviewPersonMerge(b, store.CreatePerson()), new(), default);
+        store.UndoPersonMerge(operation);
+        assert(Face().HasHumanConflict && Face().PersonId == b, "Undo preserves prior redirects and their human contradictions.");
+
+        var (automatic, faces) = Seed(folder, "automatic-undo", [Angle(0), Angle(.1), Angle(2), Angle(3)]);
+        using (var db = Connect(automatic.Path)) RemoveRepresentation(db, faces[3]);
+        automatic.GroupPeople(Policy);
+        var rows = automatic.ListOccurrences(new()).ToDictionary(row => row.FaceOccurrenceId);
+        var source = rows[faces[0]].PersonId!.Value;
+        var target = rows[faces[2]].PersonId!.Value;
+        var merge = automatic.MergePeople(automatic.PreviewPersonMerge(source, target), new(), default);
+        automatic.UndoPersonMerge(merge);
+        assert(automatic.ListOccurrences(new()).Single(row => row.FaceOccurrenceId == faces[1]) is
+            { AutomaticStatus: AutomaticFaceStatus.Solid, AssociationSimilarity: > .99 } restored && restored.PersonId == source,
+            "A v10 undo restores ownership and reuses the immutable original proof.");
+        merge = automatic.MergePeople(automatic.PreviewPersonMerge(source, target), new(), default);
+        automatic.AssociateFaces(target, [faces[3]]);
+        automatic.Dissociate(automatic.ListOccurrences(new()).Single(row => row.FaceOccurrenceId == faces[3]).AssociationId!.Value);
+        Reject<InvalidOperationException>(() => automatic.UndoPersonMerge(merge));
+        assert(automatic.ResolvePersonId(source) == target,
+            "A newly rejected pair blocks undo even after the visible relationships return to their post-merge state.");
+    }
+
+    /// <summary>Checks cancellation and epoch fencing when a human decision intervenes.</summary>
+    private static void CheckCampaignEdits(string folder, Action<bool, string> assert)
+    {
+        var (store, ids) = Seed(folder, "campaign-edit", [Angle(0), Angle(.1)]);
+        using var cancel = new CancellationTokenSource();
+        assert(store.GroupPeople(Policy, cancel.Token, cancel.Cancel) is { Cancelled: true, Transactions: 0 } && store.ListPeople().Count == 0,
+            "Cancellation before publication leaves the current photograph untouched.");
+        var human = store.CreatePerson();
+        assert(store.GroupPeople(Policy, default, () => store.AssociateFaces(human, [ids[0]])) is { Conflicts: 1, Transactions: 0 } &&
+            store.GroupPeople(Policy) is { Protected: 1, Associated: 1, Created: 0 },
+            "A concurrent human attachment fences the old scoring and survives the retry.");
+        var (intervention, more) = Seed(folder, "intervention", [Angle(0), Angle(.1), Angle(.2)]);
+        using (var db = Connect(intervention.Path)) RemoveRepresentation(db, more[2]);
+        intervention.GroupPeople(Policy);
+        var selected = intervention.ListOccurrences(new()).Single(row => row.FaceOccurrenceId == more[1]);
+        Publish(intervention, more[2], Angle(.2));
+        assert(intervention.GroupPeople(Policy, default, () => intervention.ConfirmAutomaticFaces([selected])) is { Conflicts: 1 } &&
+            intervention.ListOccurrences(new()).Single(row => row.FaceOccurrenceId == more[1]).IsHumanConfirmed,
+            "Confirmation during a campaign fences publication.");
+        var newOwner = intervention.CreatePerson();
+        assert(intervention.GroupPeople(Policy, default, () => intervention.ReassignMany(newOwner, [selected.AssociationId!.Value]))
+            is { Conflicts: 1 } &&
+            intervention.ListOccurrences(new()).Single(row => row.FaceOccurrenceId == more[1]).PersonId == newOwner,
+            "Reassignment during a campaign fences publication.");
+    }
+
+    /// <summary>Publishes multiple occurrences in one native SQLite transaction for their photograph.</summary>
+    private static void CheckPhotoAtomicity(string folder, Action<bool, string> assert)
+    {
+        var (store, existing) = Seed(folder, "photo-atomic", [Angle(0)]);
+        using (var db = Connect(store.Path))
+        {
+            Execute(db, """
+                UPDATE Detection SET OccurrenceCount=2;
+                INSERT INTO FaceOccurrence(FaceOccurrenceId,DetectionId,PhotographId,SortOrder,X,Y,Width,Height,Confidence)
+                SELECT randomblob(16),DetectionId,PhotographId,1,0.2,0.2,0.5,0.5,0.8 FROM Detection
+                """);
+        }
+        Publish(store, store.ListOccurrences(new()).Single(face => face.FaceOccurrenceId != existing[0]).FaceOccurrenceId, Angle(.1));
+        assert(store.GroupPeople(Policy) is { Created: 1, Associated: 1, Transactions: 1 },
+            "Two decisions for one photo are committed as one unit.");
+
+    }
+
+    /// <summary>Builds a unit vector at a controlled angle for boundary tests.</summary>
+    private static float[] Angle(double radians) => Axis((float)double.Cos(radians), (float)double.Sin(radians));
 
     /// <summary>Seeds one ordered synthetic vector per photograph using the normal publication API.</summary>
     internal static (CatalogStore Store, Guid[] Faces) Seed(string folder, string name, IReadOnlyList<float[]> vectors)
@@ -139,9 +347,9 @@ internal static class PersonGroupingTests
         var (store, faces) = Seed(folder, "historical", [Axis(1, 0), Axis(0, 1)]);
         var source = store.CreatePersonWithFaces(null, [faces[0]]);
         var target = store.CreatePersonWithFaces("Identité historique", [faces[1]]);
-        Guid undo = store.MergePeople(store.PreviewPersonMerge(source, target), new(), default);
+        Guid undo = store.MergePeople(store.PreviewPersonMerge(source, target), new(), default, includeGrouping: false);
         Guid otherSource = store.CreatePerson(), otherTarget = store.CreatePerson();
-        Guid blocked = store.MergePeople(store.PreviewPersonMerge(otherSource, otherTarget), new(), default);
+        Guid blocked = store.MergePeople(store.PreviewPersonMerge(otherSource, otherTarget), new(), default, includeGrouping: false);
         store.AddPersonName(otherTarget, "Après la fusion", primary: true);
         using (var db = Connect(store.Path)) RestoreV9PersonTables(db);
         var upgraded = CatalogStore.Open(store.Path);

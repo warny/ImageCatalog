@@ -225,6 +225,7 @@ public sealed partial class CatalogStore : IPersonAssociationReader, IPersonAsso
                     ConfirmedUtc,CreatedUtc,ModifiedUtc,ConfirmedContentVersion)
                 VALUES($id,$person,$photo,$face,0,$stamp,$stamp,$stamp,$version)
                 """, ("$id", id), ("$person", person), ("$photo", photo), ("$face", face), ("$stamp", now), ("$version", contentVersion));
+            if (face is not null) RetireGroupingAmbiguity(db, tx, Id(face));
             RefreshSearch(db, tx, association.PhotographId);
             return true;
         }, _ => new(CatalogPeopleChangeKind.Association, [association.PersonId], [association.PhotographId],
@@ -284,7 +285,8 @@ public sealed partial class CatalogStore : IPersonAssociationReader, IPersonAsso
             Execute(db, tx, """
                 INSERT INTO GroupingRejection(FaceOccurrenceId,PersonId,CreatedUtc)
                 SELECT FaceOccurrenceId,PersonId,$now FROM PersonAssociation
-                WHERE PersonAssociationId=$id AND FaceOccurrenceId IS NOT NULL ON CONFLICT DO NOTHING
+                WHERE PersonAssociationId=$id AND FaceOccurrenceId IS NOT NULL
+                ON CONFLICT(FaceOccurrenceId,PersonId) DO UPDATE SET CreatedUtc=excluded.CreatedUtc
                 """, ("$id", key), ("$now", Now()));
             Execute(db, tx, """
                 UPDATE Person SET RepresentativeFaceOccurrenceId=NULL,ModifiedUtc=$now
@@ -292,7 +294,7 @@ public sealed partial class CatalogStore : IPersonAssociationReader, IPersonAsso
                     (SELECT PersonId,FaceOccurrenceId FROM PersonAssociation WHERE PersonAssociationId=$id)
                 """, ("$now", Now()), ("$id", key));
             if (to is { } target)
-                Execute(db, tx, "UPDATE PersonAssociation SET PersonId=$person,ConfirmedUtc=coalesce(ConfirmedUtc,$now),ModifiedUtc=$now WHERE PersonAssociationId=$id",
+                Execute(db, tx, "UPDATE PersonAssociation SET PersonId=$person,ConfirmedUtc=$now,ModifiedUtc=$now WHERE PersonAssociationId=$id",
                     ("$person", Bytes(target)), ("$now", Now()), ("$id", key));
             else Execute(db, tx, "DELETE FROM PersonAssociation WHERE PersonAssociationId=$id", ("$id", key));
             affected.Add(Id(photo));

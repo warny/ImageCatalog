@@ -7,7 +7,7 @@ namespace ImageCatalog.Index;
 public sealed record PersonGroupingPolicy(string ProviderIdentity, double AdmissionThreshold = .35,
     double ReliableReferenceThreshold = .40, double MinimumCandidateMargin = .02)
 {
-    public const int AlgorithmVersion = 1;
+    public const int AlgorithmVersion = 2;
 
     /// <summary>Loads the user-selected JSON configuration without accepting misspelled fields.</summary>
     public static PersonGroupingPolicy Load(string path)
@@ -43,4 +43,5 @@ public sealed record PersonGroupingPolicy(string ProviderIdentity, double Admiss
 public sealed record PersonGroupingReport(PersonGroupingPolicy Policy, int Created, int Associated, int Fragile,
     int Ambiguous, int Protected, int Unchanged, int Review, int Unavailable, int Conflicts, int Invalidated,
     long Transactions, double SnapshotMilliseconds, double DecisionMilliseconds, double PublicationMilliseconds,
-    bool Cancelled = false);
+    bool Cancelled = false, int HumanConflicts = 0, int PeopleWithoutReferences = 0, int Deferred = 0,
+    double ReferenceValidationMilliseconds = 0);

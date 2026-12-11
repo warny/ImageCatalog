@@ -36,7 +36,11 @@ public sealed partial class CatalogStore
     }
 
     /// <summary>Revalidates the preview and commits an explicit merge with its exact undo snapshot.</summary>
-    public Guid MergePeople(PersonMergePreview preview, PersonMergeDecisions decision, CancellationToken token) => WritePeople((db, tx) =>
+    public Guid MergePeople(PersonMergePreview preview, PersonMergeDecisions decision, CancellationToken token) =>
+        MergePeople(preview, decision, token, includeGrouping: true);
+
+    /// <summary>Allows historical integration fixtures to produce an exact legacy journal.</summary>
+    internal Guid MergePeople(PersonMergePreview preview, PersonMergeDecisions decision, CancellationToken token, bool includeGrouping) => WritePeople((db, tx) =>
     {
         token.ThrowIfCancellationRequested();
         if (preview.CatalogId != CatalogId || preview.CatalogPrefix != CatalogPrefix) throw StaleObservation();
@@ -44,7 +48,7 @@ public sealed partial class CatalogStore
         var target = preview.Target.PersonId;
         var checkedPreview = DescribeMerge(db, tx, source, target);
         if (checkedPreview.Reference != preview.Reference) throw StaleObservation();
-        var before = CaptureRelationship(db, tx, source, target);
+        var before = CaptureRelationship(db, tx, source, target, includeGrouping);
         string? birth = Decide(checkedPreview.Source.BirthDate, checkedPreview.Target.BirthDate, decision.BirthDate);
         string? notes = Decide(checkedPreview.Source.Notes, checkedPreview.Target.Notes, decision.Notes, combine: true);
         var sourcePortrait = checkedPreview.Source.RepresentativeFaceOccurrenceId;
@@ -140,9 +144,10 @@ public sealed partial class CatalogStore
             if (!row.Read()) throw new InvalidOperationException("Fusion réversible introuvable.");
             source = Id((byte[])row[0]); target = Id((byte[])row[1]); json = row.GetString(2); expected = (byte[])row[3];
         }
-        if (!expected.AsSpan().SequenceEqual(Fingerprint(CaptureRelationship(db, tx, source, target))))
-            throw new InvalidOperationException("La fusion a été suivie de modifications. Corrigez les associations par scission ou réaffectation.");
         var before = JsonSerializer.Deserialize<RelationshipSnapshot>(json) ?? throw new InvalidDataException("Journal de fusion invalide.");
+        if (before.Grouping is { Version: not 1 }) throw new InvalidDataException("Version de journal de regroupement inconnue.");
+        if (!expected.AsSpan().SequenceEqual(Fingerprint(CaptureRelationship(db, tx, source, target, before.Grouping is not null))))
+            throw new InvalidOperationException("La fusion a été suivie de modifications. Corrigez les associations par scission ou réaffectation.");
         var from = Bytes(source);
         var to = Bytes(target);
         Execute(db, tx, "UPDATE Person SET RepresentativeFaceOccurrenceId=NULL WHERE PersonId IN ($from,$to)", ("$from", from), ("$to", to));

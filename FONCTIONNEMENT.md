@@ -1512,5 +1512,16 @@ l’observation par une époque SQLite transactionnelle avant de publier une
 photo. Une personne peut être créée avec un visage fondateur sans nom ni
 score. Les liens fragiles sont visibles dans l’espace Personnes et ne
 deviennent pas des références. Une ambiguïté reste sans attribution.
-La CLI et WPF lancent le même moteur avec les mêmes seuils.
+La marge tient compte des concurrents sous le seuil d’admission. Les
+dépendances des preuves sont validées par campagne avec mémoïsation.
+Après recalcul compatible, un fondateur peut de nouveau servir d’ancrage.
+Faute d’ancrage compatible, une attribution peut être différée. Un veto
+redirigé par une fusion peut contredire une confirmation humaine. Le
+lien est conservé et le conflit signalé. Les nouveaux journaux incluent
+les rejets et preuves concernés dans leur empreinte.
+
+La CLI et WPF lancent le même moteur avec les mêmes seuils. L’annuaire
+indique la dernière évaluation persistée et sa fraîcheur directe. Il
+affiche séparément la confiance de détection, le cosinus brut et la
+confirmation humaine.
 Voir la [migration, la politique et le protocole de validation](docs/catalogue-sqlite.md#regroupement-incrémental-r4b).

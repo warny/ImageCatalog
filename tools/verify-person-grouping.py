@@ -34,11 +34,32 @@ def compare(catalog, labels):
         if db.execute("SELECT count(*) FROM StorageRoot").fetchone()[0] != 1:
             raise ValueError("Annotations require exactly one storage root.")
         rows = db.execute("""
-            SELECT p.RelativePath,o.SortOrder,a.PersonId,g.ReviewStatus,ambiguity.FaceOccurrenceId IS NOT NULL
+            SELECT p.RelativePath,o.SortOrder,a.PersonId,g.ReviewStatus,
+                CASE WHEN json_extract(ambiguity.Evidence,'$.Reason')='UnavailableReferences' THEN 2
+                     WHEN ambiguity.FaceOccurrenceId IS NOT NULL THEN 1 ELSE 0 END
             FROM Photograph p JOIN FaceOccurrence o ON o.DetectionId=p.CurrentDetectionId AND o.PhotographId=p.PhotographId
             LEFT JOIN PersonAssociation a USING(FaceOccurrenceId)
             LEFT JOIN GroupingAssociationReview g USING(PersonAssociationId)
             LEFT JOIN GroupingAmbiguity ambiguity ON ambiguity.FaceOccurrenceId=o.FaceOccurrenceId AND a.PersonAssociationId IS NULL
+                AND json_extract(ambiguity.Policy,'$.Version')=2 AND json_extract(ambiguity.Evidence,'$.Retired') IS NULL
+                AND EXISTS(SELECT 1 FROM RecognitionProcessing r JOIN RecognitionProvider rp USING(RecognitionProviderId)
+                    WHERE r.FaceOccurrenceId=o.FaceOccurrenceId AND r.RecognitionProviderId=ambiguity.RecognitionProviderId
+                        AND r.State=1 AND r.Representation IS NOT NULL AND r.ContentVersion=p.ContentVersion
+                        AND r.EffectiveOrientation=coalesce(p.Orientation,1)
+                        AND rp.PurgeGeneration=json_extract(ambiguity.Evidence,'$.Generation')
+                        AND lower(hex(r.RecognitionProcessingVersionId))=replace(json_extract(ambiguity.Evidence,'$.Target.ProcessingVersionId'),'-',''))
+                AND NOT EXISTS(SELECT 1 FROM GroupingRejection rejection WHERE rejection.FaceOccurrenceId=o.FaceOccurrenceId
+                    AND rejection.CreatedUtc>ambiguity.EvaluatedUtc)
+                AND NOT EXISTS(SELECT 1 FROM json_each(ambiguity.Evidence,'$.References') reference
+                    WHERE NOT EXISTS(SELECT 1 FROM PersonAssociation candidate
+                        JOIN RecognitionProcessing r USING(FaceOccurrenceId) JOIN FaceOccurrence f USING(FaceOccurrenceId)
+                        JOIN Photograph photo ON photo.PhotographId=f.PhotographId
+                        WHERE lower(hex(candidate.FaceOccurrenceId))=replace(json_extract(reference.value,'$.Occurrence.FaceOccurrenceId'),'-','')
+                            AND lower(hex(candidate.PersonId))=replace(json_extract(reference.value,'$.Person'),'-','')
+                            AND r.RecognitionProviderId=ambiguity.RecognitionProviderId AND r.State=1 AND r.Representation IS NOT NULL
+                            AND lower(hex(r.RecognitionProcessingVersionId))=replace(json_extract(reference.value,'$.Occurrence.ProcessingVersionId'),'-','')
+                            AND r.ContentVersion=photo.ContentVersion AND r.EffectiveOrientation=coalesce(photo.Orientation,1)
+                            AND photo.CurrentDetectionId=f.DetectionId AND photo.ContentVerificationPending=0 AND photo.Availability=0 AND f.IsIgnored=0))
             WHERE o.IsIgnored=0 AND p.ContentVerificationPending=0 AND p.Availability=0
             """)
         found = {}
@@ -74,7 +95,8 @@ def compare(catalog, labels):
                 correct_pairs=correct, false_splits=split, false_merges=incorrect,
                 correct_separations=true_separate, unassigned_pairs=unassigned_pairs,
                 unassigned_occurrences=sum(owner is None for owner, _, _ in found.values()),
-                ambiguous=sum(bool(ambiguous) for _, _, ambiguous in found.values()),
+                ambiguous=sum(status == 1 for _, _, status in found.values()),
+                references_unavailable=sum(status == 2 for _, _, status in found.values()),
                 fragile=sum(status == 3 for _, status, _ in found.values()),
                 review=sum(status == 4 for _, status, _ in found.values()))
 

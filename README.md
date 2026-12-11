@@ -314,5 +314,6 @@ dotnet run --project ImageCatalog.Cli -c Release -- --catalog photos.imc --group
 
 Dans WPF, **Personnes → Traitements → Regrouper les personnes** utilise
 le même fichier. Les ambiguïtés et les liens automatiques fragiles
-sont indiqués dans la galerie de visages. Le regroupement utilise les
-représentations existantes. [Politique et garanties](docs/catalogue-sqlite.md#regroupement-incrémental-r4b)
+sont indiqués dans la galerie de visages. La confiance de détection,
+le cosinus brut et la validation humaine sont affichés séparément. Le
+regroupement utilise les représentations existantes. [Politique et garanties](docs/catalogue-sqlite.md#regroupement-incrémental-r4b)

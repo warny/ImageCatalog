@@ -566,7 +566,7 @@ public partial class PeopleWindow : Window
         var result = await Task.Run(() => workspace.Store.GroupPeople(PersonGroupingPolicy.Load(dialog.FileName), token), token);
         if (token.IsCancellationRequested) return;
         await ReloadAsync();
-        Status.Text = $"{result.Created} personnes créées · {result.Associated} visages associés · {result.Fragile} fragiles · {result.Ambiguous} ambigus · {result.Review} à réexaminer · {result.Conflicts} conflits";
+        Status.Text = $"{result.Created} personnes créées · {result.Associated} visages associés · {result.Fragile} fragiles · {result.Ambiguous} ambigus · {result.Review} à réexaminer · {result.Conflicts} conflits de publication · {result.HumanConflicts} décisions humaines contradictoires · {result.PeopleWithoutReferences} personnes sans référence · {result.Deferred} attributions différées";
     }
 
     private bool CanEdit(string operation)
