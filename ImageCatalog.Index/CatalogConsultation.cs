@@ -183,6 +183,15 @@ public sealed partial class CatalogStore : ICatalogPeopleReader
         const string reviewQueue = "Photograph p CROSS JOIN FaceOccurrence o ON o.DetectionId=p.CurrentDetectionId AND o.PhotographId=p.PhotographId";
         string from = queue ? reviewQueue : ordinary;
         string order = queue ? "p.PhotographRowId,o.SortOrder" : "p.PhotographRowId,d.CreatedUtc,o.DetectionId,o.SortOrder";
+        const string captureDate = "CASE WHEN substr(p.CaptureDate,1,10)=date(p.CaptureDate,'+0 days') THEN julianday(p.CaptureDate) END";
+        order = query.Sort switch
+        {
+            OccurrenceSort.Chronological => $"(({captureDate}) IS NULL),({captureDate})," + order,
+            OccurrenceSort.Review => "(CASE WHEN HumanConflict=1 THEN 0 WHEN AutomaticStatus=4 THEN 1 WHEN AutomaticStatus=3 THEN 2 " +
+                "WHEN AutomaticStatus IN (5,6,7) THEN 3 WHEN AutomaticStatus=2 THEN 4 WHEN AutomaticStatus=1 THEN 5 ELSE 6 END)," + order,
+            _ => order
+        };
+        if (query.FocusedOccurrence.HasValue) order = "(o.FaceOccurrenceId IS NOT $focus)," + order;
         using var cmd = Command(db, tx, $"""
             SELECT o.FaceOccurrenceId,o.PhotographId,o.DetectionId,o.XmpOccurrenceId,p.CurrentDetectionId IS o.DetectionId,
                    o.IsIgnored,a.PersonId,b.FaceOccurrenceId IS NOT NULL,o.X,o.Y,o.Width,o.Height,o.Confidence,
@@ -194,9 +203,11 @@ public sealed partial class CatalogStore : ICatalogPeopleReader
                    CASE WHEN g.ReviewStatus=4 AND ({CompatibleFounder}) THEN 1
                      ELSE coalesce(g.ReviewStatus, CASE WHEN ambiguity.FaceOccurrenceId IS NULL THEN 0
                         WHEN NOT ({CurrentAmbiguityEvidence}) THEN 6
-                        WHEN json_extract(ambiguity.Evidence,'$.Reason')='UnavailableReferences' THEN 7 ELSE 5 END) END,
-                   decision.Similarity, a.ConfirmedUtc IS NOT NULL, coalesce(a.Origin<>2,0), ({HumanGroupingConflict})
+                        WHEN json_extract(ambiguity.Evidence,'$.Reason')='UnavailableReferences' THEN 7 ELSE 5 END) END AS AutomaticStatus,
+                   decision.Similarity, a.ConfirmedUtc IS NOT NULL, coalesce(a.Origin<>2,0), ({HumanGroupingConflict}) AS HumanConflict,
+                   {ValidationSourceColumns}
             FROM {from} JOIN Detection d ON d.DetectionId=o.DetectionId
+            JOIN StorageRoot r ON r.StorageRootId=p.StorageRootId
             LEFT JOIN PersonAssociation a ON a.FaceOccurrenceId=o.FaceOccurrenceId
             LEFT JOIN GroupingAssociationReview g ON g.PersonAssociationId=a.PersonAssociationId
             LEFT JOIN AutomaticAssociationDecision decision ON decision.PersonAssociationId=a.PersonAssociationId
@@ -205,7 +216,7 @@ public sealed partial class CatalogStore : ICatalogPeopleReader
             LEFT JOIN ApplicablePersonAssociation applicable ON applicable.PersonAssociationId=a.PersonAssociationId
             LEFT JOIN PersonName n ON n.PersonId=a.PersonId AND n.IsPrimary=1
             WHERE ($photo IS NULL OR o.PhotographId=$photo) AND ($person IS NULL OR a.PersonId=$person)
-            AND ($current IS NULL OR (p.CurrentDetectionId IS o.DetectionId)=$current)
+            AND ($current IS NULL OR (p.CurrentDetectionId IS o.DetectionId)=$current OR o.FaceOccurrenceId=$focus)
             AND ($anonymous IS NULL OR (a.PersonId IS NULL)=$anonymous)
             AND ($ignored IS NULL OR o.IsIgnored=$ignored)
             AND ($pending IS NULL OR p.ContentVerificationPending=$pending)
@@ -218,7 +229,8 @@ public sealed partial class CatalogStore : ICatalogPeopleReader
                 ("$person", query.PersonId is { } person ? Bytes(person) : null), ("$current", Flag(query.Current)),
                 ("$anonymous", Flag(query.Anonymous)), ("$ignored", Flag(query.Ignored)), ("$pending", Flag(query.VerificationPending)),
                 ("$root", query.StorageRootId is { } root ? Bytes(root) : null), ("$file", query.FileName), ("$from", query.FromDate), ("$to", query.ToDate),
-                ("$limit", query.Limit), ("$offset", query.Offset), ("$version", PortraitVersion)]);
+                ("$limit", query.Limit), ("$offset", query.Offset), ("$version", PortraitVersion),
+                ("$focus", query.FocusedOccurrence is { } focus ? Bytes(focus) : null)]);
         using var rows = cmd.ExecuteReader();
         var result = new List<CatalogOccurrenceSummary>();
         while (rows.Read())
@@ -231,10 +243,38 @@ public sealed partial class CatalogStore : ICatalogPeopleReader
                 new(rows.GetFloat(8), rows.GetFloat(9), rows.GetFloat(10), rows.GetFloat(11)), rows.GetFloat(12),
                 (PortraitAvailability)rows.GetInt32(13), OptionalId(rows, 14), rows.GetString(15), expectation, Text(rows, 19), rows.GetBoolean(20), rows.GetInt64(17)) { AutomaticStatus = (AutomaticFaceStatus)rows.GetInt32(21),
                 AssociationSimilarity = rows.IsDBNull(22) ? null : rows.GetDouble(22), IsHumanConfirmed = rows.GetBoolean(23),
-                IsHumanAssociation = rows.GetBoolean(24), HasHumanConflict = rows.GetBoolean(25) });
+                IsHumanAssociation = rows.GetBoolean(24), HasHumanConflict = rows.GetBoolean(25), ValidationSource = ReadValidationSource(rows, 26) });
         }
         return result;
     }
+
+    private const string ValidationSourceColumns = """
+        p.PhotographId,d.DetectionId,r.RootPath,p.RelativePath,p.ContentVersion,p.FileLength,p.LastWriteUtc,
+        coalesce(p.Orientation,1),d.Width,d.Height,
+        p.CurrentDetectionId IS d.DetectionId AND p.ContentVerificationPending=0 AND p.Availability=0
+            AND d.SourceLength=p.FileLength AND d.SourceLastWriteUtc=p.LastWriteUtc,
+        p.Availability
+        """;
+
+    /// <summary>Revalidates the source of a realized tile after asynchronous pixel acquisition.</summary>
+    public FaceValidationSource? ReadFaceValidationSource(Guid occurrence)
+    {
+        using var db = Connect(readOnly: true);
+        using var command = Command(db, null, $"""
+            SELECT {ValidationSourceColumns}
+            FROM FaceOccurrence o JOIN Photograph p USING(PhotographId)
+            JOIN Detection d ON d.DetectionId=o.DetectionId
+            JOIN StorageRoot r ON r.StorageRootId=p.StorageRootId WHERE o.FaceOccurrenceId=$face
+            """, [("$face", Bytes(occurrence))]);
+        using var rows = command.ExecuteReader();
+        return rows.Read() ? ReadValidationSource(rows, 0) : null;
+    }
+
+    /// <summary>Copies source metadata without reading original pixels or portrait BLOBs.</summary>
+    private static FaceValidationSource ReadValidationSource(SqliteDataReader row, int i) =>
+        new(Id((byte[])row[i]), Id((byte[])row[i+1]), System.IO.Path.Combine(row.GetString(i+2), row.GetString(i+3)),
+            row.GetInt64(i+4), new(row.GetInt64(i+5), row.GetInt64(i+6)), row.GetInt32(i+7), row.GetInt32(i+8),
+            row.GetInt32(i+9), row.GetBoolean(i+10), (PhotographAvailability)row.GetInt32(i+11));
 
     /// <inheritdoc />
     public IReadOnlyList<IndexedPhotograph> PersonPhotographs(Guid personId, long afterRowId = 0, int limit = 100) =>

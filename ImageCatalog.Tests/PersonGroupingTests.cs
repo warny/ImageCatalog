@@ -101,6 +101,7 @@ internal static class PersonGroupingTests
         CheckComposedHumanConflicts(work, assert);
         CheckUnavailablePeople(work, assert);
         CheckScopedGrouping(work, assert);
+        CheckValidationProjections(work, assert);
         CheckCampaignEdits(work, assert);
         CheckPhotoAtomicity(work, assert);
         CheckHistoricalMerge(work, assert);
@@ -436,6 +437,43 @@ internal static class PersonGroupingTests
             progress.Values.Last() is { Examined: 1, Total: 1 } &&
             store.GroupPeople(Policy, targets, null).Transactions == 0,
             "Scoped grouping uses catalog-wide anchors, leaves unselected photos untouched and replays without writes.");
+    }
+
+    /// <summary>Checks SQL sorting, original provenance and precise focus before pagination.</summary>
+    private static void CheckValidationProjections(string folder, Action<bool, string> assert)
+    {
+        var (store, ids) = Seed(folder, "validation-projection", [Angle(0), Axis(.375f, .927f), Angle(.1)]);
+        store.GroupPeople(Policy);
+        var rows = store.ListOccurrences(new()).ToDictionary(row => row.FaceOccurrenceId);
+        using (var db = Connect(store.Path))
+        {
+            Execute(db, $"UPDATE Photograph SET CaptureDate='2024-01-03T08:30:00' WHERE PhotographId=X'{rows[ids[0]].PhotographId:N}'");
+            Execute(db, $"UPDATE Photograph SET CaptureDate='2023-02-01T10:00:00' WHERE PhotographId=X'{rows[ids[2]].PhotographId:N}'");
+        }
+        var query = new CatalogOccurrenceQuery(PersonId: rows[ids[0]].PersonId, Limit: 1, Sort: OccurrenceSort.Chronological);
+        long writes = store.WriteCount;
+        assert(store.ListOccurrences(query).Single().FaceOccurrenceId == ids[2] &&
+            store.ListOccurrences(query with { Offset = 1 }).Single().FaceOccurrenceId == ids[0] &&
+            store.ListOccurrences(query with { Offset = 2 }).Single().FaceOccurrenceId == ids[1],
+            "Dates sort across pages before paging and missing dates come last.");
+        using (var db = Connect(store.Path))
+            Execute(db, $"UPDATE Photograph SET CaptureDate='2022-02-31T08:30:00' WHERE PhotographId=X'{rows[ids[1]].PhotographId:N}'");
+        assert(store.ListOccurrences(query with { Offset = 2 }).Single().FaceOccurrenceId == ids[1],
+            "An invalid calendar date does not displace dated occurrences.");
+        assert(store.ListOccurrences(query with { Sort = OccurrenceSort.Review }).Single().FaceOccurrenceId == ids[1],
+            "A fragile link precedes foundership regardless of insertion order or page size.");
+        var target = rows[ids[1]];
+        var source = store.ReadFaceValidationSource(target.FaceOccurrenceId);
+        assert(source == target.ValidationSource && source is { VerifiedGeometry: true, Orientation: 1 },
+            "A metadata-only read captures the same source identity and geometry as its projection.");
+        assert(store.WriteCount == writes, "Sorting and reading provenance do not write to the catalog.");
+        using (var db = Connect(store.Path))
+            Execute(db, $"UPDATE Photograph SET CurrentDetectionId=NULL WHERE PhotographId=X'{target.PhotographId:N}'");
+        var focused = store.ListOccurrences(new(PhotographId: target.PhotographId, Current: true, Limit: 1,
+            FocusedOccurrence: target.FaceOccurrenceId)).Single();
+        assert(focused.FaceOccurrenceId == target.FaceOccurrenceId && !focused.IsCurrent &&
+            focused.ValidationSource is { VerifiedGeometry: false } && source != focused.ValidationSource,
+            "The exact historical occurrence can be inspected without offering its old geometry on the current original.");
     }
 
     /// <summary>Seeds one ordered synthetic vector per photograph using the normal publication API.</summary>

@@ -65,11 +65,22 @@ public sealed record CatalogPersonSummary(Guid PersonId, string? PrimaryName, Gu
     public bool RequiresAssociationReview => FragileAssociations != 0 || AssociationsToReview != 0 || HumanConflicts != 0;
 }
 
+/// <summary>Captures the indexed original behind one face and its oriented geometry.</summary>
+public sealed record FaceValidationSource(Guid PhotographId, Guid DetectionId, string Path, long ContentVersion,
+    SourceStamp Stamp, int Orientation, int Width, int Height, bool VerifiedGeometry, PhotographAvailability Availability);
+
+/// <summary>Defines stable database ordering before occurrence pagination.</summary>
+public enum OccurrenceSort { Catalog, Chronological, Review }
+
+/// <summary>Controls the displayed representation without changing occurrence selection.</summary>
+public enum FaceValidationMode { Expanded, Faces, Photographs }
+
 /// <summary>Projects a face record with typed internal IDs and its separate portable XMP identifier.</summary>
 public sealed record CatalogOccurrenceSummary(Guid FaceOccurrenceId, Guid PhotographId, Guid DetectionId,
     string? XmpOccurrenceId, bool IsCurrent, bool IsIgnored, Guid? PersonId, bool HasPortrait,
     FaceRectangle Rectangle, float Confidence, PortraitAvailability PortraitAvailability, Guid? AssociationId = null, string? RelativePath = null, PersonAssociationExpectation? Expectation = null, string? PersonName = null, bool VerificationPending = false, long ContentVersion = 0)
 {
+    public FaceValidationSource? ValidationSource { get; init; }
     public AutomaticFaceStatus AutomaticStatus { get; init; }
     public double? AssociationSimilarity { get; init; }
     public bool IsHumanConfirmed { get; init; }
@@ -83,7 +94,8 @@ public enum AutomaticFaceStatus { None, Founder, Solid, Fragile, NeedsReview, Am
 
 /// <summary>Filters face consultation independently by lifecycle and confirmed annotations.</summary>
 public sealed record CatalogOccurrenceQuery(Guid? PhotographId = null, Guid? PersonId = null,
-    bool? Current = null, bool? Anonymous = null, bool? Ignored = null, int Offset = 0, int Limit = 100, Guid? StorageRootId = null, string? FileName = null, bool? VerificationPending = null, string? FromDate = null, string? ToDate = null);
+    bool? Current = null, bool? Anonymous = null, bool? Ignored = null, int Offset = 0, int Limit = 100, Guid? StorageRootId = null, string? FileName = null, bool? VerificationPending = null, string? FromDate = null, string? ToDate = null,
+    OccurrenceSort Sort = OccurrenceSort.Catalog, Guid? FocusedOccurrence = null);
 
 /// <summary>Describes a storage root without probing the original filesystem.</summary>
 public sealed record CatalogStorageRoot(Guid StorageRootId, string RootPath, long? LastAvailableUtc);
