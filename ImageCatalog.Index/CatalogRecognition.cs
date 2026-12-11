@@ -75,8 +75,8 @@ public sealed partial class CatalogStore
     private const string RecognitionObservationSql = """
         SELECT p.PhotographId,o.DetectionId,p.Revision,p.ContentVersion,coalesce(p.Orientation,1) AS EffectiveOrientation
         FROM FaceOccurrence o JOIN Photograph p USING(PhotographId)
-        WHERE o.FaceOccurrenceId=$face AND o.DetectionId=p.CurrentDetectionId AND p.ContentVerificationPending=0 AND p.Availability=0 AND o.IsIgnored=0
-        """;
+        WHERE o.FaceOccurrenceId=$face AND
+        """ + " " + CurrentRecognitionFace;
 
     /// <summary>Reports whether the occurrence still belongs to the expected catalog snapshot.</summary>
     private bool IsCurrentRecognition(SqliteConnection db, SqliteTransaction tx, RecognitionObservation observation) =>

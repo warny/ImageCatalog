@@ -802,3 +802,166 @@ V1c est reportée à R4a.
 
 Le script utilise le niveau ONNX Runtime Error pour sa session CPU. Ajouter
 `--warnings` pour activer le niveau Warning. Les erreurs restent visibles.
+
+## Recherche exacte R4a
+
+### Lecture et durée de vie
+
+Le schéma v9 fournit déjà la clé primaire
+`RecognitionProcessing(RecognitionProviderId, FaceOccurrenceId)`. Une
+requête paramétrée joint ce fournisseur, les occurrences et les photos,
+sans requête individuelle. Le prédicat commun de validité vérifie la
+détection courante, l’absence d’ignorance, la disponibilité et la
+continuité. La lecture exige un état Completed, un BLOB et des versions
+de contenu et d’orientation concordantes. La révision de publication et
+la génération de purge restent indépendantes de la fraîcheur.
+
+L’identité, la génération et les lignes sont lues dans une transaction
+SQLite en lecture. Le type et la taille sont contrôlés dans SQL avant de
+transférer les octets. Les BLOB copiés sont décodés explicitement en
+float32 little-endian après fermeture de la connexion. Les dimensions
+incorrectes, valeurs non finies et normes nulles sont comptées dans
+`InvalidRepresentations`. Les lignes absentes et obsolètes sont écartées
+sans figurer dans ce compteur. Les projections ordinaires ne lisent
+toujours pas les vecteurs.
+
+L’instantané est lié à un catalogue, une inscription, une identité
+technique et une génération. Chaque occurrence conserve photo, détection,
+version du contenu, orientation et jeton de traitement. Les recherches
+successives réutilisent l’instantané sans accès SQLite ou NAS.
+
+Un `SimilarityCandidate` isolé ne suffit pas pour publier une
+association. R4b devra conserver les dépendances de la cible et de
+chaque candidat utilisé, le catalogue, le fournisseur, la génération
+et les jetons de traitement associés à la décision. La publication
+devra revérifier ces éléments dans sa transaction, y compris les
+suppressions ordinaires, la génération d’invalidation, le contenu et
+les modifications des associations humaines.
+
+### Scoring et commande locale
+
+Le moteur conserve les vecteurs bruts en float32 et précalcule leurs normes
+en double. Les produits sont convertis en double avant multiplication.
+Le cosinus est borné à [-1, 1]. Des contrats techniques distincts sont
+incomparables, même à dimension égale. La recherche exhaustive utilise une
+file de priorité de K candidats. L’ordre est décroissant par score, puis
+croissant par UUID .NET. La cible elle-même est exclue. Les autres
+occurrences de la même photo restent éligibles.
+
+Pour trouver une identité et un UUID avec une connexion SQLite en lecture
+seule, utiliser les requêtes suivantes. Les BLOB des UUID sont en ordre
+réseau. Guid accepte aussi les 32 caractères hexadécimaux sans séparateur.
+
+```sql
+SELECT TechnicalIdentity, RepresentationDimensions
+FROM RecognitionProvider WHERE RepresentationDimensions IS NOT NULL;
+SELECT p.FileName, o.SortOrder, hex(o.FaceOccurrenceId) AS Occurrence
+FROM Photograph p JOIN FaceOccurrence o USING(PhotographId)
+WHERE p.CurrentDetectionId=o.DetectionId AND o.IsIgnored=0
+ORDER BY p.PhotographRowId,o.SortOrder;
+```
+
+`--similar-occurrence UUID --similarity-provider IDENTITÉ --catalog photos.imc`
+renvoie le score brut et les références sans vecteur. `--similarity-top`
+vaut 10 par défaut. `--similarity-minimum` accepte un score entre -1 et 1.
+`Search` renvoie une liste vide pour une cible absente ou sans voisin
+admissible. `FindOccurrence` distingue les deux cas. En CLI, une cible
+absente produit `Target: null` et le code 2, tandis qu’une cible présente
+sans voisin produit le code 0. R4b devra traiter l’absence de vecteur
+comme une indisponibilité, avant toute décision de création de personne.
+
+La commande valide
+le schéma et l’identité à l’ouverture. Elle contrôle les représentations
+éligibles pendant la lecture sans lancer de contrôle intégral SQLite.
+Aucun modèle ou original n’est nécessaire.
+
+### V1c sur corpus annoté
+
+Pour évaluer les représentations déjà persistées, utiliser le mode
+autonome sur un catalogue v9. Python et NumPy suffisent. Le script
+n’importe OpenCV et ONNX Runtime qu’en mode de comparaison complète.
+Le fichier du modèle et les photographies d’origine sont inutiles pour
+le mode autonome.
+
+Le CSV UTF-8 conserve le format `relative_path,sort_order,label`.
+Utiliser un catalogue de test avec une seule racine, les chemins relatifs
+stockés dans SQLite et des labels anonymes. Prévoir plusieurs vues de
+chaque personne et plusieurs personnes. Le script contrôle la racine
+unique, refuse les clés ambiguës même si l’autre occurrence se trouve
+hors de la fenêtre d’échantillonnage et rejette les lignes CSV dupliquées.
+Le compteur hors échantillon est la différence entre les ensembles de
+clés fournies et trouvées.
+
+```powershell
+$catalog = 'D:\ValidationR4a\photos.imc'
+$labels = 'D:\ValidationR4a\labels.csv'
+py -3.12 -m pip install numpy
+py -3.12 tools/verify-sface-opencv.py --annotations-only --catalog $catalog --labels $labels --limit 100 --threshold 0.3 --threshold 0.5 --threshold 0.7
+```
+
+Le rapport fournit le nombre d’occurrences et de labels, le nombre de
+paires dans chaque catégorie, leurs minimums, p10, médianes, p90 et
+maximums, le recouvrement et les erreurs par seuil exploratoire. Les
+catégories sans paire sont explicites. Le seuil n’exprime aucune
+probabilité et ne fixe pas de décision de reconnaissance. Conserver
+les photos, annotations et vecteurs hors dépôt. Le mode autonome a été
+testé sur un catalogue synthétique. Le corpus annoté réel reste à évaluer.
+
+Le mode de comparaison complète reste accessible en retirant
+`--annotations-only` et en fournissant `--model`, avec OpenCV et ONNX
+Runtime installés. Il vérifie l’empreinte officielle avant inférence.
+
+### Suite R4b
+
+`Person` peut déjà exister sans `PersonName`. Les écritures existantes
+de confirmation et d’édition restent les chemins manuels. La vue
+`ApplicablePersonAssociation` porte leur applicabilité actuelle, et les
+tables de fusion et d’opérations conservent l’historique des corrections.
+R4b devra distinguer une proposition automatique d’une confirmation, et
+conserver durablement les rejets et corrections humains. Une
+réévaluation devra citer les versions techniques qu’elle a utilisées,
+respecter les fusions et scissions, distinguer la qualité de référence
+de la fiabilité d’une association, et éviter la propagation des
+associations fragiles. R4a n’écrit aucune association et ne fixe pas de
+seuil d’admission ou d’alerte.
+
+### Mesures et précision
+
+Banc Release sur Debian 13 x64, .NET 10.0.15, Xeon Platinum 8573C avec
+deux processeurs visibles. Vecteurs synthétiques de 128 composantes.
+Chaque scénario mesure un premier passage puis neuf passages chauds.
+Les temps ci-dessous sont en millisecondes. Les allocations sont cumulées
+pour le chargement d’un instantané et diffèrent de sa mémoire résidente.
+
+| Occurrences | Lecture médiane | Décodage médian | Préparation médiane | Top 10 médian / p90 | Top 10 moyen sur 20 appels, médiane | Classement complet médian | Allocation par chargement |
+|---:|---:|---:|---:|---:|---:|---:|---:|
+| 100 | 1,40 | 0,44 | 0,59 | 0,07 / 0,10 | 0,08 | 0,11 | 0,17 Mo |
+| 500 | 3,49 | 2,36 | 2,65 | 0,33 / 0,71 | 0,35 | 0,66 | 0,76 Mo |
+| 1 000 | 6,82 | 0,34 | 0,92 | 0,38 / 0,52 | 0,41 | 0,65 | 1,50 Mo |
+| 2 500 | 11,58 | 0,77 | 2,36 | 0,74 / 0,97 | 0,75 | 1,61 | 3,82 Mo |
+| 5 000 | 18,44 | 1,45 | 3,30 | 1,54 / 1,91 | 1,43 | 3,47 | 7,64 Mo |
+
+À 5 000 occurrences, le premier passage a mesuré 1,94 ms d’ouverture,
+19,97 ms de lecture, 1,47 ms de décodage et 4,82 ms de préparation. Le
+p90 de lecture était de 68,02 ms. Ce premier passage suit la création du
+catalogue de test et utilise le cache système disponible. Le plan SQLite
+utilise la clé primaire de RecognitionProcessing et les index existants
+d’occurrence et de détection courante. Aucun index supplémentaire n’est
+nécessaire pour ce plan.
+
+Sur 1 000 paires synthétiques, l’écart maximal entre le cosinus brut avec
+norme double et une normalisation arrondie en float32 avec produit double
+a été de 6,38 × 10⁻⁸. Le moteur conserve le vecteur brut et une norme
+pour éviter cet arrondi supplémentaire. Sur 507 paires à 128 dimensions,
+l’écart absolu maximal est de 3,05 × 10⁻¹⁶ par rapport à une référence
+décimale après mise à l’échelle et de 3,58 × 10⁻⁸ par rapport à la
+normalisation float32. Le classement top-K des scores proches et des
+égalités a aussi été vérifié avec la référence décimale.
+
+Ces mesures n’incluent aucune
+inférence. Le temps par requête croît avec le nombre d’occurrences, et
+le classement garde au plus K entrées candidates.
+
+```bash
+dotnet run --project ImageCatalog.Tests -c Release -- --face-similarity-benchmark
+```
