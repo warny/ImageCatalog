@@ -96,6 +96,7 @@ internal static class PersonGroupingTests
         assert(vetoed.Invalidated == 1 && invalidation.ListPeople().Count == 0,
             "Invalidation between scoring and publication cannot orphan a created person.");
         CheckHistoricalMerge(work, assert);
+        CheckMigrationRollback(work, assert);
     }
 
     /// <summary>Seeds one ordered synthetic vector per photograph using the normal publication API.</summary>
@@ -152,6 +153,21 @@ internal static class PersonGroupingTests
         assert(upgraded.ListOccurrences(new(PersonId: source)).Single().FaceOccurrenceId == faces[0] &&
             upgraded.ListPeople().Any(person => person.PersonId == source && person.PrimaryName is null),
             "Previously admissible undo still works and previously stale undo remains refused.");
+    }
+
+    /// <summary>Forces a late migration DDL collision and checks that legacy identities remain intact.</summary>
+    private static void CheckMigrationRollback(string folder, Action<bool, string> assert)
+    {
+        var store = CatalogStore.Create(Path.Combine(folder, "rollback.imc"));
+        store.CreatePerson();
+        using var db = Connect(store.Path);
+        RestoreV9PersonTables(db);
+        Execute(db, "CREATE TABLE GroupingEpoch(Unexpected INTEGER)");
+        Reject<Microsoft.Data.Sqlite.SqliteException>(() => CatalogStore.Open(store.Path));
+        using var cmd = db.CreateCommand();
+        cmd.CommandText = "SELECT SchemaVersion=9 AND (SELECT count(*) FROM Person)=1 AND " +
+            "NOT EXISTS(SELECT 1 FROM sqlite_schema WHERE name='PersonAssociationPrevious') FROM CatalogInfo";
+        assert((long)cmd.ExecuteScalar()! == 1, "A late v10 schema error rolls back the association rebuild and version update.");
     }
 
     /// <summary>Requires a specified failure without accepting unrelated exceptions.</summary>
