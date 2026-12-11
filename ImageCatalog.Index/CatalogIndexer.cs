@@ -38,7 +38,7 @@ public sealed class CatalogIndexer(CatalogStore store, StorageRoot root, bool ap
 
     /// <summary>Processes the supplied selection independently and reports progress without inferring absence from filters.</summary>
     public async Task<CatalogIndexResult> RunAsync(IReadOnlyList<string> paths, CancellationToken token,
-        Action<string>? diagnostic = null, Action<int, int>? progress = null, bool refreshMetadata = false)
+        Action<string>? diagnostic = null, Action<int, int>? progress = null, bool refreshMetadata = false, Action<Guid>? indexed = null)
     {
         lock (folders) folders.Clear();
         roots = catalog.Roots();
@@ -75,6 +75,7 @@ public sealed class CatalogIndexer(CatalogStore store, StorageRoot root, bool ap
                         catalog.NotifyFaceRegionsChanged(path);
                     }
                 }
+                indexed?.Invoke(id);
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or XmlException or Microsoft.Data.Sqlite.SqliteException)
             {

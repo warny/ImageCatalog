@@ -100,6 +100,7 @@ internal static class PersonGroupingTests
         CheckHumanConflicts(work, assert);
         CheckComposedHumanConflicts(work, assert);
         CheckUnavailablePeople(work, assert);
+        CheckScopedGrouping(work, assert);
         CheckCampaignEdits(work, assert);
         CheckPhotoAtomicity(work, assert);
         CheckHistoricalMerge(work, assert);
@@ -422,6 +423,21 @@ internal static class PersonGroupingTests
     /// <summary>Builds a unit vector at a controlled angle for boundary tests.</summary>
     private static float[] Angle(double radians) => Axis((float)double.Cos(radians), (float)double.Sin(radians));
 
+    /// <summary>Uses references outside the write selection and reports only examined targets.</summary>
+    private static void CheckScopedGrouping(string folder, Action<bool, string> assert)
+    {
+        var (store, ids) = Seed(folder, "scoped-group", [Angle(0), Angle(.01), Angle(1.7)]);
+        Guid owner = store.CreatePersonWithFaces("Hors périmètre", [ids[0]]);
+        var targets = new HashSet<Guid> { store.ListOccurrences(new()).Single(row => row.FaceOccurrenceId == ids[1]).PhotographId };
+        var progress = new CapturedProgress<PersonGroupingProgress>();
+        assert(store.GroupPeople(Policy, targets, progress) is { Created: 0, Associated: 1, Transactions: 1 } &&
+            store.ListOccurrences(new()).Single(row => row.FaceOccurrenceId == ids[1]).PersonId == owner &&
+            store.ListOccurrences(new()).Single(row => row.FaceOccurrenceId == ids[2]).AssociationId is null &&
+            progress.Values.Last() is { Examined: 1, Total: 1 } &&
+            store.GroupPeople(Policy, targets, null).Transactions == 0,
+            "Scoped grouping uses catalog-wide anchors, leaves unselected photos untouched and replays without writes.");
+    }
+
     /// <summary>Seeds one ordered synthetic vector per photograph using the normal publication API.</summary>
     internal static (CatalogStore Store, Guid[] Faces) Seed(string folder, string name, IReadOnlyList<float[]> vectors)
     {
@@ -500,4 +516,14 @@ internal static class PersonGroupingTests
         catch (T) { return; }
         throw new InvalidDataException($"Expected {typeof(T).Name}.");
     }
+}
+
+
+/// <summary>Captures synchronous progress in engine tests independently of a dispatcher.</summary>
+internal sealed class CapturedProgress<T> : IProgress<T>
+{
+    internal List<T> Values { get; } = [];
+
+    /// <inheritdoc />
+    public void Report(T value) => Values.Add(value);
 }

@@ -22,7 +22,17 @@ public sealed partial class CatalogStore
         GroupPeople(policy, token, null);
 
     /// <summary>Allows deterministic tests to write after a photograph's decisions were prepared.</summary>
-    internal PersonGroupingReport GroupPeople(PersonGroupingPolicy policy, CancellationToken token, Action? beforePublish)
+    internal PersonGroupingReport GroupPeople(PersonGroupingPolicy policy, CancellationToken token, Action? beforePublish) =>
+        GroupPeopleCore(policy, null, null, token, beforePublish);
+
+    /// <summary>Restricts new decisions to captured photographs while retaining references from the whole catalog.</summary>
+    public PersonGroupingReport GroupPeople(PersonGroupingPolicy policy, IReadOnlySet<Guid> photographs,
+        IProgress<PersonGroupingProgress>? progress, CancellationToken token = default) =>
+        GroupPeopleCore(policy, photographs, progress, token, null);
+
+    /// <summary>Uses the shared grouping algorithm for full and scoped campaigns.</summary>
+    private PersonGroupingReport GroupPeopleCore(PersonGroupingPolicy policy, IReadOnlySet<Guid>? photographs,
+        IProgress<PersonGroupingProgress>? progress, CancellationToken token, Action? beforePublish)
     {
         ArgumentNullException.ThrowIfNull(policy);
         policy.Validate();
@@ -40,11 +50,13 @@ public sealed partial class CatalogStore
         };
         long started = Stopwatch.GetTimestamp();
         GroupingState? state = null;
+        progress?.Report(new("Instantané", 0, null, 0, 0, 0, 0, 0));
         var snapshot = ReadFaceSimilaritySnapshot(policy.ProviderIdentity, token, null,
             captureRelated: (db, tx) => state = ReadGroupingState(db, tx));
         double snapshotMs = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
         started = Stopwatch.GetTimestamp();
         var observed = state!;
+        progress?.Report(new("Validation des références", 0, null, 0, 0, 0, 0, 0));
         var validity = new GroupingValidity(snapshot, observed.Owners, scoringPolicies);
         var references = ResolveGroupingReferences(snapshot, observed.Owners, validity);
         var anchored = references.Where(reference => reference.Anchor).Select(reference => reference.Person).ToHashSet();
@@ -69,10 +81,13 @@ public sealed partial class CatalogStore
         int deferred = 0;
         double decisionMs = 0, publicationMs = 0;
         review = observed.Owners.Count(pair => !pair.Value.Human && snapshot.FindOccurrence(pair.Key) is null);
+        var targets = snapshot.Occurrences.Where(face => photographs is null || photographs.Contains(face.PhotographId))
+            .OrderBy(face => face.PhotographId).ThenBy(face => face.FaceOccurrenceId).ToArray();
+        int examined = 0;
         bool cancelled = false;
         try
         {
-            foreach (var photo in snapshot.Occurrences.OrderBy(face => face.PhotographId).ThenBy(face => face.FaceOccurrenceId).GroupBy(face => face.PhotographId))
+            foreach (var photo in targets.GroupBy(face => face.PhotographId))
             {
                 token.ThrowIfCancellationRequested();
                 started = Stopwatch.GetTimestamp();
@@ -93,7 +108,12 @@ public sealed partial class CatalogStore
                         staged.Add(new(person, face, plan.Kind == GroupingKind.Founder));
                 }
                 decisionMs += Stopwatch.GetElapsedTime(started).TotalMilliseconds;
-                if (plans.Count == 0) continue;
+                examined += photo.Count();
+                if (plans.Count == 0)
+                {
+                    progress?.Report(new("Regroupement", examined, targets.Length, created, associated, fragile, ambiguous, deferred));
+                    continue;
+                }
                 beforePublish?.Invoke();
                 started = Stopwatch.GetTimestamp();
                 var outcome = PublishGroupingPhoto(snapshot, canonical, epoch, plans, token);
@@ -112,6 +132,7 @@ public sealed partial class CatalogStore
                 fragile += plans.Count(plan => plan.Kind == GroupingKind.Fragile);
                 ambiguous += plans.Count(plan => plan.Person is null && plan.Evidence.Reason is null);
                 deferred += plans.Count(plan => plan.Evidence.Reason is not null);
+                progress?.Report(new("Regroupement", examined, targets.Length, created, associated, fragile, ambiguous, deferred));
             }
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { cancelled = true; }

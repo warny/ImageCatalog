@@ -4,10 +4,12 @@ using System.Text.Json.Serialization;
 namespace ImageCatalog.Index;
 
 /// <summary>Describes the immutable thresholds for one local grouping campaign.</summary>
-public sealed record PersonGroupingPolicy(string ProviderIdentity, double AdmissionThreshold = .35,
-    double ReliableReferenceThreshold = .40, double MinimumCandidateMargin = .02,
+public sealed record PersonGroupingPolicy(string ProviderIdentity, double AdmissionThreshold = PersonGroupingPolicy.DefaultAdmission,
+    double ReliableReferenceThreshold = PersonGroupingPolicy.DefaultReliableReference,
+    double MinimumCandidateMargin = PersonGroupingPolicy.DefaultMargin,
     bool AllowNewPeopleWithoutReferences = false)
 {
+    public const double DefaultAdmission = .35, DefaultReliableReference = .40, DefaultMargin = .02;
     public const int AlgorithmVersion = 2;
 
     /// <summary>Loads the user-selected JSON configuration without accepting misspelled fields.</summary>
@@ -29,7 +31,7 @@ public sealed record PersonGroupingPolicy(string ProviderIdentity, double Admiss
     }
 
     /// <summary>Rejects thresholds outside the cosine and margin ranges.</summary>
-    internal void Validate()
+    public void Validate()
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(ProviderIdentity);
         if (!double.IsFinite(AdmissionThreshold) || AdmissionThreshold is < -1 or > 1 ||
@@ -47,3 +49,8 @@ public sealed record PersonGroupingReport(PersonGroupingPolicy Policy, int Creat
     bool Cancelled = false, int HumanConflicts = 0, int PeopleWithoutReferences = 0, int Deferred = 0,
     double ReferenceValidationMilliseconds = 0, int PeopleWithoutCurrentOccurrences = 0,
     int PeopleWithoutValidEmbeddings = 0, int PeopleWithoutAdmissibleAnchors = 0);
+
+
+/// <summary>Immutable grouping counters reported at photograph boundaries.</summary>
+public sealed record PersonGroupingProgress(string Phase, int Examined, int? Total, int Created, int Associated,
+    int Fragile, int Ambiguous, int Deferred);
