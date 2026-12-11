@@ -44,6 +44,7 @@ public sealed class AnalysisViewModel : ViewModel, IDisposable
     public Command DetectFaces { get; }
     public Command Cancel { get; }
     public bool IsRunning => active is not null;
+    internal Func<bool>? CanStartCatalogOperation { get; set; }
     public event Action<string>? CompanionWritten;
     internal event Action<CatalogConnectionException>? CatalogUnavailable;
     public AnalysisProgress? Progress { get; private set; }
@@ -67,7 +68,7 @@ public sealed class AnalysisViewModel : ViewModel, IDisposable
     }
 
     /// <summary>Checks that the current selection can start a new run.</summary>
-    private bool CanStart() => !IsRunning && !directory.IsLoading && directory.Current is { Files.Count: > 0 };
+    private bool CanStart() => CanStartCatalogOperation?.Invoke() != false && !IsRunning && !directory.IsLoading && directory.Current is { Files.Count: > 0 };
 
     /// <summary>Captures settings, instruction and images before starting an asynchronous run.</summary>
     private Task Start(bool force, bool facesOnly = false)
@@ -212,7 +213,7 @@ public sealed class AnalysisViewModel : ViewModel, IDisposable
     private void OnDirectoryChanged(object? sender, EventArgs e) => RefreshCommands();
 
     /// <summary>Refreshes all analysis command states.</summary>
-    private void RefreshCommands()
+    internal void RefreshCommands()
     {
         Analyze.Refresh();
         Reanalyze.Refresh();

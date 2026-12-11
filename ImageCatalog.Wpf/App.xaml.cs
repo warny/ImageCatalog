@@ -83,6 +83,16 @@ public partial class App : Application
         };
         using var analysis = new AnalysisViewModel(directory, () => catalog.Connection.CapturePreferences(catalog.PermanentRoot),
             () => prompt.Instruction, new AnalysisRunner(), errors, faces);
+        catalog.IsAnalysisRunning = () => analysis.IsRunning;
+        analysis.CanStartCatalogOperation = () => !catalog.IsIndexing && !catalog.IsPeopleEditing;
+        analysis.PropertyChanged += (_, args) =>
+        {
+            if (args.PropertyName == nameof(AnalysisViewModel.IsRunning)) catalog.Refresh();
+        };
+        catalog.PropertyChanged += (_, args) =>
+        {
+            if (args.PropertyName == nameof(CatalogWorkspaceViewModel.IsIndexing)) analysis.RefreshCommands();
+        };
         analysis.CatalogUnavailable += catalog.Connection.ReportUnavailable;
         analysis.CompanionWritten += metadata.CompanionWritten;
         PeopleWindow? people = null;

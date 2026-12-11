@@ -48,16 +48,22 @@ public partial class PeopleWindow : Window
     public double PhotoTileWidth => (double)GetValue(PhotoTileWidthProperty);
     public double PhotoTileHeight => (double)GetValue(PhotoTileHeightProperty);
 
+    private readonly CatalogWorkspaceViewModel catalog;
+    private readonly List<Command> campaignCommands = [];
+
     /// <summary>Composes presentation with the validated store and starts an independent read session.</summary>
     internal PeopleWindow(CatalogWorkspaceViewModel catalog, CatalogStore store, FaceDetectionCache faces,
         FaceDetectionRestoreService restore, IErrorPresenter errors)
     {
         this.errors = errors;
+        this.catalog = catalog;
         workspace = new(store, catalog, faces, restore);
         counts = new(store.PeopleCounts);
         InitializeComponent();
         DataContext = workspace;
+        CampaignControls.DataContext = catalog;
         ConfigureRibbon();
+        catalog.PropertyChanged += OnCampaignChanged;
         Actions.RestoreCollapseState("PeopleRibbonCollapsed");
         foreach (var list in new[] { People, Names, ViewerFaces, PhotoAssociations, Photos })
             list.SelectionChanged += (_, _) => RefreshEdits();
@@ -67,7 +73,8 @@ public partial class PeopleWindow : Window
         refreshTimer.Tick += (_, _) =>
         {
             refreshTimer.Stop();
-            if (Workspace.IsEnabled) UiTasks.Start(ReloadAsync, errors);
+            if (workspace.IsIndexing) Interlocked.Exchange(ref countsPending, 1);
+            else if (Workspace.IsEnabled) UiTasks.Start(ReloadAsync, errors);
         };
         countTimer.Tick += (_, _) =>
         {
@@ -82,6 +89,7 @@ public partial class PeopleWindow : Window
             refreshTimer.Stop();
             countTimer.Stop();
             store.PeopleChanged -= OnPeopleChanged;
+            catalog.PropertyChanged -= OnCampaignChanged;
             reads.Dispose();
             lifetime.Cancel();
             foreach (var request in portraits.Values) request.Cancel();
@@ -148,9 +156,15 @@ public partial class PeopleWindow : Window
     {
         if (change.Kind == CatalogPeopleChangeKind.Portrait)
             foreach (var face in change.FaceOccurrenceIds) workspace.Portraits.Invalidate(face);
+        if (catalog.IsIndexing)
+        {
+            Interlocked.Exchange(ref countsPending, 1);
+            if (catalog.IsIndexing) return;
+        }
         Dispatcher.BeginInvoke(() =>
         {
             if (lifetime.IsCancellationRequested) return;
+            if (catalog.IsIndexing) { Interlocked.Exchange(ref countsPending, 1); return; }
             refreshTimer.Stop();
             refreshTimer.Start();
             if (change.Kind is not CatalogPeopleChangeKind.Portrait)
@@ -519,11 +533,14 @@ public partial class PeopleWindow : Window
             EditItem("photo-reassign", "Réaffecter les liens photo", RibbonIcon.Reassign, "Transfère les liens sélectionnés dans la fiche photo à une autre personne.")
         ])]));
         Actions.Tabs.Add(new("Traitements", [new("Catalogue", [
-            new("catalog.index-people", "Indexer les personnes dans SQLite", "Détecte et indexe les visages du périmètre choisi pour alimenter le catalogue.", RibbonIcon.Index, workspace.IndexPeople),
-            new("people.group", "Regrouper les personnes", "Charge une politique JSON et traite les représentations persistées.", RibbonIcon.Merge,
-                new Command(RunGroupingAsync, errors: errors)),
+            Treatment("catalog.index-people", "Détecter et indexer les visages", "Actualise les détections et les portraits du périmètre.", RibbonIcon.Index, CatalogTreatment.Detect),
+            Treatment("people.embeddings", "Calculer les embeddings", "Calcule les représentations manquantes ou obsolètes avec SFace.", RibbonIcon.Portrait, CatalogTreatment.Represent),
+            Treatment("people.group", "Regrouper les personnes", "Utilise les représentations enregistrées et la politique des paramètres.", RibbonIcon.Merge, CatalogTreatment.Group),
+            Treatment("people.recognize", "Reconnaissance complète", "Enchaîne la détection, les embeddings et le regroupement.", RibbonIcon.Check, CatalogTreatment.Complete),
+            new("people.recognition-settings", "Paramètres de reconnaissance", "Configure le modèle SFace et les seuils.", RibbonIcon.Settings,
+                catalog.Connection.Settings.Edit),
             EditItem("repair-portrait", "Régénérer le portrait", RibbonIcon.Refresh, "Recrée le portrait du visage sélectionné depuis un original vérifié."),
-            new("catalog.index-stop", "Arrêter l’indexation", "Demande l’arrêt de l’indexation SQLite en cours.", RibbonIcon.Stop, workspace.CancelIndex)
+            new("catalog.index-stop", "Arrêter", "Demande l’arrêt du traitement du catalogue.", RibbonIcon.Stop, workspace.CancelIndex)
         ])]));
         Actions.Tabs.Add(new("Affichage", [new("Vues", [
             new("people.faces", "Visages de la personne", "Affiche les occurrences reliées à la personne sélectionnée.", RibbonIcon.Portrait,
@@ -531,6 +548,13 @@ public partial class PeopleWindow : Window
             new("people.photos", "Photographies associées", "Affiche les photographies de la personne sélectionnée, toutes racines confondues.", RibbonIcon.Photo,
                 new Command(() => NavigateAsync(WorkspaceTab.Photos), errors: errors))
         ])]));
+
+        RibbonItem Treatment(string id, string name, string help, RibbonIcon icon, CatalogTreatment treatment)
+        {
+            var command = new Command(() => RunTreatmentAsync(treatment), () => catalog.CanRunRecognition, errors);
+            campaignCommands.Add(command);
+            return new(id, name, help, icon, command);
+        }
 
         RibbonTab Tools(string title, string group, params string[] ids)
         {
@@ -557,20 +581,58 @@ public partial class PeopleWindow : Window
         Actions.SetContext(context);
     }
 
-    /// <summary>Runs the same JSON-policy grouping operation as the CLI off the dispatcher.</summary>
-    private async Task RunGroupingAsync()
+    /// <summary>Runs a treatment against the selection captured by the shared catalog workspace.</summary>
+    private Task RunTreatmentAsync(CatalogTreatment treatment) =>
+        catalog.RunRecognitionAsync(workspace.Store, treatment,
+            (RecognitionScope)ScopePicker.SelectedIndex, PickProvider);
+
+    /// <summary>Requires an explicit selection when multiple persisted providers are available.</summary>
+    private string? PickProvider(IReadOnlyList<string> identities)
     {
-        var dialog = new Microsoft.Win32.OpenFileDialog { Filter = "Politique JSON (*.json)|*.json" };
-        if (dialog.ShowDialog(this) != true) return;
-        var token = lifetime.Token;
-        var result = await Task.Run(() => workspace.Store.GroupPeople(PersonGroupingPolicy.Load(dialog.FileName), token), token);
-        if (token.IsCancellationRequested) return;
-        await ReloadAsync();
-        Status.Text = $"{result.Created} personnes créées · {result.Associated} visages associés · {result.Fragile} fragiles · {result.Ambiguous} ambigus · {result.Review} à réexaminer · {result.Conflicts} conflits de publication · {result.HumanConflicts} décisions humaines contradictoires · {result.PeopleWithoutReferences} personnes sans référence · {result.Deferred} attributions différées";
+        var choice = new ComboBox { ItemsSource = identities, Margin = new Thickness(12) };
+        System.Windows.Automation.AutomationProperties.SetName(choice, "Fournisseur des embeddings");
+        var accept = new Button { Content = "Utiliser ce fournisseur", IsDefault = true, IsEnabled = false, Margin = new Thickness(12) };
+        var cancel = new Button { Content = "Annuler", IsCancel = true, Margin = new Thickness(12) };
+        var body = new StackPanel();
+        body.Children.Add(choice);
+        body.Children.Add(accept);
+        body.Children.Add(cancel);
+        var dialog = new Window
+        {
+            Owner = this, Title = "Fournisseur de regroupement", Content = body, Width = 740,
+            SizeToContent = SizeToContent.Height, WindowStartupLocation = WindowStartupLocation.CenterOwner
+        };
+        choice.SelectionChanged += (_, _) => accept.IsEnabled = choice.SelectedItem is string;
+        accept.Click += (_, _) => dialog.DialogResult = true;
+        return dialog.ShowDialog() == true ? choice.SelectedItem as string : null;
     }
+
+    /// <summary>Coalesces campaign publications and refreshes the surviving window once after completion.</summary>
+    private void OnCampaignChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs args)
+    {
+        if (args.PropertyName == nameof(catalog.CanRunRecognition))
+            foreach (var command in campaignCommands) command.Refresh();
+        if (args.PropertyName != nameof(catalog.IsIndexing)) return;
+        RefreshEdits();
+        if (catalog.IsIndexing || Interlocked.Exchange(ref countsPending, 0) == 0) return;
+        refreshTimer.Stop();
+        countTimer.Stop();
+        counts.Invalidate();
+        UiTasks.Start(RefreshAfterCampaignAsync, errors);
+    }
+
+    /// <summary>Refreshes counts and the selected projection after committed writes.</summary>
+    private async Task RefreshAfterCampaignAsync()
+    {
+        await ReloadAsync();
+        if (!lifetime.IsCancellationRequested) await RefreshCountsAsync();
+    }
+
+    private int countsPending;
 
     private bool CanEdit(string operation)
     {
+        if (catalog.IsIndexing || catalog.IsPeopleEditing || catalog.IsAnalysisRunning?.Invoke() == true) return false;
         if (operation != "create" && (publishing || !reads.SelectionIsCurrent)) return false;
         bool personSelected = People.SelectedItem is PersonRow;
         var faces = (VisibleTab switch { WorkspaceTab.Faces => Faces.SelectedFaces, WorkspaceTab.Viewer => ViewerFaces.SelectedItems.OfType<FaceRow>(), _ => Enumerable.Empty<FaceRow>() }).ToArray();
@@ -600,11 +662,15 @@ public partial class PeopleWindow : Window
     {
         if (!CanEdit(operation)) return;
         editing = true;
+        catalog.IsPeopleEditing = true;
+        catalog.Refresh();
         RefreshEdits();
         try { await EditAsync(operation); }
         finally
         {
             editing = false;
+            catalog.IsPeopleEditing = false;
+            catalog.Refresh();
             RefreshEdits();
         }
     }

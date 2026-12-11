@@ -18,6 +18,8 @@ public sealed record CatalogPreferences(
     string StatePath = AnalysisDefaults.State,
     bool DryRun = false, bool DetectFaces = false, bool SaveFaceCache = false, bool ForceFaceDetection = false, string? ActiveCatalogPath = null, string? ActiveStorageRoot = null, bool ShowFaceRegions = true)
 {
+    public RecognitionPreferences Recognition { get; init; } = new();
+
     /// <summary>Holds the validated store captured at command invocation, independently of saved preferences.</summary>
     [System.Text.Json.Serialization.JsonIgnore]
     public CatalogStore? ActiveCatalog { get; init; }
@@ -28,6 +30,7 @@ public sealed record CatalogPreferences(
     /// <summary>Validates preferences before they can be stored or used.</summary>
     public Uri Validate()
     {
+        Recognition.Policy("validation").Validate();
         if (string.IsNullOrWhiteSpace(Model)) throw new ArgumentException("Saisissez le nom du modèle Ollama.");
         if (string.IsNullOrWhiteSpace(StatePath) || string.IsNullOrEmpty(Path.GetFileName(StatePath)))
             throw new ArgumentException("Saisissez le chemin d’un fichier d’état.");
@@ -35,4 +38,17 @@ public sealed record CatalogPreferences(
         AnalysisDefaults.ValidateWorkers(PipelineSettings(""));
         return AnalysisDefaults.ValidateEndpoint(Url, Naming, TimeoutSeconds, ContextWindow);
     }
+}
+
+
+/// <summary>Stores local model configuration and the editable fields of the shared grouping policy.</summary>
+public sealed record RecognitionPreferences(string? ModelPath = null,
+    double AdmissionThreshold = PersonGroupingPolicy.DefaultAdmission,
+    double ReliableReferenceThreshold = PersonGroupingPolicy.DefaultReliableReference,
+    double MinimumCandidateMargin = PersonGroupingPolicy.DefaultMargin,
+    bool AllowNewPeopleWithoutReferences = false)
+{
+    /// <summary>Builds the exact policy used by the catalog engine.</summary>
+    public PersonGroupingPolicy Policy(string identity) =>
+        new(identity, AdmissionThreshold, ReliableReferenceThreshold, MinimumCandidateMargin, AllowNewPeopleWithoutReferences);
 }

@@ -3,6 +3,8 @@
     <OutputType>Exe</OutputType>
   </PropertyGroup>
   <ItemGroup>
+    <ProjectReference Include="../ImageCatalog.RecognitionPipeline/ImageCatalog.RecognitionPipeline.csproj" />
+    <Compile Include="../ImageCatalog.Wpf/Features/PhotoCatalog/CatalogRecognitionWorkflow.cs" Link="Desktop/CatalogRecognitionWorkflow.cs" />
     <ProjectReference Include="../ImageCatalog.Formats/ImageCatalog.Formats.csproj" />
     <ProjectReference Include="../ImageCatalog.Ollama/ImageCatalog.Ollama.csproj" />
     <Compile Include="../ImageCatalog.Wpf/Features/FaceRegions/FaceDetectionCache.cs" Link="Desktop/FaceDetectionCache.cs" />

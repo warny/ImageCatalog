@@ -1,7 +1,7 @@
 <Window x:Class="ImageCatalog.Wpf.Features.Settings.SettingsWindow"
  xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
  xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
- Title="Paramètres d’analyse" Width="560" Height="590" MinWidth="420" MinHeight="360"
+ Title="Paramètres" Width="560" Height="590" MinWidth="420" MinHeight="360"
  WindowStartupLocation="CenterOwner" FontFamily="Segoe UI" FontSize="14" Language="fr-FR">
     <DockPanel Margin="16">
         <StackPanel DockPanel.Dock="Bottom">
@@ -15,6 +15,9 @@
             <Grid IsEnabled="{Binding CanEdit}">
                 <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
                 <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
                     <RowDefinition Height="Auto"/>
                     <RowDefinition Height="Auto"/>
                     <RowDefinition Height="Auto"/>
@@ -56,10 +59,27 @@
                           IsChecked="{Binding DryRun}" Margin="5,8,0,0"/>
                 <CheckBox Grid.Row="11" Grid.ColumnSpan="2" Content="Détecter les visages avant l’analyse"
                           IsChecked="{Binding DetectFaces}" Margin="5,8,0,0"/>
-                <CheckBox Content="Enregistrer les régions de visage dans les XMP"
+                <CheckBox Grid.Row="12" Grid.ColumnSpan="2" Content="Enregistrer les régions de visage dans les XMP"
                           IsChecked="{Binding SaveFaceCache}" Margin="5,8,0,0"/>
-                <CheckBox Content="Forcer une nouvelle détection des visages"
+                <CheckBox Grid.Row="13" Grid.ColumnSpan="2" Content="Forcer une nouvelle détection des visages"
                           IsChecked="{Binding ForceFaceDetection}" Margin="5,8,0,0"/>
+                <GroupBox Grid.Row="14" Grid.ColumnSpan="2" Header="Reconnaissance faciale SFace" Margin="0,14,0,0">
+                    <StackPanel Margin="6">
+                        <Label Content="Modèle SFace (.onnx)" Target="{Binding ElementName=SFaceModelBox}"/>
+                        <DockPanel>
+                            <Button DockPanel.Dock="Right" Content="Parcourir…" Click="BrowseSFaceModel" Margin="6,0,0,0"/>
+                            <TextBox x:Name="SFaceModelBox" Text="{Binding SFaceModelPath, UpdateSourceTrigger=PropertyChanged}"/>
+                        </DockPanel>
+                        <Label Content="Seuil d’admission" Target="{Binding ElementName=AdmissionBox}"/>
+                        <TextBox x:Name="AdmissionBox" Text="{Binding AdmissionThreshold, UpdateSourceTrigger=PropertyChanged}"/>
+                        <Label Content="Seuil de référence fiable" Target="{Binding ElementName=ReliableBox}"/>
+                        <TextBox x:Name="ReliableBox" Text="{Binding ReliableReferenceThreshold, UpdateSourceTrigger=PropertyChanged}"/>
+                        <Label Content="Marge minimale entre candidats" Target="{Binding ElementName=MarginBox}"/>
+                        <TextBox x:Name="MarginBox" Text="{Binding MinimumCandidateMargin, UpdateSourceTrigger=PropertyChanged}"/>
+                        <CheckBox Margin="0,8,0,0" Content="Autoriser les créations quand des références manquent"
+                                  IsChecked="{Binding AllowNewPeopleWithoutReferences}"/>
+                    </StackPanel>
+                </GroupBox>
             </Grid>
         </ScrollViewer>
     </DockPanel>

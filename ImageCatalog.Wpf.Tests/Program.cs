@@ -41,6 +41,7 @@ internal static partial class Program
             CheckGalleryReflow();
             await CancelObsoleteThumbnailAsync();
             await CheckPreferencesAsync(root.FullName);
+            await CheckRecognitionWorkflowAsync(root.FullName);
             await CheckCatalogConnectionAsync(root.FullName);
             await CheckCommandSnapshotAsync();
             await CheckStandaloneFacesAsync(root.FullName);
