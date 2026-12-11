@@ -5,7 +5,8 @@ namespace ImageCatalog.Index;
 
 /// <summary>Describes the immutable thresholds for one local grouping campaign.</summary>
 public sealed record PersonGroupingPolicy(string ProviderIdentity, double AdmissionThreshold = .35,
-    double ReliableReferenceThreshold = .40, double MinimumCandidateMargin = .02)
+    double ReliableReferenceThreshold = .40, double MinimumCandidateMargin = .02,
+    bool AllowNewPeopleWithoutReferences = false)
 {
     public const int AlgorithmVersion = 2;
 
@@ -44,4 +45,5 @@ public sealed record PersonGroupingReport(PersonGroupingPolicy Policy, int Creat
     int Ambiguous, int Protected, int Unchanged, int Review, int Unavailable, int Conflicts, int Invalidated,
     long Transactions, double SnapshotMilliseconds, double DecisionMilliseconds, double PublicationMilliseconds,
     bool Cancelled = false, int HumanConflicts = 0, int PeopleWithoutReferences = 0, int Deferred = 0,
-    double ReferenceValidationMilliseconds = 0);
+    double ReferenceValidationMilliseconds = 0, int PeopleWithoutCurrentOccurrences = 0,
+    int PeopleWithoutValidEmbeddings = 0, int PeopleWithoutAdmissibleAnchors = 0);

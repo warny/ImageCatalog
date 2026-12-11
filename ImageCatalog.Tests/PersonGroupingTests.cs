@@ -98,6 +98,8 @@ internal static class PersonGroupingTests
         CheckMarginAndAmbiguity(work, assert);
         CheckDependenciesAndReconciliation(work, assert);
         CheckHumanConflicts(work, assert);
+        CheckComposedHumanConflicts(work, assert);
+        CheckUnavailablePeople(work, assert);
         CheckCampaignEdits(work, assert);
         CheckPhotoAtomicity(work, assert);
         CheckHistoricalMerge(work, assert);
@@ -258,6 +260,119 @@ internal static class PersonGroupingTests
         Reject<InvalidOperationException>(() => automatic.UndoPersonMerge(merge));
         assert(automatic.ResolvePersonId(source) == target,
             "A newly rejected pair blocks undo even after the visible relationships return to their post-merge state.");
+    }
+
+    /// <summary>Composes three merges in either direction and checks explicit resolutions and undo.</summary>
+    private static void CheckComposedHumanConflicts(string folder, Action<bool, string> assert)
+    {
+        foreach (bool reverseFirst in new[] { false, true })
+        foreach (bool reverseSecond in new[] { false, true })
+        {
+            var (store, ids) = Seed(folder, $"composition-{reverseFirst}-{reverseSecond}", [Angle(0), Angle(0)]);
+            var a = store.CreatePersonWithFaces("A", [ids[0]]);
+            var b = store.CreatePerson();
+            var c = store.CreatePerson();
+            var d = store.CreatePerson();
+            CatalogOccurrenceSummary Face() => store.ListOccurrences(new()).Single(row => row.FaceOccurrenceId == ids[0]);
+            (Guid Operation, Guid Target) Merge(Guid from, Guid to, bool reverse)
+            {
+                if (reverse) (from, to) = (to, from);
+                return (store.MergePeople(store.PreviewPersonMerge(from, to), new(), default), to);
+            }
+            store.ReassignMany(b, [Face().AssociationId!.Value]);
+            var first = Merge(a, b, reverseFirst);
+            var second = Merge(first.Target, c, reverseSecond);
+            var third = Merge(second.Target, d, true);
+            assert(Face().HasHumanConflict && Face().PersonId == third.Target &&
+                store.GroupPeople(Policy with { AdmissionThreshold = 1, ReliableReferenceThreshold = 1 }) is { HumanConflicts: 1, Associated: 0 },
+                "Composed conflicts remain visible and cannot supply automatic references.");
+            store.UndoPersonMerge(third.Operation);
+            store.UndoPersonMerge(second.Operation);
+            assert(Face().HasHumanConflict && Face().PersonId == first.Target, "Undo preserves the first encounter.");
+            store.UndoPersonMerge(first.Operation);
+            assert(!Face().HasHumanConflict && Face().PersonId == b, "Undo restores distinct human decisions.");
+
+            var inherited = Merge(a, c, false);
+            var encounter = Merge(inherited.Target, b, reverseSecond);
+            assert(Face().HasHumanConflict, "A veto inherited by the absorbing identity still meets the positive decision.");
+            store.Dissociate(Face().AssociationId!.Value);
+            store.AssociateFaces(encounter.Target, [ids[0]]);
+            assert(!Face().HasHumanConflict, "Explicit confirmation after seeing a combined veto resolves the conflict.");
+            var moved = Merge(encounter.Target, d, false);
+            assert(!Face().HasHumanConflict && Face().PersonId == moved.Target,
+                "Moving the already resolved group does not revive its veto.");
+            store.UndoPersonMerge(moved.Operation);
+            store.ReassignMany(store.CreatePerson(), [Face().AssociationId!.Value]);
+            assert(!Face().HasHumanConflict, "A fresh explicit reassignment remains authoritative.");
+        }
+    }
+
+    /// <summary>Exercises unavailable automatic and manual identities and both creation policies.</summary>
+    private static void CheckUnavailablePeople(string folder, Action<bool, string> assert)
+    {
+        float[][] vectors = [Angle(0), Angle(1.6), Angle(3.2), Angle(4.8)];
+        var (store, ids) = Seed(folder, "historical-progress", vectors);
+        using (var db = Connect(store.Path))
+        {
+            RemoveRepresentation(db, ids[2]);
+            RemoveRepresentation(db, ids[3]);
+        }
+        assert(store.GroupPeople(Policy) is { Created: 2 }, "Two automatic identities initially have usable foundations.");
+        var historical = store.ListOccurrences(new()).Single(row => row.FaceOccurrenceId == ids[1]);
+        using (var db = Connect(store.Path))
+            Execute(db, $"UPDATE Photograph SET CurrentDetectionId=NULL WHERE PhotographId=X'{historical.PhotographId:N}'");
+        Publish(store, ids[2], vectors[2]);
+        Publish(store, ids[3], vectors[3]);
+        assert(store.GroupPeople(Policy) is { Created: 2, Deferred: 0, PeopleWithoutCurrentOccurrences: 1 } &&
+            store.ListPeople().Any(row => row.PersonId == historical.PersonId),
+            "A replaced occurrence does not block the catalog; the historical identity is preserved.");
+
+        var (mixed, faces) = Seed(folder, "mixed-avail", [Angle(0), Angle(.1), Angle(1.8), Angle(3.2), Angle(4.8)]);
+        mixed.CreatePersonWithFaces("Confirmée", [faces[2]]);
+        mixed.CreatePerson("Profil sans visage");
+        var manual = mixed.ListOccurrences(new()).Single(row => row.FaceOccurrenceId == faces[2]);
+        using (var db = Connect(mixed.Path))
+        {
+            RemoveRepresentation(db, faces[2]);
+            RemoveRepresentation(db, faces[3]);
+            RemoveRepresentation(db, faces[4]);
+        }
+        var initial = mixed.GroupPeople(Policy);
+        assert(initial is { Created: 0, Deferred: 2, PeopleWithoutValidEmbeddings: 1 },
+            "A current manual face without an embedding can cause the same deferral as an automatic face.");
+        Publish(mixed, faces[2], Angle(1.8));
+        assert(mixed.ListOccurrences(new()).Single(row => row.FaceOccurrenceId == faces[0]).AutomaticStatus ==
+            AutomaticFaceStatus.ReferencesUnavailable, "A deferral remains a past result when a reference recovers between campaigns.");
+        assert(mixed.GroupPeople(Policy) is { Created: 1, Associated: 1, Deferred: 0, PeopleWithoutReferences: 0 },
+            "The subsequent campaign reconsiders the saved deferral.");
+        var allowing = Policy with { AllowNewPeopleWithoutReferences = true };
+        assert(mixed.GroupPeople(allowing) is { Unchanged: 2, Transactions: 0 },
+            "A change to creation mode alone does not invalidate stored comparisons.");
+        using (var db = Connect(mixed.Path))
+            Execute(db, $"UPDATE Photograph SET Availability=2 WHERE PhotographId=X'{manual.PhotographId:N}'");
+        Publish(mixed, faces[3], Angle(3.2));
+        Publish(mixed, faces[4], Angle(4.8));
+        assert(mixed.GroupPeople(Policy) is { Deferred: 2, Created: 0, PeopleWithoutValidEmbeddings: 1 },
+            "Both unmatched faces defer with conservative settings.");
+        string policyPath = Path.Combine(folder, "allow-creation.json");
+        File.WriteAllText(policyPath, System.Text.Json.JsonSerializer.Serialize(allowing));
+        assert(PersonGroupingPolicy.Load(policyPath) == allowing &&
+            mixed.GroupPeople(allowing) is { Deferred: 0, Created: 2, Unchanged: 1, Review: 1 } &&
+            mixed.GroupPeople(allowing).Transactions == 0 &&
+            mixed.ListOccurrences(new()).Single(row => row.FaceOccurrenceId == faces[2]).AssociationId == manual.AssociationId,
+            "The JSON opt-in permits creation and leaves prior comparisons and unavailable human identities intact.");
+        var (switched, switches) = Seed(folder, "provider-change", [Angle(0), Angle(1.6)]);
+        using (var db = Connect(switched.Path)) RemoveRepresentation(db, switches[1]);
+        switched.GroupPeople(Policy);
+        var alternate = new ProviderDescriptor("grouping-alternate", "1", "fixture", new string('c', 64), 100, 1, 16);
+        var alternateId = switched.RegisterRecognitionProvider(alternate).RecognitionProviderId;
+        foreach (var face in switched.ListOccurrences(new()))
+            switched.PublishRecognitionPhoto(switched.ReadRecognitionPhoto(alternateId, face.PhotographId),
+                [new(face.FaceOccurrenceId, face.FaceOccurrenceId == switches[0] ? Angle(0) : Angle(1.6))]);
+        var alternatePolicy = new PersonGroupingPolicy(alternate.Identity);
+        assert(switched.GroupPeople(alternatePolicy) is { PeopleWithoutAdmissibleAnchors: 1, Deferred: 1, Created: 0 } &&
+            switched.GroupPeople(alternatePolicy with { AllowNewPeopleWithoutReferences = true }) is { Created: 1 },
+            "A founder recalculated with a different provider is not a compatible anchor.");
     }
 
     /// <summary>Checks cancellation and epoch fencing when a human decision intervenes.</summary>

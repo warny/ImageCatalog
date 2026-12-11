@@ -1515,13 +1515,22 @@ deviennent pas des références. Une ambiguïté reste sans attribution.
 La marge tient compte des concurrents sous le seuil d’admission. Les
 dépendances des preuves sont validées par campagne avec mémoïsation.
 Après recalcul compatible, un fondateur peut de nouveau servir d’ancrage.
-Faute d’ancrage compatible, une attribution peut être différée. Un veto
-redirigé par une fusion peut contredire une confirmation humaine. Le
-lien est conservé et le conflit signalé. Les nouveaux journaux incluent
-les rejets et preuves concernés dans leur empreinte.
+La disponibilité des ancrages est évaluée pour les personnes manuelles et
+automatiques. Par défaut, une identité avec une occurrence courante sans
+ancrage peut différer une nouvelle création. Une identité uniquement
+historique ne bloque pas la campagne. Le paramètre JSON
+`AllowNewPeopleWithoutReferences` permet de créer malgré cette incertitude,
+avec un risque de doublon.
+
+Les fusions journalisent les rencontres entre rejets et confirmations.
+Les contradictions restent détectables après des fusions successives.
+Une nouvelle attribution explicite peut les résoudre sans effacer les
+rejets historiques. Les journaux incluent les rejets et preuves concernés
+dans leur empreinte.
 
 La CLI et WPF lancent le même moteur avec les mêmes seuils. L’annuaire
-indique la dernière évaluation persistée et sa fraîcheur directe. Il
+indique la dernière évaluation persistée et sa fraîcheur directe. Un
+report est présenté comme un résultat du dernier regroupement. Il
 affiche séparément la confiance de détection, le cosinus brut et la
 confirmation humaine.
 Voir la [migration, la politique et le protocole de validation](docs/catalogue-sqlite.md#regroupement-incrémental-r4b).

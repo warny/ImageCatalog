@@ -1012,11 +1012,32 @@ ses dimensions. Les décisions gardent le fournisseur, les paramètres
 et la version 2 de l’algorithme.
 
 Le parcours ordonne les photos puis les visages par UUID. Un visage sans
-candidat admissible crée une personne anonyme et son lien fondateur dans
-la même transaction, sauf si une identité automatique existante est
-privée de ses ancrages et reste une destination possible. Dans ce cas,
-l’attribution est différée et le rapport indique les références
-indisponibles. Un rejet humain peut exclure cette destination.
+candidat admissible peut créer une personne anonyme et son lien fondateur dans
+la même transaction. Le paramètre JSON `AllowNewPeopleWithoutReferences`
+détermine si l’absence d’ancrages chez d’autres personnes bloque cette création.
+
+- Avec `false` (par défaut), un report est possible si une personne avec au
+  moins une occurrence courante non ignorée n’a aucun ancrage admissible.
+  Une photo temporairement indisponible, une purge en attente de recalcul,
+  un autre fournisseur ou des preuves obsolètes peuvent produire ce cas.
+  Un rejet humain de la paire exclut cette destination.
+- Avec `true`, un visage sans candidature admissible peut fonder une
+  nouvelle personne même dans ce cas. Cela permet de poursuivre si des
+  références restent indisponibles, au prix d’un risque de doublon.
+  Une ambiguïté entre des candidats comparables reste sans attribution.
+
+Le rapport distingue `PeopleWithoutCurrentOccurrences` (uniquement des
+occurrences historiques ou ignorées), `PeopleWithoutValidEmbeddings`
+(occurrence courante, mais aucun vecteur exploitable dans l’instantané
+du fournisseur choisi) et `PeopleWithoutAdmissibleAnchors` (vecteur
+exploitable sans ancrage admissible, par exemple pour cause de preuve
+obsolète ou de contradiction humaine). Leur somme donne
+`PeopleWithoutReferences`. Les profils qui n’ont jamais eu de lien facial
+sont hors de ces compteurs. Les personnes uniquement historiques restent
+dans le catalogue et ne bloquent pas les nouvelles créations dans les deux
+modes. Les personnes manuelles et automatiques suivent les mêmes règles
+de disponibilité. Le nom et le statut de confirmation ne garantissent pas
+la disponibilité d’un vecteur.
 
 Le score d’une personne est le maximum des cosinus de ses références
 admissibles. La campagne classe les personnes distinctes après exclusion
@@ -1041,8 +1062,10 @@ visite itérative mémoïsée, bornée par le graphe des preuves accessibles,
 fragiles restent consultables et ne servent jamais de références.
 
 La version 2 de l’algorithme conserve les liens de version 1. Les
-comparaisons réalisées sous une autre politique ou version restent à
-réexaminer et sortent des références admissibles. Après purge, un
+comparaisons réalisées sous d’autres seuils ou une autre version restent à
+réexaminer et sortent des références admissibles. Le choix du mode de
+création est enregistré dans la politique v2 et n’invalide pas les
+comparaisons antérieures régies par les mêmes seuils. Après purge, un
 fondateur peut être utilisé dès le recalcul pour le même fournisseur,
 la même occurrence, la même détection, la même version du contenu et la
 même orientation, sans réécriture de sa preuve. Les liens issus d’une
@@ -1062,7 +1085,9 @@ Une purge, une invalidation, une nouvelle détection ou un changement
 direct des références rend la preuve obsolète. La campagne réévalue
 les visages sans association et conserve les évaluations identiques
 sans écriture. Le catalogue conserve la dernière preuve d’ambiguïté
-par occurrence.
+par occurrence. Le libellé de report indique le résultat du dernier
+regroupement, même si un ancrage redevient disponible entre deux
+campagnes. La disponibilité est réévaluée au regroupement suivant.
 
 La galerie distingue la confiance du détecteur, le cosinus brut d’une
 comparaison et l’état de validation humaine. Les fondateurs n’ont pas
@@ -1086,11 +1111,16 @@ La dissociation et la réaffectation manuelles mémorisent un rejet
 pour l’ancienne paire visage/personne. Une réaffectation est confirmée
 humainement. Une nouvelle confirmation explicite sur une même identité
 prévaut sur le veto de cette paire pour le lien actif, avec conservation
-du rejet historique. Si une fusion met en présence un rejet et une confirmation portant
-sur deux identités distinctes, le lien humain reste en place, la contradiction
-est signalée et ce visage est écarté comme référence. Une annulation
-admissible rétablit les redirections antérieures. L’utilisateur peut
-également dissocier ou réaffecter explicitement le lien.
+du rejet historique. Une fusion qui rapproche des décisions opposées
+enregistre leur rencontre avec l’identifiant du lien et la date de
+confirmation concernée. Les rencontres suivent les redirections lors de
+fusions successives. Tant que le conflit subsiste, le lien humain est
+conservé et son visage est exclu des références. Une nouvelle attribution
+explicite peut résoudre le conflit et demeure prioritaire lors d’une
+fusion ultérieure, sauf rencontre avec un autre rejet. L’annulation
+retire les rencontres issues de la fusion annulée. Les anciens journaux
+sans rencontre explicite restent lisibles. Leurs marqueurs existants et
+les dates des redirections servent de repli.
 
 Le journal versionné des nouvelles fusions et scissions inclut les
 rejets pertinents ainsi que les preuves automatiques concernées par
@@ -1130,21 +1160,29 @@ $provider = 'opencv-sface/face_recognition_sface_2021dec.onnx@0ba9fbfa01b5270c96
     AdmissionThreshold = 0.35
     ReliableReferenceThreshold = 0.40
     MinimumCandidateMargin = 0.02
+    AllowNewPeopleWithoutReferences = $false
 } | ConvertTo-Json | Set-Content -Encoding utf8 $policy
 
 dotnet run --project ImageCatalog.Cli -c Release -- --catalog $catalog --restore-catalog $source
 if ($LASTEXITCODE -ne 0) { throw 'Échec de la copie ou de la migration' }
-dotnet run --project ImageCatalog.Cli -c Release -- --catalog $catalog --group-people $policy
+$groupingJson = dotnet run --project ImageCatalog.Cli -c Release --no-build -- --catalog $catalog --group-people $policy
 if ($LASTEXITCODE -ne 0) { throw 'Échec du regroupement' }
-py -3.12 tools/verify-person-grouping.py --catalog $catalog --labels $labels
+$partitionJson = py -3.12 tools/verify-person-grouping.py --catalog $catalog --labels $labels
 if ($LASTEXITCODE -ne 0) { throw 'Échec de la comparaison' }
+$grouping = ($groupingJson -join "`n") | ConvertFrom-Json
+$partition = ($partitionJson -join "`n") | ConvertFrom-Json
+$grouping
+$partition
 $replay = dotnet run --project ImageCatalog.Cli -c Release --no-build -- --catalog $catalog --group-people $policy
 if ($LASTEXITCODE -ne 0 -or ($replay | ConvertFrom-Json).Transactions -ne 0) { throw 'Le rejeu a échoué ou a écrit' }
 ```
 
-Attendre huit groupes, quatre paires correctement réunies et aucune
-fusion ou séparation incorrecte. Examiner la paire faible et toute
-ambiguïté. Le second passage doit signaler zéro transaction utile. Le
+Attendre huit groupes, quatre associations par comparaison, quatre paires
+correctement réunies et 62 séparations correctes. Le rapport doit compter
+zéro fusion incorrecte, zéro séparation incorrecte, zéro occurrence sans
+personne et une association fragile. En cas d’écart, examiner les scores
+et les décisions, y compris la paire faible et les ambiguïtés éventuelles,
+avec les seuils de la politique testée. Le second passage doit signaler zéro transaction utile. Le
 comparateur ne renvoie que des agrégats et compare l’égalité des
 appartenances, indépendamment des UUID générés. Pour examiner l’ordre,
 préparer un autre catalogue de test avec les mêmes occurrences et une

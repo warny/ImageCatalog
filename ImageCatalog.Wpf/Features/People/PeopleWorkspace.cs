@@ -33,7 +33,7 @@ internal sealed record FaceRow(CatalogOccurrenceSummary Summary, string? Person)
             AutomaticFaceStatus.NeedsReview => " · Preuve automatique historique ou à réexaminer",
             AutomaticFaceStatus.Ambiguous => " · Dernière évaluation : attribution ambiguë",
             AutomaticFaceStatus.HistoricalAmbiguity => " · Ambiguïté historique",
-            AutomaticFaceStatus.ReferencesUnavailable => " · Dernière évaluation : références indisponibles",
+            AutomaticFaceStatus.ReferencesUnavailable => " · Attribution différée lors du dernier regroupement",
             _ => ""
         }) +
         (Summary.IsHumanAssociation ? " · Manuel" : "") +

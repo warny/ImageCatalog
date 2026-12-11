@@ -9,7 +9,7 @@ namespace ImageCatalog.Index;
 public sealed partial class CatalogStore
 {
     private enum GroupingKind { Founder, Solid, Fragile }
-    private sealed record GroupOwner(Guid Person, bool Human, bool HumanConflict, Guid? OriginalPerson, string? Policy, GroupingKind? Kind, GroupEvidence? Evidence);
+    private sealed record GroupOwner(Guid Person, bool Human, bool HumanConflict, bool HasCurrentOccurrence, Guid? OriginalPerson, string? Policy, GroupingKind? Kind, GroupEvidence? Evidence);
     private sealed record GroupReference(Guid Person, SimilarityOccurrence Occurrence, bool Anchor);
     private sealed record GroupEvidence(Guid Catalog, Guid Provider, long Generation, SimilarityOccurrence Target,
         GroupReference[] References, double? Margin, string? Reason = null);
@@ -26,7 +26,18 @@ public sealed partial class CatalogStore
     {
         ArgumentNullException.ThrowIfNull(policy);
         policy.Validate();
-        var canonical = JsonSerializer.Serialize(new { Version = PersonGroupingPolicy.AlgorithmVersion, Policy = policy });
+        var canonical = SerializeGroupingPolicy(policy);
+        // Fallback creation affects unassigned faces only. Existing comparisons use the scoring fields.
+        var scoringPolicies = new HashSet<string>(StringComparer.Ordinal)
+        {
+            canonical,
+            SerializeGroupingPolicy(policy with { AllowNewPeopleWithoutReferences = !policy.AllowNewPeopleWithoutReferences }),
+            JsonSerializer.Serialize(new
+            {
+                Version = PersonGroupingPolicy.AlgorithmVersion,
+                Policy = new { policy.ProviderIdentity, policy.AdmissionThreshold, policy.ReliableReferenceThreshold, policy.MinimumCandidateMargin }
+            })
+        };
         long started = Stopwatch.GetTimestamp();
         GroupingState? state = null;
         var snapshot = ReadFaceSimilaritySnapshot(policy.ProviderIdentity, token, null,
@@ -34,10 +45,23 @@ public sealed partial class CatalogStore
         double snapshotMs = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
         started = Stopwatch.GetTimestamp();
         var observed = state!;
-        var validity = new GroupingValidity(snapshot, observed.Owners, canonical);
+        var validity = new GroupingValidity(snapshot, observed.Owners, scoringPolicies);
         var references = ResolveGroupingReferences(snapshot, observed.Owners, validity);
-        var unavailablePeople = observed.Owners.Values.Where(owner => !owner.Human || owner.HumanConflict).Select(owner => owner.Person).ToHashSet();
-        unavailablePeople.ExceptWith(references.Where(reference => reference.Anchor).Select(reference => reference.Person));
+        var anchored = references.Where(reference => reference.Anchor).Select(reference => reference.Person).ToHashSet();
+        HashSet<Guid> unavailablePeople = [];
+        int withoutOccurrence = 0, withoutEmbedding = 0, withoutAnchor = 0;
+        foreach (var person in observed.Owners.GroupBy(pair => pair.Value.Person))
+        {
+            if (anchored.Contains(person.Key)) continue;
+            if (!person.Any(pair => pair.Value.HasCurrentOccurrence))
+            {
+                withoutOccurrence++;
+                continue;
+            }
+            if (!person.Any(pair => snapshot.FindOccurrence(pair.Key) is not null)) withoutEmbedding++;
+            else withoutAnchor++;
+            unavailablePeople.Add(person.Key);
+        }
         double referenceMs = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
         var epoch = observed.Epoch;
         int created = 0, associated = 0, fragile = 0, ambiguous = 0, unchanged = 0, manual = 0, review = 0, conflicts = 0, invalidated = 0;
@@ -94,8 +118,12 @@ public sealed partial class CatalogStore
         return new(policy, created, associated, fragile, ambiguous, manual, unchanged, review,
             checked((int)(observed.AvailableFaces - snapshot.Count)), conflicts, invalidated, transactions,
             snapshotMs, decisionMs, publicationMs, cancelled, observed.Owners.Values.Count(owner => owner.HumanConflict),
-            unavailablePeople.Count, deferred, referenceMs);
+            unavailablePeople.Count + withoutOccurrence, deferred, referenceMs, withoutOccurrence, withoutEmbedding, withoutAnchor);
     }
+
+    /// <summary>Records the full effective policy, including the fallback used for unassigned faces.</summary>
+    private static string SerializeGroupingPolicy(PersonGroupingPolicy policy) =>
+        JsonSerializer.Serialize(new { Version = PersonGroupingPolicy.AlgorithmVersion, Policy = policy });
 
     /// <summary>Loads ownership, the write fence and redirect-aware rejections in the same vector snapshot.</summary>
     private static GroupingState ReadGroupingState(SqliteConnection db, SqliteTransaction tx)
@@ -105,15 +133,17 @@ public sealed partial class CatalogStore
         using (var command = Command(db, tx, $"""
             SELECT a.FaceOccurrenceId,a.PersonId,a.ConfirmedUtc IS NOT NULL,
                 ({HumanGroupingConflict}),
+                p.CurrentDetectionId IS o.DetectionId AND o.IsIgnored=0,
                 d.OriginalPersonId,d.Policy,d.Kind,d.Evidence
-            FROM PersonAssociation a LEFT JOIN AutomaticAssociationDecision d USING(PersonAssociationId)
+            FROM PersonAssociation a JOIN FaceOccurrence o ON o.FaceOccurrenceId=a.FaceOccurrenceId
+            JOIN Photograph p ON p.PhotographId=a.PhotographId LEFT JOIN AutomaticAssociationDecision d USING(PersonAssociationId)
             WHERE a.FaceOccurrenceId IS NOT NULL
             """, []))
         using (var rows = command.ExecuteReader())
             while (rows.Read())
-                owners.Add(Id((byte[])rows[0]), new(Id((byte[])rows[1]), rows.GetBoolean(2), rows.GetBoolean(3), OptionalId(rows, 4), Text(rows, 5),
-                    rows.IsDBNull(6) ? null : (GroupingKind)rows.GetInt32(6),
-                    rows.IsDBNull(7) ? null : JsonSerializer.Deserialize<GroupEvidence>(rows.GetString(7))));
+                owners.Add(Id((byte[])rows[0]), new(Id((byte[])rows[1]), rows.GetBoolean(2), rows.GetBoolean(3), rows.GetBoolean(4), OptionalId(rows, 5), Text(rows, 6),
+                    rows.IsDBNull(7) ? null : (GroupingKind)rows.GetInt32(7),
+                    rows.IsDBNull(8) ? null : JsonSerializer.Deserialize<GroupEvidence>(rows.GetString(8))));
 
         HashSet<(Guid, Guid)> rejected = [];
         using (var command = Command(db, tx, """
@@ -138,7 +168,7 @@ public sealed partial class CatalogStore
             }).ToList();
 
     /// <summary>Evaluates positive and competing proof dependencies once per campaign, conservatively rejecting long paths and cycles.</summary>
-    private sealed class GroupingValidity(FaceSimilaritySnapshot snapshot, Dictionary<Guid, GroupOwner> owners, string policy)
+    private sealed class GroupingValidity(FaceSimilaritySnapshot snapshot, Dictionary<Guid, GroupOwner> owners, HashSet<string> scoringPolicies)
     {
         private readonly Dictionary<Guid, bool> results = [];
 
@@ -182,7 +212,7 @@ public sealed partial class CatalogStore
             if (owner.Kind == GroupingKind.Founder)
                 return owner.Person == owner.OriginalPerson &&
                     (evidence.Target with { ProcessingVersionId = current.ProcessingVersionId }) == current ? [] : null;
-            if (owner.Policy != policy || evidence.Generation != snapshot.PurgeGeneration || evidence.Target != current ||
+            if (owner.Policy is null || !scoringPolicies.Contains(owner.Policy) || evidence.Generation != snapshot.PurgeGeneration || evidence.Target != current ||
                 evidence.References.Length == 0)
                 return null;
 
@@ -223,7 +253,7 @@ public sealed partial class CatalogStore
             new(snapshot.CatalogId, snapshot.ProviderId, snapshot.PurgeGeneration, face, used, margin);
         if (best.Length == 0 || best[0].Score < policy.AdmissionThreshold)
         {
-            if (unavailablePeople.Any(person => !rejected.Contains((face.FaceOccurrenceId, person))))
+            if (!policy.AllowNewPeopleWithoutReferences && unavailablePeople.Any(person => !rejected.Contains((face.FaceOccurrenceId, person))))
                 return new(null, false, null, null, Evidence([], null) with { Reason = "UnavailableReferences" });
             return new(identifiers.Next(), true, GroupingKind.Founder, null, Evidence([], null));
         }

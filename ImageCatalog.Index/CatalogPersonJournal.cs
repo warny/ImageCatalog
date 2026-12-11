@@ -20,6 +20,9 @@ public sealed partial class CatalogStore
     {
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
         public GroupingJournal? Grouping { get; init; }
+
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public JournalValue[][]? EncounteredHumanConflicts { get; init; }
     }
 
     /// <summary>Versions the read-only grouping dependencies without altering legacy fingerprints.</summary>
@@ -67,6 +70,18 @@ public sealed partial class CatalogStore
                 """, keys))
         };
     }
+
+    /// <summary>Records pairs of opposing decisions that first meet across the two merge branches.</summary>
+    private static JournalValue[][] CaptureEncounteredHumanConflicts(SqliteConnection db, SqliteTransaction tx, Guid source, Guid target) =>
+        ReadRows(db, tx, """
+            SELECT lower(hex(a.PersonAssociationId)),a.ConfirmedUtc,lower(hex(rejection.PersonId))
+            FROM PersonAssociation a JOIN GroupingRejection rejection USING(FaceOccurrenceId)
+            LEFT JOIN PersonMerge redirect ON redirect.SourcePersonId=rejection.PersonId
+            WHERE a.ConfirmedUtc IS NOT NULL AND (
+                (a.PersonId=$from AND coalesce(redirect.TargetPersonId,rejection.PersonId)=$to) OR
+                (a.PersonId=$to AND coalesce(redirect.TargetPersonId,rejection.PersonId)=$from))
+            ORDER BY a.PersonAssociationId,rejection.PersonId
+            """, [("$from", Bytes(source)), ("$to", Bytes(target))]);
 
     /// <summary>Encodes SQLite rows in stable order without converting binary identifiers to database strings.</summary>
     private static JournalValue[][] ReadRows(SqliteConnection db, SqliteTransaction tx, string sql,

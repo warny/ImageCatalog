@@ -104,15 +104,28 @@ public sealed partial class CatalogStore : ICatalogPeopleReader
         return result;
     }
 
-    // An explicit positive link wins for its own identity. A redirected veto is a separate human conflict.
+    // A fresh explicit decision supersedes encounters recorded for an earlier confirmation.
+    // The fallback covers redirects created before encounter information was recorded.
     private const string HumanGroupingConflict = """
         a.ConfirmedUtc IS NOT NULL AND EXISTS(
             SELECT 1 FROM GroupingRejection rejection LEFT JOIN PersonMerge redirect ON redirect.SourcePersonId=rejection.PersonId
             WHERE rejection.FaceOccurrenceId=a.FaceOccurrenceId AND (
-                redirect.TargetPersonId=a.PersonId OR (rejection.PersonId=a.PersonId AND EXISTS(
+                (redirect.TargetPersonId=a.PersonId AND redirect.MergedUtc>=a.ConfirmedUtc AND NOT EXISTS(
+                    SELECT 1 FROM PersonOperation operation WHERE operation.SourcePersonId=redirect.SourcePersonId
+                        AND operation.Kind=0 AND operation.UndoneUtc IS NULL
+                        AND json_type(operation.BeforeJson,'$.EncounteredHumanConflicts')='array'))
+                OR ((redirect.TargetPersonId=a.PersonId OR rejection.PersonId=a.PersonId) AND EXISTS(
+                    SELECT 1 FROM PersonMerge merged JOIN PersonOperation operation ON operation.SourcePersonId=merged.SourcePersonId
+                    JOIN json_each(operation.BeforeJson,'$.EncounteredHumanConflicts') conflict
+                    WHERE merged.TargetPersonId=a.PersonId AND operation.Kind=0 AND operation.UndoneUtc IS NULL
+                        AND json_extract(conflict.value,'$[0].Text')=lower(hex(a.PersonAssociationId))
+                        AND json_extract(conflict.value,'$[1].Integer')=a.ConfirmedUtc
+                        AND json_extract(conflict.value,'$[2].Text')=lower(hex(rejection.PersonId))))
+                OR ((redirect.TargetPersonId=a.PersonId OR rejection.PersonId=a.PersonId) AND EXISTS(
                     SELECT 1 FROM PersonMerge merged JOIN PersonOperation operation ON operation.SourcePersonId=merged.SourcePersonId
                     JOIN json_each(operation.BeforeJson,'$.Grouping.MovedHumanConflicts') conflict
-                    WHERE merged.TargetPersonId=a.PersonId AND operation.Kind=0 AND operation.UndoneUtc IS NULL
+                    WHERE merged.TargetPersonId=a.PersonId AND operation.TargetPersonId=rejection.PersonId
+                        AND operation.Kind=0 AND operation.UndoneUtc IS NULL
                         AND json_extract(conflict.value,'$[0].Text')=lower(hex(a.PersonAssociationId))
                         AND json_extract(conflict.value,'$[1].Integer')=a.ConfirmedUtc))))
         """;

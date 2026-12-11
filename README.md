@@ -304,7 +304,8 @@ enregistré. Les seuils de départ sont exploratoires.
   "ProviderIdentity": "IDENTITÉ_TECHNIQUE",
   "AdmissionThreshold": 0.35,
   "ReliableReferenceThreshold": 0.40,
-  "MinimumCandidateMargin": 0.02
+  "MinimumCandidateMargin": 0.02,
+  "AllowNewPeopleWithoutReferences": false
 }
 ```
 

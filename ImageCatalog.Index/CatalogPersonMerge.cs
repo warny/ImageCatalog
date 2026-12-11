@@ -49,6 +49,7 @@ public sealed partial class CatalogStore
         var checkedPreview = DescribeMerge(db, tx, source, target);
         if (checkedPreview.Reference != preview.Reference) throw StaleObservation();
         var before = CaptureRelationship(db, tx, source, target, includeGrouping);
+        if (includeGrouping) before = before with { EncounteredHumanConflicts = CaptureEncounteredHumanConflicts(db, tx, source, target) };
         string? birth = Decide(checkedPreview.Source.BirthDate, checkedPreview.Target.BirthDate, decision.BirthDate);
         string? notes = Decide(checkedPreview.Source.Notes, checkedPreview.Target.Notes, decision.Notes, combine: true);
         var sourcePortrait = checkedPreview.Source.RepresentativeFaceOccurrenceId;
