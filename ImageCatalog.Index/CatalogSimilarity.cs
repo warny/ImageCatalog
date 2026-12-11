@@ -28,7 +28,8 @@ public sealed partial class CatalogStore
 
     /// <summary>Allows deterministic read interleaving and separated phase timing in tests.</summary>
     internal FaceSimilaritySnapshot ReadFaceSimilaritySnapshot(string technicalIdentity, CancellationToken token,
-        Action? snapshotCaptured, Action<string, TimeSpan>? measured = null)
+        Action? snapshotCaptured, Action<string, TimeSpan>? measured = null,
+        Action<Microsoft.Data.Sqlite.SqliteConnection, Microsoft.Data.Sqlite.SqliteTransaction>? captureRelated = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(technicalIdentity);
         token.ThrowIfCancellationRequested();
@@ -46,6 +47,7 @@ public sealed partial class CatalogStore
             if (registration.Descriptor.RepresentationDimensions is not { } dimensions)
                 throw new InvalidOperationException("Ce fournisseur ne déclare aucune dimension de représentation.");
             generation = RequireRecognitionProvider(db, tx, registration.RecognitionProviderId);
+            captureRelated?.Invoke(db, tx);
             snapshotCaptured?.Invoke();
             using var command = Command(db, tx, SimilarityRowsSql,
                 [("$provider", Bytes(registration.RecognitionProviderId)), ("$bytes", dimensions * sizeof(float))]);

@@ -725,7 +725,7 @@ accompagnent le [script SQL versionné](ImageCatalog.Index/Migrations/001.sql).
 La création explicite réserve un nouveau fichier et installe le schéma initial
 dans une transaction. La base contient une seule ligne `CatalogInfo` avec
 `CatalogId` permanent. `application_id` identifie ImageCatalog et `user_version` correspond à la
-version enregistrée dans `CatalogInfo`. Le schéma courant est la version 9.
+version enregistrée dans `CatalogInfo`. Le schéma courant est la version 10.
 La [migration 002](ImageCatalog.Index/Migrations/002.sql) ajoute la révision
 relationnelle, l’état technique et la dépendance au compagnon. La
 [migration 003](ImageCatalog.Index/Migrations/003.sql) ajoute l’empreinte du
@@ -757,7 +757,7 @@ concordance des versions avant toute migration, puis vérifie la structure cible
 et l’intégrité dans la transaction avant de la valider. Les contrôles incluent
 `quick_check` et les clés étrangères.
 
-L’extension officielle est `.imc` et le contenu est SQLite v9. WPF
+L’extension officielle est `.imc` et le contenu est SQLite v10. WPF
 complète l’extension dans le dialogue de création. Le CLI la complète pour
 une nouvelle destination de création, de sauvegarde ou de restauration.
 L’ouverture accepte aussi `.sqlite`, `.sqlite3` et `.db`, sans tenir compte
@@ -1497,3 +1497,20 @@ cible indisponible par le code 2. Toute future publication devra revalider
 la cible et les candidats utilisés, la génération du fournisseur et
 les décisions humaines. Le mode V1c autonome lit et valide les embeddings
 persistés sans accès aux photos ni initialisation du moteur d’inférence.
+
+## Regroupement incrémental R4b
+
+Le moteur regroupe les embeddings frais d’un fournisseur sélectionné par
+politique JSON. Les associations automatiques et humaines occupent la
+même relation d’appartenance. L’origine et la date nullable de confirmation
+distinguent leurs statuts. Le détail des décisions et des rejets durables
+est stocké séparément. Les noms transmis aux consommateurs qui exigent
+une confirmation continuent de dépendre d’une décision humaine.
+
+La campagne compare les représentations en mémoire, puis revalide
+l’observation par une époque SQLite transactionnelle avant de publier une
+photo. Une personne peut être créée avec un visage fondateur sans nom ni
+score. Les liens fragiles sont visibles dans l’espace Personnes et ne
+deviennent pas des références. Une ambiguïté reste sans attribution.
+La CLI et WPF lancent le même moteur avec les mêmes seuils.
+Voir la [migration, la politique et le protocole de validation](docs/catalogue-sqlite.md#regroupement-incrémental-r4b).

@@ -616,7 +616,7 @@ internal static class CatalogStabilizationTests
             RejectInvalid(candidate, "ALTER TABLE Photograph DROP COLUMN DescriptionLanguage", "An incomplete prior schema is rejected");
             RejectInvalid(candidate, "UPDATE CatalogInfo SET SchemaVersion=5", "CatalogInfo must agree with user_version");
             var migrated = CatalogStore.Open(candidate);
-            assert(migrated.CatalogId == id && migrated.ListPeople().Any(person => person.PersonId == id) && CatalogStore.SchemaVersion == 9,
+            assert(migrated.CatalogId == id && migrated.ListPeople().Any(person => person.PersonId == id) && CatalogStore.SchemaVersion == 10,
                 "The transactional upgrade preserves existing draft catalog data");
             using var verified = new SqliteConnection("Data Source=" + candidate + ";Pooling=False");
             verified.Open();

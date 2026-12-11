@@ -965,3 +965,121 @@ le classement garde au plus K entrées candidates.
 ```bash
 dotnet run --project ImageCatalog.Tests -c Release -- --face-similarity-benchmark
 ```
+
+## Regroupement incrémental R4b
+
+### Audit et migration v10
+
+La relation PersonAssociation porte l’unicité effective par occurrence.
+La migration conserve ses colonnes dans le même ordre et toutes les valeurs
+historiques. Elle ajoute l’origine automatique 2 et autorise la date de
+confirmation absente pour cette origine. Une confirmation humaine renseigne
+la date sans effacer l’origine automatique. Les métadonnées automatiques
+sont dans AutomaticAssociationDecision, avec politique, preuve technique,
+date et score éventuellement absent. L’indice de fiabilité reste NULL.
+Le fondateur possède un vecteur validé, sans score d’auto-similarité.
+
+La migration sauvegarde le catalogue avant de recréer la table, ses contraintes,
+ses index et les déclencheurs de portrait. Le format positionnel, les
+empreintes et les valeurs des journaux v9 sont préservés. Les décisions
+automatiques sont immuables et leur enregistrement survit à la suppression
+ou à la restauration d’un lien effectif. Un journal de fusion peut donc
+restaurer son association et retrouver son évaluation par identifiant.
+La fusion explicite déplace les liens et conserve les rejets historiques.
+Un rejet visant une personne absorbée s’applique à sa destination active
+tant que la redirection existe. Une correction humaine reste prioritaire.
+
+Les anciens lecteurs de noms confirmés, le texte FTS dérivé des noms et
+le contrat de lecture des annotations confirmées filtrent sur ConfirmedUtc.
+Le filtre relationnel et les projections Personnes et du visualiseur
+montrent les liens effectifs, avec leur statut automatique. Ces liens
+ne déterminent pas de nom pour Ollama ou les XMP avant confirmation.
+La présence applicable au contenu et la robustesse de la décision
+automatique sont deux informations distinctes. Les alertes comptent les
+liens fragiles et techniquement à revoir.
+
+### Politique et reprise
+
+La CLI et WPF chargent le même JSON et prennent une copie immuable de la
+politique pour toute la campagne. Les valeurs 0,35, 0,40 et 0,02 sont
+respectivement les seuils exploratoires d’admission, de référence fiable
+et de marge. Les deux premiers appartiennent à [-1, 1], le dernier à
+[0, 2]. Le seuil fiable doit être au moins égal à celui d’admission.
+Une égalité au seuil est admise. Une égalité entre personnes reste
+ambiguë, même avec une marge de zéro. Une marge exactement égale au
+minimum positif est admise. Le fournisseur doit être inscrit et déclarer
+ses dimensions. Les décisions gardent le fournisseur, les paramètres
+et la version 1 de l’algorithme.
+
+Le parcours ordonne les photos puis les visages par UUID. Un visage
+admissible sans candidat crée une personne anonyme et son lien fondateur
+dans la même transaction. Le score d’une personne est le maximum des
+cosinus de ses références admissibles. La campagne compare des personnes
+distinctes, puis vérifie la cohérence avec la plus ancienne référence
+d’ancrage selon l’UUID du visage. Les ancrages sont les fondateurs
+techniquement courants et les liens humains disposant d’un vecteur frais.
+Un lien automatique peut devenir référence seulement s’il atteint le
+seuil fiable à la fois sur son meilleur score et sur l’ancrage.
+Un résultat admis au seuil bas mais inférieur au seuil fiable reste
+fragile. Une marge insuffisante ou un ancrage incompatible produit une
+ambiguïté persistante, sans création d’identité. Les liens automatiques
+fragiles ne propagent pas le groupe. L’ordre peut modifier les résultats
+aux frontières des seuils.
+
+Les associations présentes ne sont pas redistribuées lors d’une reprise
+ou d’un changement de seuil. Les preuves dont le fournisseur, la
+génération, le vecteur, la cible ou une référence ont changé sont à
+réexaminer. Un fondateur techniquement inchangé conserve son rôle
+d’ancrage après un changement de seuil. Les résultats solides issus
+d’une autre politique sont écartés des références. Les ambiguïtés sont
+réévaluées. Une campagne identique conserve ses écritures inchangées.
+La réévaluation globale et les fusions automatiques restent dans R4c.
+Une nouvelle détection crée de nouveaux identifiants. Les confirmations
+et rejets historiques ne sont pas transférés automatiquement.
+
+### Concurrence et opérations humaines
+
+La campagne matérialise les représentations et l’état relationnel dans
+le même instantané de lecture et ferme SQLite avant de comparer.
+Les déclencheurs de l’époque GroupingEpoch couvrent les changements de
+photos, occurrences, représentations, propriétaires, fusions, rejets et
+décisions. Chaque écriture par photo vérifie l’époque et la génération
+du fournisseur sous verrou SQLite. Cette protection globale détecte
+aussi l’apparition d’une nouvelle référence concurrente, y compris si
+elle n’était pas dans le résultat de recherche. Un changement de
+catalogue interrompt la campagne avec un bilan de conflit. Les photos
+déjà validées sont conservées. Aucune réattribution implicite n’a lieu.
+
+La dissociation et la réaffectation manuelles mémorisent un rejet
+pour l’ancienne paire visage/personne. Une réaffectation est confirmée
+humainement. Pour exclure une occurrence du traitement, dissocier le
+lien puis utiliser **Ignorer les visages**; la réactivation passe par
+**Rétablir les visages**. Une confirmation humaine conserve l’identifiant
+d’un lien automatique. Le regroupement conserve les identités et les
+noms lors d’une purge ou d’un changement de fournisseur.
+
+### Validation par partition sur le corpus local
+
+Le propriétaire a fourni les agrégats V1c de 12 occurrences sur quatre
+photos, huit personnes, quatre paires intra-personne et 62 inter-personnes.
+Le minimum intra-personne était d’environ 0,375132, le maximum inter-personnes
+d’environ 0,349451. Cette série ne calibre aucune probabilité.
+
+Sur une copie du catalogue contenant les embeddings avant regroupement,
+lancer la politique expérimentale sans fournir les annotations à la CLI.
+Comparer ensuite le résultat au CSV anonyme à racine unique.
+
+```powershell
+dotnet run --project ImageCatalog.Cli -c Release -- --catalog $catalog --group-people $policy
+py -3.12 tools/verify-person-grouping.py --catalog $catalog --labels $labels
+dotnet run --project ImageCatalog.Cli -c Release -- --catalog $catalog --group-people $policy
+```
+
+Attendre huit groupes, quatre paires correctement réunies et aucune
+fusion ou séparation incorrecte. Examiner la paire faible et toute
+ambiguïté. Le second passage doit signaler zéro transaction utile. Le
+comparateur ne renvoie que des agrégats et compare l’égalité des
+appartenances, indépendamment des UUID générés. Pour examiner l’ordre,
+préparer un autre catalogue de test avec les mêmes occurrences et une
+séquence d’indexation différente, puis comparer ses partitions. Le
+catalogue annoté réel n’a pas été exécuté dans cet environnement.

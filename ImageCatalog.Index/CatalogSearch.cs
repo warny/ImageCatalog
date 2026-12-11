@@ -11,7 +11,7 @@ public sealed partial class CatalogStore
             coalesce(p.Description,'') || ' ' || coalesce(p.DefaultDescription,''),
             coalesce((SELECT group_concat(k.OriginalName,' ') FROM PhotographKeyword k WHERE k.PhotographId=p.PhotographId),''),
             coalesce((SELECT group_concat(n.DisplayName,' ') FROM PersonName n WHERE n.PersonId IN
-                (SELECT a.PersonId FROM ApplicablePersonAssociation a WHERE a.PhotographId=p.PhotographId)),'')
+                (SELECT a.PersonId FROM ApplicablePersonAssociation a JOIN PersonAssociation confirmed USING(PersonAssociationId) WHERE a.PhotographId=p.PhotographId AND confirmed.ConfirmedUtc IS NOT NULL)),'')
         FROM Photograph p
         """;
 

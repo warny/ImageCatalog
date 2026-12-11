@@ -7,7 +7,7 @@ namespace ImageCatalog.Index;
 /// <summary>Opens short-lived, independently configured SQLite connections for a validated catalog.</summary>
 public sealed partial class CatalogStore : IPhotographCatalog
 {
-    public const int SchemaVersion = 9;
+    public const int SchemaVersion = 10;
     public const string FileExtension = ".imc";
     public const int ApplicationId = 0x494D4341;
     public string Path { get; }
@@ -52,6 +52,7 @@ public sealed partial class CatalogStore : IPhotographCatalog
             ApplyScript(db, tx, 7);
             ApplyScript(db, tx, 8);
             ApplyScript(db, tx, 9);
+            ApplyScript(db, tx, 10);
             Execute(db, tx, $"PRAGMA application_id={ApplicationId}; PRAGMA user_version={SchemaVersion};");
             Execute(db, tx, "INSERT INTO CatalogInfo VALUES($id,1,$name,$version,$utc,$utc,$prefix)",
                 ("$id", Bytes(store.CatalogId)), ("$name", name), ("$version", SchemaVersion), ("$utc", Now()), ("$prefix", store.CatalogPrefix));
@@ -118,6 +119,7 @@ public sealed partial class CatalogStore : IPhotographCatalog
         if (version < 7) ApplyScript(db, tx, 7);
         if (version < 8) ApplyScript(db, tx, 8);
         if (version < 9) ApplyScript(db, tx, 9);
+        if (version < 10) ApplyScript(db, tx, 10);
         Execute(db, tx, $"PRAGMA user_version={SchemaVersion}");
         if (ValidateSchema(db, tx) != (SchemaVersion, expectedId))
             throw new InvalidDataException("Informations de catalogue incohérentes après migration.");
@@ -161,7 +163,17 @@ public sealed partial class CatalogStore : IPhotographCatalog
     private static void ApplyScript(SqliteConnection db, SqliteTransaction tx, int version)
     {
         string sql = MigrationSql($"{version:D3}");
-        if (version == 1) Execute(db, tx, sql);
+        if (version == 10)
+        {
+            Execute(db, tx, sql);
+            // These are static schema identifiers. Each trigger participates in its writer's transaction.
+            foreach (string table in (string[])["Photograph", "FaceOccurrence", "RecognitionProcessing", "RecognitionProvider",
+                "PersonAssociation", "PersonMerge", "GroupingRejection", "AutomaticAssociationDecision"])
+                foreach (string operation in (string[])["INSERT", "UPDATE", "DELETE"])
+                    Execute(db, tx, $"CREATE TRIGGER GroupingEpoch_{table}_{operation} AFTER {operation} ON {table} " +
+                        "BEGIN UPDATE GroupingEpoch SET Epoch=Epoch+1 WHERE Singleton=1; END");
+        }
+        else if (version == 1) Execute(db, tx, sql);
         else
             // Additive migration scripts contain simple statements. Execute each one separately
             // so provider batch iteration cannot leave an error undetected during a transaction.

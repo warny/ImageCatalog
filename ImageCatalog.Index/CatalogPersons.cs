@@ -113,7 +113,7 @@ public sealed partial class CatalogStore : IPersonAssociationReader, IPersonAsso
             SELECT a.PersonAssociationId,n.PersonNameId,n.DisplayName,stored.ConfirmedContentVersion
             FROM PersonName n JOIN ApplicablePersonAssociation a USING(PersonId)
             JOIN PersonAssociation stored USING(PersonAssociationId)
-            WHERE a.PhotographId=$id AND n.IsPrimary=1
+            WHERE a.PhotographId=$id AND n.IsPrimary=1 AND stored.ConfirmedUtc IS NOT NULL
             ORDER BY a.PersonAssociationId,n.PersonNameId
             """, [("$id", Bytes(photographId))]);
         using var rows = cmd.ExecuteReader();
@@ -153,7 +153,7 @@ public sealed partial class CatalogStore : IPersonAssociationReader, IPersonAsso
         token.ThrowIfCancellationRequested();
         using var db = Connect(readOnly: true);
         using var cmd = Command(db, null, AssociationExpectationSql +
-            " WHERE a.PhotographId=$photo ORDER BY a.PersonAssociationId", [("$photo", Bytes(photographId))]);
+            " WHERE a.PhotographId=$photo AND a.ConfirmedUtc IS NOT NULL ORDER BY a.PersonAssociationId", [("$photo", Bytes(photographId))]);
         using var rows = cmd.ExecuteReader();
         var result = new List<ConfirmedPersonAssociation>();
         while (rows.Read())
@@ -215,6 +215,11 @@ public sealed partial class CatalogStore : IPersonAssociationReader, IPersonAsso
                     return true;
                 }
             }
+            if (face is not null && ConfirmGroupingFace(db, tx, association.PersonId, Id(face), association.PersonAssociationId) == association.PhotographId)
+            {
+                RefreshSearch(db, tx, association.PhotographId);
+                return true;
+            }
             Execute(db, tx, """
                 INSERT INTO PersonAssociation(PersonAssociationId,PersonId,PhotographId,FaceOccurrenceId,Origin,
                     ConfirmedUtc,CreatedUtc,ModifiedUtc,ConfirmedContentVersion)
@@ -275,19 +280,40 @@ public sealed partial class CatalogStore : IPersonAssociationReader, IPersonAsso
                 throw new InvalidOperationException("Association confirmée introuvable.");
             if (to is { } currentTarget && Scalar(db, tx, "SELECT 1 FROM PersonAssociation WHERE PersonAssociationId=$id AND PersonId=$target",
                 ("$id", key), ("$target", Bytes(currentTarget))) is not null) continue;
+            // A human move or dissociation vetoes the old face/person pair, including after a merge.
+            Execute(db, tx, """
+                INSERT INTO GroupingRejection(FaceOccurrenceId,PersonId,CreatedUtc)
+                SELECT FaceOccurrenceId,PersonId,$now FROM PersonAssociation
+                WHERE PersonAssociationId=$id AND FaceOccurrenceId IS NOT NULL ON CONFLICT DO NOTHING
+                """, ("$id", key), ("$now", Now()));
             Execute(db, tx, """
                 UPDATE Person SET RepresentativeFaceOccurrenceId=NULL,ModifiedUtc=$now
                 WHERE (PersonId,RepresentativeFaceOccurrenceId) IN
                     (SELECT PersonId,FaceOccurrenceId FROM PersonAssociation WHERE PersonAssociationId=$id)
                 """, ("$now", Now()), ("$id", key));
             if (to is { } target)
-                Execute(db, tx, "UPDATE PersonAssociation SET PersonId=$person,ModifiedUtc=$now WHERE PersonAssociationId=$id",
+                Execute(db, tx, "UPDATE PersonAssociation SET PersonId=$person,ConfirmedUtc=coalesce(ConfirmedUtc,$now),ModifiedUtc=$now WHERE PersonAssociationId=$id",
                     ("$person", Bytes(target)), ("$now", Now()), ("$id", key));
             else Execute(db, tx, "DELETE FROM PersonAssociation WHERE PersonAssociationId=$id", ("$id", key));
             affected.Add(Id(photo));
         }
         foreach (var photo in affected) RefreshSearch(db, tx, photo);
         token.ThrowIfCancellationRequested();
+    }
+
+    /// <summary>Confirms a current automatic link without changing its identifier or original provenance.</summary>
+    private static Guid? ConfirmGroupingFace(SqliteConnection db, SqliteTransaction tx, Guid person, Guid face, Guid? association = null)
+    {
+        if (Scalar(db, tx, """
+            UPDATE PersonAssociation SET ConfirmedUtc=$now,ModifiedUtc=$now
+            WHERE PersonId=$person AND FaceOccurrenceId=$face AND ConfirmedUtc IS NULL AND
+                ($association IS NULL OR PersonAssociationId=$association) AND
+                EXISTS(SELECT 1 FROM ApplicablePersonAssociation current
+                       WHERE current.PersonAssociationId=PersonAssociation.PersonAssociationId)
+            RETURNING PhotographId
+            """, ("$person", Bytes(person)), ("$face", Bytes(face)), ("$now", Now()),
+            ("$association", association is { } id ? Bytes(id) : null)) is not byte[] photo) return null;
+        return Id(photo);
     }
 
     /// <summary>Marks a person as modified after an editorial name change.</summary>

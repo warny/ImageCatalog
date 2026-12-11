@@ -419,7 +419,7 @@ public partial class PeopleWindow : Window
                 person = (People.SelectedItem as PersonRow)?.Summary;
                 ActivePortrait.Content = People.SelectedItem;
                 ActivePerson.Text = person is null ? "Aucune personne sélectionnée" :
-                    $"{new PersonRow(person).Label} · {person.PhotographCount} photo(s) courante(s) · {person.HistoricalPhotographCount} historique(s) · {person.OccurrenceCount} visage(s)";
+                    $"{new PersonRow(person).Label} · {person.PhotographCount} photo(s) courante(s) · {person.HistoricalPhotographCount} historique(s) · {person.OccurrenceCount} visage(s) · {person.FragileAssociations} fragile(s) · {person.AssociationsToReview} à réexaminer";
                 if (tab == WorkspaceTab.Faces) Faces.SetPage(result.Faces);
                 Guid? selectedName = (Names.SelectedItem as CatalogPersonName)?.PersonNameId;
                 Names.ItemsSource = result.Names;
@@ -506,6 +506,7 @@ public partial class PeopleWindow : Window
         Actions.Tabs.Add(new("Associations", [new("Visages", [
             EditItem("attach", "Associer les visages", RibbonIcon.Link, "Associe les visages courants sélectionnés à une personne existante."),
             EditItem("create-attach", "Créer et associer", RibbonIcon.CreateAndAssociate, "Crée une identité et lui associe les visages sélectionnés dans la même transaction."),
+            EditItem("confirm-auto", "Confirmer l’association automatique", RibbonIcon.Check, "Valide manuellement les liens automatiques sélectionnés."),
             EditItem("dissociate", "Dissocier les visages", RibbonIcon.Unlink, "Retire les associations confirmées des visages sélectionnés en préservant les occurrences."),
             EditItem("reassign", "Réaffecter les visages", RibbonIcon.Reassign, "Transfère les associations sélectionnées à une autre personne."),
             EditItem("ignore", "Ignorer les visages", RibbonIcon.Ignore, "Écarte les visages sélectionnés de la file de revue."),
@@ -519,6 +520,8 @@ public partial class PeopleWindow : Window
         ])]));
         Actions.Tabs.Add(new("Traitements", [new("Catalogue", [
             new("catalog.index-people", "Indexer les personnes dans SQLite", "Détecte et indexe les visages du périmètre choisi pour alimenter le catalogue.", RibbonIcon.Index, workspace.IndexPeople),
+            new("people.group", "Regrouper les personnes", "Charge une politique JSON et traite les représentations persistées.", RibbonIcon.Merge,
+                new Command(RunGroupingAsync, errors: errors)),
             EditItem("repair-portrait", "Régénérer le portrait", RibbonIcon.Refresh, "Recrée le portrait du visage sélectionné depuis un original vérifié."),
             new("catalog.index-stop", "Arrêter l’indexation", "Demande l’arrêt de l’indexation SQLite en cours.", RibbonIcon.Stop, workspace.CancelIndex)
         ])]));
@@ -554,6 +557,18 @@ public partial class PeopleWindow : Window
         Actions.SetContext(context);
     }
 
+    /// <summary>Runs the same JSON-policy grouping operation as the CLI off the dispatcher.</summary>
+    private async Task RunGroupingAsync()
+    {
+        var dialog = new Microsoft.Win32.OpenFileDialog { Filter = "Politique JSON (*.json)|*.json" };
+        if (dialog.ShowDialog(this) != true) return;
+        var token = lifetime.Token;
+        var result = await Task.Run(() => workspace.Store.GroupPeople(PersonGroupingPolicy.Load(dialog.FileName), token), token);
+        if (token.IsCancellationRequested) return;
+        await ReloadAsync();
+        Status.Text = $"{result.Created} personnes créées · {result.Associated} visages associés · {result.Fragile} fragiles · {result.Ambiguous} ambigus · {result.Review} à réexaminer · {result.Conflicts} conflits";
+    }
+
     private bool CanEdit(string operation)
     {
         if (operation != "create" && (publishing || !reads.SelectionIsCurrent)) return false;
@@ -567,6 +582,8 @@ public partial class PeopleWindow : Window
             "whole" => VisibleTab == WorkspaceTab.Viewer && photo.HasValue && viewedContentVersion.HasValue && personSelected,
             "photo-dissociate" or "photo-reassign" => VisibleTab == WorkspaceTab.Viewer && PhotoAssociations.SelectedItems.Count > 0,
             "create-attach" or "attach" => faces.Length > 0 && faces.All(face => face.Summary.CanAssociate),
+            "confirm-auto" => faces.Length > 0 && faces.All(face => face.Summary.IsCurrent && face.Summary.PersonId is not null &&
+                face.Summary.AutomaticStatus is AutomaticFaceStatus.Founder or AutomaticFaceStatus.Solid or AutomaticFaceStatus.Fragile or AutomaticFaceStatus.NeedsReview),
             "ignore" => faces.Length > 0 && faces.All(face => face.Summary is { IsIgnored: false, PersonId: null }),
             "restore" => faces.Length > 0 && faces.All(face => face.Summary.IsIgnored),
             "representative" => People.SelectedItem is PersonRow selectedPerson && faces is [var representative] &&
@@ -728,6 +745,12 @@ public partial class PeopleWindow : Window
             text = input.Value;
         }
         if (operation != "create" && !EditNavigationIsCurrent(navigation)) return;
+        if (operation == "confirm-auto")
+        {
+            await Task.Run(() => workspace.Store.ConfirmAutomaticFaces(selected, lifetime.Token), lifetime.Token);
+            await ReloadAsync();
+            return;
+        }
         if (operation == "repair-portrait" && faces.Length == 1)
         {
             await Task.Run(() => workspace.Store.RepairPortraitAsync(faces[0], new ImageCatalog.Faces.FacePreviewExtractor(), lifetime.Token), lifetime.Token);

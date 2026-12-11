@@ -12,6 +12,9 @@ public sealed class Options
     [Option("catalog", HelpText = "Local ImageCatalog (.imc; legacy .sqlite, .sqlite3 and .db are supported).")]
     public string? Catalog { get; set; }
 
+    [Option("group-people", HelpText = "Run local grouping with this persisted JSON policy.")]
+    public string? GroupPeoplePolicy { get; set; }
+
     [Option("similar-occurrence", HelpText = "Find technical neighbors of this occurrence UUID in a read-only catalog.")]
     public string? SimilarOccurrence { get; set; }
     [Option("similarity-provider", HelpText = "Exact technical provider identity for a similarity query.")]
@@ -198,4 +201,12 @@ internal sealed class SimilarityOptions
     [Option("similarity-provider", Required = true)] public string Provider { get; set; } = "";
     [Option("similarity-top", Default = 10)] public int Top { get; set; }
     [Option("similarity-minimum")] public double? Minimum { get; set; }
+}
+
+
+/// <summary>Restricts the grouping command to its own configuration and catalog.</summary>
+internal sealed class GroupingOptions
+{
+    [Option("catalog", Required = true)] public string Catalog { get; set; } = "";
+    [Option("group-people", Required = true)] public string Policy { get; set; } = "";
 }

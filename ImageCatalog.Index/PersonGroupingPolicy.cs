@@ -1,0 +1,46 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
+namespace ImageCatalog.Index;
+
+/// <summary>Describes the immutable thresholds for one local grouping campaign.</summary>
+public sealed record PersonGroupingPolicy(string ProviderIdentity, double AdmissionThreshold = .35,
+    double ReliableReferenceThreshold = .40, double MinimumCandidateMargin = .02)
+{
+    public const int AlgorithmVersion = 1;
+
+    /// <summary>Loads the user-selected JSON configuration without accepting misspelled fields.</summary>
+    public static PersonGroupingPolicy Load(string path)
+    {
+        using var stream = File.OpenRead(path);
+        return Read(stream);
+    }
+
+    /// <summary>Parses and validates the persisted policy.</summary>
+    private static PersonGroupingPolicy Read(Stream stream)
+    {
+        var policy = JsonSerializer.Deserialize<PersonGroupingPolicy>(stream, new JsonSerializerOptions
+        {
+            UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow
+        }) ?? throw new InvalidDataException("Politique de regroupement absente.");
+        policy.Validate();
+        return policy;
+    }
+
+    /// <summary>Rejects thresholds outside the cosine and margin ranges.</summary>
+    internal void Validate()
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(ProviderIdentity);
+        if (!double.IsFinite(AdmissionThreshold) || AdmissionThreshold is < -1 or > 1 ||
+            !double.IsFinite(ReliableReferenceThreshold) || ReliableReferenceThreshold is < -1 or > 1 ||
+            ReliableReferenceThreshold < AdmissionThreshold || !double.IsFinite(MinimumCandidateMargin) ||
+            MinimumCandidateMargin is < 0 or > 2)
+            throw new ArgumentOutOfRangeException(nameof(AdmissionThreshold), "Seuils de regroupement incohérents.");
+    }
+}
+
+/// <summary>Reports durable campaign outcomes without exposing face representations.</summary>
+public sealed record PersonGroupingReport(PersonGroupingPolicy Policy, int Created, int Associated, int Fragile,
+    int Ambiguous, int Protected, int Unchanged, int Review, int Unavailable, int Conflicts, int Invalidated,
+    long Transactions, double SnapshotMilliseconds, double DecisionMilliseconds, double PublicationMilliseconds,
+    bool Cancelled = false);

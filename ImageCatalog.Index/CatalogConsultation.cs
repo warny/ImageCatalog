@@ -81,7 +81,9 @@ public sealed partial class CatalogStore : ICatalogPeopleReader
               (SELECT count(DISTINCT a.PhotographId) FROM PersonAssociation a WHERE a.PersonId=p.PersonId AND NOT EXISTS (
                  SELECT 1 FROM ApplicablePersonAssociation current WHERE current.PersonId=p.PersonId AND current.PhotographId=a.PhotographId)),
               p.RepresentativeFaceOccurrenceId,
-              (SELECT count(*) FROM PersonAssociation a WHERE a.PersonId=p.PersonId AND a.FaceOccurrenceId IS NOT NULL)
+              (SELECT count(*) FROM PersonAssociation a WHERE a.PersonId=p.PersonId AND a.FaceOccurrenceId IS NOT NULL),
+              (SELECT count(*) FROM GroupingAssociationReview g WHERE g.PersonId=p.PersonId AND g.ReviewStatus=3),
+              (SELECT count(*) FROM GroupingAssociationReview g WHERE g.PersonId=p.PersonId AND g.ReviewStatus=4)
             FROM Person p LEFT JOIN PersonName n ON n.PersonId=p.PersonId AND n.IsPrimary=1
             WHERE NOT EXISTS(SELECT 1 FROM PersonMerge WHERE SourcePersonId=p.PersonId)
             AND ($named IS NULL OR (n.PersonNameId IS NOT NULL)=$named)
@@ -94,7 +96,7 @@ public sealed partial class CatalogStore : ICatalogPeopleReader
         using var rows = cmd.ExecuteReader();
         var result = new List<CatalogPersonSummary>();
         while (rows.Read())
-            result.Add(new(Id((byte[])rows[0]), Text(rows, 1), rows.IsDBNull(2) ? null : Id((byte[])rows[2]), rows.GetInt64(3), rows.GetInt64(4), OptionalId(rows, 5), rows.GetInt64(6)));
+            result.Add(new(Id((byte[])rows[0]), Text(rows, 1), rows.IsDBNull(2) ? null : Id((byte[])rows[2]), rows.GetInt64(3), rows.GetInt64(4), OptionalId(rows, 5), rows.GetInt64(6)) { FragileAssociations = rows.GetInt64(7), AssociationsToReview = rows.GetInt64(8) });
         return result;
     }
 
@@ -121,9 +123,12 @@ public sealed partial class CatalogStore : ICatalogPeopleReader
                         WHEN p.CurrentDetectionId IS NOT d.DetectionId AND
                              (p.FileLength<>d.SourceLength OR p.LastWriteUtc<>d.SourceLastWriteUtc) THEN 3
                         WHEN p.Availability=0 AND p.ContentVerificationPending=0 THEN 1 ELSE 2 END,a.PersonAssociationId,p.RelativePath,
-                   applicable.PersonAssociationId IS NOT NULL,p.ContentVersion,p.CurrentDetectionId,n.DisplayName,p.ContentVerificationPending
+                   applicable.PersonAssociationId IS NOT NULL,p.ContentVersion,p.CurrentDetectionId,n.DisplayName,p.ContentVerificationPending,
+                   coalesce(g.ReviewStatus,CASE WHEN ambiguity.FaceOccurrenceId IS NOT NULL THEN 5 ELSE 0 END)
             FROM {from} JOIN Detection d ON d.DetectionId=o.DetectionId
             LEFT JOIN PersonAssociation a ON a.FaceOccurrenceId=o.FaceOccurrenceId
+            LEFT JOIN GroupingAssociationReview g ON g.PersonAssociationId=a.PersonAssociationId
+            LEFT JOIN GroupingAmbiguity ambiguity ON ambiguity.FaceOccurrenceId=o.FaceOccurrenceId AND a.PersonAssociationId IS NULL
             LEFT JOIN FacePortrait b ON b.FaceOccurrenceId=o.FaceOccurrenceId
             LEFT JOIN ApplicablePersonAssociation applicable ON applicable.PersonAssociationId=a.PersonAssociationId
             LEFT JOIN PersonName n ON n.PersonId=a.PersonId AND n.IsPrimary=1
@@ -152,7 +157,7 @@ public sealed partial class CatalogStore : ICatalogPeopleReader
             result.Add(new(Id((byte[])rows[0]), Id((byte[])rows[1]), Id((byte[])rows[2]), Text(rows, 3),
                 rows.GetBoolean(4), rows.GetBoolean(5), rows.IsDBNull(6) ? null : Id((byte[])rows[6]), rows.GetBoolean(7),
                 new(rows.GetFloat(8), rows.GetFloat(9), rows.GetFloat(10), rows.GetFloat(11)), rows.GetFloat(12),
-                (PortraitAvailability)rows.GetInt32(13), OptionalId(rows, 14), rows.GetString(15), expectation, Text(rows, 19), rows.GetBoolean(20), rows.GetInt64(17)));
+                (PortraitAvailability)rows.GetInt32(13), OptionalId(rows, 14), rows.GetString(15), expectation, Text(rows, 19), rows.GetBoolean(20), rows.GetInt64(17)) { AutomaticStatus = (AutomaticFaceStatus)rows.GetInt32(21) });
         }
         return result;
     }

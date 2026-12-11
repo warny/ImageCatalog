@@ -199,7 +199,7 @@ ImageCatalog.Cli --catalog photos.imc --backup-catalog sauvegarde.imc
 ImageCatalog.Cli --catalog restaure.imc --restore-catalog sauvegarde.imc
 ```
 
-Les nouveaux catalogues utilisent l’extension `.imc` et le format SQLite v9.
+Les nouveaux catalogues utilisent l’extension `.imc` et le format SQLite v10.
 Le CLI complète l’extension pour les nouvelles destinations de création,
 de sauvegarde et de restauration. Les fichiers `.sqlite`, `.sqlite3` et
 `.db` restent ouvrables sous leur nom d’origine. WPF valide le chemin
@@ -215,7 +215,7 @@ n’ont pas changé. Utilisez `--rebuild-catalog-search` pour reconstruire FTS5.
 Les dossiers imbriqués réutilisent les identifiants déjà enregistrés.
 La commande `--estimate-detection-cleanup` estime l’historique supprimable
 avant l’action explicite `--prune-detections`. Une ouverture normale migre
-les catalogues SQLite v1 à v8 vers le schéma v9 en conservant leurs données.
+les catalogues SQLite v1 à v9 vers le schéma v10 en conservant leurs données.
 Les identifiants sont des UUID binaires de 16 octets en ordre réseau.
 Le type déclaré SQLite `UUID_BLOB` a l’affinité BLOB. Les nouveaux identifiants
 générés sont des UUIDv7 et les UUID existants conservent leurs octets.
@@ -282,7 +282,7 @@ originaux dont le stamp a été vérifié durant le passage.
 ### Similarité faciale sur un catalogue existant
 
 Exécuter avec l’identité technique exacte de `RecognitionProvider` et
-l’UUID d’une occurrence connue. La commande ouvre un catalogue v9 sans
+l’UUID d’une occurrence connue. La commande ouvre un catalogue v10 sans
 le migrer et fonctionne avec les représentations déjà calculées.
 
 ```bash
@@ -293,3 +293,26 @@ Le seuil facultatif `--similarity-minimum` filtre le score cosinus brut.
 Le code 2 indique que l’occurrence cible est absente de l’instantané
 exploitable. Les résultats incluent les références du catalogue et du
 fournisseur. Voir la [sélection des identifiants et le protocole V1c](docs/catalogue-sqlite.md#recherche-exacte-r4a).
+
+### Regroupement incrémental des personnes
+
+Enregistrer une politique locale, avec l’identité exacte du fournisseur
+enregistré. Les seuils de départ sont exploratoires.
+
+```json
+{
+  "ProviderIdentity": "IDENTITÉ_TECHNIQUE",
+  "AdmissionThreshold": 0.35,
+  "ReliableReferenceThreshold": 0.40,
+  "MinimumCandidateMargin": 0.02
+}
+```
+
+```bash
+dotnet run --project ImageCatalog.Cli -c Release -- --catalog photos.imc --group-people politique.json
+```
+
+Dans WPF, **Personnes → Traitements → Regrouper les personnes** utilise
+le même fichier. Les ambiguïtés et les liens automatiques fragiles
+sont indiqués dans la galerie de visages. Le regroupement utilise les
+représentations existantes. [Politique et garanties](docs/catalogue-sqlite.md#regroupement-incrémental-r4b)
