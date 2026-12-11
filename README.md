@@ -318,3 +318,11 @@ le même fichier. Les ambiguïtés et les liens automatiques fragiles
 sont indiqués dans la galerie de visages. La confiance de détection,
 le cosinus brut et la validation humaine sont affichés séparément. Le
 regroupement utilise les représentations existantes. [Politique et garanties](docs/catalogue-sqlite.md#regroupement-incrémental-r4b)
+
+### Reconnaissance faciale sous Windows
+
+Dans **Personnes → Traitements**, ouvrez **Paramètres de reconnaissance**
+pour sélectionner le modèle ONNX SFace officiel présent sur votre disque.
+Choisissez le périmètre et lancez **Reconnaissance complète** ou une étape
+individuelle. **Regrouper les personnes** peut réutiliser les embeddings
+existants même si le modèle est indisponible. [Protocole Windows et limites](docs/reconnaissance-wpf.md)

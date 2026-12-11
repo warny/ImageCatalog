@@ -1534,3 +1534,53 @@ report est présenté comme un résultat du dernier regroupement. Il
 affiche séparément la confiance de détection, le cosinus brut et la
 confirmation humaine.
 Voir la [migration, la politique et le protocole de validation](docs/catalogue-sqlite.md#regroupement-incrémental-r4b).
+
+## Reconnaissance faciale dans WPF
+
+L’espace **Personnes → Traitements** donne accès à quatre commandes.
+**Détecter et indexer les visages** utilise l’indexeur YuNet et enregistre
+les occurrences et les portraits. **Calculer les embeddings** utilise le
+même moteur incrémental SFace que la CLI. **Regrouper les personnes** utilise
+les représentations inscrites dans le catalogue et demande un choix
+explicite si plusieurs fournisseurs sont inscrits. Cette commande
+fonctionne sans charger le modèle SFace. **Reconnaissance complète**
+valide le modèle local (dont l’empreinte et le contrat), puis enchaîne
+indexation, calcul et regroupement.
+
+Le périmètre est affiché avant l’exécution. Les traitements de dossier
+utilisent la sélection capturée et les identifiants SQLite. Le traitement
+récursif inclut les sous-dossiers. Les commandes de détection peuvent
+découvrir les fichiers du dossier choisi. Sur le catalogue entier, elles
+reprennent exclusivement les chemins déjà indexés dans les racines
+enregistrées. La restriction des nouvelles décisions conserve les
+références admissibles dans les autres dossiers. L’ordre de campagnes par
+dossier peut donc produire un ordre de constitution différent d’une
+campagne unique.
+
+Les préférences enregistrent le chemin facultatif du modèle ONNX dans
+le même fichier atomique que les réglages Ollama. Les seuils de départ
+sont 0,35, 0,40 et 0,02. Le réglage qui autorise la création quand des
+références manquent est désactivé par défaut. Les champs acceptent la
+virgule décimale et le fichier contient des nombres. Les éditeurs
+repartent de la préférence complète et les écritures concurrentes depuis
+le même espace de préférences sont exclues.
+
+L’indexation du ruban principal, les quatre traitements de Personnes et
+l’analyse s’excluent dans l’application. Les transactions SQLite par
+photographie et les protections contre un autre processus restent
+actives. La progression publie des instantanés aux frontières des
+photographies et l’affichage est limité à environ dix mises à jour par
+seconde par étape. Fermer Personnes laisse le traitement visible dans le
+catalogue de la fenêtre principale. **Arrêter** attend les frontières
+coopératives et la libération du fournisseur. La fermeture principale
+annule puis attend le traitement. Les publications déjà réussies sont
+conservées, et la consultation des personnes se rafraîchit après les
+publications sans recharger tous les portraits par photographie.
+
+Les erreurs de modèle sont signalées avec leur état technique. Les
+erreurs individuelles sont comptées dans le bilan. Après une erreur
+individuelle, les représentations encore admissibles peuvent être
+regroupées. Une erreur globale, une annulation ou un refus de
+publication pendant la reconnaissance empêche le passage à l’étape
+suivante. Les conflits du regroupement sont signalés dans son bilan.
+Voir le [protocole Windows](docs/reconnaissance-wpf.md).

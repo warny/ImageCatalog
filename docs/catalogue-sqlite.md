@@ -1213,3 +1213,15 @@ publication SQLite domine toujours la phase initiale pour ce scénario
 ```powershell
 dotnet run --project ImageCatalog.Tests -c Release -- --person-grouping-benchmark
 ```
+
+### Périmètres WPF
+
+WPF capture les identifiants des photographies et les chemins des racines
+enregistrées avant le traitement. Le mode dossier utilise les délimitations
+de répertoires et le chemin de la racine, en conservant la distinction entre
+une racine UNC et un alias par lettre de lecteur. L’indexeur ajoute à la
+sélection les identifiants réellement indexés lors de la campagne. Sur le
+catalogue entier, aucune découverte de fichier n’est déclenchée. Le moteur
+de regroupement limite les décisions à la sélection et calcule toujours
+ses références à partir du catalogue entier. Les commandes CLI conservent
+leur périmètre d’origine. [Guide WPF](reconnaissance-wpf.md)
