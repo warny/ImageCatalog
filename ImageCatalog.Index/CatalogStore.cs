@@ -168,7 +168,7 @@ public sealed partial class CatalogStore : IPhotographCatalog
             Execute(db, tx, sql);
             // These are static schema identifiers. Each trigger participates in its writer's transaction.
             foreach (string table in (string[])["Photograph", "FaceOccurrence", "RecognitionProcessing", "RecognitionProvider",
-                "PersonAssociation", "PersonMerge", "GroupingRejection", "AutomaticAssociationDecision"])
+                "PersonAssociation", "PersonMerge", "GroupingRejection", "AutomaticAssociationDecision", "GroupingAmbiguity"])
                 foreach (string operation in (string[])["INSERT", "UPDATE", "DELETE"])
                     Execute(db, tx, $"CREATE TRIGGER GroupingEpoch_{table}_{operation} AFTER {operation} ON {table} " +
                         "BEGIN UPDATE GroupingEpoch SET Epoch=Epoch+1 WHERE Singleton=1; END");
