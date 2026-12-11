@@ -120,3 +120,15 @@ d’interaction sur un bureau Windows restent une validation distincte.
 Le banc portable `dotnet run --project ImageCatalog.Wpf.Tests -c Release
 -- --people-validation-benchmark` simule le cache et le cadrage de
 20, 100 et 500 occurrences, sans temps de décodage ni accès au NAS.
+
+| Occurrences parcourues | Demandes simulées | Rasters produits | Cache retenu | Allocations cumulées |
+| ---: | ---: | ---: | ---: | ---: |
+| 20 | 20 | 10 | 15 Mio | 15,0 Mio |
+| 100 | 100 | 50 | 31,5 Mio | 75,0 Mio |
+| 500 | 500 | 250 | 31,5 Mio | 375,2 Mio |
+
+Relevé Linux x64 en Release avec deux occurrences par photo. Les
+allocations couvrent le défilement simulé complet, tandis que le cache
+reste sous son plafond. Le premier lot simulé a pris 17,0 ms à froid
+pour 20 éléments et de 0,4 à 3,0 ms pour les deux lots suivants de
+24 éléments. Ces temps excluent le décodage WIC, le rendu et le NAS.
