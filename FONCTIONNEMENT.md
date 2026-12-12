@@ -1052,7 +1052,10 @@ peut être promu. Retirer une association corrige une confirmation erronée.
 La migration 007 ajoute les redirections permanentes et le journal des
 fusions et scissions. La fusion conserve l’identité de destination, ses noms et
 ses liens existants. L’ancienne identité reste résoluble depuis le journal.
-La prévisualisation capture un instantané transactionnel. L’annulation d’une
+La prévisualisation capture un instantané transactionnel. Après confirmation,
+le thread WPF lit les choix de fusion et transmet les valeurs immuables au
+traitement SQLite en arrière-plan. Le test natif couvre les fusions avec
+et sans conflits, y compris en mode `--background`. L’annulation d’une
 fusion compare son état résultant avant de restaurer les lignes d’origine.
 Elle transfère les autres liens, supprime les doublons de présence sur photo
 entière et privilégie la confirmation applicable à l’original courant.

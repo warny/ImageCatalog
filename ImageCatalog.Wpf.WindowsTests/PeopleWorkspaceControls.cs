@@ -15,12 +15,54 @@ namespace ImageCatalog.Wpf.WindowsTests;
 
 internal static partial class Program
 {
+    /// <summary>Exercises the production WPF-to-worker handoff with real conflict controls and SQLite.</summary>
+    private static async Task CheckMergeDispatcherAsync(string folder)
+    {
+        var store = CatalogStore.Create(Path.Combine(folder, "merge.imc"));
+        foreach (bool conflicts in new[] { false, true })
+        {
+            var source = conflicts ? store.CreatePerson("1970-01-01", "Source") : store.CreatePerson();
+            var target = conflicts ? store.CreatePerson("1980-01-01", "Destination") : store.CreatePerson();
+            if (conflicts)
+            {
+                store.AddPersonName(source, "Nom source", primary: true);
+                store.AddPersonName(target, "Nom destination", primary: true);
+            }
+            var preview = store.PreviewPersonMerge(source, target);
+            var dialog = new PersonMergeReview(preview);
+            try
+            {
+                var panel = (StackPanel)((ScrollViewer)dialog.Content).Content;
+                var choices = panel.Children.OfType<ComboBox>().ToArray();
+                Check(choices.Length == (conflicts ? 2 : 0), "Only conflicting fields need decisions.");
+                if (conflicts)
+                {
+                    choices[0].SelectedIndex = (int)PersonMergeChoice.Source;
+                    choices[1].SelectedIndex = (int)PersonMergeChoice.Combine;
+                    panel.Children.OfType<CheckBox>().Single().IsChecked = true;
+                }
+                await PeopleWindow.CommitMergeAsync(store, preview, dialog, default);
+                Check(store.ResolvePersonId(source) == target && store.PersonOperations(source).Count == 1,
+                    "The worker commits the reviewed merge exactly once without reading dispatcher controls.");
+                if (conflicts)
+                {
+                    var merged = store.ReadPersonIdentity(target);
+                    Check(merged.BirthDate == "1970-01-01" && merged.Notes?.Contains("Source") == true &&
+                        merged.Notes.Contains("Destination") && merged.DisplayName == "Nom source",
+                        "The transaction receives the selected birth date, combined notes and source name.");
+                }
+            }
+            finally { dialog.Close(); }
+        }
+    }
+
     /// <summary>Checks the actual WPF workspace, asynchronous catalog load and virtualized selection controls.</summary>
     private static async Task CheckPeopleWorkspaceAsync(bool background)
     {
         var folder = Directory.CreateTempSubdirectory("imagecatalog-people-window-");
         try
         {
+            await CheckMergeDispatcherAsync(folder.FullName);
             var store = CatalogStore.Create(Path.Combine(folder.FullName, "people.imc"));
             string imagePath = Path.Combine(folder.FullName, "validation.png");
             using (var picture = new ImageMagick.MagickImage(ImageMagick.MagickColors.Coral, 120, 80))

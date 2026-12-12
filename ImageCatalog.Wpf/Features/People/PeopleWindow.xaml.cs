@@ -763,6 +763,15 @@ public partial class PeopleWindow : Window
         }
     }
 
+    /// <summary>Snapshots the dialog on its dispatcher before scheduling the transactional catalog write.</summary>
+    internal static Task CommitMergeAsync(CatalogStore store, PersonMergePreview preview, PersonMergeReview dialog,
+        CancellationToken token)
+    {
+        dialog.VerifyAccess();
+        var decisions = dialog.Decisions;
+        return Task.Run(() => store.MergePeople(preview, decisions, token), token);
+    }
+
     /// <summary>Obtains a preview before any dialog and revalidates it when the user confirms.</summary>
     private async Task ReviewMergeAsync(Guid source, Guid destination, long navigation)
     {
@@ -774,7 +783,7 @@ public partial class PeopleWindow : Window
             var dialog = new PersonMergeReview(preview) { Owner = this };
             if (dialog.ShowDialog() == true && EditNavigationIsCurrent(navigation))
             {
-                await Task.Run(() => workspace.Store.MergePeople(preview, dialog.Decisions, token), token);
+                await CommitMergeAsync(workspace.Store, preview, dialog, token);
                 if (!EditNavigationIsCurrent(navigation)) return;
                 person = new(destination, preview.Target.PrimaryName, null, 0);
                 await ReloadAsync();
