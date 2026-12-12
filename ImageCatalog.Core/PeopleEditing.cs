@@ -48,6 +48,7 @@ public sealed record PersonMergeProfile(Guid PersonId, string? PrimaryName, stri
 public sealed record PersonMergePreview(Guid CatalogId, int CatalogPrefix, PersonMergeProfile Source, PersonMergeProfile Target,
     int SharedPhotos, int DistinctPhotos, int RedundantWholePhotos, string Reference)
 {
+    public PersonState TargetState { get; init; }
     public bool BirthDateConflict => Source.BirthDate is not null && Target.BirthDate is not null && Source.BirthDate != Target.BirthDate;
     public bool NotesConflict => Source.Notes is not null && Target.Notes is not null && Source.Notes != Target.Notes;
     public bool PortraitConflict => Source.RepresentativeFaceOccurrenceId.HasValue && Target.RepresentativeFaceOccurrenceId.HasValue;
@@ -87,4 +88,4 @@ public sealed record CatalogPeopleChange(CatalogPeopleChangeKind Kind, IReadOnly
 public enum PersonState { Active, Unknown, Deleted }
 
 /// <summary>Captures the impact and exact version of a lifecycle change before confirmation.</summary>
-public sealed record PersonStateReview(Guid Catalog, Guid Person, PersonState State, int Links, int Photos, string Version);
+public sealed record PersonStateReview(Guid Catalog, Guid Person, PersonState State, int Links, int Photos, string Version, int Confirmed, int WholePhotos, int Historical, int Redirects);

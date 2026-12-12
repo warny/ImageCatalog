@@ -27,6 +27,9 @@ public sealed record AmbiguityReview(Guid Catalog, CatalogOccurrenceSummary Targ
     public bool Current => Target.PersonId is null && Target.AutomaticStatus is AutomaticFaceStatus.Ambiguous or AutomaticFaceStatus.ReferencesUnavailable;
 }
 
+/// <summary>Identifies the exact human veto, including its original pre-merge owner.</summary>
+public sealed record FaceVeto(Guid Catalog, Guid Face, Guid Person, long Created, string? Name);
+
 public sealed partial class CatalogStore
 {
     /// <summary>Reads target, candidates and exact reference faces in the same read transaction.</summary>
@@ -102,6 +105,33 @@ public sealed partial class CatalogStore
             proof.Provider, proof.Generation, document.RootElement.GetProperty("Version").GetInt32(), causes);
     }
 
+    /// <summary>Lists persistent rejections independently of the most recent evaluation.</summary>
+    public IReadOnlyList<FaceVeto> ListRejections(Guid face)
+    {
+        using var db = Connect(readOnly: true);
+        using var cmd = Command(db, null, """
+            SELECT r.PersonId,r.CreatedUtc,n.DisplayName FROM GroupingRejection r
+            LEFT JOIN PersonName n ON n.PersonId=r.PersonId AND n.IsPrimary=1
+            WHERE r.FaceOccurrenceId=$face ORDER BY r.CreatedUtc,r.PersonId
+            """, [("$face", Bytes(face))]);
+        using var row = cmd.ExecuteReader();
+        List<FaceVeto> result = [];
+        while (row.Read()) result.Add(new(CatalogId, face, Id((byte[])row[0]), row.GetInt64(1), row[2] as string));
+        return result;
+    }
+
+    /// <summary>Withdraws one observed veto without accepting a candidate or running recognition.</summary>
+    public void WithdrawRejection(FaceVeto veto, CancellationToken token = default) =>
+        WritePeople((db, tx) =>
+        {
+            if (veto.Catalog != CatalogId || Scalar(db, tx, """
+                DELETE FROM GroupingRejection WHERE FaceOccurrenceId=$face AND PersonId=$person AND CreatedUtc=$created
+                RETURNING PersonId
+                """, ("$face", Bytes(veto.Face)), ("$person", Bytes(veto.Person)), ("$created", veto.Created)) is null)
+                throw StaleObservation();
+            return true;
+        }, _ => new(CatalogPeopleChangeKind.Association, [veto.Person], [], [veto.Face]), token);
+
     /// <summary>Accepts or vetoes only a still-current candidate after re-reading its persisted evidence.</summary>
     public void ResolveAmbiguity(AmbiguityReview review, Guid candidate, bool accept, CancellationToken token = default) =>
         WritePeople((db, tx) =>
@@ -110,8 +140,11 @@ public sealed partial class CatalogStore
             var id = review.Target.FaceOccurrenceId;
             var current = ReadAmbiguity(db, tx, id);
             if (review.Catalog != CatalogId || current.Version != review.Version ||
-                current.Target.AutomaticStatus != AutomaticFaceStatus.Ambiguous || !current.Target.CanAssociate ||
-                !current.Candidates.Any(item => item.Person == candidate)) throw StaleObservation();
+                !current.Target.CanAssociate ||
+                current.Target.AutomaticStatus != AutomaticFaceStatus.Ambiguous &&
+                    (accept || !current.Candidates.Any(item => item.Rejected)) ||
+                !current.Candidates.Any(item => item.Person == candidate && item.ActiveId == candidate && !item.Rejected)) throw StaleObservation();
+            ValidateFaces(db, tx, [review.Target], token);
             RequirePerson(db, tx, candidate);
             if (accept) return AttachFaces(db, tx, candidate, [id]);
             Execute(db, tx, """

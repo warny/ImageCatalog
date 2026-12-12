@@ -197,7 +197,7 @@ public sealed partial class CatalogStore
         var right = BuildProfile(snapshot, target, out var rightPhotos, out var rightWhole);
         return new(CatalogId, CatalogPrefix, left, right, leftPhotos.Intersect(rightPhotos).Count(),
             leftPhotos.Union(rightPhotos).Count(), leftWhole.Intersect(rightWhole).Count(),
-            Convert.ToHexString(Fingerprint(snapshot)));
+            Convert.ToHexString(Fingerprint(snapshot))) { TargetState = Lifecycle(db, tx, target) };
     }
 
     /// <summary>Builds a readable preview from exact underlying entity rows.</summary>

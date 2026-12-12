@@ -25,22 +25,26 @@ public sealed partial class CatalogStore
             ("$id", Bytes(person))) is not null) throw StaleObservation();
         using var command = Command(db, tx, "SELECT State,ChangedUtc FROM PersonLifecycle WHERE PersonId=$id", [("$id", Bytes(person))]);
         using var row = command.ExecuteReader();
+        var profile = BuildProfile(snapshot, person, out _, out var whole);
         bool found = row.Read();
         return new(CatalogId, person, found ? (PersonState)row.GetInt32(0) : PersonState.Active,
             snapshot.Associations.Length, AffectedPhotos(snapshot).Count(),
-            Convert.ToHexString(Fingerprint(snapshot)) + "/" + (found ? row.GetInt64(1) : 0));
+            Convert.ToHexString(Fingerprint(snapshot)) + "/" + (found ? row.GetInt64(1) : 0),
+            snapshot.Associations.Count(link => link[5].Integer.HasValue), whole.Length,
+            profile.HistoricalAssociations, snapshot.Redirects.Length);
     }
 
     /// <inheritdoc />
     public void ChangePersonState(PersonStateReview review, PersonState state, CancellationToken token = default) =>
-        WritePeople((db, tx) =>
+        WritePeople<CatalogPeopleChange?>((db, tx) =>
         {
             token.ThrowIfCancellationRequested();
             var id = review.Person;
             var key = Bytes(id);
             var snapshot = CaptureRelationship(db, tx, id, id);
-            if (ReviewState(db, tx, id, snapshot) != review || state == review.State || !Enum.IsDefined(state))
+            if (ReviewState(db, tx, id, snapshot) != review || !Enum.IsDefined(state))
                 throw StaleObservation();
+            if (review.State == state) return null;
             if (review.State == PersonState.Deleted)
             {
                 if (state != PersonState.Active) throw StaleObservation();
@@ -71,7 +75,7 @@ public sealed partial class CatalogStore
             }
             return new CatalogPeopleChange(CatalogPeopleChangeKind.Identity, [id], AffectedPhotos(snapshot).ToArray(),
                 snapshot.Associations.Where(row => row[3].Blob != null).Select(row => Id(row[3].Blob!)).ToArray());
-        }, change => change, token);
+        }, change => change!, token, change => change != null);
 
     /// <summary>Restores exact rows tentatively and rolls back if any dependency has changed.</summary>
     private static (RelationshipSnapshot, PersonState) RestoreDeleted(SqliteConnection db, SqliteTransaction tx, Guid id, CancellationToken token)
@@ -108,7 +112,7 @@ public sealed partial class CatalogStore
     public void AssignFaces(Guid target, IReadOnlyList<CatalogOccurrenceSummary> observed, CancellationToken token = default) =>
         WritePeople((db, tx) =>
         {
-            if (observed.Count == 0 || observed.Any(face => face.IsIgnored || face.VerificationPending || !face.IsCurrent ||
+            if (observed.Count == 0 || observed.Any(face => face.CatalogId != CatalogId || face.IsIgnored || face.VerificationPending || !face.IsCurrent ||
                 face.PersonId.HasValue != (face.Expectation != null) || face.Expectation is { } link &&
                 (link.FaceOccurrenceId != face.FaceOccurrenceId || link.PersonId != face.PersonId || link.PersonAssociationId != face.AssociationId)))
                 throw StaleObservation();

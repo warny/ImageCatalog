@@ -249,7 +249,8 @@ public sealed partial class CatalogStore : ICatalogPeopleReader
             WHERE ($exact IS NULL OR o.FaceOccurrenceId=$exact)
             AND ($ambiguous=0 OR (a.PersonAssociationId IS NULL AND ambiguity.FaceOccurrenceId IS NOT NULL AND json_extract(ambiguity.Evidence,'$.Reason') IS NULL
                 AND ({CurrentAmbiguityEvidence})))
-            AND ($candidate IS NULL OR EXISTS (SELECT 1 FROM json_each(ambiguity.Evidence,'$.References') ref
+            AND ($candidate IS NULL OR o.FaceOccurrenceId IN (
+                SELECT proof.FaceOccurrenceId FROM GroupingAmbiguity proof, json_each(proof.Evidence,'$.References') ref
                 LEFT JOIN PersonMerge m ON m.SourcePersonId=unhex(json_extract(ref.value,'$.Person'),'-')
                 WHERE coalesce(m.TargetPersonId,unhex(json_extract(ref.value,'$.Person'),'-'))=$candidate))
             AND ($photo IS NULL OR o.PhotographId=$photo) AND ($person IS NULL OR a.PersonId=$person)

@@ -49,6 +49,12 @@ if (args is ["--people-workspace-benchmark"] or ["--people-workspace-benchmark",
     return;
 }
 
+if (args is ["--identity-benchmark"])
+{
+    ImageCatalog.Tests.PersonGroupingBenchmark.Run(true);
+    return;
+}
+
 if (args is ["--person-grouping-benchmark"])
 {
     ImageCatalog.Tests.PersonGroupingBenchmark.Run();

@@ -540,6 +540,10 @@ internal static class PersonGroupingTests
             "An explicit unknown remains anonymous and discoverable outside normal browsing.");
         assert(store.GroupPeople(Policy).Ambiguous == 1, "Unknown identities remain eligible references.");
         long writes = store.WriteCount;
+        store.ChangePersonState(store.ReviewPersonState(b), PersonState.Unknown);
+        assert(store.UnknownPeopleCount() == 1 && store.ListPeople().Single().Candidacies == 1 &&
+            store.SearchPeople(PersonState.Unknown, null, false).Single().Candidacies == 1 && writes == store.WriteCount,
+            "Repeated classification is inert and both candidate directories count the tie.");
         var review = store.ReadAmbiguity(ids[2]);
         assert(review.Candidates.Count == 2 && review.Candidates.SelectMany(c => c.References)
             .All(r => r.Cosine.HasValue && r.Face?.FaceOccurrenceId == r.Occurrence) &&
@@ -550,6 +554,11 @@ internal static class PersonGroupingTests
             store.ReadAmbiguity(ids[2]).Target.AutomaticStatus == AutomaticFaceStatus.HistoricalAmbiguity,
             "The rejected evaluation stays consultable outside the active ambiguity queue.");
         Reject<IOException>(() => store.ResolveAmbiguity(review, a, true));
+        store.ResolveAmbiguity(store.ReadAmbiguity(ids[2]), a, false);
+        var veto = store.ListRejections(ids[2]).Single(item => item.Person == a);
+        store.WithdrawRejection(veto);
+        Reject<IOException>(() => store.WithdrawRejection(veto));
+        assert(store.ListRejections(ids[2]).Single().Person == b, "Correction preserves the other independent veto.");
         store.GroupPeople(Policy);
         CatalogOccurrenceSummary Face(int index) => store.ListOccurrences(new(ExactOccurrence: ids[index])).Single();
         assert(Face(2).PersonId == a, "A veto excludes the rejected candidate on replay.");

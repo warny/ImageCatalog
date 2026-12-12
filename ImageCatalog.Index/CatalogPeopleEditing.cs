@@ -304,6 +304,8 @@ public sealed partial class CatalogStore : ICatalogPeopleEditor
         var affected = new HashSet<Guid>();
         foreach (var face in faces.Distinct())
         {
+            Execute(db, tx, "DELETE FROM GroupingRejection WHERE FaceOccurrenceId=$face AND PersonId=$person",
+                ("$face", Bytes(face)), ("$person", Bytes(person)));
             var owner = Scalar(db, tx, """
                 SELECT a.PersonId FROM FaceOccurrence f JOIN Photograph p USING(PhotographId)
                 LEFT JOIN PersonAssociation a USING(FaceOccurrenceId)
