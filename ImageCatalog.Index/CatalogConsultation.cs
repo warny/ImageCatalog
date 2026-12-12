@@ -183,8 +183,8 @@ public sealed partial class CatalogStore : ICatalogPeopleReader
             WHERE NOT EXISTS(SELECT 1 FROM PersonAssociation candidate
                 JOIN RecognitionProcessing r USING(FaceOccurrenceId) JOIN FaceOccurrence f USING(FaceOccurrenceId)
                 JOIN Photograph photo ON photo.PhotographId=f.PhotographId
-                WHERE lower(hex(candidate.FaceOccurrenceId))=replace(json_extract(reference.value,'$.Occurrence.FaceOccurrenceId'),'-','')
-                    AND lower(hex(candidate.PersonId))=replace(json_extract(reference.value,'$.Person'),'-','')
+                WHERE candidate.FaceOccurrenceId=unhex(json_extract(reference.value,'$.Occurrence.FaceOccurrenceId'),'-')
+                    AND candidate.PersonId=unhex(json_extract(reference.value,'$.Person'),'-')
                     AND r.RecognitionProviderId=ambiguity.RecognitionProviderId AND r.State=1 AND r.Representation IS NOT NULL
                     AND lower(hex(r.RecognitionProcessingVersionId))=replace(json_extract(reference.value,'$.Occurrence.ProcessingVersionId'),'-','')
                     AND r.ContentVersion=photo.ContentVersion AND r.EffectiveOrientation=coalesce(photo.Orientation,1)
