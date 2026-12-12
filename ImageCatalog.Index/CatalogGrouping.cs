@@ -26,6 +26,8 @@ public sealed partial class CatalogStore
     {
         [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
         public AmbiguityCause? Causes { get; init; }
+        [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        public double? AnchorScore { get; init; }
     }
     private sealed record GroupPlan(Guid? Person, bool Create, GroupingKind? Kind, double? Score, GroupEvidence Evidence);
     private sealed record GroupingState(long Epoch, Dictionary<Guid, GroupOwner> Owners, HashSet<(Guid Face, Guid Person)> Rejected,
@@ -308,7 +310,7 @@ public sealed partial class CatalogStore
             return new(null, false, null, null, Evidence(comparisons, difference) with { Causes = causes });
         }
         bool solid = first.Score >= policy.ReliableReferenceThreshold && first.AnchorScore >= policy.ReliableReferenceThreshold;
-        return new(first.Person, false, solid ? GroupingKind.Solid : GroupingKind.Fragile, first.Score, Evidence(used, difference));
+        return new(first.Person, false, solid ? GroupingKind.Solid : GroupingKind.Fragile, first.Score, Evidence(used, difference) with { AnchorScore = first.AnchorScore });
     }
 
     /// <summary>Applies an entire photograph under a transactionally fenced snapshot.</summary>

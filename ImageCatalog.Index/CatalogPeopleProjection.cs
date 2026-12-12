@@ -8,7 +8,7 @@ public enum PeopleProjectionView { Faces, Photos, Names, Viewer }
 
 /// <summary>Captures a bounded request for one people workspace projection.</summary>
 public sealed record PeopleProjectionQuery(string Search, bool? Named, int Offset, Guid? Person, bool PersonFaces,
-    CatalogOccurrenceQuery Occurrences, long Cursor, Guid? Photograph, int Limit, bool IncludeHistorical, PeopleProjectionView View, PersonState State = PersonState.Active);
+    CatalogOccurrenceQuery Occurrences, long Cursor, Guid? Photograph, int Limit, bool IncludeHistorical, PeopleProjectionView View, PersonState? State = PersonState.Active);
 
 /// <summary>Pairs an editable association with its display name from the same observation.</summary>
 public sealed record NamedPeopleAssociation(ConfirmedPersonAssociation Association, string? Name, bool HumanConfirmed = true);

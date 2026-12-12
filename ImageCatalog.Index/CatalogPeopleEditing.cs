@@ -248,7 +248,7 @@ public sealed partial class CatalogStore : ICatalogPeopleEditor
             token.ThrowIfCancellationRequested();
             using var command = Command(db, tx, """
                 SELECT f.PhotographId,f.DetectionId,p.CurrentDetectionId IS f.DetectionId,f.IsIgnored,
-                       a.PersonId,p.ContentVerificationPending,p.ContentVersion,a.PersonAssociationId,a.ConfirmedUtc IS NOT NULL
+                       a.PersonId,p.ContentVerificationPending,p.ContentVersion,a.PersonAssociationId,a.ConfirmedUtc IS NOT NULL,a.ModifiedUtc,p.FileLength,p.LastWriteUtc,coalesce(p.Orientation,1)
                 FROM FaceOccurrence f JOIN Photograph p USING(PhotographId)
                 LEFT JOIN PersonAssociation a USING(FaceOccurrenceId) WHERE f.FaceOccurrenceId=$id
                 """, [("$id", Bytes(face.FaceOccurrenceId))]);
@@ -256,7 +256,10 @@ public sealed partial class CatalogStore : ICatalogPeopleEditor
             if (!row.Read() || OptionalId(row, 0) != face.PhotographId || OptionalId(row, 1) != face.DetectionId ||
                 row.GetBoolean(2) != face.IsCurrent || row.GetBoolean(3) != face.IsIgnored || OptionalId(row, 4) != face.PersonId ||
                 row.GetBoolean(5) != face.VerificationPending || row.GetInt64(6) != face.ContentVersion ||
-                OptionalId(row, 7) != face.AssociationId || row.GetBoolean(8) != face.IsHumanConfirmed)
+                OptionalId(row, 7) != face.AssociationId || row.GetBoolean(8) != face.IsHumanConfirmed ||
+                (row.IsDBNull(9) ? (long?)null : row.GetInt64(9)) != face.LinkModifiedUtc ||
+                face.ValidationSource is { } source && (source.Stamp != new SourceStamp(row.GetInt64(10), row.GetInt64(11)) ||
+                    source.Orientation != row.GetInt32(12)))
                 throw StaleObservation();
         }
     }
