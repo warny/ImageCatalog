@@ -37,7 +37,7 @@ public partial class PeopleWindow : Window
     private bool publishing;
     private bool editing;
     private readonly List<Command> editCommands = [];
-    private readonly PeopleCountsService<(long People, long Unnamed, long AnonymousFaces, long IgnoredFaces)> counts;
+    private readonly PeopleCountsService<(long People, long Unnamed, long AnonymousFaces, long IgnoredFaces, long Unknown)> counts;
     private readonly System.Windows.Threading.DispatcherTimer countTimer = new() { Interval = TimeSpan.FromMilliseconds(350) };
     private RibbonTab? personTools, faceTools, photoTools;
 
@@ -62,7 +62,11 @@ public partial class PeopleWindow : Window
         this.errors = errors;
         this.catalog = catalog;
         workspace = new(store, catalog, faces, restore);
-        counts = new(store.PeopleCounts);
+        counts = new(() =>
+        {
+            var c = store.PeopleCounts();
+            return (c.People, c.Unnamed, c.AnonymousFaces, c.IgnoredFaces, store.UnknownPeopleCount());
+        });
         InitializeComponent();
         DataContext = workspace;
         CampaignControls.DataContext = catalog;
@@ -143,7 +147,7 @@ public partial class PeopleWindow : Window
     private Task RefreshCountsAsync() => counts.RefreshAsync((value, loading) =>
     {
         string summary = value is { } known
-            ? $"Visibles {known.People}  ·  Sans nom {known.Unnamed}\nÀ identifier {known.AnonymousFaces}  ·  Ignorés {known.IgnoredFaces}"
+            ? $"Actives {known.People + known.Unknown} · Inconnues {known.Unknown}\nVisibles {known.People}  ·  Sans nom {known.Unnamed}\nÀ identifier {known.AnonymousFaces}  ·  Ignorés {known.IgnoredFaces}"
             : "Compteurs indisponibles";
         CountPanel.Text = loading ? value.HasValue ? summary + "\nActualisation…" : "Calcul des compteurs…" : summary;
     }, lifetime.Token);
@@ -469,7 +473,7 @@ public partial class PeopleWindow : Window
         var tab = VisibleTab;
         var chosenPhoto = tab == WorkspaceTab.Viewer ? photo : null;
         var requestedFace = chosenPhoto.HasValue ? focusedViewerOccurrence : null;
-        var state = (PersonState)StateFilter.SelectedIndex;
+        PersonState? state = StateFilter.SelectedIndex == 3 ? null : (PersonState)StateFilter.SelectedIndex;
         bool? named = NamesFilter.SelectedIndex == 0 ? null : NamesFilter.SelectedIndex == 1;
         string search = PersonSearch.Text;
         var occurrences = new CatalogOccurrenceQuery(chosenPhoto, current == FaceCategory.Person ? owner : null,
@@ -499,7 +503,7 @@ public partial class PeopleWindow : Window
                 person = (People.SelectedItem as PersonRow)?.Summary;
                 ActivePortrait.Content = People.SelectedItem;
                 ActivePerson.Text = person is null ? "Aucune personne sélectionnée" :
-                    $"{new PersonRow(person).Label} · {person.PhotographCount} photo(s) courante(s) · {person.HistoricalPhotographCount} historique(s) · {person.OccurrenceCount} visage(s) · {person.FragileAssociations} fragile(s) · {person.AssociationsToReview} à réexaminer";
+                    $"{new PersonRow(person).Label} · {person.PhotographCount} photo(s) courante(s) · {person.HistoricalPhotographCount} historique(s) · {person.OccurrenceCount} visage(s) · {person.FragileAssociations} fragile(s) · {person.AssociationsToReview} à réexaminer · {person.Candidacies} candidature(s), historique inclus";
                 if (tab == WorkspaceTab.Faces) Faces.SetPage(result.Faces);
                 Guid? selectedName = (Names.SelectedItem as CatalogPersonName)?.PersonNameId;
                 Names.ItemsSource = result.Names;
@@ -613,8 +617,8 @@ public partial class PeopleWindow : Window
             EditItem("promote", "Définir comme nom principal", RibbonIcon.Check, "Favorise la variante sélectionnée et conserve l’ancien nom."),
             EditItem("remove-name", "Supprimer le nom secondaire", RibbonIcon.Trash, "Supprime la variante sélectionnée après confirmation.")
         ]), new("Classement", [
-            EditItem("unknown", "Classer comme inconnue", RibbonIcon.Ignore, "Masque la personne sans modifier ses associations."),
-            EditItem("visible", "Rendre visible", RibbonIcon.Restore, "Réintègre la personne au répertoire courant."),
+            EditItem("unknown", "Déclarer comme inconnue", RibbonIcon.Ignore, "Masque la personne sans modifier ses associations."),
+            EditItem("visible", "Remettre à identifier", RibbonIcon.Restore, "Réintègre la personne au répertoire courant."),
             EditItem("delete", "Supprimer la personne", RibbonIcon.Trash, "Retire ses associations et conserve un instantané de restauration."),
             EditItem("undelete", "Annuler la suppression", RibbonIcon.Restore, "Restaure la personne si les associations sont encore compatibles.")
         ]), new("Organisation", [
@@ -625,14 +629,16 @@ public partial class PeopleWindow : Window
             EditItem("clear-portrait", "Retirer le portrait", RibbonIcon.RemovePortrait, "Efface le choix du portrait de la personne sélectionnée et conserve ses associations.")
         ])]));
         Actions.Tabs.Add(new("Associations", [new("Visages", [
-            EditItem("attach", "Associer ou réaffecter", RibbonIcon.Link, "Associe la sélection à une personne, en transférant les liens existants."),
-            EditItem("candidates", "Visages candidats", RibbonIcon.Search, "Liste les visages ambigus pour cette personne."),
-            EditItem("review", "Examiner les candidatures", RibbonIcon.List, "Compare le visage aux références exactes et accepte ou rejette une candidature."),
+            EditItem("attach", "Associer à une personne", RibbonIcon.Link, "Associe la sélection à une personne, en transférant les liens existants."),
             EditItem("create-attach", "Créer et associer", RibbonIcon.CreateAndAssociate, "Crée une identité et lui associe les visages sélectionnés dans la même transaction."),
             EditItem("confirm-auto", "Confirmer l’association automatique", RibbonIcon.Check, "Valide manuellement les liens automatiques sélectionnés."),
             EditItem("dissociate", "Dissocier les visages", RibbonIcon.Unlink, "Retire les associations confirmées des visages sélectionnés en préservant les occurrences."),
             EditItem("ignore", "Ignorer les visages", RibbonIcon.Ignore, "Écarte les visages sélectionnés de la file de revue."),
             EditItem("restore", "Rétablir les visages", RibbonIcon.Restore, "Retire le statut ignoré des visages sélectionnés.")
+        ]), new("Validation", [
+            EditItem("candidates", "Visages candidats", RibbonIcon.Search, "Liste les visages ambigus pour cette personne."),
+            EditItem("review", "Examiner les candidatures", RibbonIcon.List, "Compare le visage aux références exactes et accepte ou rejette une candidature."),
+            EditItem("veto", "Corriger un rejet", RibbonIcon.Restore, "Retire un rejet explicite sans attribuer le visage.")
         ]), new("Photographie", [
             new("photo.viewer", "Ouvrir la fiche photo", "Affiche le visualiseur et les associations de la photographie sélectionnée.", RibbonIcon.Photo,
                 new Command(() => SwitchScope(new Button { Tag = VisibleTab == WorkspaceTab.Photos ? "selected-photo" : "photo" }, new RoutedEventArgs()))),
@@ -756,7 +762,8 @@ public partial class PeopleWindow : Window
             "unknown" => identity?.State == PersonState.Active,
             "visible" => identity?.State == PersonState.Unknown,
             "delete" or "candidates" => personSelected,
-            "review" => faces is [var row] && row.Summary.AutomaticStatus is AutomaticFaceStatus.Ambiguous or AutomaticFaceStatus.HistoricalAmbiguity,
+            "review" => faces is [var row] && row.Summary.HasEvaluation,
+            "veto" => faces.Length == 1,
             "attach" => faces.Length > 0 && faces.All(face => face.Summary is { IsCurrent: true, VerificationPending: false, IsIgnored: false }),
             "create-attach" => faces.Length > 0 && faces.All(face => face.Summary.CanAssociate),
             "confirm-auto" => faces.Length > 0 && faces.All(face => face.Summary.IsCurrent && face.Summary.PersonId is not null &&
@@ -858,12 +865,18 @@ public partial class PeopleWindow : Window
         var selectedOwner = (People.SelectedItem as PersonRow)?.Summary;
         Guid? owner = selectedOwner?.PersonId;
         Guid? target = null;
+        string? destinationLabel = null;
         var name = Names.SelectedItem as CatalogPersonName;
         var currentPhoto = photo;
         var observedPhoto = viewedContentVersion;
         if (operation == "candidates")
         {
             await NavigateAsync(WorkspaceTab.Faces, FaceCategory.Candidates);
+            return;
+        }
+        if (operation == "veto")
+        {
+            await CorrectVetoAsync(selected.Single(), navigation);
             return;
         }
         if (operation == "review")
@@ -885,6 +898,7 @@ public partial class PeopleWindow : Window
                 operation == "merge" ? owner : null, errors) { Owner = this };
             if (picker.ShowDialog() != true || !EditNavigationIsCurrent(navigation)) return;
             target = picker.SelectedPerson;
+            destinationLabel = picker.SelectedLabel;
         }
         if (operation == "merge" && owner is { } source && target is { } destination)
         {
@@ -964,11 +978,15 @@ public partial class PeopleWindow : Window
         var changes = workspace.PrepareEdit(operation, operation == "attach" ? target : owner, target, currentPhoto, name, text, faces, links, selected, selectedOwner?.ExplicitRepresentativeFaceId, observedPhoto, observedIdentity, lifetime.Token);
         if (changes is null) { Status.Text = "Complétez la sélection et choisissez une personne si nécessaire."; return; }
         if (operation is "merge" or "split" or "dissociate" or "photo-dissociate" or "remove-name" or "ignore" or "photo-reassign" ||
-            operation == "attach" && links.Any(link => link.PersonId != target) ||
+            operation == "attach" && links.Length > 0 ||
             faces.Length > 1 && operation is "attach" or "create-attach" or "restore")
         {
             string detail = operation == "attach"
-                ? $"Associer {faces.Length} visage(s), dont {links.Count(link => link.PersonId != target)} à transférer depuis une autre personne ?"
+                ? $"Associer à {destinationLabel} ?\n" +
+                    $"{selected.Count(f => f.PersonId == null)} nouveau(x) · {selected.Count(f => f.PersonId == target && !f.IsHumanConfirmed)} à confirmer · " +
+                    $"{selected.Count(f => f.PersonId == target && f.IsHumanConfirmed)} inchangé(s)\n" +
+                    $"{selected.Count(f => f.PersonId != null && f.PersonId != target)} transfert(s), dont " +
+                    $"{selected.Count(f => f.PersonId != target && f.IsHumanConfirmed)} confirmé(s) manuellement. Les anciennes identités seront rejetées pour ces visages."
                 : $"Appliquer cette modification à {int.Max(1, int.Max(faces.Length, links.Length))} élément(s) ?";
             if (MessageBox.Show(this, detail, "Confirmer la modification", MessageBoxButton.OKCancel, MessageBoxImage.Question) != MessageBoxResult.OK)
                 return;

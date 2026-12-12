@@ -19,7 +19,10 @@ public partial class PeopleWindow
         };
         var message = operation switch
         {
-            "delete" => $"Retirer {review.Links} lien(s) sur {review.Photos} photo(s) ? Les visages seront libérés. Une réaffectation peut empêcher la restauration.",
+            "delete" => $"Retirer {review.Links} lien(s) sur {review.Photos} photo(s) ?\n" +
+                $"{review.Confirmed} confirmé(s), {review.WholePhotos} présence(s) globale(s), {review.Historical} historique(s). " +
+                $"{review.Redirects} redirection(s) conservée(s).\nPour masquer sans délier, choisissez le classement comme inconnue. " +
+                "Les visages libérés pourront être regroupés de nouveau. Une réaffectation peut empêcher la restauration.",
             "undelete" => "Restaurer la personne, son classement et les liens encore compatibles ? En cas de conflit, aucune modification ne sera faite.",
             "unknown" => "Masquer cette personne dans le répertoire courant ? Ses liens et ses références de reconnaissance seront conservés.",
             _ => "Réintégrer cette personne dans le répertoire courant ?"
@@ -31,6 +34,26 @@ public partial class PeopleWindow
         ClearDirectorySelection();
         peopleOffset = 0;
         await ReloadAsync();
+    }
+
+    /// <summary>Offers each durable rejection independently, including those from previous evaluations.</summary>
+    private async Task CorrectVetoAsync(CatalogOccurrenceSummary face, long navigation)
+    {
+        var token = lifetime.Token;
+        var entries = await Task.Run(() => workspace.Store.ListRejections(face.FaceOccurrenceId), token);
+        if (!EditNavigationIsCurrent(navigation)) return;
+        if (entries.Count == 0) { Status.Text = "Aucun rejet enregistré pour ce visage."; return; }
+        foreach (var item in entries)
+        {
+            var result = MessageBox.Show(this, $"Lever le rejet de {item.Name ?? "Sans nom"} ({item.Person}) pour {face.RelativePath} ?\n" +
+                "Aucune attribution immédiate. Non passe au rejet suivant.", "Corriger un rejet", MessageBoxButton.YesNoCancel,
+                MessageBoxImage.Question, MessageBoxResult.Cancel);
+            if (result == MessageBoxResult.Cancel || !EditNavigationIsCurrent(navigation)) return;
+            if (result != MessageBoxResult.Yes) continue;
+            await Task.Run(() => workspace.Store.WithdrawRejection(item, token), token);
+            if (EditNavigationIsCurrent(navigation)) await ReloadAsync();
+            return;
+        }
     }
 
     /// <summary>Displays saved comparisons and revalidates the chosen pair inside the transaction.</summary>

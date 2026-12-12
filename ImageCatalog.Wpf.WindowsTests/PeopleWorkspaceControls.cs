@@ -92,7 +92,7 @@ internal static partial class Program
                 var rows = (ListBox)faces.FindName("Rows");
                 await WaitAsync(() => people.Items.Count == 2);
                 var state = (ComboBox)window.FindName("StateFilter");
-                Check(state.Items.Count == 3 && state.SelectedIndex == 0, "Directory visibility is independent of name availability.");
+                Check(state.Items.Count == 4 && state.SelectedIndex == 0, "Directory visibility is independent of name availability.");
                 state.SelectedIndex = 1;
                 await WaitAsync(() => people.Items.Count == 0);
                 state.SelectedIndex = 0;

@@ -111,7 +111,7 @@ internal sealed class PeopleWorkspace : ViewModel, IDisposable
 
     /// <summary>Loads a bounded page without probing or decoding its photograph originals.</summary>
     internal PeoplePage ReadPage(string search, bool? named, int offset, Guid? person, bool personFaces,
-        CatalogOccurrenceQuery occurrences, long cursor, Guid? photo, int limit, bool includeHistorical, int tab, CancellationToken token, PersonState state = PersonState.Active)
+        CatalogOccurrenceQuery occurrences, long cursor, Guid? photo, int limit, bool includeHistorical, int tab, CancellationToken token, PersonState? state = PersonState.Active)
     {
         var result = Store.ReadPeopleProjection(new(search, named, offset, person, personFaces, occurrences,
             cursor, photo, limit, includeHistorical, (PeopleProjectionView)tab, state), token);

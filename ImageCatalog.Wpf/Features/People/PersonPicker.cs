@@ -22,6 +22,7 @@ internal sealed class PersonPicker : Window
     private readonly IErrorPresenter errors;
     private int offset;
     private const int PageSize = 60;
+    internal string? SelectedLabel => list.SelectedItem is PickerRow row ? new PersonRow(row.Person).Label : null;
     public Guid? SelectedPerson => (list.SelectedItem as PickerRow)?.Person.PersonId;
 
     /// <summary>Builds a keyboard-accessible picker scoped to one validated catalog.</summary>
