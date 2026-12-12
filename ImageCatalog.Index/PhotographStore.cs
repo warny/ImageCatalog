@@ -199,14 +199,18 @@ public sealed partial class CatalogStore
         SetAvailability(photographId, availability, ReadRevision(photographId));
 
     /// <summary>Applies an availability observation only to the same row version.</summary>
-    internal void SetAvailability(Guid photographId, PhotographAvailability availability, long revision) =>
-        Write((db, tx) =>
+    internal void SetAvailability(Guid photographId, PhotographAvailability availability, long revision)
+    {
+        var location = Write((db, tx) =>
         {
             RequireRevision(db, tx, photographId, revision);
-            return Execute(db, tx, """
+            int changed = Execute(db, tx, """
                 UPDATE Photograph SET Availability=$status,Revision=Revision+1 WHERE PhotographId=$id AND Availability<>$status
                 """, ("$status", (int)availability), ("$id", Bytes(photographId)));
+            return changed == 0 ? null : PhotographLocation(db, tx, photographId);
         });
+        if (location is not null) NotifyFaceRegionsChanged(location.AbsolutePath);
+    }
 
     /// <summary>Captures a photograph version before preparing an observation.</summary>
     internal long ReadRevision(Guid photographId)

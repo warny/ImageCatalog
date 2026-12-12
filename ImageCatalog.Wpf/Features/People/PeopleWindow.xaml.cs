@@ -24,6 +24,10 @@ public partial class PeopleWindow : Window
     private readonly PeopleReadCoordinator reads = new();
     private readonly System.Windows.Threading.DispatcherTimer refreshTimer = new() { Interval = TimeSpan.FromMilliseconds(300) };
     private CatalogPersonSummary? person;
+    private readonly PeopleReadCoordinator fallbackReads = new();
+    private long technicalGeneration;
+    private Guid? focusedViewerOccurrence;
+    private readonly System.Windows.Threading.DispatcherTimer gallerySaveTimer = new() { Interval = TimeSpan.FromMilliseconds(450) };
     private Guid? photo;
     private FaceCategory category = FaceCategory.Anonymous;
     private WorkspaceTab VisibleTab => (WorkspaceTab)Details.SelectedIndex;
@@ -67,6 +71,26 @@ public partial class PeopleWindow : Window
         Actions.RestoreCollapseState("PeopleRibbonCollapsed");
         foreach (var list in new[] { People, Names, ViewerFaces, PhotoAssociations, Photos })
             list.SelectionChanged += (_, _) => RefreshEdits();
+        var settings = catalog.Connection.Settings;
+        Faces.ConfigureImages(workspace.ValidationImages, settings.Current.PeopleGallery);
+        Faces.PreferencesChanged += value =>
+        {
+            settings.UpdatePeopleGallery(value);
+            gallerySaveTimer.Stop();
+            gallerySaveTimer.Start();
+        };
+        gallerySaveTimer.Tick += (_, _) =>
+        {
+            gallerySaveTimer.Stop();
+            UiTasks.Start(settings.SavePeopleGalleryAsync, errors);
+        };
+        Faces.SortChanged += () =>
+        {
+            if (VisibleTab != WorkspaceTab.Faces) return;
+            reads.Navigate();
+            RefreshEdits();
+            UiTasks.Start(ReloadAsync, errors);
+        };
         Faces.SelectionUpdated += RefreshEdits;
         Faces.PhotographRequested += OpenFacePhoto;
         Details.SelectionChanged += (_, _) => RefreshEdits();
@@ -86,11 +110,16 @@ public partial class PeopleWindow : Window
         Loaded += (_, _) => UiTasks.Start(InitializeAsync, errors);
         Closed += (_, _) =>
         {
+            gallerySaveTimer.Stop();
+            Faces.CloseImages();
+            UiTasks.Start(settings.SavePeopleGalleryAsync, errors);
             refreshTimer.Stop();
             countTimer.Stop();
             store.PeopleChanged -= OnPeopleChanged;
             catalog.PropertyChanged -= OnCampaignChanged;
             reads.Dispose();
+            fallbackReads.Dispose();
+            AssociationPreview.SetPhoto(null, null, []);
             lifetime.Cancel();
             foreach (var request in portraits.Values) request.Cancel();
             lifetime.Dispose();
@@ -141,9 +170,10 @@ public partial class PeopleWindow : Window
     }
 
     /// <summary>Uses the chosen photograph as the source for face and whole-photo editing.</summary>
-    private Task ShowPhotoAsync(Guid id)
+    private Task ShowPhotoAsync(Guid id, Guid? occurrence = null)
     {
         photo = id;
+        focusedViewerOccurrence = occurrence;
         viewedContentVersion = null;
         faceOffset = 0;
         HistoryFilter.SelectedIndex = 2;
@@ -156,6 +186,26 @@ public partial class PeopleWindow : Window
     {
         if (change.Kind == CatalogPeopleChangeKind.Portrait)
             foreach (var face in change.FaceOccurrenceIds) workspace.Portraits.Invalidate(face);
+        if (change.Kind == CatalogPeopleChangeKind.Detection)
+        {
+            var path = change.PhotographPath;
+            Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Send, new Action(() =>
+            {
+                if (lifetime.IsCancellationRequested) return;
+                technicalGeneration++;
+                Faces.RetireSource(path);
+                AssociationPreview.RetireSource(path);
+                workspace.ValidationImages.InvalidateSource(path);
+            }));
+        }
+        if (change.Kind == CatalogPeopleChangeKind.Portrait)
+            Dispatcher.BeginInvoke(() =>
+            {
+                if (lifetime.IsCancellationRequested) return;
+                foreach (var id in change.FaceOccurrenceIds) Faces.ReloadOccurrence(id);
+                if (ViewerFaces.SelectedItem is FaceRow selected && change.FaceOccurrenceIds.Contains(selected.Summary.FaceOccurrenceId))
+                    UpdateViewerSelection();
+            });
         if (catalog.IsIndexing)
         {
             Interlocked.Exchange(ref countsPending, 1);
@@ -226,6 +276,7 @@ public partial class PeopleWindow : Window
         if (publishing) return;
         InvalidateNavigation();
         person = (People.SelectedItem as PersonRow)?.Summary;
+        if (person is not null && VisibleTab == WorkspaceTab.Faces) category = FaceCategory.Person;
         faceOffset = 0;
         photoCursors.Clear();
         photoCursors.Add(0);
@@ -264,6 +315,8 @@ public partial class PeopleWindow : Window
             Faces.SetPage([]);
             Names.ItemsSource = null;
             ViewerFaces.ItemsSource = null;
+            fallbackReads.Cancel();
+            AssociationPreview.SetPhoto(null, null, []);
             PhotoAssociations.ItemsSource = null;
             SetSelectedPhoto(null);
             Photos.SelectedItem = null;
@@ -341,7 +394,7 @@ public partial class PeopleWindow : Window
     private void OpenFacePhoto()
     {
         if (!reads.SelectionIsCurrent) return;
-        if (Faces.SelectedFace is FaceRow face) UiTasks.Start(() => ShowPhotoAsync(face.Summary.PhotographId), errors);
+        if (Faces.SelectedFace is FaceRow face) UiTasks.Start(() => ShowPhotoAsync(face.Summary.PhotographId, face.Summary.FaceOccurrenceId), errors);
     }
 
     /// <summary>Opens the selected associated photo in the same workspace.</summary>
@@ -401,11 +454,13 @@ public partial class PeopleWindow : Window
     private async Task ReloadAsync()
     {
         if (lifetime.IsCancellationRequested) return;
+        long generation = technicalGeneration;
         using var request = reads.Begin(lifetime.Token);
         var owner = person?.PersonId;
         var current = category;
         var tab = VisibleTab;
         var chosenPhoto = tab == WorkspaceTab.Viewer ? photo : null;
+        var requestedFace = chosenPhoto.HasValue ? focusedViewerOccurrence : null;
         bool? named = NamesFilter.SelectedIndex == 0 ? null : NamesFilter.SelectedIndex == 1;
         string search = PersonSearch.Text;
         var occurrences = new CatalogOccurrenceQuery(chosenPhoto, current == FaceCategory.Person ? owner : null,
@@ -415,7 +470,8 @@ public partial class PeopleWindow : Window
             string.IsNullOrWhiteSpace(FileFilter.Text) ? null : FileFilter.Text.Trim(),
             VerificationPending: current == FaceCategory.Anonymous && HistoryFilter.SelectedIndex == 0 && IgnoredFilter.SelectedIndex == 0 ? false : null,
             FromDate: CapturedFrom.SelectedDate?.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture),
-            ToDate: CapturedTo.SelectedDate?.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture));
+            ToDate: CapturedTo.SelectedDate?.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture),
+            Sort: Faces.OccurrenceOrder, FocusedOccurrence: requestedFace ?? (ViewerFaces.SelectedItem as FaceRow)?.Summary.FaceOccurrenceId);
         var left = peopleOffset;
         long cursor = photoCursors[^1];
         bool includeHistorical = HistoricalPhotos.IsChecked == true;
@@ -424,7 +480,7 @@ public partial class PeopleWindow : Window
         {
             var result = await Task.Run(() => workspace.ReadPage(search, named, left, owner, current == FaceCategory.Person, occurrences, cursor,
                 chosenPhoto, PageSize, includeHistorical, (int)tab, request.Token), request.Token);
-            if (!reads.IsCurrent(request)) return;
+            if (!reads.IsCurrent(request) || generation != technicalGeneration) return;
             publishing = true;
             try
             {
@@ -453,8 +509,15 @@ public partial class PeopleWindow : Window
                 ViewerFaces.ItemsSource = tab == WorkspaceTab.Viewer ? result.Faces : [];
                 foreach (var face in result.Faces.Where(face => selectedRegions.Contains(face.Summary.FaceOccurrenceId)))
                     ViewerFaces.SelectedItems.Add(face);
+                if (requestedFace is { } occurrence && result.Faces.Any(row => row.Summary.FaceOccurrenceId == occurrence))
+                {
+                    ViewerFaces.SelectedItems.Clear();
+                    SelectViewerRegion(occurrence);
+                    focusedViewerOccurrence = null;
+                }
                 viewedContentVersion = result.FocusedPhoto?.Location.ContentVersion;
                 AssociationPreview.SetPhoto(result.FocusedPhoto, result.ViewerGeometry, tab == WorkspaceTab.Viewer ? result.Faces : []);
+                UpdateViewerSelection();
                 nextPhotoCursor = result.NextCursor;
                 ScopeTitle.Text = tab == WorkspaceTab.Viewer ? result.FocusedPhoto?.Location.RelativePath ?? "Photographie" :
                     current == FaceCategory.Person ? person is null ? "Sélectionnez une personne" : new PersonRow(person).Label :
@@ -478,8 +541,33 @@ public partial class PeopleWindow : Window
         if (ViewerFaces.SelectedItem is { } row) ViewerFaces.ScrollIntoView(row);
     }
 
-    private void ViewerSelectionChanged(object sender, SelectionChangedEventArgs e) =>
-        AssociationPreview?.Highlight(ViewerFaces.SelectedItems.OfType<FaceRow>().Select(face => face.Summary.FaceOccurrenceId));
+    /// <summary>Ignores transient deselections while replacing the rows of a projection.</summary>
+    private void ViewerSelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (!publishing && AssociationPreview is not null) UpdateViewerSelection();
+    }
+
+    /// <summary>Uses the actual selection independently of the one-shot navigation target.</summary>
+    private void UpdateViewerSelection()
+    {
+        fallbackReads.Cancel();
+        var ids = ViewerFaces.SelectedItems.OfType<FaceRow>().Select(face => face.Summary.FaceOccurrenceId).ToArray();
+        AssociationPreview.Highlight(ids);
+        if (ids.Length == 1) UiTasks.Start(() => LoadFallbackAsync(ids[0]), errors);
+    }
+
+    /// <summary>Publishes a portrait only for the latest selection of this workspace.</summary>
+    private async Task LoadFallbackAsync(Guid id)
+    {
+        using var request = fallbackReads.Begin(lifetime.Token);
+        try
+        {
+            var bitmap = await workspace.Portraits.ReadAsync(id, request.Token);
+            if (fallbackReads.IsCurrent(request)) AssociationPreview.SetFallback(id, bitmap);
+        }
+        catch (OperationCanceledException) when (request.IsCancellationRequested) { }
+        finally { fallbackReads.Finish(request); }
+    }
 
     /// <summary>Groups the existing presentation commands without placing database logic in the ribbon.</summary>
     private void ConfigureRibbon()
@@ -675,6 +763,15 @@ public partial class PeopleWindow : Window
         }
     }
 
+    /// <summary>Snapshots the dialog on its dispatcher before scheduling the transactional catalog write.</summary>
+    internal static Task CommitMergeAsync(CatalogStore store, PersonMergePreview preview, PersonMergeReview dialog,
+        CancellationToken token)
+    {
+        dialog.VerifyAccess();
+        var decisions = dialog.Decisions;
+        return Task.Run(() => store.MergePeople(preview, decisions, token), token);
+    }
+
     /// <summary>Obtains a preview before any dialog and revalidates it when the user confirms.</summary>
     private async Task ReviewMergeAsync(Guid source, Guid destination, long navigation)
     {
@@ -686,7 +783,7 @@ public partial class PeopleWindow : Window
             var dialog = new PersonMergeReview(preview) { Owner = this };
             if (dialog.ShowDialog() == true && EditNavigationIsCurrent(navigation))
             {
-                await Task.Run(() => workspace.Store.MergePeople(preview, dialog.Decisions, token), token);
+                await CommitMergeAsync(workspace.Store, preview, dialog, token);
                 if (!EditNavigationIsCurrent(navigation)) return;
                 person = new(destination, preview.Target.PrimaryName, null, 0);
                 await ReloadAsync();

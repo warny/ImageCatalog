@@ -35,6 +35,8 @@ public sealed class ImageThumbnailViewModel<TThumbnail>(string path, IThumbnailL
         faceCache is { IsVisible: true } && originalPreviewStamp is { } stamp ?
             faceCache.Find(fullPath, stamp) is { } detection && FitsPreview(detection) ? detection.Faces : null : null;
 
+    internal int? VerifiedPreviewOrientation { get; private set; }
+
     internal SourceStamp? VerifiedPreviewStamp => originalPreviewStamp;
 
     internal bool MatchesOriginalPreview(PhotoFaceDetection detection) =>
@@ -94,6 +96,7 @@ public sealed class ImageThumbnailViewModel<TThumbnail>(string path, IThumbnailL
             final = result.Quality == ThumbnailQuality.Final;
             originalPreviewStamp = result is { Source: ThumbnailSource.Original, Quality: ThumbnailQuality.Final }
                 ? result.Request.Stamp : null;
+            VerifiedPreviewOrientation = originalPreviewStamp is null ? null : result.OriginalOrientation;
             previewWidth = result.Width;
             previewHeight = result.Height;
             Preview = result.Pixels;
@@ -160,6 +163,7 @@ public sealed class ImageThumbnailViewModel<TThumbnail>(string path, IThumbnailL
     {
         CancelFaceRead();
         originalPreviewStamp = null;
+        VerifiedPreviewOrientation = null;
         Preview = null;
         Notify(nameof(Preview));
         OnFacesChanged();
@@ -231,7 +235,7 @@ public sealed class ImageThumbnailViewModel<TThumbnail>(string path, IThumbnailL
     /// <summary>Restarts only realized overlays affected by a catalog connection or publication.</summary>
     private void OnCatalogInvalidated(string? path)
     {
-        if (path is not null && !string.Equals(path, fullPath, StringComparison.Ordinal)) return;
+        if (path is not null && !string.Equals(path, fullPath, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal)) return;
         CancelFaceRead();
         OnFacesChanged();
     }

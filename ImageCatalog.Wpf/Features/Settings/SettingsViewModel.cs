@@ -26,7 +26,7 @@ public sealed class SettingsViewModel : ViewModel
         this.store = store;
         this.dialog = dialog;
         this.errors = errors;
-        Edit = new(EditSettings, () => !writing, errors);
+        Edit = new(EditSettings, () => !writing && presentationWrite is null, errors);
     }
 
     public CatalogPreferences Current { get; private set; } = new();
@@ -52,7 +52,11 @@ public sealed class SettingsViewModel : ViewModel
     /// <summary>Saves the presentation toggle independently of the face detection options.</summary>
     public async Task ToggleFaceRegionsAsync()
     {
-        if (writing) return;
+        if (writing && galleryWrite is null && presentationWrite is null) return;
+        var previous = presentationWrite ?? galleryWrite;
+        var finished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        presentationWrite = finished.Task;
+        if (previous is not null) await previous;
         writing = true;
         Edit.Refresh();
         var updated = Current with { ShowFaceRegions = !Current.ShowFaceRegions };
@@ -64,11 +68,70 @@ public sealed class SettingsViewModel : ViewModel
         finally
         {
             writing = false;
+            if (presentationWrite == finished.Task) presentationWrite = null;
+            finished.SetResult();
+            Edit.Refresh();
+            if (galleryDirty) UiTasks.Start(SavePeopleGalleryAsync, errors);
+        }
+    }
+
+    private string? galleryError;
+    private bool galleryDirty;
+    private Task? galleryWrite;
+    private Task? presentationWrite;
+
+    /// <summary>Updates the live gallery settings, including when a preferences write is in flight.</summary>
+    internal void UpdatePeopleGallery(PeopleGalleryPreferences value)
+    {
+        if (Current.PeopleGallery == value) return;
+        galleryDirty = true;
+        SetCurrent(Current with { PeopleGallery = value });
+    }
+
+    /// <summary>Saves the latest gallery snapshot after slider changes settle or the window closes.</summary>
+    internal async Task SavePeopleGalleryAsync()
+    {
+        while (presentationWrite is { } presentation) await presentation;
+        if (galleryWrite is { } pending)
+        {
+            await pending;
+            return;
+        }
+        if (!galleryDirty || writing) return;
+        writing = true;
+        var finished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        galleryWrite = finished.Task;
+        Edit.Refresh();
+        try
+        {
+            while (galleryDirty)
+            {
+                galleryDirty = false;
+                await store.SaveAsync(Current);
+            }
+            if (galleryError is not null)
+            {
+                galleryError = null;
+                Notify(nameof(Error));
+            }
+        }
+        catch (Exception ex) when (DirectorySession.IsFileError(ex))
+        {
+            galleryDirty = true;
+            galleryError = $"Préférences de galerie non enregistrées. {ex.Message}";
+            Notify(nameof(Error));
+        }
+        finally
+        {
+            writing = false;
+            galleryWrite = null;
+            finished.SetResult();
             Edit.Refresh();
         }
     }
 
-    public string? Error { get; private set; }
+    private string? settingsError;
+    public string? Error => galleryError ?? settingsError;
     public Command Edit { get; }
 
     /// <summary>Loads the local preferences and exposes recoverable configuration errors.</summary>
@@ -77,7 +140,7 @@ public sealed class SettingsViewModel : ViewModel
         try { SetCurrent(await store.LoadAsync()); }
         catch (Exception ex) when (DirectorySession.IsFileError(ex) || ex is JsonException)
         {
-            Error = $"Préférences indisponibles. {ex.Message}";
+            settingsError = $"Préférences indisponibles. {ex.Message}";
             Notify(nameof(Error));
         }
     }
@@ -92,14 +155,19 @@ public sealed class SettingsViewModel : ViewModel
             var initial = Current;
             var editor = new SettingsEditor(initial, store, errors);
             if (!dialog.Edit(editor) || editor.SavedPreferences is not { } saved) return;
-            SetCurrent(saved.DetectFaces == initial.DetectFaces ? saved with { DetectFaces = Current.DetectFaces } : saved);
-            Error = null;
+            SetCurrent(saved with
+            {
+                DetectFaces = saved.DetectFaces == initial.DetectFaces ? Current.DetectFaces : saved.DetectFaces,
+                PeopleGallery = Current.PeopleGallery
+            });
+            settingsError = null;
             Notify(nameof(Error));
         }
         finally
         {
             writing = false;
             Edit.Refresh();
+            if (galleryDirty) UiTasks.Start(SavePeopleGalleryAsync, errors);
         }
     }
 }

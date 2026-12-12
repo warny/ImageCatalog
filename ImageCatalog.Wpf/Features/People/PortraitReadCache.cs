@@ -2,31 +2,36 @@ using ImageCatalog.Wpf.Infrastructure;
 
 namespace ImageCatalog.Wpf.Features.People;
 
-/// <summary>Shares each portrait generation until the final consumer leaves.</summary>
+/// <summary>Retains the existing portrait cache contract for occurrence consumers.</summary>
 internal sealed class PortraitReadCache<T>(long capacity, Func<Guid, CancellationToken, Task<T?>> read, Func<T, long> weight)
-    : IDisposable where T : class
+    : SharedPeopleImageCache<Guid, T>(capacity, read, weight) where T : class;
+
+/// <summary>Shares requests for an image version until the final consumer leaves.</summary>
+internal class SharedPeopleImageCache<TKey, T>(long capacity, Func<TKey, CancellationToken, Task<T?>> read, Func<T, long> weight,
+    int? concurrency = 2)
+    : IDisposable where TKey : notnull where T : class
 {
     /// <summary>Owns one portrait generation, its active consumers and cancellation.</summary>
-    private sealed class Request(Guid id)
+    private sealed class Request(TKey id)
     {
-        internal Guid Id { get; } = id;
+        internal TKey Id { get; } = id;
         internal CancellationTokenSource Cancellation { get; } = new();
         internal TaskCompletionSource<T?> Completion { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         internal int Consumers { get; set; }
         internal bool Finished { get; set; }
     }
 
-    private readonly BoundedLruCache<Guid, T> cache = new(capacity);
-    private readonly Dictionary<Guid, Request> pending = [];
+    private readonly BoundedLruCache<TKey, T> cache = new(capacity);
+    private readonly Dictionary<TKey, Request> pending = [];
     private readonly object gate = new();
-    private readonly SemaphoreSlim readers = new(2);
+    private readonly SemaphoreSlim? readers = concurrency is { } limit ? new(limit) : null;
     private bool closed;
 
     /// <summary>Reports the decoded payload size retained by the LRU.</summary>
     internal long EstimatedBytes => cache.EstimatedBytes;
 
     /// <summary>Joins the current generation or starts a new one.</summary>
-    internal Task<T?> ReadAsync(Guid id, CancellationToken token)
+    internal Task<T?> ReadAsync(TKey id, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
         Request request;
@@ -58,12 +63,15 @@ internal sealed class PortraitReadCache<T>(long capacity, Func<Guid, Cancellatio
     }
 
     /// <summary>Evicts a portrait and retires the pending generation.</summary>
-    internal void Invalidate(Guid id)
+    internal void Invalidate(TKey id) => InvalidateWhere(candidate => EqualityComparer<TKey>.Default.Equals(candidate, id));
+
+    /// <summary>Retires compatible keys without cancelling unrelated consumers.</summary>
+    internal void InvalidateWhere(Predicate<TKey> predicate)
     {
         lock (gate)
         {
-            cache.RemoveWhere(candidate => candidate == id);
-            if (pending.TryGetValue(id, out var request)) Retire(request);
+            cache.RemoveWhere(predicate);
+            foreach (var request in pending.Values.Where(item => predicate(item.Id)).ToArray()) Retire(request);
         }
     }
 
@@ -81,14 +89,14 @@ internal sealed class PortraitReadCache<T>(long capacity, Func<Guid, Cancellatio
         try
         {
             CancellationToken token = request.Cancellation.Token;
-            await readers.WaitAsync(token).ConfigureAwait(false);
+            if (readers is not null) await readers.WaitAsync(token).ConfigureAwait(false);
             T? value;
             try
             {
                 token.ThrowIfCancellationRequested();
                 value = await read(request.Id, token).ConfigureAwait(false);
             }
-            finally { readers.Release(); }
+            finally { readers?.Release(); }
             lock (gate)
             {
                 if (pending.GetValueOrDefault(request.Id) != request) return;

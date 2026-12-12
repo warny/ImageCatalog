@@ -139,6 +139,7 @@ public partial class App : Application
         UiTasks.Start(catalog.Connection.InitializeAsync, errors);
         UiTasks.Start(tree.InitializeAsync, errors);
         await closed.Task;
+        await settings.SavePeopleGalleryAsync();
         window.Closing -= CloseAfterAnalysis;
         if (subscribedCatalog is not null) subscribedCatalog.Store.FaceRegionsChanged -= catalogChanged;
         Shutdown();

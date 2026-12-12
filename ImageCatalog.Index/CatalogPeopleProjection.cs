@@ -43,17 +43,17 @@ public sealed partial class CatalogStore
             PeopleProjectionView.Names when owner is { } person => new(directory, [], PersonNames(db, tx, person), [], [], null, null),
             PeopleProjectionView.Faces when !query.PersonFaces || owner.HasValue =>
                 new(directory, ListOccurrences(db, tx, query.Occurrences), [], [], [], null, null),
-            PeopleProjectionView.Viewer when query.Photograph is { } photo => ReadViewer(db, tx, directory, photo, query.Limit, token),
+            PeopleProjectionView.Viewer when query.Photograph is { } photo => ReadViewer(db, tx, directory, photo, query.Limit, query.Occurrences.FocusedOccurrence, token),
             _ => new(directory, [], [], [], [], null, null)
         };
     }
 
     /// <summary>Reads verified geometry and named links without touching original files or portrait BLOBs.</summary>
     private CatalogPeopleProjection ReadViewer(SqliteConnection db, SqliteTransaction tx,
-        IReadOnlyList<CatalogPersonSummary> directory, Guid photo, int limit, CancellationToken token)
+        IReadOnlyList<CatalogPersonSummary> directory, Guid photo, int limit, Guid? focusedOccurrence, CancellationToken token)
     {
-        var faces = ListOccurrences(db, tx, new(PhotographId: photo, Current: true, Limit: limit));
-        var geometry = faces.FirstOrDefault() is { } first ? PortraitSource(db, tx, first.FaceOccurrenceId) : null;
+        var faces = ListOccurrences(db, tx, new(PhotographId: photo, Current: true, Limit: limit, FocusedOccurrence: focusedOccurrence));
+        var geometry = faces.FirstOrDefault(face => face.IsCurrent) is { } first ? PortraitSource(db, tx, first.FaceOccurrenceId) : null;
         using var cmd = Command(db, tx, "SELECT " + AssociationExpectationColumns + ",n.DisplayName,a.ConfirmedUtc IS NOT NULL" + AssociationExpectationFrom +
             " LEFT JOIN PersonName n ON n.PersonId=a.PersonId AND n.IsPrimary=1 WHERE a.PhotographId=$photo ORDER BY a.PersonAssociationId",
             [("$photo", Bytes(photo))]);

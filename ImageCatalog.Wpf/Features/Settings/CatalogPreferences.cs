@@ -18,6 +18,7 @@ public sealed record CatalogPreferences(
     string StatePath = AnalysisDefaults.State,
     bool DryRun = false, bool DetectFaces = false, bool SaveFaceCache = false, bool ForceFaceDetection = false, string? ActiveCatalogPath = null, string? ActiveStorageRoot = null, bool ShowFaceRegions = true)
 {
+    public PeopleGalleryPreferences PeopleGallery { get; init; } = new();
     public RecognitionPreferences Recognition { get; init; } = new();
 
     /// <summary>Holds the validated store captured at command invocation, independently of saved preferences.</summary>
@@ -51,4 +52,22 @@ public sealed record RecognitionPreferences(string? ModelPath = null,
     /// <summary>Builds the exact policy used by the catalog engine.</summary>
     public PersonGroupingPolicy Policy(string identity) =>
         new(identity, AdmissionThreshold, ReliableReferenceThreshold, MinimumCandidateMargin, AllowNewPeopleWithoutReferences);
+}
+
+
+/// <summary>Persists the gallery presentation independently of recognition and analysis settings.</summary>
+public sealed record PeopleGalleryPreferences(FaceValidationMode Mode = FaceValidationMode.Expanded,
+    int TileSize = 128, double CropFactor = FaceValidationCrop.DefaultFactor,
+    OccurrenceSort Sort = OccurrenceSort.Catalog)
+{
+    /// <summary>Replaces invalid persisted values with the default or the nearest supported bound.</summary>
+    public PeopleGalleryPreferences Normalize() => this with
+    {
+        Mode = Enum.IsDefined(Mode) ? Mode : FaceValidationMode.Expanded,
+        TileSize = int.Clamp(TileSize, 64, 256),
+        CropFactor = double.IsFinite(CropFactor)
+            ? double.Clamp(CropFactor, FaceValidationCrop.MinimumFactor, FaceValidationCrop.MaximumFactor)
+            : FaceValidationCrop.DefaultFactor,
+        Sort = Enum.IsDefined(Sort) ? Sort : OccurrenceSort.Catalog
+    };
 }

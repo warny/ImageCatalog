@@ -33,7 +33,7 @@ public sealed class PreferencesStore(string path) : IPreferencesStore
         var preferences = await JsonSerializer.DeserializeAsync<CatalogPreferences>(stream) ??
             throw new InvalidDataException("Le fichier de préférences est vide.");
         preferences.Validate();
-        return preferences;
+        return preferences with { PeopleGallery = (preferences.PeopleGallery ?? new()).Normalize() };
     }
 
     /// <inheritdoc />

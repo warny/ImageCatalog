@@ -1,4 +1,6 @@
 using System.IO;
+using System.Windows.Input;
+using System.Windows.Media.Imaging;
 using System.Windows.Controls;
 using ImageCatalog.Core;
 using ImageCatalog.Index;
@@ -13,14 +15,66 @@ namespace ImageCatalog.Wpf.WindowsTests;
 
 internal static partial class Program
 {
+    /// <summary>Exercises the production WPF-to-worker handoff with real conflict controls and SQLite.</summary>
+    private static async Task CheckMergeDispatcherAsync(string folder)
+    {
+        var store = CatalogStore.Create(Path.Combine(folder, "merge.imc"));
+        foreach (bool conflicts in new[] { false, true })
+        {
+            var source = conflicts ? store.CreatePerson("1970-01-01", "Source") : store.CreatePerson();
+            var target = conflicts ? store.CreatePerson("1980-01-01", "Destination") : store.CreatePerson();
+            if (conflicts)
+            {
+                store.AddPersonName(source, "Nom source", primary: true);
+                store.AddPersonName(target, "Nom destination", primary: true);
+            }
+            var preview = store.PreviewPersonMerge(source, target);
+            var dialog = new PersonMergeReview(preview);
+            try
+            {
+                var panel = (StackPanel)((ScrollViewer)dialog.Content).Content;
+                var choices = panel.Children.OfType<ComboBox>().ToArray();
+                Check(choices.Length == (conflicts ? 2 : 0), "Only conflicting fields need decisions.");
+                if (conflicts)
+                {
+                    choices[0].SelectedIndex = (int)PersonMergeChoice.Source;
+                    choices[1].SelectedIndex = (int)PersonMergeChoice.Combine;
+                    panel.Children.OfType<CheckBox>().Single().IsChecked = true;
+                }
+                await PeopleWindow.CommitMergeAsync(store, preview, dialog, default);
+                Check(store.ResolvePersonId(source) == target && store.PersonOperations(source).Count == 1,
+                    "The worker commits the reviewed merge exactly once without reading dispatcher controls.");
+                if (conflicts)
+                {
+                    var merged = store.ReadPersonIdentity(target);
+                    Check(merged.BirthDate == "1970-01-01" && merged.Notes?.Contains("Source") == true &&
+                        merged.Notes.Contains("Destination") && merged.DisplayName == "Nom source",
+                        "The transaction receives the selected birth date, combined notes and source name.");
+                }
+            }
+            finally { dialog.Close(); }
+        }
+    }
+
     /// <summary>Checks the actual WPF workspace, asynchronous catalog load and virtualized selection controls.</summary>
     private static async Task CheckPeopleWorkspaceAsync(bool background)
     {
         var folder = Directory.CreateTempSubdirectory("imagecatalog-people-window-");
         try
         {
+            await CheckMergeDispatcherAsync(folder.FullName);
             var store = CatalogStore.Create(Path.Combine(folder.FullName, "people.imc"));
-            store.CreatePersonWithFaces("Jeanne", []);
+            string imagePath = Path.Combine(folder.FullName, "validation.png");
+            using (var picture = new ImageMagick.MagickImage(ImageMagick.MagickColors.Coral, 120, 80))
+                picture.Write(imagePath);
+            var root = store.GetOrAddRoot(folder.FullName);
+            await new CatalogIndexer(store, root).RunAsync([imagePath], default);
+            var photo = store.FindPhotographId(imagePath)!.Value;
+            var detected = store.ImportDetection(photo, PhotoFaceDetection.FromInference(imagePath, SourceStamp.Read(imagePath),
+                120, 80, "test-model", [new(new(.1f, .2f, .2f, .4f), .82f), new(new(.6f, .2f, .2f, .4f), .91f)]));
+            foreach (var face in detected)
+                await store.RepairPortraitAsync(face.FaceOccurrenceId, new ImageCatalog.Faces.FacePreviewExtractor(), default);
+            var jeanne = store.CreatePersonWithFaces("Jeanne", detected.Select(face => face.FaceOccurrenceId).ToArray());
             store.CreatePersonWithFaces(null, []);
             using var directory = new DirectorySession(new DirectoryBrowser());
             var errors = new PeopleErrorPresenter();
@@ -46,6 +100,16 @@ internal static partial class Program
                 Check(VirtualizingPanel.GetIsVirtualizing(rows) &&
                     VirtualizingPanel.GetVirtualizationMode(rows) == VirtualizationMode.Recycling,
                     "People workspace uses native multi-selection and virtualized recycling.");
+                var presentation = (ComboBox)faces.FindName("Presentation");
+                var crop = (Slider)faces.FindName("Crop");
+                var zoom = (Slider)faces.FindName("Zoom");
+                Check(presentation.Items.Count == 3 && presentation.SelectedIndex == 0 && crop.IsEnabled,
+                    "Validation starts with expanded portraits and enables its independent crop slider.");
+                presentation.SelectedIndex = 2;
+                Check(!crop.IsEnabled && zoom.IsEnabled, "Full photos keep tile sizing without enabling the crop slider.");
+                presentation.SelectedIndex = 0;
+                Check(crop.IsEnabled && faces.FindName("Sort") is ComboBox { Items.Count: 3 },
+                    "Expanded portraits restore the crop control and expose the three sort modes.");
                 var ribbon = (RibbonView)window.FindName("Actions");
                 Check(ribbon.VisibleTabs.Take(5).Select(tab => tab.Title).SequenceEqual(
                     ["Accueil", "Personnes", "Associations", "Traitements", "Affichage"]),
@@ -100,13 +164,102 @@ internal static partial class Program
                     "The shared ribbon can collapse and the photograph viewer is available.");
                 var edit = ribbon.VisibleTabs[1].Groups.SelectMany(group => group.Items).Single(item => item.Label == "Fiche d’identité");
                 Check(edit.Command.CanExecute(null), "An identity edit is enabled for a selected catalog entry.");
+                people.SelectedItem = people.Items.OfType<PersonRow>().Single(row => row.Summary.PersonId == jeanne);
+                ribbon.Tabs.SelectMany(tab => tab.Groups).SelectMany(group => group.Items)
+                    .Single(item => item.CommandId == "people.faces").Command.Execute(null);
+                var reopenedFaces = (FacePortraitGallery)window.FindName("Faces");
+                await WaitAsync(() => reopenedFaces.Count == 2);
+                var activeStore = catalog.Connection.FaceCatalog!.Store;
+                long beforeBrowsing = activeStore.WriteCount;
+                if (!background)
+                {
+                    window.Activate();
+                    await WaitAsync(() => window.IsActive);
+                    foreach (string name in new[] { "Crop", "Zoom" })
+                    {
+                        var slider = (Slider)reopenedFaces.FindName(name);
+                        slider.Focus();
+                        await WaitAsync(() => slider.IsKeyboardFocused);
+                        double initial = slider.Value;
+                        NativeInput.Press(window, slider, Key.Up);
+                        await WaitAsync(() => slider.Value > initial);
+                        Check(!reopenedFaces.SelectedFaces.Any(), "Slider keys must not select an occurrence.");
+                    }
+                    foreach (string name in new[] { "Sort", "Presentation" })
+                    {
+                        var combo = (ComboBox)reopenedFaces.FindName(name);
+                        combo.Focus();
+                        await WaitAsync(() => combo.IsKeyboardFocused);
+                        NativeInput.Press(window, combo, Key.Down);
+                        await WaitAsync(() => combo.SelectedIndex == 1);
+                        Check(!reopenedFaces.SelectedFaces.Any(), "Selector keys must not select an occurrence.");
+                        NativeInput.Press(window, combo, Key.Up);
+                        await WaitAsync(() => combo.SelectedIndex == 0);
+                    }
+                }
+                var second = store.ListOccurrences(new(PhotographId: photo))
+                    .Single(row => row.FaceOccurrenceId == detected[1].FaceOccurrenceId);
+                string accessibleName = new FaceRow(second, "Jeanne").Label;
+                await WaitAsync(() => Controls<Button>(reopenedFaces).Any(button =>
+                    System.Windows.Automation.AutomationProperties.GetName(button) == accessibleName));
+                var cell = Controls<Button>(reopenedFaces).First(button =>
+                    System.Windows.Automation.AutomationProperties.GetName(button) == accessibleName);
+                if (!background)
+                {
+                    cell.Focus();
+                    await WaitAsync(() => cell.IsKeyboardFocused);
+                    NativeInput.Press(window, cell, Key.Home);
+                    await WaitAsync(() => reopenedFaces.SelectedFace is not null);
+                    var firstId = reopenedFaces.SelectedFace!.Summary.FaceOccurrenceId;
+                    NativeInput.Press(window, cell, Key.End);
+                    await WaitAsync(() => reopenedFaces.SelectedFace?.Summary.FaceOccurrenceId != firstId);
+                }
+                cell.RaiseEvent(new System.Windows.RoutedEventArgs(Button.ClickEvent));
+                var reopenedPresentation = (ComboBox)reopenedFaces.FindName("Presentation");
+                reopenedPresentation.SelectedIndex = 1;
+                reopenedPresentation.SelectedIndex = 2;
+                Check(reopenedFaces.SelectedFace?.Summary.FaceOccurrenceId == second.FaceOccurrenceId,
+                    "Changing presentation twice preserves the exact selected occurrence.");
+                cell.RaiseEvent(new System.Windows.Input.MouseButtonEventArgs(System.Windows.Input.Mouse.PrimaryDevice, 0,
+                    System.Windows.Input.MouseButton.Left) { RoutedEvent = Control.MouseDoubleClickEvent });
+                var viewerFaces = (ListBox)window.FindName("ViewerFaces");
+                await WaitAsync(() => viewerFaces.SelectedItem is FaceRow row && row.Summary.FaceOccurrenceId == second.FaceOccurrenceId);
+                Check(viewerFaces.Items.Count == 2, "Opening a gallery cell selects its precise region among multiple faces on the photo.");
+                var viewer = (PersonPhotoViewer)window.FindName("AssociationPreview");
+                await WaitAsync(() => Controls<Canvas>(viewer).Any(canvas => canvas.Children.OfType<Button>().Count() == 2));
+                var pixels = Controls<Canvas>(viewer).Single(canvas => canvas.Children.OfType<Image>().Any()).Children.OfType<Image>().Single();
+                var preview = pixels.Source;
+                Controls<Slider>(viewer).Single().Value = 3;
+                await WaitAsync(() => pixels.Source is not null && !ReferenceEquals(preview, pixels.Source));
+                Check(activeStore.WriteCount == beforeBrowsing, "Browsing and zooming never write to SQLite.");
+                File.Move(imagePath, imagePath + ".offline");
+                var index = new CatalogIndexer(activeStore, root);
+                Check(index.ProbeAvailability(imagePath) == PhotographAvailability.Missing, "The original becomes unavailable.");
+                await WaitAsync(() => viewerFaces.SelectedItem is FaceRow offline &&
+                    offline.Summary.ValidationSource?.Availability == PhotographAvailability.Missing && pixels.Source is BitmapImage &&
+                    !Controls<Canvas>(viewer).Any(canvas => canvas.Children.OfType<Button>().Any()));
+                var fallback = pixels.Source;
+                var prior = viewerFaces.ItemsSource;
+                activeStore.AddPersonName(jeanne, "Alias de test");
+                await WaitAsync(() => !ReferenceEquals(prior, viewerFaces.ItemsSource) && pixels.Source != null);
+                Check(ReferenceEquals(fallback, pixels.Source) && viewerFaces.SelectedItem is FaceRow retained &&
+                    retained.Summary.FaceOccurrenceId == second.FaceOccurrenceId,
+                    "An identity refresh preserves the portrait without restoring obsolete zoom or rectangles.");
+                viewerFaces.SelectedItem = viewerFaces.Items.OfType<FaceRow>().Single(row =>
+                    row.Summary.FaceOccurrenceId == detected[0].FaceOccurrenceId);
+                Check(!ReferenceEquals(fallback, pixels.Source), "Selection changes synchronously remove the previous portrait.");
+                await WaitAsync(() => pixels.Source is BitmapImage);
+                Check(!ReferenceEquals(fallback, pixels.Source), "The second offline occurrence has its own fallback.");
+                ribbon.Tabs.SelectMany(tab => tab.Groups).SelectMany(group => group.Items)
+                    .Single(item => item.CommandId == "people.faces").Command.Execute(null);
+                await WaitAsync(() => reopenedFaces.Count == 2);
                 ((TextBox)window.FindName("PersonSearch")).Text = "introuvable";
                 Check(people.SelectedItem is null && ribbon.VisibleTabs.Count == 5, "A new search clears the editable directory selection immediately.");
                 people.SelectedIndex = -1;
                 Check(!edit.Command.CanExecute(null), "An identity edit is disabled after clearing selection.");
                 Check(errors.Last is null, "The people window loads a catalog without binding or operation errors.");
             }
-            finally { window.Close(); }
+            finally { window.Close(); await settings.SavePeopleGalleryAsync(); }
         }
         finally { folder.Delete(recursive: true); }
     }

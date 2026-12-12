@@ -1052,7 +1052,10 @@ peut être promu. Retirer une association corrige une confirmation erronée.
 La migration 007 ajoute les redirections permanentes et le journal des
 fusions et scissions. La fusion conserve l’identité de destination, ses noms et
 ses liens existants. L’ancienne identité reste résoluble depuis le journal.
-La prévisualisation capture un instantané transactionnel. L’annulation d’une
+La prévisualisation capture un instantané transactionnel. Après confirmation,
+le thread WPF lit les choix de fusion et transmet les valeurs immuables au
+traitement SQLite en arrière-plan. Le test natif couvre les fusions avec
+et sans conflits, y compris en mode `--background`. L’annulation d’une
 fusion compare son état résultant avant de restaurer les lignes d’origine.
 Elle transfère les autres liens, supprime les doublons de présence sur photo
 entière et privilégie la confirmation applicable à l’original courant.
@@ -1584,3 +1587,44 @@ regroupées. Une erreur globale, une annulation ou un refus de
 publication pendant la reconnaissance empêche le passage à l’étape
 suivante. Les conflits du regroupement sont signalés dans son bilan.
 Voir le [protocole Windows](docs/reconnaissance-wpf.md).
+
+## Galerie de validation des identités
+
+La galerie Personnes conserve ses rangées virtualisées, ses raccourcis
+et sa sélection par occurrence. Elle propose **Portraits élargis**,
+**Visages** et **Photos complètes**. Le cadrage par défaut multiplie le
+rectangle facial par 1,8 et le translate aux bords de l’image, dans le
+repère orienté, avant de l’arrondir en pixels. Le cadrage, la taille des
+tuiles et le zoom du visualiseur constituent des réglages indépendants.
+
+Les images détaillées sont produites uniquement à partir d’originaux
+dont l’empreinte, la version et l’orientation sont compatibles avec la
+détection. Les miniatures externes restent des aperçus et les portraits
+SQLite servent de repli explicite. Une cellule recyclée annule son
+abonnement et un décodage partagé reste actif pour ses autres
+consommateurs. Le cache de rasters détaillés ajoute 32 Mio au workspace
+et réutilise les créneaux locaux et distants des miniatures.
+
+Le tri chronologique ou par statut précède la pagination. Le visualiseur
+conserve l’identifiant de l’occurrence ouverte depuis la galerie.
+Les préférences d’affichage sont persistées avec celles de l’application.
+Voir les [contrats de présentation et le protocole Windows](docs/validation-identites.md).
+
+La demande d’ouverture ne sert qu’à la navigation initiale. Lors des
+actualisations, l’occurrence sélectionnée reste prioritaire dans la requête
+du visualiseur, y compris si elle est devenue historique. Un lecteur
+annulable distinct suit la sélection unique et retire immédiatement le
+portrait précédent en cas de changement. Une modification technique
+signalée par le catalogue retire les régions et les cadrages concernés dès
+le passage sur le Dispatcher. Le renouvellement des listes peut attendre
+la fin de l’indexation. Une relocalisation de racine invalide tous les
+chemins. La régénération d’un portrait renouvelle la lecture par occurrence.
+
+La galerie distingue les contraintes techniques des décisions humaines.
+Si le cadrage borné manque de pixels, elle peut conserver le visage SQLite
+plus détaillé, explicitement identifié. Les flèches pilotent le contrôle
+qui a le focus. La visibilité des régions et les préférences de galerie
+sont sauvegardées en série. Un nouvel enregistrement réussi de la galerie
+retire son seul diagnostic. Les tests portables contrôlent la concurrence,
+les badges et la résolution utile. Les tests Windows ajoutent le clavier,
+le zoom et la sélection de deux portraits hors ligne après actualisation.
