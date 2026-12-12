@@ -24,8 +24,8 @@ public partial class PeopleWindow : Window
     private readonly PeopleReadCoordinator reads = new();
     private readonly System.Windows.Threading.DispatcherTimer refreshTimer = new() { Interval = TimeSpan.FromMilliseconds(300) };
     private CatalogPersonSummary? person;
-    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, byte> changedVisualSources =
-        new(StringComparer.OrdinalIgnoreCase);
+    private readonly PeopleReadCoordinator fallbackReads = new();
+    private long technicalGeneration;
     private Guid? focusedViewerOccurrence;
     private readonly System.Windows.Threading.DispatcherTimer gallerySaveTimer = new() { Interval = TimeSpan.FromMilliseconds(450) };
     private Guid? photo;
@@ -118,6 +118,8 @@ public partial class PeopleWindow : Window
             store.PeopleChanged -= OnPeopleChanged;
             catalog.PropertyChanged -= OnCampaignChanged;
             reads.Dispose();
+            fallbackReads.Dispose();
+            AssociationPreview.SetPhoto(null, null, []);
             lifetime.Cancel();
             foreach (var request in portraits.Values) request.Cancel();
             lifetime.Dispose();
@@ -184,11 +186,26 @@ public partial class PeopleWindow : Window
     {
         if (change.Kind == CatalogPeopleChangeKind.Portrait)
             foreach (var face in change.FaceOccurrenceIds) workspace.Portraits.Invalidate(face);
-        if (change.Kind == CatalogPeopleChangeKind.Detection && change.PhotographPath is { } path)
+        if (change.Kind == CatalogPeopleChangeKind.Detection)
         {
-            workspace.ValidationImages.InvalidateDetailed(path);
-            changedVisualSources.TryAdd(path, 0);
+            var path = change.PhotographPath;
+            Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Send, new Action(() =>
+            {
+                if (lifetime.IsCancellationRequested) return;
+                technicalGeneration++;
+                Faces.RetireSource(path);
+                AssociationPreview.RetireSource(path);
+                workspace.ValidationImages.InvalidateSource(path);
+            }));
         }
+        if (change.Kind == CatalogPeopleChangeKind.Portrait)
+            Dispatcher.BeginInvoke(() =>
+            {
+                if (lifetime.IsCancellationRequested) return;
+                foreach (var id in change.FaceOccurrenceIds) Faces.ReloadOccurrence(id);
+                if (ViewerFaces.SelectedItem is FaceRow selected && change.FaceOccurrenceIds.Contains(selected.Summary.FaceOccurrenceId))
+                    UpdateViewerSelection();
+            });
         if (catalog.IsIndexing)
         {
             Interlocked.Exchange(ref countsPending, 1);
@@ -198,8 +215,6 @@ public partial class PeopleWindow : Window
         {
             if (lifetime.IsCancellationRequested) return;
             if (catalog.IsIndexing) { Interlocked.Exchange(ref countsPending, 1); return; }
-            if (change.Kind == CatalogPeopleChangeKind.Portrait)
-                foreach (var id in change.FaceOccurrenceIds) Faces.ReloadOccurrence(id);
             refreshTimer.Stop();
             refreshTimer.Start();
             if (change.Kind is not CatalogPeopleChangeKind.Portrait)
@@ -300,6 +315,8 @@ public partial class PeopleWindow : Window
             Faces.SetPage([]);
             Names.ItemsSource = null;
             ViewerFaces.ItemsSource = null;
+            fallbackReads.Cancel();
+            AssociationPreview.SetPhoto(null, null, []);
             PhotoAssociations.ItemsSource = null;
             SetSelectedPhoto(null);
             Photos.SelectedItem = null;
@@ -437,13 +454,7 @@ public partial class PeopleWindow : Window
     private async Task ReloadAsync()
     {
         if (lifetime.IsCancellationRequested) return;
-        var changed = changedVisualSources.Keys.Where(path => changedVisualSources.TryRemove(path, out _))
-            .ToHashSet(StringComparer.OrdinalIgnoreCase);
-        if (changed.Count != 0)
-        {
-            workspace.ValidationImages.InvalidatePreviews(changed);
-            foreach (var path in changed) Faces.RetireSource(path);
-        }
+        long generation = technicalGeneration;
         using var request = reads.Begin(lifetime.Token);
         var owner = person?.PersonId;
         var current = category;
@@ -460,7 +471,7 @@ public partial class PeopleWindow : Window
             VerificationPending: current == FaceCategory.Anonymous && HistoryFilter.SelectedIndex == 0 && IgnoredFilter.SelectedIndex == 0 ? false : null,
             FromDate: CapturedFrom.SelectedDate?.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture),
             ToDate: CapturedTo.SelectedDate?.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture),
-            Sort: Faces.OccurrenceOrder, FocusedOccurrence: requestedFace);
+            Sort: Faces.OccurrenceOrder, FocusedOccurrence: requestedFace ?? (ViewerFaces.SelectedItem as FaceRow)?.Summary.FaceOccurrenceId);
         var left = peopleOffset;
         long cursor = photoCursors[^1];
         bool includeHistorical = HistoricalPhotos.IsChecked == true;
@@ -469,9 +480,7 @@ public partial class PeopleWindow : Window
         {
             var result = await Task.Run(() => workspace.ReadPage(search, named, left, owner, current == FaceCategory.Person, occurrences, cursor,
                 chosenPhoto, PageSize, includeHistorical, (int)tab, request.Token), request.Token);
-            var portraitFallback = requestedFace is { } original && result.Faces.Any(row => row.Summary.FaceOccurrenceId == original)
-                ? await workspace.Portraits.ReadAsync(original, request.Token) : null;
-            if (!reads.IsCurrent(request)) return;
+            if (!reads.IsCurrent(request) || generation != technicalGeneration) return;
             publishing = true;
             try
             {
@@ -507,8 +516,8 @@ public partial class PeopleWindow : Window
                     focusedViewerOccurrence = null;
                 }
                 viewedContentVersion = result.FocusedPhoto?.Location.ContentVersion;
-                AssociationPreview.SetPhoto(result.FocusedPhoto, result.ViewerGeometry, tab == WorkspaceTab.Viewer ? result.Faces : [], portraitFallback);
-                ViewerSelectionChanged(this, null!);
+                AssociationPreview.SetPhoto(result.FocusedPhoto, result.ViewerGeometry, tab == WorkspaceTab.Viewer ? result.Faces : []);
+                UpdateViewerSelection();
                 nextPhotoCursor = result.NextCursor;
                 ScopeTitle.Text = tab == WorkspaceTab.Viewer ? result.FocusedPhoto?.Location.RelativePath ?? "Photographie" :
                     current == FaceCategory.Person ? person is null ? "Sélectionnez une personne" : new PersonRow(person).Label :
@@ -532,8 +541,33 @@ public partial class PeopleWindow : Window
         if (ViewerFaces.SelectedItem is { } row) ViewerFaces.ScrollIntoView(row);
     }
 
-    private void ViewerSelectionChanged(object sender, SelectionChangedEventArgs e) =>
-        AssociationPreview?.Highlight(ViewerFaces.SelectedItems.OfType<FaceRow>().Select(face => face.Summary.FaceOccurrenceId));
+    /// <summary>Ignores transient deselections while replacing the rows of a projection.</summary>
+    private void ViewerSelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (!publishing && AssociationPreview is not null) UpdateViewerSelection();
+    }
+
+    /// <summary>Uses the actual selection independently of the one-shot navigation target.</summary>
+    private void UpdateViewerSelection()
+    {
+        fallbackReads.Cancel();
+        var ids = ViewerFaces.SelectedItems.OfType<FaceRow>().Select(face => face.Summary.FaceOccurrenceId).ToArray();
+        AssociationPreview.Highlight(ids);
+        if (ids.Length == 1) UiTasks.Start(() => LoadFallbackAsync(ids[0]), errors);
+    }
+
+    /// <summary>Publishes a portrait only for the latest selection of this workspace.</summary>
+    private async Task LoadFallbackAsync(Guid id)
+    {
+        using var request = fallbackReads.Begin(lifetime.Token);
+        try
+        {
+            var bitmap = await workspace.Portraits.ReadAsync(id, request.Token);
+            if (fallbackReads.IsCurrent(request)) AssociationPreview.SetFallback(id, bitmap);
+        }
+        catch (OperationCanceledException) when (request.IsCancellationRequested) { }
+        finally { fallbackReads.Finish(request); }
+    }
 
     /// <summary>Groups the existing presentation commands without placing database logic in the ribbon.</summary>
     private void ConfigureRibbon()

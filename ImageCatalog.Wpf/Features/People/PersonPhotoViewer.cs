@@ -64,13 +64,13 @@ public sealed class PersonPhotoViewer : UserControl
         Unloaded += (_, _) => Attach(null);
     }
 
-    internal void SetPhoto(PhotoRow? value, PhotoFaceDetection? detection, IReadOnlyList<FaceRow> occurrences, BitmapSource? fallback = null)
+    internal void SetPhoto(PhotoRow? value, PhotoFaceDetection? detection, IReadOnlyList<FaceRow> occurrences)
     {
         bool changed = row?.Location.PhotographId != value?.Location.PhotographId;
         row = value;
         geometry = detection;
         faces = occurrences;
-        portraitFallback = fallback;
+        if (changed) portraitFallback = null;
         if (changed) zoom.Value = 1;
         if (IsLoaded) Attach(value?.Thumbnail);
         RenderPhoto();
@@ -78,7 +78,27 @@ public sealed class PersonPhotoViewer : UserControl
 
     internal void Highlight(IEnumerable<Guid> ids)
     {
-        selection = ids.ToHashSet();
+        var next = ids.ToHashSet();
+        if (!selection.SetEquals(next)) portraitFallback = null;
+        selection = next;
+        RenderPhoto();
+    }
+
+    /// <summary>Accepts a fallback only for a single selected occurrence of this photo.</summary>
+    internal void SetFallback(Guid id, BitmapSource? bitmap)
+    {
+        if (selection.Count != 1 || !selection.Contains(id) || !faces.Any(face => face.Summary.FaceOccurrenceId == id)) return;
+        portraitFallback = bitmap;
+        RenderPhoto();
+    }
+
+    /// <summary>Immediately drops obsolete geometry and zoom pixels while retaining the occurrence portrait.</summary>
+    internal void RetireSource(string? path)
+    {
+        if (row is null || !ValidationPresentation.Affects(path, row.Location.AbsolutePath)) return;
+        geometry = null;
+        row.Thumbnail?.Retire();
+        ReleaseEnlargement();
         RenderPhoto();
     }
 

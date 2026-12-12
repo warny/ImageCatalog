@@ -235,7 +235,7 @@ public sealed class ImageThumbnailViewModel<TThumbnail>(string path, IThumbnailL
     /// <summary>Restarts only realized overlays affected by a catalog connection or publication.</summary>
     private void OnCatalogInvalidated(string? path)
     {
-        if (path is not null && !string.Equals(path, fullPath, StringComparison.Ordinal)) return;
+        if (path is not null && !string.Equals(path, fullPath, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal)) return;
         CancelFaceRead();
         OnFacesChanged();
     }

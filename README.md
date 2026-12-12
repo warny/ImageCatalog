@@ -333,5 +333,8 @@ Sélectionnez une personne dans **Personnes → Visages**. La galerie propose
 les portraits élargis, les visages SQLite et les photos complètes, avec
 un cadrage et une taille indépendants. Le tri **À vérifier d’abord**
 affiche en priorité les problèmes d’association. Double-cliquez sur une
-occurrence pour retrouver sa région dans le visualiseur.
+occurrence pour retrouver sa région dans le visualiseur. Le portrait SQLite
+reste disponible hors ligne pour une sélection unique lorsque le catalogue
+le contient. Il peut aussi être préféré à un cadrage trop peu détaillé.
+Les mentions « Historique » et « Validation humaine » peuvent coexister.
 [Guide et validation Windows](docs/validation-identites.md)

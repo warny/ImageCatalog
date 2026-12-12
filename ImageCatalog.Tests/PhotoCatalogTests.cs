@@ -82,11 +82,15 @@ internal static class PhotoCatalogTests
 
         var detector = new UnexpectedDetector();
         var extractor = new FacePreviewExtractor();
+        List<CatalogPeopleChange> visualChanges = [];
+        catalog.PeopleChanged += visualChanges.Add;
         var imported = await new CatalogIndexer(catalog, root, detectorIdentity: "test-model", detector: detector,
             extractor: extractor).RunAsync([first], default);
         assert(imported is { Errors: 0, Inferences: 0, Portraits: 1 } && detector.Count == 0, "XMP import reuses detection and stores one real PNG");
         assert(originalXmp.SequenceEqual(File.ReadAllBytes(sidecar)), "Indexing never writes to the XMP");
         var portraitId = catalog.ListPortraits(result.PhotographId).Single();
+        assert(visualChanges.Any(change => change.Kind == CatalogPeopleChangeKind.Portrait &&
+            change.FaceOccurrenceIds.SequenceEqual([portraitId])), "A batch portrait publication identifies the exact committed occurrence");
         assert(catalog.GetPortrait(portraitId) is { Width: > 0 and <= 256, Height: > 0 and <= 256 }, "Portrait can be read from SQLite");
 
         var anna = catalog.CreatePerson();
@@ -174,7 +178,11 @@ internal static class PhotoCatalogTests
         File.Move(first, renamed);
         File.Move(sidecar, writer.GetPath(renamed));
         var indexer = new CatalogIndexer(catalog, root);
+        visualChanges.Clear();
         assert(indexer.ProbeAvailability(first) == PhotographAvailability.Missing, "A successful directory listing permits a confirmed absence");
+        assert(visualChanges.Single() is { Kind: CatalogPeopleChangeKind.Detection } technical &&
+            technical.PhotographPath == first, "A missing original retires only its own visual source");
+        catalog.PeopleChanged -= visualChanges.Add;
         catalog.MovePhotograph(result.PhotographId, root, "moved.jpg");
         await new CatalogIndexer(catalog, root).RunAsync([renamed], default);
         assert(catalog.Search(new(Text: "montagne")).Single().PhotographId == result.PhotographId, "An explicit move preserves business identity");

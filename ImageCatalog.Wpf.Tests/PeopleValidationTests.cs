@@ -12,6 +12,28 @@ internal static partial class Program
     /// <summary>Checks crop geometry independently of WPF and its agreement with oriented overlays.</summary>
     private static void CheckValidationCrops()
     {
+        foreach (var width in new[] { 1920, 1440 })
+        foreach (int percent in new[] { 1, 2, 5, 10 })
+        {
+            int height = width == 1920 ? 1440 : 1920;
+            float fraction = percent / 100f;
+            var groupFace = new FaceRectangle(.1f, .2f, fraction, fraction * width / height);
+            var box = FaceValidationCrop.Create(groupFace, width, height, 1.8);
+            int edge = int.Max(box.Width, box.Height);
+            Assert(ValidationPresentation.PreferPortrait(groupFace, width, height, edge, 128, percent * 30) ==
+                (percent <= 2), $"Small group face at {percent}% on {width}px uses the sharper representation.");
+            Assert(!ValidationPresentation.PreferPortrait(groupFace, width, height, edge, 128, 12),
+                "A tiny SQLite thumbnail cannot displace a better crop.");
+        }
+        var historical = new CatalogOccurrenceSummary(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), null,
+            false, true, null, true, new(.1f,.2f,.2f,.2f), .95f, PortraitAvailability.Stored, VerificationPending: true)
+            { IsHumanConfirmed = true, HasHumanConflict = true };
+        var badge = ValidationPresentation.Badge(historical);
+        Assert(new[] { "Historique", "Ignoré", "Continuité", "Conflit", "Validation humaine" }.All(badge.Contains),
+            "Manual decisions do not mask technical limitations.");
+        foreach (var status in new[] { AutomaticFaceStatus.Fragile, AutomaticFaceStatus.NeedsReview })
+            Assert(ValidationPresentation.Badge(historical with { IsHumanConfirmed = false, AutomaticStatus = status })
+                .Contains(status == AutomaticFaceStatus.Fragile ? "fragile" : "réexaminer"), "Review flags remain visible.");
         var centred = new FaceRectangle(.375f, .375f, .25f, .25f);
         Assert(FaceValidationCrop.Create(centred, 160, 80, 1) == new FaceValidationCrop(60, 30, 40, 20),
             "Factor one encloses the face without adding context.");
@@ -64,6 +86,20 @@ internal static partial class Program
     /// <summary>Checks shared source versions, eviction and independent consumers.</summary>
     private static async Task CheckValidationRasterCacheAsync()
     {
+        const string unc = @"\\nas\Photos\Groupe.JPG";
+        Assert(ValidationPresentation.Affects(null, unc) && ValidationPresentation.Affects(unc, unc) &&
+            ValidationPresentation.Affects(unc.ToUpperInvariant(), unc) == OperatingSystem.IsWindows(),
+            "Global invalidation and UNC matching follow platform semantics.");
+        var blocked = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        int attempts = 0;
+        using var delayed = new SharedPeopleImageCache<string, string>(32, (_, _) =>
+            ++attempts == 1 ? blocked.Task : Task.FromResult<string?>("fresh"), _ => 1);
+        var obsolete = delayed.ReadAsync(unc, default);
+        delayed.InvalidateWhere(path => ValidationPresentation.Affects(unc, path));
+        Assert(await obsolete is null && await delayed.ReadAsync(unc, default) == "fresh",
+            "A technical notification detaches an in-flight reader immediately.");
+        blocked.SetResult("obsolete");
+        Assert(await delayed.ReadAsync(unc, default) == "fresh" && attempts == 2, "Late pixels cannot replace a new generation.");
         int reads = 0;
         var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var finish = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -96,6 +132,46 @@ internal static partial class Program
     /// <summary>Round-trips display preferences alongside the existing analysis and recognition settings.</summary>
     private static async Task CheckValidationPreferencesAsync(string folder)
     {
+        var gate = new GatedPreferences();
+        var live = new SettingsViewModel(gate, new SettingsDialogStub(editor =>
+        {
+            editor.Model = "dialog-model";
+            editor.Save.Execute(null);
+            return true;
+        }));
+        await live.InitializeAsync();
+        live.UpdatePeopleGallery(new(TileSize: 160));
+        var writing = live.SavePeopleGalleryAsync();
+        await gate.Started.Task;
+        live.UpdatePeopleGallery(new(TileSize: 192, CropFactor: 1.4));
+        var closingPeople = live.SavePeopleGalleryAsync();
+        var toggleQueued = live.ToggleFaceRegionsAsync();
+        var closingMain = live.SavePeopleGalleryAsync();
+        live.UpdatePeopleGallery(new(FaceValidationMode.Faces, 224, 2.2));
+        Assert(!closingPeople.IsCompleted && !closingMain.IsCompleted, "Both closing paths join the outstanding save.");
+        gate.Release.SetResult();
+        await Task.WhenAll(writing, closingPeople, toggleQueued, closingMain);
+        Assert(gate.Value == live.Current && !gate.Value.ShowFaceRegions &&
+            gate.Value.PeopleGallery == new PeopleGalleryPreferences(FaceValidationMode.Faces, 224, 2.2),
+            "Rapid reopening and region changes persist the latest live snapshot.");
+        live.UpdatePeopleGallery(new(TileSize: 200));
+        await live.Edit.ExecuteAsync();
+        await live.SavePeopleGalleryAsync();
+        Assert(gate.Value == live.Current && gate.Value.Model == "dialog-model" && gate.Value.PeopleGallery.TileSize == 200,
+            "The dialog preserves a dirty gallery.");
+        foreach (bool independent in new[] { false, true })
+        {
+            gate.Fail = independent;
+            await live.InitializeAsync();
+            var originalError = live.Error;
+            gate.Fail = true;
+            live.UpdatePeopleGallery(new(TileSize: independent ? 168 : 176));
+            await live.SavePeopleGalleryAsync();
+            Assert(live.Error?.Contains("galerie") == true, "Failed writes are reported.");
+            gate.Fail = false;
+            await live.SavePeopleGalleryAsync();
+            Assert(gate.Value == live.Current && live.Error == originalError, "Retry clears only the gallery error.");
+        }
         var store = new PreferencesStore(Path.Combine(folder, "gallery-prefs.json"));
         var recognition = new RecognitionPreferences("local-sface.onnx");
         await store.SaveAsync(new CatalogPreferences(Model: "my-ollama") { Recognition = recognition });
@@ -110,6 +186,27 @@ internal static partial class Program
         var saved = await store.LoadAsync();
         Assert(saved.PeopleGallery == settings.Current.PeopleGallery && saved.Recognition == recognition &&
             saved.Model == "my-ollama" && !saved.ShowFaceRegions, "Gallery and region preferences preserve model and Ollama settings.");
+    }
+
+    /// <summary>Blocks the first atomic write until all competing UI changes have been submitted.</summary>
+    private sealed class GatedPreferences : IPreferencesStore
+    {
+        internal TaskCompletionSource Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal CatalogPreferences Value { get; private set; } = new();
+        internal bool Fail { get; set; }
+
+        /// <inheritdoc />
+        public Task<CatalogPreferences> LoadAsync() => Fail ? throw new IOException("read") : Task.FromResult(Value);
+
+        /// <inheritdoc />
+        public async Task SaveAsync(CatalogPreferences value)
+        {
+            Started.TrySetResult();
+            await Release.Task;
+            if (Fail) throw new IOException("write");
+            Value = value;
+        }
     }
 
     /// <summary>Measures a simulated viewport using the shared raster cache and real crop arithmetic.</summary>

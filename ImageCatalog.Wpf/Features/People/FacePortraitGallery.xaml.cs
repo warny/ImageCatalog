@@ -32,6 +32,7 @@ public partial class FacePortraitGallery : UserControl
 
     internal void SetPage(IReadOnlyList<FaceRow> value)
     {
+        retiredOccurrences.Clear();
         var focused = SelectedFace?.Summary.FaceOccurrenceId;
         Guid? anchorId = anchor >= 0 && anchor < faces.Count ? faces[anchor].Summary.FaceOccurrenceId : null;
         bool samePage = faces.Select(face => face.Summary.FaceOccurrenceId)
@@ -106,7 +107,7 @@ public partial class FacePortraitGallery : UserControl
 
     private void Navigate(object sender, KeyEventArgs e)
     {
-        if (faces.Count == 0) return;
+        if (!Rows.IsKeyboardFocusWithin || faces.Count == 0) return;
         if (e.Key == Key.A && Keyboard.Modifiers.HasFlag(ModifierKeys.Control))
         {
             selected.UnionWith(faces.Select(face => face.Summary.FaceOccurrenceId));
@@ -179,16 +180,7 @@ public partial class FacePortraitGallery : UserControl
         public int Index { get; } = index;
         public double Size { get; } = size;
         public string Hint => $"{Face.Summary.RelativePath}\n{Face.Label}";
-        public string ReviewBadge => Face.Summary.HasHumanConflict ? "Conflit humain" : Face.Summary.IsHumanConfirmed ? "Validation humaine" :
-            Face.Summary.IsIgnored ? "Ignoré" : Face.Summary.AutomaticStatus switch
-            {
-                AutomaticFaceStatus.NeedsReview => "À réexaminer",
-                AutomaticFaceStatus.Fragile => "Fragile",
-                AutomaticFaceStatus.Solid => "Lien solide",
-                AutomaticFaceStatus.Founder => "Fondateur",
-                AutomaticFaceStatus.Ambiguous or AutomaticFaceStatus.HistoricalAmbiguity => "Ambiguïté",
-                _ => Face.Summary.IsCurrent ? "" : "Historique"
-            };
+        public string ReviewBadge => ValidationPresentation.Badge(Face.Summary);
         public bool IsSelected
         {
             get => selected;

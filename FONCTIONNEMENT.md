@@ -1606,3 +1606,22 @@ Le tri chronologique ou par statut précède la pagination. Le visualiseur
 conserve l’identifiant de l’occurrence ouverte depuis la galerie.
 Les préférences d’affichage sont persistées avec celles de l’application.
 Voir les [contrats de présentation et le protocole Windows](docs/validation-identites.md).
+
+La demande d’ouverture ne sert qu’à la navigation initiale. Lors des
+actualisations, l’occurrence sélectionnée reste prioritaire dans la requête
+du visualiseur, y compris si elle est devenue historique. Un lecteur
+annulable distinct suit la sélection unique et retire immédiatement le
+portrait précédent en cas de changement. Une modification technique
+signalée par le catalogue retire les régions et les cadrages concernés dès
+le passage sur le Dispatcher. Le renouvellement des listes peut attendre
+la fin de l’indexation. Une relocalisation de racine invalide tous les
+chemins. La régénération d’un portrait renouvelle la lecture par occurrence.
+
+La galerie distingue les contraintes techniques des décisions humaines.
+Si le cadrage borné manque de pixels, elle peut conserver le visage SQLite
+plus détaillé, explicitement identifié. Les flèches pilotent le contrôle
+qui a le focus. La visibilité des régions et les préférences de galerie
+sont sauvegardées en série. Un nouvel enregistrement réussi de la galerie
+retire son seul diagnostic. Les tests portables contrôlent la concurrence,
+les badges et la résolution utile. Les tests Windows ajoutent le clavier,
+le zoom et la sélection de deux portraits hors ligne après actualisation.

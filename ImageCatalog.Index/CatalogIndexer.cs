@@ -179,7 +179,8 @@ public sealed class CatalogIndexer(CatalogStore store, StorageRoot root, bool ap
         }
         // Indexing must verify the stored content hash before a pending explicit move becomes current.
         if (previous.ContentVerificationPending) return previous.Availability;
-        if (availability != previous.Availability) catalog.SetAvailability(previous.PhotographId, availability, previous.Revision);
+        if (availability != previous.Availability)
+            catalog.SetAvailability(previous.PhotographId, availability, previous.Revision);
         return availability;
     }
 
@@ -285,7 +286,9 @@ public sealed class CatalogIndexer(CatalogStore store, StorageRoot root, bool ap
             metadata?.Keywords ?? [], technical?.CaptureDate, technical?.Orientation, preservedDetection,
             technical?.Width, technical?.Height, technicalState, continuesMoved);
         var id = catalog.SavePhotograph(root, relative, previous, update);
-        if (previous?.CurrentDetectionId is not null) catalog.NotifyFaceRegionsChanged(path);
+        if (previous is not null && (previous.CurrentDetectionId is not null || previous.Stamp != stamp ||
+            previous.ContentVerificationPending || previous.Availability != PhotographAvailability.Available))
+            catalog.NotifyFaceRegionsChanged(path);
         if (state is CatalogMetadataState.Invalid or CatalogMetadataState.Changed or CatalogMetadataState.Inaccessible or CatalogMetadataState.Ambiguous)
             throw new InvalidDataException($"Compagnon XMP : {state}. Dernières métadonnées valides conservées.");
         return (id, true, stamp, new(companion, companionStamp, hash, bytes));

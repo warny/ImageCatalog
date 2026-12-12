@@ -11,6 +11,7 @@ namespace ImageCatalog.Wpf.Features.People;
 
 public partial class FacePortraitGallery
 {
+    private readonly HashSet<Guid> retiredOccurrences = [];
     private readonly Dictionary<Grid, VisualRequest> realized = [];
     private readonly DispatcherTimer cropTimer = new() { Interval = TimeSpan.FromMilliseconds(140) };
     private PeopleValidationImages? images;
@@ -71,9 +72,11 @@ public partial class FacePortraitGallery
     }
 
     /// <summary>Removes outdated overlays as soon as the catalog signals a technical change.</summary>
-    internal void RetireSource(string path)
+    internal void RetireSource(string? path)
     {
-        foreach (var pair in realized.Where(item => item.Value.Face.Summary.ValidationSource?.Path == path).ToArray())
+        foreach (var face in faces.Where(face => ValidationPresentation.Affects(path, face.Summary.ValidationSource?.Path)))
+            retiredOccurrences.Add(face.Summary.FaceOccurrenceId);
+        foreach (var pair in realized.Where(item => ValidationPresentation.Affects(path, item.Value.Face.Summary.ValidationSource?.Path)).ToArray())
         {
             pair.Value.Cancel();
             pair.Value.Last = null;
@@ -152,6 +155,13 @@ public partial class FacePortraitGallery
         if (images is not { } loader || host.DataContext is not Tile tile || !host.IsLoaded) return;
         var request = new VisualRequest(tile.Face);
         realized.Add(host, request);
+        if (retiredOccurrences.Contains(tile.Face.Summary.FaceOccurrenceId))
+        {
+            request.Cancel();
+            request.Finish();
+            Render(host, new(null, "Source à actualiser"));
+            return;
+        }
         var selectedMode = mode;
         double factor = Crop.Value;
         int size = (int)Zoom.Value;

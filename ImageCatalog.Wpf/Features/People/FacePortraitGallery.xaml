@@ -60,7 +60,7 @@
          <DockPanel>
           <TextBlock x:Name="VisualStatus" DockPanel.Dock="Bottom" FontSize="10" Height="26" TextWrapping="Wrap"
                      AutomationProperties.LiveSetting="Polite"/>
-          <TextBlock DockPanel.Dock="Top" Text="{Binding ReviewBadge}" FontSize="10" FontWeight="SemiBold" TextTrimming="CharacterEllipsis">
+          <TextBlock DockPanel.Dock="Top" Text="{Binding ReviewBadge}" FontSize="10" FontWeight="SemiBold" TextWrapping="Wrap">
            <TextBlock.Style><Style TargetType="TextBlock"><Style.Triggers>
             <DataTrigger Binding="{Binding ReviewBadge}" Value=""><Setter Property="Visibility" Value="Collapsed"/></DataTrigger>
            </Style.Triggers></Style></TextBlock.Style>

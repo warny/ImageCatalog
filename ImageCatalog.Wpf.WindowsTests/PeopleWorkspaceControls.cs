@@ -1,4 +1,6 @@
 using System.IO;
+using System.Windows.Input;
+using System.Windows.Media.Imaging;
 using System.Windows.Controls;
 using ImageCatalog.Core;
 using ImageCatalog.Index;
@@ -28,6 +30,8 @@ internal static partial class Program
             var photo = store.FindPhotographId(imagePath)!.Value;
             var detected = store.ImportDetection(photo, PhotoFaceDetection.FromInference(imagePath, SourceStamp.Read(imagePath),
                 120, 80, "test-model", [new(new(.1f, .2f, .2f, .4f), .82f), new(new(.6f, .2f, .2f, .4f), .91f)]));
+            foreach (var face in detected)
+                await store.RepairPortraitAsync(face.FaceOccurrenceId, new ImageCatalog.Faces.FacePreviewExtractor(), default);
             var jeanne = store.CreatePersonWithFaces("Jeanne", detected.Select(face => face.FaceOccurrenceId).ToArray());
             store.CreatePersonWithFaces(null, []);
             using var directory = new DirectorySession(new DirectoryBrowser());
@@ -123,6 +127,34 @@ internal static partial class Program
                     .Single(item => item.CommandId == "people.faces").Command.Execute(null);
                 var reopenedFaces = (FacePortraitGallery)window.FindName("Faces");
                 await WaitAsync(() => reopenedFaces.Count == 2);
+                var activeStore = catalog.Connection.FaceCatalog!.Store;
+                long beforeBrowsing = activeStore.WriteCount;
+                if (!background)
+                {
+                    window.Activate();
+                    await WaitAsync(() => window.IsActive);
+                    foreach (string name in new[] { "Crop", "Zoom" })
+                    {
+                        var slider = (Slider)reopenedFaces.FindName(name);
+                        slider.Focus();
+                        await WaitAsync(() => slider.IsKeyboardFocused);
+                        double initial = slider.Value;
+                        NativeInput.Press(window, slider, Key.Up);
+                        await WaitAsync(() => slider.Value > initial);
+                        Check(!reopenedFaces.SelectedFaces.Any(), "Slider keys must not select an occurrence.");
+                    }
+                    foreach (string name in new[] { "Sort", "Presentation" })
+                    {
+                        var combo = (ComboBox)reopenedFaces.FindName(name);
+                        combo.Focus();
+                        await WaitAsync(() => combo.IsKeyboardFocused);
+                        NativeInput.Press(window, combo, Key.Down);
+                        await WaitAsync(() => combo.SelectedIndex == 1);
+                        Check(!reopenedFaces.SelectedFaces.Any(), "Selector keys must not select an occurrence.");
+                        NativeInput.Press(window, combo, Key.Up);
+                        await WaitAsync(() => combo.SelectedIndex == 0);
+                    }
+                }
                 var second = store.ListOccurrences(new(PhotographId: photo))
                     .Single(row => row.FaceOccurrenceId == detected[1].FaceOccurrenceId);
                 string accessibleName = new FaceRow(second, "Jeanne").Label;
@@ -130,6 +162,16 @@ internal static partial class Program
                     System.Windows.Automation.AutomationProperties.GetName(button) == accessibleName));
                 var cell = Controls<Button>(reopenedFaces).First(button =>
                     System.Windows.Automation.AutomationProperties.GetName(button) == accessibleName);
+                if (!background)
+                {
+                    cell.Focus();
+                    await WaitAsync(() => cell.IsKeyboardFocused);
+                    NativeInput.Press(window, cell, Key.Home);
+                    await WaitAsync(() => reopenedFaces.SelectedFace is not null);
+                    var firstId = reopenedFaces.SelectedFace!.Summary.FaceOccurrenceId;
+                    NativeInput.Press(window, cell, Key.End);
+                    await WaitAsync(() => reopenedFaces.SelectedFace?.Summary.FaceOccurrenceId != firstId);
+                }
                 cell.RaiseEvent(new System.Windows.RoutedEventArgs(Button.ClickEvent));
                 var reopenedPresentation = (ComboBox)reopenedFaces.FindName("Presentation");
                 reopenedPresentation.SelectedIndex = 1;
@@ -141,6 +183,31 @@ internal static partial class Program
                 var viewerFaces = (ListBox)window.FindName("ViewerFaces");
                 await WaitAsync(() => viewerFaces.SelectedItem is FaceRow row && row.Summary.FaceOccurrenceId == second.FaceOccurrenceId);
                 Check(viewerFaces.Items.Count == 2, "Opening a gallery cell selects its precise region among multiple faces on the photo.");
+                var viewer = (PersonPhotoViewer)window.FindName("AssociationPreview");
+                await WaitAsync(() => Controls<Canvas>(viewer).Any(canvas => canvas.Children.OfType<Button>().Count() == 2));
+                var pixels = Controls<Canvas>(viewer).Single(canvas => canvas.Children.OfType<Image>().Any()).Children.OfType<Image>().Single();
+                var preview = pixels.Source;
+                Controls<Slider>(viewer).Single().Value = 3;
+                await WaitAsync(() => pixels.Source is not null && !ReferenceEquals(preview, pixels.Source));
+                Check(activeStore.WriteCount == beforeBrowsing, "Browsing and zooming never write to SQLite.");
+                File.Move(imagePath, imagePath + ".offline");
+                var index = new CatalogIndexer(activeStore, root);
+                Check(index.ProbeAvailability(imagePath) == PhotographAvailability.Missing, "The original becomes unavailable.");
+                await WaitAsync(() => viewerFaces.SelectedItem is FaceRow offline &&
+                    offline.Summary.ValidationSource?.Availability == PhotographAvailability.Missing && pixels.Source is BitmapImage &&
+                    !Controls<Canvas>(viewer).Any(canvas => canvas.Children.OfType<Button>().Any()));
+                var fallback = pixels.Source;
+                var prior = viewerFaces.ItemsSource;
+                activeStore.AddPersonName(jeanne, "Alias de test");
+                await WaitAsync(() => !ReferenceEquals(prior, viewerFaces.ItemsSource) && pixels.Source != null);
+                Check(ReferenceEquals(fallback, pixels.Source) && viewerFaces.SelectedItem is FaceRow retained &&
+                    retained.Summary.FaceOccurrenceId == second.FaceOccurrenceId,
+                    "An identity refresh preserves the portrait without restoring obsolete zoom or rectangles.");
+                viewerFaces.SelectedItem = viewerFaces.Items.OfType<FaceRow>().Single(row =>
+                    row.Summary.FaceOccurrenceId == detected[0].FaceOccurrenceId);
+                Check(!ReferenceEquals(fallback, pixels.Source), "Selection changes synchronously remove the previous portrait.");
+                await WaitAsync(() => pixels.Source is BitmapImage);
+                Check(!ReferenceEquals(fallback, pixels.Source), "The second offline occurrence has its own fallback.");
                 ribbon.Tabs.SelectMany(tab => tab.Groups).SelectMany(group => group.Items)
                     .Single(item => item.CommandId == "people.faces").Command.Execute(null);
                 await WaitAsync(() => reopenedFaces.Count == 2);

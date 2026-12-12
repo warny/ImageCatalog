@@ -109,7 +109,6 @@ public sealed partial class CatalogStore : ICatalogPeopleEditor
         if (SourceStamp.Read(source.Path) != source.Stamp || PortraitSource(occurrence) is not { } latest ||
             latest.Stamp != source.Stamp || latest.Path != source.Path) throw StaleObservation();
         SavePortraits([(occurrence, portrait.Png)]);
-        NotifyPeopleChanged(new(CatalogPeopleChangeKind.Portrait, [], [], [occurrence]));
     }
 
     /// <summary>Reads the exact original fingerprint and a single face for on-demand portrait reconstruction.</summary>

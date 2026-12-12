@@ -33,12 +33,12 @@ internal sealed class PeopleValidationImages : IDisposable
         rasters = new(32L << 20, DecodeAsync, bitmap => bitmap.Bytes, concurrency: null);
     }
 
-    /// <summary>Retires only the detailed generations tied to a changed catalog path.</summary>
-    internal void InvalidateDetailed(string path) =>
-        rasters.InvalidateWhere(key => string.Equals(key.Path, path, StringComparison.OrdinalIgnoreCase));
-
-    /// <summary>Batches changed progressive thumbnails into one generation transition.</summary>
-    internal void InvalidatePreviews(IReadOnlySet<string> paths) => thumbnails.InvalidateOriginals(paths.Contains);
+    /// <summary>Retires both generations, including all paths after a root relocation.</summary>
+    internal void InvalidateSource(string? path)
+    {
+        rasters.InvalidateWhere(key => ValidationPresentation.Affects(path, key.Path));
+        thumbnails.InvalidateOriginals(candidate => ValidationPresentation.Affects(path, candidate));
+    }
 
     /// <inheritdoc />
     public void Dispose() => rasters.Dispose();
@@ -51,7 +51,7 @@ internal sealed class PeopleValidationImages : IDisposable
         var source = summary.ValidationSource;
         if (mode != FaceValidationMode.Photographs)
         {
-            await PortraitAsync(summary.FaceOccurrenceId, mode == FaceValidationMode.Expanded && source?.VerifiedGeometry == true
+            var portrait = await PortraitAsync(summary.FaceOccurrenceId, mode == FaceValidationMode.Expanded && source?.VerifiedGeometry == true
                 ? "Portrait SQLite · cadrage en cours"
                 : mode == FaceValidationMode.Expanded ? Unavailable(source) : "", publish, token).ConfigureAwait(false);
             if (mode == FaceValidationMode.Faces || source?.VerifiedGeometry != true) return;
@@ -71,7 +71,7 @@ internal sealed class PeopleValidationImages : IDisposable
                     await PortraitAsync(summary.FaceOccurrenceId, "Géométrie non vérifiée", publish, token).ConfigureAwait(false);
                     return;
                 }
-                var cropped = await Task.Run(() => Crop(raster.Pixels, summary.Rectangle, factor, size), token).ConfigureAwait(false);
+                var cropped = await Task.Run(() => Crop(raster.Pixels, summary.Rectangle, factor, size, portrait), token).ConfigureAwait(false);
                 if (await thumbnails.ProbeAsync(source.Path, token).ConfigureAwait(false) != source.Stamp ||
                     await ReadSourceAsync(summary.FaceOccurrenceId, token).ConfigureAwait(false) != source)
                     throw new ThumbnailSourceChangedException(source.Path);
@@ -127,7 +127,7 @@ internal sealed class PeopleValidationImages : IDisposable
         error is COMException or InvalidOperationException or System.IO.FileFormatException or Microsoft.Data.Sqlite.SqliteException;
 
     /// <summary>Returns a diagnostic even if the portrait itself cannot be loaded.</summary>
-    private async Task PortraitAsync(Guid face, string diagnostic, Action<ValidationImage> publish, CancellationToken token)
+    private async Task<BitmapSource?> PortraitAsync(Guid face, string diagnostic, Action<ValidationImage> publish, CancellationToken token)
     {
         BitmapSource? bitmap;
         try { bitmap = await portraits.ReadAsync(face, token).ConfigureAwait(false); }
@@ -136,6 +136,7 @@ internal sealed class PeopleValidationImages : IDisposable
         string status = bitmap is null ? "Portrait absent" : diagnostic.Length == 0 ? "" : "Repli SQLite";
         string text = diagnostic.Length == 0 ? status : $"{diagnostic} · {status}";
         publish(new(bitmap, text));
+        return bitmap;
     }
 
     /// <summary>Reads the authoritative catalog source off the dispatcher.</summary>
@@ -159,10 +160,13 @@ internal sealed class PeopleValidationImages : IDisposable
     private static int DecodeEdge(double required) => required <= 384 ? 384 : required <= 768 ? 768 : required <= 1280 ? 1280 : 1920;
 
     /// <summary>Copies only the bounded tile, so a displayed crop cannot retain a large decoded source.</summary>
-    private static ValidationImage Crop(BitmapSource bitmap, FaceRectangle face, double factor, int size)
+    private static ValidationImage Crop(BitmapSource bitmap, FaceRectangle face, double factor, int size, BitmapSource? portrait)
     {
         var crop = FaceValidationCrop.Create(face, bitmap.PixelWidth, bitmap.PixelHeight, factor);
         int edge = int.Max(crop.Width, crop.Height);
+        if (portrait is not null && ValidationPresentation.PreferPortrait(face, bitmap.PixelWidth, bitmap.PixelHeight,
+            edge, size, int.Min(portrait.PixelWidth, portrait.PixelHeight)))
+            return new(portrait, "Portrait SQLite · visage plus détaillé", DownOnly: true);
         bool limited = edge < size || double.Min(face.Width * bitmap.PixelWidth, face.Height * bitmap.PixelHeight) < 16;
         BitmapSource pixels = new CroppedBitmap(bitmap, new Int32Rect(crop.X, crop.Y, crop.Width, crop.Height));
         if (edge > size)
