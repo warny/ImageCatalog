@@ -5,15 +5,27 @@ using Microsoft.Data.Sqlite;
 
 namespace ImageCatalog.Index;
 
+/// <summary>Independent causes from the recorded policy and decision.</summary>
+[Flags]
+public enum AmbiguityCause { None = 0, Margin = 1, Tie = 2, Anchor = 4, Unavailable = 8, Unknown = 16 }
+
 /// <summary>One actual comparison from the saved evidence, never a substitute representative.</summary>
-public sealed record CandidateReference(Guid Occurrence, bool Anchor, double? Cosine, CatalogOccurrenceSummary? Face);
+public sealed record CandidateReference(Guid Occurrence, bool Anchor, double? Cosine, CatalogOccurrenceSummary? Face,
+    Guid ProcessingVersion, bool? Best, bool Current);
 
 /// <summary>One identity considered during the original decision.</summary>
-public sealed record AmbiguousCandidate(Guid Person, string? Name, PersonState State, IReadOnlyList<CandidateReference> References);
+public sealed record AmbiguousCandidate(Guid Person, string? Name, PersonState State, IReadOnlyList<CandidateReference> References,
+    Guid? ActiveId, Guid? Portrait, int? Rank, bool Rejected);
 
 /// <summary>Read-only comparison evidence and a token for the exact decision being reviewed.</summary>
 public sealed record AmbiguityReview(Guid Catalog, CatalogOccurrenceSummary Target, string Version, double? Margin,
-    double Admission, double RequiredMargin, IReadOnlyList<AmbiguousCandidate> Candidates);
+    PersonGroupingPolicy Policy, IReadOnlyList<AmbiguousCandidate> Candidates, DateTime EvaluatedUtc,
+    Guid Provider, long Generation, int PolicyVersion, AmbiguityCause Causes)
+{
+    public double Admission => Policy.AdmissionThreshold;
+    public double RequiredMargin => Policy.MinimumCandidateMargin;
+    public bool Current => Target.PersonId is null && Target.AutomaticStatus is AutomaticFaceStatus.Ambiguous or AutomaticFaceStatus.ReferencesUnavailable;
+}
 
 public sealed partial class CatalogStore
 {
@@ -43,28 +55,51 @@ public sealed partial class CatalogStore
         var proof = JsonSerializer.Deserialize<GroupEvidence>(json) ?? throw StaleObservation();
         if (proof.Catalog != CatalogId || proof.Target.FaceOccurrenceId != occurrence) throw StaleObservation();
         using var document = JsonDocument.Parse(policy);
-        var settings = document.RootElement.GetProperty("Policy");
+        var settings = document.RootElement.GetProperty("Policy").Deserialize<PersonGroupingPolicy>() ?? throw StaleObservation();
+        var causes = proof.Causes ?? (proof.Reason == "UnavailableReferences" ? AmbiguityCause.Unavailable :
+            proof.Margin == 0 ? AmbiguityCause.Tie : proof.Margin < settings.MinimumCandidateMargin ? AmbiguityCause.Margin : AmbiguityCause.Unknown);
         List<AmbiguousCandidate> candidates = [];
         foreach (var group in proof.References.GroupBy(reference => reference.Person))
         {
-            var key = Bytes(group.Key);
+            var resolved = Scalar(db, tx, "SELECT TargetPersonId FROM PersonMerge WHERE SourcePersonId=$id",
+                ("$id", Bytes(group.Key))) is byte[] redirect ? Id(redirect) : group.Key;
+            var key = Bytes(resolved);
             var name = Scalar(db, tx, "SELECT DisplayName FROM PersonName WHERE PersonId=$id AND IsPrimary=1", ("$id", key)) as string;
-            var state = (PersonState)(long)(Scalar(db, tx, "SELECT State FROM PersonLifecycle WHERE PersonId=$id", ("$id", key)) ?? 0L);
+            var state = Lifecycle(db, tx, resolved);
+            var portrait = Scalar(db, tx, """
+                SELECT coalesce(RepresentativeFaceOccurrenceId,(SELECT a.FaceOccurrenceId FROM PersonAssociation a
+                    JOIN FacePortrait b USING(FaceOccurrenceId) WHERE a.PersonId=$id ORDER BY a.CreatedUtc,a.FaceOccurrenceId LIMIT 1))
+                FROM Person WHERE PersonId=$id
+                """, ("$id", key)) as byte[];
+            bool rejected = Scalar(db, tx, """
+                SELECT 1 FROM GroupingRejection r LEFT JOIN PersonMerge m ON r.PersonId=m.SourcePersonId
+                WHERE r.FaceOccurrenceId=$face AND coalesce(m.TargetPersonId,r.PersonId)=$person
+                """, ("$face", Bytes(occurrence)), ("$person", key)) != null;
             candidates.Add(new(group.Key, name, state, group.Select(reference =>
             {
                 var id = reference.Occurrence.FaceOccurrenceId;
-                return new CandidateReference(id, reference.Anchor, reference.Cosine,
-                    ListOccurrences(db, tx, new(ExactOccurrence: id)).SingleOrDefault());
-            }).ToArray()));
+                var face = ListOccurrences(db, tx, new(ExactOccurrence: id)).SingleOrDefault();
+                bool valid = face is { IsIgnored: false, ValidationSource.VerifiedGeometry: true } && face.PersonId == group.Key &&
+                    Scalar(db, tx, """
+                        SELECT 1 FROM RecognitionProcessing r JOIN RecognitionProvider rp USING(RecognitionProviderId)
+                        JOIN FaceOccurrence f USING(FaceOccurrenceId) JOIN Photograph p USING(PhotographId)
+                        WHERE r.FaceOccurrenceId=$id AND r.RecognitionProviderId=$provider AND rp.PurgeGeneration=$generation
+                        AND r.RecognitionProcessingVersionId=$version AND r.State=1 AND r.Representation IS NOT NULL
+                        AND r.ContentVersion=p.ContentVersion AND r.EffectiveOrientation=coalesce(p.Orientation,1)
+                        """, ("$id", Bytes(id)), ("$provider", Bytes(proof.Provider)), ("$generation", proof.Generation),
+                        ("$version", Bytes(reference.Occurrence.ProcessingVersionId))) != null;
+                return new CandidateReference(id, reference.SelectedAnchor ?? reference.Anchor, reference.Cosine, face,
+                    reference.Occurrence.ProcessingVersionId, reference.Best, valid);
+            }).ToArray(), state == PersonState.Deleted ? null : resolved, portrait == null ? null : Id(portrait), group.First().Rank, rejected));
         }
         // The confirmation also belongs to the displayed names and classifications.
         var version = Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new
         {
             json, policy, evaluated,
-            identities = candidates.Select(item => new { item.Person, item.Name, item.State })
+            identities = candidates.Select(item => new { item.Person, item.Name, item.State, item.ActiveId, item.Rejected })
         })));
-        return new(CatalogId, target, version, proof.Margin, settings.GetProperty("AdmissionThreshold").GetDouble(),
-            settings.GetProperty("MinimumCandidateMargin").GetDouble(), candidates);
+        return new(CatalogId, target, version, proof.Margin, settings, candidates, new(evaluated, DateTimeKind.Utc),
+            proof.Provider, proof.Generation, document.RootElement.GetProperty("Version").GetInt32(), causes);
     }
 
     /// <summary>Accepts or vetoes only a still-current candidate after re-reading its persisted evidence.</summary>

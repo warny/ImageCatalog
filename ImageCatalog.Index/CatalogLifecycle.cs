@@ -6,6 +6,10 @@ namespace ImageCatalog.Index;
 
 public sealed partial class CatalogStore
 {
+    /// <summary>Reads classification in the caller's snapshot, separately from merge redirection.</summary>
+    private static PersonState Lifecycle(SqliteConnection db, SqliteTransaction tx, Guid person) =>
+        (PersonState)(long)(Scalar(db, tx, "SELECT State FROM PersonLifecycle WHERE PersonId=$id", ("$id", Bytes(person))) ?? 0L);
+
     /// <summary>Reads the exact impact before showing a destructive confirmation.</summary>
     public PersonStateReview ReviewPersonState(Guid person)
     {

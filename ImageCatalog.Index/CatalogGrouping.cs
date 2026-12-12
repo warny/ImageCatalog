@@ -12,9 +12,21 @@ public sealed partial class CatalogStore
     private sealed record GroupOwner(Guid Person, bool Human, bool HumanConflict, bool HasCurrentOccurrence, Guid? OriginalPerson, string? Policy, GroupingKind? Kind, GroupEvidence? Evidence);
     private sealed record GroupReference(Guid Person, SimilarityOccurrence Occurrence, bool Anchor,
         [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
-        double? Cosine = null);
+        double? Cosine = null)
+    {
+        [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        public int? Rank { get; init; }
+        [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        public bool? Best { get; init; }
+        [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        public bool? SelectedAnchor { get; init; }
+    }
     private sealed record GroupEvidence(Guid Catalog, Guid Provider, long Generation, SimilarityOccurrence Target,
-        GroupReference[] References, double? Margin, string? Reason = null);
+        GroupReference[] References, double? Margin, string? Reason = null)
+    {
+        [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        public AmbiguityCause? Causes { get; init; }
+    }
     private sealed record GroupPlan(Guid? Person, bool Create, GroupingKind? Kind, double? Score, GroupEvidence Evidence);
     private sealed record GroupingState(long Epoch, Dictionary<Guid, GroupOwner> Owners, HashSet<(Guid Face, Guid Person)> Rejected,
         long AvailableFaces);
@@ -284,11 +296,17 @@ public sealed partial class CatalogStore
         double? difference = best.Length == 2 ? first.Score - best[1].Score : null;
         var used = best.SelectMany(candidate => new[] { candidate.Best, candidate.Anchor }).Distinct().ToArray();
         if (first.AnchorScore < policy.AdmissionThreshold || difference is { } margin && (margin == 0 || margin < policy.MinimumCandidateMargin))
-            return new(null, false, null, null, Evidence(best.SelectMany(candidate => new[]
+        {
+            var causes = first.AnchorScore < policy.AdmissionThreshold ? AmbiguityCause.Anchor : AmbiguityCause.None;
+            if (difference == 0) causes |= AmbiguityCause.Tie;
+            else if (difference < policy.MinimumCandidateMargin) causes |= AmbiguityCause.Margin;
+            var comparisons = best.SelectMany((candidate, index) => new[]
             {
-                candidate.Best with { Cosine = candidate.Score },
-                candidate.Anchor with { Cosine = candidate.AnchorScore }
-            }).Distinct().ToArray(), difference));
+                candidate.Best with { Cosine = candidate.Score, Rank = index + 1, Best = true, SelectedAnchor = candidate.Best == candidate.Anchor },
+                candidate.Anchor with { Cosine = candidate.AnchorScore, Rank = index + 1, Best = candidate.Best == candidate.Anchor, SelectedAnchor = true }
+            }).Distinct().ToArray();
+            return new(null, false, null, null, Evidence(comparisons, difference) with { Causes = causes });
+        }
         bool solid = first.Score >= policy.ReliableReferenceThreshold && first.AnchorScore >= policy.ReliableReferenceThreshold;
         return new(first.Person, false, solid ? GroupingKind.Solid : GroupingKind.Fragile, first.Score, Evidence(used, difference));
     }
