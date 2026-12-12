@@ -59,6 +59,7 @@ public sealed record ConfirmedPhotographContext(SourceStamp SourceStamp, IReadOn
 public sealed record CatalogPersonSummary(Guid PersonId, string? PrimaryName, Guid? RepresentativeFaceOccurrenceId,
     long PhotographCount, long HistoricalPhotographCount = 0, Guid? ExplicitRepresentativeFaceId = null, long OccurrenceCount = 0)
 {
+    public PersonState State { get; init; }
     public long FragileAssociations { get; init; }
     public long AssociationsToReview { get; init; }
     public long HumanConflicts { get; init; }
@@ -95,7 +96,7 @@ public enum AutomaticFaceStatus { None, Founder, Solid, Fragile, NeedsReview, Am
 /// <summary>Filters face consultation independently by lifecycle and confirmed annotations.</summary>
 public sealed record CatalogOccurrenceQuery(Guid? PhotographId = null, Guid? PersonId = null,
     bool? Current = null, bool? Anonymous = null, bool? Ignored = null, int Offset = 0, int Limit = 100, Guid? StorageRootId = null, string? FileName = null, bool? VerificationPending = null, string? FromDate = null, string? ToDate = null,
-    OccurrenceSort Sort = OccurrenceSort.Catalog, Guid? FocusedOccurrence = null);
+    OccurrenceSort Sort = OccurrenceSort.Catalog, Guid? FocusedOccurrence = null, Guid? ExactOccurrence = null, Guid? CandidatePerson = null, bool AmbiguousOnly = false);
 
 /// <summary>Describes a storage root without probing the original filesystem.</summary>
 public sealed record CatalogStorageRoot(Guid StorageRootId, string RootPath, long? LastAvailableUtc);

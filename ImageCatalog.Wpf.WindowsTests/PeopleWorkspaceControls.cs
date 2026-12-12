@@ -91,6 +91,12 @@ internal static partial class Program
                 var faces = (FacePortraitGallery)window.FindName("Faces");
                 var rows = (ListBox)faces.FindName("Rows");
                 await WaitAsync(() => people.Items.Count == 2);
+                var state = (ComboBox)window.FindName("StateFilter");
+                Check(state.Items.Count == 3 && state.SelectedIndex == 0, "Directory visibility is independent of name availability.");
+                state.SelectedIndex = 1;
+                await WaitAsync(() => people.Items.Count == 0);
+                state.SelectedIndex = 0;
+                await WaitAsync(() => people.Items.Count == 2);
                 var pendingRibbon = (RibbonView)window.FindName("Actions");
                 var pendingEdit = pendingRibbon.VisibleTabs[1].Groups.SelectMany(group => group.Items)
                     .Single(item => item.CommandId == "people.identity");
@@ -120,6 +126,10 @@ internal static partial class Program
                         !string.IsNullOrWhiteSpace(item.Description) && item.Description != item.Label &&
                         !System.Windows.Media.Geometry.Parse(item.IconPath).IsEmpty()),
                     "Every ribbon command has a distinct ID, meaningful help and a valid vector icon.");
+                Check(new[] { "unknown", "visible", "delete", "undelete", "review", "candidates", "attach" }
+                    .All(id => commands.Any(item => item.CommandId == "people." + id)) &&
+                    !commands.Any(item => item.CommandId == "people.reassign"),
+                    "Lifecycle and review commands are available and face assignment has a single entry point.");
                 var treatments = commands.Where(item => item.CommandId is "catalog.index-people" or "people.embeddings"
                     or "people.group" or "people.recognize").ToArray();
                 var scope = (ComboBox)window.FindName("ScopePicker");

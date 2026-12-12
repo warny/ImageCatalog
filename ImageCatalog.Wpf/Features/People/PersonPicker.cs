@@ -14,6 +14,7 @@ internal sealed class PersonPicker : Window
     private readonly CatalogStore store;
     private readonly Guid? excluded;
     private readonly TextBox search = new() { Margin = new(0, 0, 0, 8) };
+    private readonly CheckBox unknown = new() { Content = "Chercher parmi les personnes inconnues" };
     private readonly ListBox list = new();
     private readonly PeoplePortraitLoader portraits;
     private readonly PeopleReadCoordinator reads = new();
@@ -43,6 +44,9 @@ internal sealed class PersonPicker : Window
         search.ToolTip = "Rechercher un nom ou un alias";
         System.Windows.Automation.AutomationProperties.SetName(search, "Rechercher une personne");
         panel.Children.Add(search);
+        DockPanel.SetDock(unknown, Dock.Top);
+        panel.Children.Add(unknown);
+        unknown.Click += (_, _) => { offset = 0; UiTasks.Start(ReloadAsync, errors); };
         var actions = new WrapPanel { Margin = new Thickness(0, 8, 0, 0) };
         DockPanel.SetDock(actions, Dock.Bottom);
         var previous = new Button { Content = "‹ Précédents", Margin = new Thickness(2) };
@@ -58,7 +62,7 @@ internal sealed class PersonPicker : Window
         list.MouseDoubleClick += (_, _) => { if (SelectedPerson.HasValue) DialogResult = true; };
         previous.Click += (_, _) => { offset = int.Max(0, offset - PageSize); UiTasks.Start(ReloadAsync, errors); };
         next.Click += (_, _) => { if (list.Items.Count >= PageSize - 1) offset += PageSize; UiTasks.Start(ReloadAsync, errors); };
-        search.TextChanged += (_, _) => { offset = 0; reads.Cancel(); timer.Stop(); timer.Start(); };
+        search.TextChanged += (_, _) => { offset = 0; list.ItemsSource = null; reads.Cancel(); timer.Stop(); timer.Start(); };
         timer.Tick += (_, _) => { timer.Stop(); UiTasks.Start(ReloadAsync, errors); };
         Loaded += (_, _) => { search.Focus(); UiTasks.Start(ReloadAsync, errors); };
         Closed += (_, _) => { timer.Stop(); reads.Dispose(); };
@@ -70,9 +74,12 @@ internal sealed class PersonPicker : Window
         using var request = reads.Begin(default);
         string text = search.Text;
         int skip = offset;
+        list.SelectedItem = null;
+        list.ItemsSource = null;
+        var state = unknown.IsChecked == true ? PersonState.Unknown : PersonState.Active;
         try
         {
-            var rows = await Task.Run(() => store.SearchPeople(text, null, skip, PageSize)
+            var rows = await Task.Run(() => store.SearchPeople(state, text, null, skip, PageSize)
                 .Where(person => person.PersonId != excluded).Select(person => new PickerRow(person, portraits)).ToArray(), request.Token);
             if (reads.IsCurrent(request)) list.ItemsSource = rows;
         }

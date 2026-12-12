@@ -387,7 +387,7 @@ internal static class PhotoCatalogTests
         string basePath = Path.Combine(temp, "official");
         var catalog = CatalogStore.Create(basePath);
         assert(catalog.Path == basePath + ".imc" && CatalogStore.Open(catalog.Path).CatalogId == catalog.CatalogId &&
-            CatalogStore.SchemaVersion == 10, "A new catalog defaults to .imc and retains its validated v10 identity");
+            CatalogStore.SchemaVersion == 11, "A new catalog defaults to .imc and retains its validated v11 identity");
         foreach (string extension in (string[])[".IMC", ".sqlite", ".SQLITE3", ".db"])
         {
             string copy = Path.Combine(temp, "legacy" + extension);

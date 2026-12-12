@@ -48,8 +48,8 @@ public sealed partial class CatalogStore : ICatalogPeopleReader
         using var db = Connect(readOnly: true);
         using var command = Command(db, null, """
             SELECT
-              (SELECT count(*) FROM Person p WHERE NOT EXISTS(SELECT 1 FROM PersonMerge WHERE SourcePersonId=p.PersonId)),
-              (SELECT count(*) FROM Person p WHERE NOT EXISTS(SELECT 1 FROM PersonMerge WHERE SourcePersonId=p.PersonId)
+              (SELECT count(*) FROM Person p WHERE p.PersonId NOT IN (SELECT PersonId FROM PersonLifecycle) AND NOT EXISTS(SELECT 1 FROM PersonMerge WHERE SourcePersonId=p.PersonId)),
+              (SELECT count(*) FROM Person p WHERE p.PersonId NOT IN (SELECT PersonId FROM PersonLifecycle) AND NOT EXISTS(SELECT 1 FROM PersonMerge WHERE SourcePersonId=p.PersonId)
                  AND NOT EXISTS(SELECT 1 FROM PersonName n WHERE n.PersonId=p.PersonId AND n.IsPrimary=1)),
               (SELECT count(*) FROM Photograph p
                 CROSS JOIN FaceOccurrence f ON f.DetectionId=p.CurrentDetectionId AND f.PhotographId=p.PhotographId
@@ -69,8 +69,15 @@ public sealed partial class CatalogStore : ICatalogPeopleReader
         return SearchPeople(db, null, text, named, offset, limit);
     }
 
+    /// <summary>Pages a lifecycle category independently of name availability.</summary>
+    public IReadOnlyList<CatalogPersonSummary> SearchPeople(PersonState state, string? text, bool? named, int offset = 0, int limit = 100)
+    {
+        using var db = Connect(readOnly: true);
+        return SearchPeople(db, null, text, named, offset, limit, state);
+    }
+
     /// <summary>Reads SearchPeople within the supplied SQLite snapshot.</summary>
-    private IReadOnlyList<CatalogPersonSummary> SearchPeople(SqliteConnection db, SqliteTransaction? tx, string? text, bool? named, int offset, int limit)
+    private IReadOnlyList<CatalogPersonSummary> SearchPeople(SqliteConnection db, SqliteTransaction? tx, string? text, bool? named, int offset, int limit, PersonState state = PersonState.Active)
     {
         ValidatePage(offset, limit);
         using var cmd = Command(db, tx, $"""
@@ -90,17 +97,18 @@ public sealed partial class CatalogStore : ICatalogPeopleReader
               (SELECT count(*) FROM PersonAssociation a WHERE a.PersonId=p.PersonId AND a.ConfirmedUtc IS NOT NULL AND ({HumanGroupingConflict}))
             FROM Person p LEFT JOIN PersonName n ON n.PersonId=p.PersonId AND n.IsPrimary=1
             WHERE NOT EXISTS(SELECT 1 FROM PersonMerge WHERE SourcePersonId=p.PersonId)
+            AND coalesce((SELECT State FROM PersonLifecycle WHERE PersonId=p.PersonId),0)=$state
             AND ($named IS NULL OR (n.PersonNameId IS NOT NULL)=$named)
             AND ($text IS NULL OR EXISTS (SELECT 1 FROM PersonName alias
                 WHERE alias.PersonId=p.PersonId AND (instr(alias.NormalizedName,$text)>0
                   OR instr(upper(alias.FirstName),$text)>0 OR instr(upper(alias.LastName),$text)>0)))
             ORDER BY n.NormalizedName,p.PersonId LIMIT $limit OFFSET $offset
-            """, [("$limit", limit), ("$offset", offset), ("$named", Flag(named)),
+            """, [("$limit", limit), ("$offset", offset), ("$named", Flag(named)), ("$state", (int)state),
                 ("$text", string.IsNullOrWhiteSpace(text) ? null : PersonKey(text))]);
         using var rows = cmd.ExecuteReader();
         var result = new List<CatalogPersonSummary>();
         while (rows.Read())
-            result.Add(new(Id((byte[])rows[0]), Text(rows, 1), rows.IsDBNull(2) ? null : Id((byte[])rows[2]), rows.GetInt64(3), rows.GetInt64(4), OptionalId(rows, 5), rows.GetInt64(6)) { FragileAssociations = rows.GetInt64(7), AssociationsToReview = rows.GetInt64(8), HumanConflicts = rows.GetInt64(9) });
+            result.Add(new(Id((byte[])rows[0]), Text(rows, 1), rows.IsDBNull(2) ? null : Id((byte[])rows[2]), rows.GetInt64(3), rows.GetInt64(4), OptionalId(rows, 5), rows.GetInt64(6)) { State = state, FragileAssociations = rows.GetInt64(7), AssociationsToReview = rows.GetInt64(8), HumanConflicts = rows.GetInt64(9) });
         return result;
     }
 
@@ -215,7 +223,12 @@ public sealed partial class CatalogStore : ICatalogPeopleReader
             LEFT JOIN FacePortrait b ON b.FaceOccurrenceId=o.FaceOccurrenceId
             LEFT JOIN ApplicablePersonAssociation applicable ON applicable.PersonAssociationId=a.PersonAssociationId
             LEFT JOIN PersonName n ON n.PersonId=a.PersonId AND n.IsPrimary=1
-            WHERE ($photo IS NULL OR o.PhotographId=$photo) AND ($person IS NULL OR a.PersonId=$person)
+            WHERE ($exact IS NULL OR o.FaceOccurrenceId=$exact)
+            AND ($ambiguous=0 OR (ambiguity.FaceOccurrenceId IS NOT NULL AND json_extract(ambiguity.Evidence,'$.Reason') IS NULL
+                AND ({CurrentAmbiguityEvidence})))
+            AND ($candidate IS NULL OR EXISTS (SELECT 1 FROM json_each(ambiguity.Evidence,'$.References') ref
+                WHERE replace(json_extract(ref.value,'$.Person'),'-','')=$candidate))
+            AND ($photo IS NULL OR o.PhotographId=$photo) AND ($person IS NULL OR a.PersonId=$person)
             AND ($current IS NULL OR (p.CurrentDetectionId IS o.DetectionId)=$current OR o.FaceOccurrenceId=$focus)
             AND ($anonymous IS NULL OR (a.PersonId IS NULL)=$anonymous)
             AND ($ignored IS NULL OR o.IsIgnored=$ignored)
@@ -230,6 +243,8 @@ public sealed partial class CatalogStore : ICatalogPeopleReader
                 ("$anonymous", Flag(query.Anonymous)), ("$ignored", Flag(query.Ignored)), ("$pending", Flag(query.VerificationPending)),
                 ("$root", query.StorageRootId is { } root ? Bytes(root) : null), ("$file", query.FileName), ("$from", query.FromDate), ("$to", query.ToDate),
                 ("$limit", query.Limit), ("$offset", query.Offset), ("$version", PortraitVersion),
+                ("$ambiguous", query.AmbiguousOnly ? 1 : 0),
+                ("$exact", query.ExactOccurrence is { } exact ? Bytes(exact) : null), ("$candidate", query.CandidatePerson?.ToString("N")),
                 ("$focus", query.FocusedOccurrence is { } focus ? Bytes(focus) : null)]);
         using var rows = cmd.ExecuteReader();
         var result = new List<CatalogOccurrenceSummary>();

@@ -248,14 +248,15 @@ public sealed partial class CatalogStore : ICatalogPeopleEditor
             token.ThrowIfCancellationRequested();
             using var command = Command(db, tx, """
                 SELECT f.PhotographId,f.DetectionId,p.CurrentDetectionId IS f.DetectionId,f.IsIgnored,
-                       a.PersonId,p.ContentVerificationPending,p.ContentVersion
+                       a.PersonId,p.ContentVerificationPending,p.ContentVersion,a.PersonAssociationId,a.ConfirmedUtc IS NOT NULL
                 FROM FaceOccurrence f JOIN Photograph p USING(PhotographId)
                 LEFT JOIN PersonAssociation a USING(FaceOccurrenceId) WHERE f.FaceOccurrenceId=$id
                 """, [("$id", Bytes(face.FaceOccurrenceId))]);
             using var row = command.ExecuteReader();
             if (!row.Read() || OptionalId(row, 0) != face.PhotographId || OptionalId(row, 1) != face.DetectionId ||
                 row.GetBoolean(2) != face.IsCurrent || row.GetBoolean(3) != face.IsIgnored || OptionalId(row, 4) != face.PersonId ||
-                row.GetBoolean(5) != face.VerificationPending || row.GetInt64(6) != face.ContentVersion)
+                row.GetBoolean(5) != face.VerificationPending || row.GetInt64(6) != face.ContentVersion ||
+                OptionalId(row, 7) != face.AssociationId || row.GetBoolean(8) != face.IsHumanConfirmed)
                 throw StaleObservation();
         }
     }
@@ -289,7 +290,7 @@ public sealed partial class CatalogStore : ICatalogPeopleEditor
     /// <summary>Rejects a missing person even when an operation has no associations.</summary>
     private static void RequirePerson(SqliteConnection db, SqliteTransaction tx, Guid person)
     {
-        if (Scalar(db, tx, "SELECT 1 FROM Person WHERE PersonId=$id AND NOT EXISTS(SELECT 1 FROM PersonMerge WHERE SourcePersonId=$id)", ("$id", Bytes(person))) is null)
+        if (Scalar(db, tx, "SELECT 1 FROM Person WHERE PersonId=$id AND NOT EXISTS(SELECT 1 FROM PersonLifecycle WHERE PersonId=$id AND State=2) AND NOT EXISTS(SELECT 1 FROM PersonMerge WHERE SourcePersonId=$id)", ("$id", Bytes(person))) is null)
             throw new InvalidOperationException("Personne introuvable.");
     }
 

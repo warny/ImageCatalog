@@ -10,7 +10,9 @@ public sealed partial class CatalogStore
 {
     private enum GroupingKind { Founder, Solid, Fragile }
     private sealed record GroupOwner(Guid Person, bool Human, bool HumanConflict, bool HasCurrentOccurrence, Guid? OriginalPerson, string? Policy, GroupingKind? Kind, GroupEvidence? Evidence);
-    private sealed record GroupReference(Guid Person, SimilarityOccurrence Occurrence, bool Anchor);
+    private sealed record GroupReference(Guid Person, SimilarityOccurrence Occurrence, bool Anchor,
+        [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        double? Cosine = null);
     private sealed record GroupEvidence(Guid Catalog, Guid Provider, long Generation, SimilarityOccurrence Target,
         GroupReference[] References, double? Margin, string? Reason = null);
     private sealed record GroupPlan(Guid? Person, bool Create, GroupingKind? Kind, double? Score, GroupEvidence Evidence);
@@ -282,7 +284,11 @@ public sealed partial class CatalogStore
         double? difference = best.Length == 2 ? first.Score - best[1].Score : null;
         var used = best.SelectMany(candidate => new[] { candidate.Best, candidate.Anchor }).Distinct().ToArray();
         if (first.AnchorScore < policy.AdmissionThreshold || difference is { } margin && (margin == 0 || margin < policy.MinimumCandidateMargin))
-            return new(null, false, null, null, Evidence(used, difference));
+            return new(null, false, null, null, Evidence(best.SelectMany(candidate => new[]
+            {
+                candidate.Best with { Cosine = candidate.Score },
+                candidate.Anchor with { Cosine = candidate.AnchorScore }
+            }).Distinct().ToArray(), difference));
         bool solid = first.Score >= policy.ReliableReferenceThreshold && first.AnchorScore >= policy.ReliableReferenceThreshold;
         return new(first.Person, false, solid ? GroupingKind.Solid : GroupingKind.Fragile, first.Score, Evidence(used, difference));
     }

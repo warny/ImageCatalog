@@ -725,7 +725,7 @@ accompagnent le [script SQL versionné](ImageCatalog.Index/Migrations/001.sql).
 La création explicite réserve un nouveau fichier et installe le schéma initial
 dans une transaction. La base contient une seule ligne `CatalogInfo` avec
 `CatalogId` permanent. `application_id` identifie ImageCatalog et `user_version` correspond à la
-version enregistrée dans `CatalogInfo`. Le schéma courant est la version 10.
+version enregistrée dans `CatalogInfo`. Le schéma courant est la version 11.
 La [migration 002](ImageCatalog.Index/Migrations/002.sql) ajoute la révision
 relationnelle, l’état technique et la dépendance au compagnon. La
 [migration 003](ImageCatalog.Index/Migrations/003.sql) ajoute l’empreinte du
@@ -757,7 +757,7 @@ concordance des versions avant toute migration, puis vérifie la structure cible
 et l’intégrité dans la transaction avant de la valider. Les contrôles incluent
 `quick_check` et les clés étrangères.
 
-L’extension officielle est `.imc` et le contenu est SQLite v10. WPF
+L’extension officielle est `.imc` et le contenu est SQLite v11. WPF
 complète l’extension dans le dialogue de création. Le CLI la complète pour
 une nouvelle destination de création, de sauvegarde ou de restauration.
 L’ouverture accepte aussi `.sqlite`, `.sqlite3` et `.db`, sans tenir compte
@@ -1628,3 +1628,30 @@ sont sauvegardées en série. Un nouvel enregistrement réussi de la galerie
 retire son seul diagnostic. Les tests portables contrôlent la concurrence,
 les badges et la résolution utile. Les tests Windows ajoutent le clavier,
 le zoom et la sélection de deux portraits hors ligne après actualisation.
+
+## Gestion des identités et des candidatures R5a bis
+
+La [migration 011](ImageCatalog.Index/Migrations/011.sql) distingue les
+personnes visibles, inconnues et supprimées dans une table séparée.
+Le nom et la redirection de fusion restent indépendants. Les personnes
+inconnues conservent leurs liens, leurs références de reconnaissance et
+leurs éventuels noms confirmés dans la recherche des photos et le contexte
+Ollama. Le répertoire et ses compteurs usuels les omettent. Le sélecteur
+peut les rechercher explicitement. Les personnes supprimées restent dans
+une liste de récupération. La suppression retire les liens et le choix
+de portrait, actualise FTS5 et invalide les traitements de regroupement
+concurrents. La restauration est intégrale ou refusée.
+
+Les files de candidatures et d’ambiguïtés utilisent la galerie virtualisée
+et les filtres SQL avant pagination. La fenêtre de comparaison charge les
+portraits SQLite par identifiant d’occurrence. Le clic ouvre le visualiseur
+R5a, soumis aux mêmes règles de géométrie. Le sélecteur d’attribution et la
+fenêtre de comparaison capturent les choix WPF avant les écritures hors
+Dispatcher. Le catalogue revalide les décisions et publie les notifications
+après transaction. Le regroupement garde ses seuils et ses critères R4b.
+Les nouvelles preuves ambiguës consignent aussi les cosinus déjà calculés.
+
+Les tests vérifient les migrations, le journal des fusions, le refus
+d’une restauration en conflit, les compteurs et dépendances de recherche,
+la protection des décisions humaines, la navigation et les commandes.
+Voir le [protocole de validation v11](docs/catalogue-sqlite.md#cycle-de-vie-et-ambiguïtés-v11).
