@@ -1655,3 +1655,24 @@ Les tests vérifient les migrations, le journal des fusions, le refus
 d’une restauration en conflit, les compteurs et dépendances de recherche,
 la protection des décisions humaines, la navigation et les commandes.
 Voir le [protocole de validation v11](docs/catalogue-sqlite.md#cycle-de-vie-et-ambiguïtés-v11).
+
+La galerie conserve un contour de sélection indépendant du fond. La décision
+humaine a priorité et s’affiche en blanc. Le lien solide apparaît en vert et
+le lien à réexaminer en rouge. Pour un lien fragile, la galerie compare la
+plus faible des deux similarités conservées aux seuils d’admission et de
+référence fiable de sa propre politique. Le fond passe du rouge au jaune puis
+au vert. Une ancienne preuve fragile sans ancrage chiffré ne dépasse pas le
+jaune. Ces couleurs ne changent aucune décision et ne représentent pas des
+probabilités. Les badges d’historique, de conflit et de continuité restent
+indépendants. Les tests portables contrôlent les couleurs et la priorité
+humaine. Le test natif contrôle le fond après sélection.
+
+Le répertoire peut réunir toutes les personnes actives, y compris les inconnues.
+Il distingue le nombre de candidatures enregistrées du nombre de liens.
+Le détail présente les causes cumulées, l’écart, les rangs disponibles et
+les portraits représentatifs à part des comparaisons. Une seconde galerie
+réutilise les caches du même espace de travail et s’ouvre sur les portraits
+SQLite. Une nouvelle détection ferme la comparaison en cours. Un rejet peut
+être levé individuellement sans nouvelle inférence, même après remplacement
+de l’évaluation. La réassociation affiche les transferts humains avant
+validation et recontrôle le catalogue, les liens et la source en transaction.

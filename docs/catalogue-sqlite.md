@@ -1285,9 +1285,9 @@ pas la sauvegarde du fichier. Le retour à l’état visible conserve le nom.
 
 La file **Visages ambigus** ne propose que les évaluations courantes.
 **Visages candidats** recherche une personne dans les références JSON de
-la dernière évaluation persistée de chaque visage encore libre. Cette
+la dernière évaluation persistée de chaque visage, y compris après attribution. Cette
 recherche peut parcourir les preuves et inclure des évaluations historiques.
-Une preuve devenue obsolète reste consultable en lecture seule tant qu’elle
+Une preuve devenue obsolète reste consultable tant qu’elle
 n’a pas été remplacée. Les candidats sont les personnes effectivement
 retenues par R4b, au plus deux. Une seule candidature peut échouer au contrôle
 d’ancrage. La fenêtre indique les écarts et les cosinus disponibles, sans
@@ -1326,3 +1326,29 @@ d’une preuve conserve l’UUID historique, indique la suppression et ne
 propose aucun destinataire actif. Une restauration compatible rend les
 redirections utilisables sans désabsorber les sources. L’annulation d’une
 fusion exige d’abord la restauration de sa destination.
+
+### Preuves et corrections indépendantes
+
+La consultation regroupe les références par personne d’origine et conserve
+le rang, les rôles d’ancrage et de meilleure référence ainsi que les causes
+cumulées lorsque le journal les précise. Le portrait actuel est distinct
+des occurrences comparées. Les preuves plus anciennes restent lisibles sans
+réécriture. La validité technique affichée repose sur les versions locales
+au moment de la lecture. La validité récursive et la politique en vigueur
+seront vérifiées lors du prochain regroupement.
+
+Le compteur de candidatures inclut les dernières preuves conservées, y
+compris après rejet ou attribution. La recherche compte chaque visage une
+seule fois par destination après résolution des redirections. Les filtres
+de la galerie peuvent réduire le résultat. La consultation se fait par clés
+UUID binaires. Les références JSON sont parcourues une fois par requête
+d’annuaire. Le catalogue ne constitue pas un historique de toutes les campagnes.
+
+Une ancienne évaluation ne peut pas être acceptée comme décision actuelle.
+Après un premier rejet, la réouverture permet de rejeter l’autre candidature
+pour un visage toujours libre et admissible. La commande de correction relit
+la paire d’origine et son horodatage. Elle retire uniquement ce veto. Une
+attribution manuelle explicite lève le rejet direct de la destination. Elle
+préserve les autres rejets, notamment ceux des identités absorbées. La
+correction ne relance aucun calcul. Le classement inconnu ne supprime
+aucun lien. Une scission crée par défaut une personne visible.

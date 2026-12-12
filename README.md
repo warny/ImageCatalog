@@ -347,9 +347,17 @@ pour ouvrir l’occurrence exacte dans sa photo. Depuis une personne, **Visages
 candidats** retrouve les comparaisons où elle figure. Un rejet exclut la
 paire lors du prochain regroupement. Une confirmation crée un lien humain.
 
-**Associer ou réaffecter** traite en une fois une sélection de visages libres
+**Associer à une personne** traite en une fois une sélection de visages libres
 et déjà attribués. Le filtre **Inconnues** retrouve les personnes masquées
-volontairement. **Rendre visible** conserve leurs éventuels noms.
+volontairement. **Remettre à identifier** conserve leurs éventuels noms.
 **Supprimer la personne** libère ses liens. Pour les restaurer, choisissez
 **Supprimées → Annuler la suppression** avant toute réaffectation ou purge
 des occurrences concernées. Voir les [garanties et limites](docs/catalogue-sqlite.md#cycle-de-vie-et-ambiguïtés-v11).
+
+Les portraits associés ont un fond **blanc** pour une décision humaine,
+**vert** pour un lien automatique solide et **rouge à jaune puis vert**
+pour situer un lien automatique par rapport aux seuils enregistrés.
+Le rouge signale aussi une preuve à réexaminer. Lisez le libellé pour
+distinguer ces cas. Le contour bleu indique la sélection. Une erreur de
+rejet se corrige dans **Associations → Validation → Corriger un rejet**.
+[Échelle et protocole Windows](docs/validation-identites.md#lecture-des-portraits-associés)

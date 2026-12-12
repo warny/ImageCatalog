@@ -195,3 +195,140 @@ allocations couvrent le défilement simulé complet, tandis que le cache
 reste sous son plafond. Le premier lot simulé a pris 17,0 ms à froid
 pour 20 éléments et de 0,4 à 3,0 ms pour les deux lots suivants de
 24 éléments. Ces temps excluent le décodage WIC, le rendu et le NAS.
+
+## Lecture des portraits associés
+
+| Fond | Lecture |
+|---|---|
+| Blanc | Association manuelle ou confirmée par une personne, même si sa première origine était automatique. |
+| Vert | Association automatique solide selon la décision enregistrée. |
+| Rouge, jaune puis vert | Association fragile, du seuil d’admission au seuil de référence fiable. Le jaune marque le milieu de l’intervalle. |
+| Rouge avec « À réexaminer » | Preuve technique à revoir. La similarité peut avoir été élevée. |
+| Gris bleuté | Visage libre ou fondateur sans comparaison exploitable. |
+
+Le dégradé utilise la plus faible similarité entre la meilleure comparaison
+et l’ancrage. Sans ancrage enregistré, la couleur d’un lien fragile est
+plafonnée au jaune. Sans échelle exploitable, le jaune accompagne le
+libellé « Auto fragile ». La couleur ne mesure ni la qualité du cadrage,
+ni la probabilité d’identité. Les mentions textuelles restent disponibles
+en cas de conflit ou d’obsolescence. Le contour bleu matérialise la sélection.
+
+Une personne anonyme n’a pas de nom principal. Une personne inconnue a
+été masquée volontairement, avec ou sans nom. **Toutes les personnes
+actives** réunit les visibles et les inconnues. Le filtre de nom s’applique
+ensuite. La suppression est distincte du classement et de l’ignorance
+d’un seul visage.
+
+## Protocole Windows R5a bis
+
+Utiliser une copie de catalogue. Exécuter également les tests natifs
+dans une session Windows interactive, puis répéter avec `-- --background`.
+
+```powershell
+dotnet run --project ImageCatalog.Wpf.WindowsTests -c Debug
+dotnet run --project ImageCatalog.Wpf.WindowsTests -c Release
+```
+
+Vérifier que la sélection conserve le fond, que la confirmation humaine
+passe au blanc et que le passage entre portraits, cadrages et photographies
+préserve les badges. Fermer une comparaison pendant une lecture réseau.
+### Scénario A — Reconnaissance ambiguë
+
+1. Ouvrir un catalogue possédant des ambiguïtés.
+2. Sélectionner un visage ambigu.
+3. Consulter les personnes candidates.
+4. Examiner les scores disponibles.
+5. Examiner les visages de référence exacts.
+6. Afficher les photographies complètes.
+7. Associer manuellement le visage à la bonne personne.
+8. Vérifier la résolution de l'ambiguïté.
+
+### Scénario B — Consultation depuis une personne
+
+1. Sélectionner une personne possédant des candidatures ambiguës.
+2. Ouvrir la liste de ces candidatures.
+3. Comparer les visages.
+4. Confirmer les associations correctes.
+5. Rejeter les candidatures incorrectes.
+6. Vérifier les compteurs.
+
+### Scénario C — Rejet durable
+
+1. Sélectionner une ambiguïté.
+2. Rejeter une personne candidate.
+3. Vérifier que les autres candidatures ne sont pas rejetées.
+4. Relancer le regroupement.
+5. Vérifier que la personne rejetée n'est pas attribuée automatiquement.
+6. Corriger volontairement le rejet si nécessaire.
+
+### Scénario D — Personne inconnue
+
+1. Sélectionner une personne anonyme.
+2. La déclarer inconnue.
+3. Vérifier sa disparition de l'annuaire habituel.
+4. Activer le filtre des personnes inconnues.
+5. Vérifier que tous ses visages sont conservés.
+6. Relancer le regroupement sur de nouvelles photographies.
+7. Vérifier qu'elle peut être reconnue de nouveau.
+8. La remettre à identifier.
+9. Vérifier sa réapparition.
+
+### Scénario E — Suppression
+
+1. Sélectionner une personne.
+2. Examiner le dialogue de confirmation.
+3. Supprimer la personne.
+4. Vérifier sa disparition de l'annuaire actif.
+5. Vérifier que ses anciens visages restent disponibles.
+6. Vérifier la conservation des photographies et des embeddings.
+7. Annuler la suppression.
+8. Vérifier la restauration.
+
+### Scénario F — Réassociation directe
+
+1. Sélectionner un visage associé à la personne A.
+2. Utiliser « Associer à une personne ».
+3. Choisir la personne B.
+4. Vérifier que le visage est retiré de A et associé à B.
+5. Vérifier la validation humaine.
+6. Vérifier qu'aucune dissociation préalable n'a été nécessaire.
+7. Relancer le regroupement.
+8. Vérifier que le visage ne revient pas automatiquement vers A.
+
+### Scénario G — Sélection mixte
+
+1. Sélectionner plusieurs visages associés à différentes personnes.
+2. Ajouter un ou plusieurs visages sans association à la sélection lorsque la vue le permet.
+3. Utiliser la même commande d'association.
+4. Choisir une personne de destination.
+5. Vérifier que l'ensemble des visages lui est associé.
+6. Vérifier les rejets pertinents.
+7. Vérifier les compteurs des anciennes personnes.
+
+### Scénario H — Consultation hors ligne
+
+1. Rendre le modèle SFace indisponible.
+2. Rendre temporairement le NAS indisponible.
+3. Consulter les personnes et les ambiguïtés.
+4. Vérifier la disponibilité des portraits SQLite.
+5. Réaliser une correction manuelle admissible.
+6. Vérifier l'absence de dépendance à l'inférence ONNX.
+
+## Mesures de consultation et d’édition
+
+Exécution Linux x64 Release par `dotnet run --project ImageCatalog.Tests -c Release -- --identity-benchmark`.
+Chaque catalogue synthétique contient deux personnes, dont une inconnue.
+Le regroupement se limite à 52 photographies avec deux références et
+50 candidatures ambiguës. Les 50 liens sont attribués en bloc puis la
+personne est supprimée et restaurée. Temps en millisecondes pour un passage
+par taille, premier passage à froid. Le rafraîchissement relit l’annuaire
+et les occurrences de la personne. Ces mesures excluent le rendu WPF, le NAS
+et l’inférence. Elles ne simulent pas 5 000 ambiguïtés simultanées.
+
+| Occurrences | Page | Détail | Annuaire | Filtre | Compteurs | Attribution | Suppression | Restauration | Actualisation |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 100 | 5,9 | 36,6 | 5,8 | 4,4 | 3,3 | 21,7 | 77,1 | 33,4 | 12,1 |
+| 500 | 6,1 | 8,0 | 3,8 | 3,4 | 2,5 | 14,6 | 13,4 | 18,2 | 12,6 |
+| 1000 | 7,5 | 8,2 | 3,8 | 3,7 | 3,1 | 17,3 | 15,3 | 24,9 | 11,1 |
+| 2500 | 7,3 | 9,1 | 3,9 | 3,9 | 4,7 | 78,6 | 21,6 | 22,2 | 12,7 |
+| 5000 | 7,8 | 8,7 | 3,8 | 3,6 | 9,9 | 17,5 | 13,9 | 16,8 | 15,6 |
