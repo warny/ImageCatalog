@@ -580,6 +580,7 @@ internal static class PersonGroupingTests
         assert(Face(0).PersonId == a && Face(2).PersonId == a && store.ListPeople().Single(p => p.PersonId == a).ExplicitRepresentativeFaceId == ids[0],
             "Undo restores automatic and manual ownership and the representative.");
         store.ChangePersonState(store.ReviewPersonState(a), PersonState.Deleted);
+        assert(store.Suggest(new("Alpha", "test", a)).Count == 0, "Deleted explicit identities are not offered as suggestions.");
         var deleted = store.ReviewPersonState(a);
         var stale = Face(0);
         store.AssignFaces(b, [stale, Face(1)]);
@@ -590,6 +591,15 @@ internal static class PersonGroupingTests
         store.AssignFaces(c, [Face(0), Face(2)]);
         assert(Face(0).PersonId == c && Face(2).PersonId == c && Face(0).IsHumanConfirmed,
             "A mixed assignment moves and attaches in one reviewed operation.");
+        Reject<IOException>(() => store.AssignFaces(b, [Face(2) with { CatalogId = Guid.NewGuid() }]));
+        store.AssignFaces(b, [Face(2)]);
+        assert(store.ListRejections(ids[2]).All(item => item.Person != b) &&
+            store.ListRejections(ids[2]).Any(item => item.Person == c) && Face(2).IsHumanConfirmed,
+            "An explicit move corrects only the destination veto and protects the new owner.");
+        var observed = Face(2);
+        writes = store.WriteCount;
+        store.AssignFaces(b, [observed]);
+        assert(store.WriteCount == writes, "A repeated reviewed assignment is inert.");
     }
 
     /// <summary>Checks that v9 merge journals keep their original fingerprints across migration.</summary>

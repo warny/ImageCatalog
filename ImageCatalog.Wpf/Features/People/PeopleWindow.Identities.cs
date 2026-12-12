@@ -56,17 +56,33 @@ public partial class PeopleWindow
         }
     }
 
+    private AmbiguityDialog? activeComparison;
+
     /// <summary>Displays saved comparisons and revalidates the chosen pair inside the transaction.</summary>
     private async Task ReviewCandidatesAsync(CatalogOccurrenceSummary face, long navigation)
     {
         var token = lifetime.Token;
         var review = await Task.Run(() => workspace.Store.ReadAmbiguity(face.FaceOccurrenceId), token);
         if (!EditNavigationIsCurrent(navigation)) return;
-        var dialog = new AmbiguityDialog(review, workspace.Portraits, errors) { Owner = this };
-        if (dialog.ShowDialog() != true || !EditNavigationIsCurrent(navigation)) return;
+        var dialog = new AmbiguityDialog(review, workspace, errors) { Owner = this };
+        activeComparison = dialog;
+        try { if (dialog.ShowDialog() != true || !EditNavigationIsCurrent(navigation)) return; }
+        finally { activeComparison = null; }
         if (dialog.OpenFace is { } selected)
         {
             await ShowPhotoAsync(selected.PhotographId, selected.FaceOccurrenceId);
+            return;
+        }
+        if (dialog.Other || dialog.Create)
+        {
+            if (dialog.Other)
+            {
+                var picker = new PersonPicker(workspace.Store, workspace.Portraits, "Choisir une personne", null, errors) { Owner = this };
+                if (picker.ShowDialog() != true || picker.SelectedPerson is not { } target || !EditNavigationIsCurrent(navigation)) return;
+                await Task.Run(() => workspace.Store.AssignFaces(target, [review.Target], token), token);
+            }
+            else await Task.Run(() => workspace.Store.CreatePersonWithFaces(null, [review.Target.FaceOccurrenceId], [review.Target], token), token);
+            if (EditNavigationIsCurrent(navigation)) await ReloadAsync();
             return;
         }
         if (dialog.Candidate is not { } person) return;

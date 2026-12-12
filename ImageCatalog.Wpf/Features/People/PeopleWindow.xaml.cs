@@ -197,6 +197,7 @@ public partial class PeopleWindow : Window
             {
                 if (lifetime.IsCancellationRequested) return;
                 technicalGeneration++;
+                activeComparison?.Close();
                 Faces.RetireSource(path);
                 AssociationPreview.RetireSource(path);
                 workspace.ValidationImages.InvalidateSource(path);
@@ -788,6 +789,12 @@ public partial class PeopleWindow : Window
         catalog.Refresh();
         RefreshEdits();
         try { await EditAsync(operation); }
+        catch (Exception error) when (!lifetime.IsCancellationRequested && error is System.IO.IOException or InvalidOperationException)
+        {
+            await ReloadAsync();
+            Status.Text = error.Message;
+            throw;
+        }
         finally
         {
             editing = false;

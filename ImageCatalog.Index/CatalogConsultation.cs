@@ -215,6 +215,13 @@ public sealed partial class CatalogStore : ICatalogPeopleReader
                 "WHEN AutomaticStatus IN (5,6,7) THEN 3 WHEN AutomaticStatus=2 THEN 4 WHEN AutomaticStatus=1 THEN 5 ELSE 6 END)," + order,
             _ => order
         };
+        // Keep the occurrence key index usable for reverse lookup and single-reference reads.
+        string candidateFilter = query.CandidatePerson.HasValue ? """
+            AND (o.FaceOccurrenceId IN (
+                SELECT proof.FaceOccurrenceId FROM GroupingAmbiguity proof, json_each(proof.Evidence,'$.References') ref
+                LEFT JOIN PersonMerge m ON m.SourcePersonId=unhex(json_extract(ref.value,'$.Person'),'-')
+                WHERE coalesce(m.TargetPersonId,unhex(json_extract(ref.value,'$.Person'),'-'))=$candidate))
+            """ : "";
         if (query.FocusedOccurrence.HasValue) order = "(o.FaceOccurrenceId IS NOT $focus)," + order;
         using var cmd = Command(db, tx, $"""
             SELECT o.FaceOccurrenceId,o.PhotographId,o.DetectionId,o.XmpOccurrenceId,p.CurrentDetectionId IS o.DetectionId,
@@ -246,13 +253,10 @@ public sealed partial class CatalogStore : ICatalogPeopleReader
             LEFT JOIN FacePortrait b ON b.FaceOccurrenceId=o.FaceOccurrenceId
             LEFT JOIN ApplicablePersonAssociation applicable ON applicable.PersonAssociationId=a.PersonAssociationId
             LEFT JOIN PersonName n ON n.PersonId=a.PersonId AND n.IsPrimary=1
-            WHERE ($exact IS NULL OR o.FaceOccurrenceId=$exact)
+            WHERE {(query.ExactOccurrence.HasValue ? "o.FaceOccurrenceId=$exact" : "$exact IS NULL")}
             AND ($ambiguous=0 OR (a.PersonAssociationId IS NULL AND ambiguity.FaceOccurrenceId IS NOT NULL AND json_extract(ambiguity.Evidence,'$.Reason') IS NULL
                 AND ({CurrentAmbiguityEvidence})))
-            AND ($candidate IS NULL OR o.FaceOccurrenceId IN (
-                SELECT proof.FaceOccurrenceId FROM GroupingAmbiguity proof, json_each(proof.Evidence,'$.References') ref
-                LEFT JOIN PersonMerge m ON m.SourcePersonId=unhex(json_extract(ref.value,'$.Person'),'-')
-                WHERE coalesce(m.TargetPersonId,unhex(json_extract(ref.value,'$.Person'),'-'))=$candidate))
+            {candidateFilter}
             AND ($photo IS NULL OR o.PhotographId=$photo) AND ($person IS NULL OR a.PersonId=$person)
             AND ($current IS NULL OR (p.CurrentDetectionId IS o.DetectionId)=$current OR o.FaceOccurrenceId=$focus)
             AND ($anonymous IS NULL OR (a.PersonId IS NULL)=$anonymous)

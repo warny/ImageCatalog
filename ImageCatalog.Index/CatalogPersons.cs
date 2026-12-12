@@ -129,7 +129,8 @@ public sealed partial class CatalogStore : IPersonAssociationReader, IPersonAsso
         if (annotation.ExplicitPersonId is { } explicitId &&
             Scalar(db, null, "SELECT 1 FROM Person WHERE PersonId=$id", ("$id", Bytes(explicitId))) is not null)
         {
-            var resolved = ResolvePersonId(explicitId);
+            var resolved = Scalar(db, null, "SELECT TargetPersonId FROM PersonMerge WHERE SourcePersonId=$id",
+                ("$id", Bytes(explicitId))) is byte[] target ? Id(target) : explicitId;
             if (Scalar(db, null, "SELECT 1 FROM PersonLifecycle WHERE PersonId=$id", ("$id", Bytes(resolved))) is not null) return [];
             var known = PersonNames(resolved).FirstOrDefault();
             return [new(resolved, known?.DisplayName ?? annotation.Name, known?.NameType ?? PersonNameType.Preferred, true)];
