@@ -26,6 +26,18 @@
    <Label Content="Taille des miniatures" Target="{Binding ElementName=Zoom}"/>
    <Slider x:Name="Zoom" Width="140" Minimum="64" Maximum="256" Value="128"
            ValueChanged="ChangeSize" VerticalAlignment="Center" AutomationProperties.Name="Taille des portraits"/>
+   <Border BorderBrush="#CBD2DB" BorderThickness="1" Margin="6,2">
+    <StackPanel Orientation="Horizontal" TextElement.Foreground="#172332">
+     <TextBlock Background="White" Padding="6,3" Text="Manuel"/>
+     <TextBlock Background="#FFABAB" Padding="6,3" Text="Doute ou réexamen"/>
+     <TextBlock Padding="8,3" Text="Intermédiaire">
+      <TextBlock.Background><LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
+       <GradientStop Color="#FFABAB" Offset="0"/><GradientStop Color="#FFE790" Offset=".5"/><GradientStop Color="#A6E5B0" Offset="1"/>
+      </LinearGradientBrush></TextBlock.Background>
+     </TextBlock>
+     <TextBlock Background="#A6E5B0" Padding="6,3" Text="Solide"/>
+    </StackPanel>
+   </Border>
    <TextBlock x:Name="SelectionCount" Margin="12,0,0,0" VerticalAlignment="Center" AutomationProperties.LiveSetting="Polite"/>
   </WrapPanel>
   <ListBox x:Name="Rows" SizeChanged="ChangeSize" IsTabStop="False" BorderThickness="0"
@@ -51,13 +63,13 @@
         <Button Width="{Binding Size}" Height="{Binding Size}" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"
                       Click="Pick" MouseDoubleClick="Open" Margin="2" Padding="2" ToolTip="{Binding Hint}"
                       AutomationProperties.Name="{Binding Face.Label}">
-         <Button.Style><Style TargetType="Button"><Setter Property="Background" Value="#F0F3F8"/>
+         <Button.Style><Style TargetType="Button"><Setter Property="Background" Value="{Binding PortraitBackground}"/>
           <Style.Triggers><DataTrigger Binding="{Binding IsSelected}" Value="True">
-           <Setter Property="Background" Value="#5CA1E8"/><Setter Property="BorderBrush" Value="#1D4D80"/>
+           <Setter Property="BorderBrush" Value="#1D4D80"/>
            <Setter Property="BorderThickness" Value="3"/>
           </DataTrigger></Style.Triggers>
          </Style></Button.Style>
-         <DockPanel>
+         <DockPanel Background="{Binding PortraitBackground}" TextElement.Foreground="#172332">
           <TextBlock x:Name="VisualStatus" DockPanel.Dock="Bottom" FontSize="10" Height="26" TextWrapping="Wrap"
                      AutomationProperties.LiveSetting="Polite"/>
           <TextBlock DockPanel.Dock="Top" Text="{Binding ReviewBadge}" FontSize="10" FontWeight="SemiBold" TextWrapping="Wrap">

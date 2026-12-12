@@ -176,10 +176,12 @@ public partial class FacePortraitGallery : UserControl
             Notify(nameof(Face));
             Notify(nameof(Hint));
             Notify(nameof(ReviewBadge));
+            Notify(nameof(PortraitBackground));
         }
         public int Index { get; } = index;
         public double Size { get; } = size;
         public string Hint => $"{Face.Summary.RelativePath}\n{Face.Label}";
+        public string PortraitBackground => ValidationPresentation.PortraitBackground(Face.Summary);
         public string ReviewBadge => ValidationPresentation.Badge(Face.Summary);
         public bool IsSelected
         {

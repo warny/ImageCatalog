@@ -28,6 +28,20 @@ internal static partial class Program
         var historical = new CatalogOccurrenceSummary(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), null,
             false, true, null, true, new(.1f,.2f,.2f,.2f), .95f, PortraitAvailability.Stored, VerificationPending: true)
             { IsHumanConfirmed = true, HasHumanConflict = true };
+        var auto = historical with { PersonId = Guid.NewGuid(), IsHumanConfirmed = false,
+            AutomaticStatus = AutomaticFaceStatus.Fragile, Admission = .25, Reliable = .75, AssociationSimilarity = .85 };
+        foreach (var (sample, expected) in new[]
+        {
+            (auto with { IsHumanAssociation = true }, "#FFFFFF"),
+            (auto with { IsHumanConfirmed = true }, "#FFFFFF"),
+            (auto with { AnchorSimilarity = .25 }, "#FFABAB"),
+            (auto with { AnchorSimilarity = .5 }, "#FFE790"),
+            (auto with { AnchorSimilarity = .375 }, "#FFC998"),
+            (auto, "#FFE790"),
+            (auto with { AutomaticStatus = AutomaticFaceStatus.Solid }, "#A6E5B0"),
+            (auto with { AutomaticStatus = AutomaticFaceStatus.NeedsReview }, "#FFABAB"),
+            (auto with { PersonId = null }, "#F0F3F8")
+        }) Assert(ValidationPresentation.PortraitBackground(sample) == expected, "Portrait decision colour " + expected);
         var badge = ValidationPresentation.Badge(historical);
         Assert(new[] { "Historique", "Ignoré", "Continuité", "Conflit", "Validation humaine" }.All(badge.Contains),
             "Manual decisions do not mask technical limitations.");
