@@ -1317,3 +1317,12 @@ et crée les liens absents dans la même transaction.
    Répéter après réaffectation d’un visage et vérifier le refus sans perte.
 6. Depuis une photo, sélectionner des visages libres et attribués. Tester
    l’annulation du sélecteur puis le transfert et la confirmation du lot.
+
+### Résolution après suppression d’une destination
+
+Les redirections aplaties restent historiques. Résoudre un ancien UUID pour
+une édition échoue tant que sa destination est supprimée. La consultation
+d’une preuve conserve l’UUID historique, indique la suppression et ne
+propose aucun destinataire actif. Une restauration compatible rend les
+redirections utilisables sans désabsorber les sources. L’annulation d’une
+fusion exige d’abord la restauration de sa destination.
