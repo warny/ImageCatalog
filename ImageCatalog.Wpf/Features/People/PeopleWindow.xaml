@@ -57,6 +57,9 @@
       <TextBlock Text="Répertoire" FontSize="18" FontWeight="SemiBold"/>
       <TextBlock x:Name="CountPanel" Margin="2,6" Foreground="#475569"/>
       <TextBox x:Name="PersonSearch" TextChanged="OnSearchChanged" AutomationProperties.Name="Rechercher un nom ou un alias" KeyDown="SearchOnEnter" ToolTip="Rechercher un nom ou un alias"/>
+      <ComboBox x:Name="StateFilter" SelectedIndex="0" SelectionChanged="ChangeStateFilter" AutomationProperties.Name="État des personnes" Margin="0,4">
+       <ComboBoxItem Content="Personnes visibles"/><ComboBoxItem Content="Inconnues"/><ComboBoxItem Content="Supprimées"/><ComboBoxItem Content="Toutes les personnes actives"/>
+      </ComboBox>
       <WrapPanel><ComboBox x:Name="NamesFilter" SelectedIndex="0" AutomationProperties.Name="Statut du nom">
        <ComboBoxItem Content="Toutes"/><ComboBoxItem Content="Nommées"/><ComboBoxItem Content="Sans nom"/>
       </ComboBox><Button Content="Rechercher" Click="Refresh"/></WrapPanel>

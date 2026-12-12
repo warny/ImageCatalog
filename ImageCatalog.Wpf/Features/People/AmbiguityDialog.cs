@@ -1,0 +1,207 @@
+using System.Windows;
+using System.Windows.Controls;
+using ImageCatalog.Core;
+using ImageCatalog.Index;
+using ImageCatalog.Wpf.Infrastructure;
+
+namespace ImageCatalog.Wpf.Features.People;
+
+/// <summary>Shows the recorded comparison portraits without substituting a person's current representative.</summary>
+internal sealed class AmbiguityDialog : Window
+{
+    internal Guid? Candidate { get; private set; }
+    internal bool Other { get; private set; }
+    internal bool Create { get; private set; }
+    internal bool Accept { get; private set; }
+    internal CatalogOccurrenceSummary? OpenFace { get; private set; }
+
+    /// <summary>Builds a bounded, read-only view of the target and the two leading identities.</summary>
+    internal AmbiguityDialog(AmbiguityReview review, PeopleWorkspace workspace, IErrorPresenter errors)
+    {
+        Title = "Examiner les candidatures";
+        WindowStartupLocation = WindowStartupLocation.CenterOwner;
+        Width = 970;
+        Height = 670;
+        var panel = new StackPanel { Margin = new Thickness(18) };
+        Content = new ScrollViewer { Content = panel, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+        bool current = review.Target.AutomaticStatus == AutomaticFaceStatus.Ambiguous && review.Target.CanAssociate;
+        List<string> reasons = [];
+        if (review.Causes.HasFlag(AmbiguityCause.Margin)) reasons.Add("Marge insuffisante");
+        if (review.Causes.HasFlag(AmbiguityCause.Tie)) reasons.Add("Égalité");
+        if (review.Causes.HasFlag(AmbiguityCause.Anchor)) reasons.Add("Ancrage insuffisant");
+        if (review.Causes.HasFlag(AmbiguityCause.Unavailable)) reasons.Add("Références indisponibles");
+        if (reasons.Count == 0) reasons.Add("Motif historique indisponible");
+        panel.Children.Add(new TextBlock
+        {
+            Text = (review.Current ? "Dernière évaluation" : "Évaluation historique") +
+                $" · {review.EvaluatedUtc:u} · {string.Join(" · ", reasons)}\n" +
+                $"Politique v{review.PolicyVersion} · admission {review.Admission:F5} · marge requise {review.RequiredMargin:F5} · " +
+                $"écart {review.Margin?.ToString("F5") ?? "indisponible"}\nFournisseur {review.Provider} · génération {review.Generation}\n" +
+                $"Cible {review.Target.RelativePath} · détection {review.Target.Confidence:P0} · {ValidationPresentation.Badge(review.Target)}",
+            TextWrapping = TextWrapping.Wrap, FontSize = 14
+        });
+        var gallery = new FacePortraitGallery { Height = 355 };
+        gallery.ConfigureImages(workspace.ValidationImages, new(FaceValidationMode.Faces));
+        gallery.Sort.IsEnabled = false;
+        var evidence = review.Candidates.SelectMany(c => c.References).Select(r => r.Face)
+            .OfType<CatalogOccurrenceSummary>().Prepend(review.Target).DistinctBy(f => f.FaceOccurrenceId)
+            .Select(f => new FaceRow(f, f == review.Target ? "Cible" : f.PersonName ?? "Référence")).ToArray();
+        gallery.SetPage(evidence);
+        gallery.PhotographRequested += () =>
+        {
+            if (gallery.SelectedFace is not { } row) return;
+            OpenFace = row.Summary;
+            DialogResult = true;
+        };
+        panel.Children.Add(gallery);
+        Closed += (_, _) => gallery.CloseImages();
+        var portraits = workspace.Portraits;
+        var lifetime = new CancellationTokenSource();
+        var pages = new WrapPanel();
+        var back = new Button { Content = "Revenir aux références" };
+        var previous = new Button { Content = "Précédente" };
+        var next = new Button { Content = "Suivante" };
+        var scope = new TextBlock { Margin = new Thickness(6) };
+        foreach (var control in new Control[] { back, previous, next }) pages.Children.Add(control);
+        pages.Children.Add(scope);
+        pages.Visibility = Visibility.Collapsed;
+        panel.Children.Add(pages);
+        int generation = 0, offset = 0;
+        Guid person = default;
+        string heading = "";
+        const int size = 40;
+        void Browse(int start)
+        {
+            int request = ++generation;
+            Guid owner = person;
+            var ct = lifetime.Token;
+            UiTasks.Start(async () =>
+            {
+                var rows = await Task.Run(() => workspace.Store.ListOccurrences(new(PersonId: owner, Offset: start, Limit: size + 1)), ct);
+                if (ct.IsCancellationRequested || generation != request) return;
+                offset = start;
+                pages.Visibility = Visibility.Visible;
+                previous.IsEnabled = start > 0;
+                next.IsEnabled = rows.Count > size;
+                scope.Text = $"{heading} · page {1 + start / size}";
+                gallery.SetPage(rows.Take(size).Select(f => new FaceRow(f, heading)).ToArray());
+            }, errors);
+        }
+        previous.Click += (_, _) => Browse(offset - size);
+        next.Click += (_, _) => Browse(offset + size);
+        back.Click += (_, _) =>
+        {
+            generation++;
+            pages.Visibility = Visibility.Collapsed;
+            gallery.SetPage(evidence);
+        };
+        Closed += (_, _) => { lifetime.Cancel(); lifetime.Dispose(); };
+        if (review.Target.CanAssociate)
+        {
+            var alternatives = new WrapPanel();
+            var other = new Button { Content = "Choisir une autre personne", Margin = new Thickness(4) };
+            var create = new Button { Content = "Créer une personne sans nom et associer", Margin = new Thickness(4) };
+            other.Click += (_, _) => { Other = true; DialogResult = true; };
+            create.Click += (_, _) => { Create = true; DialogResult = true; };
+            alternatives.Children.Add(other);
+            alternatives.Children.Add(create);
+            panel.Children.Add(alternatives);
+        }
+        foreach (var candidate in review.Candidates)
+        {
+            panel.Children.Add(new Separator());
+            string label = candidate.Name ?? "Sans nom";
+            label += $" · {candidate.Person.ToString("N")[^6..]}" + (candidate.State switch
+            {
+                PersonState.Unknown => " · Inconnue",
+                PersonState.Deleted => " · Supprimée",
+                _ => ""
+            });
+            if (candidate.Rank is { } rank) label = $"Rang {rank} · " + label;
+            if (candidate.ActiveId is { } redirect && redirect != candidate.Person) label += $" → {redirect:N}";
+            if (candidate.Rejected) label += " · Rejetée";
+            panel.Children.Add(new TextBlock { Text = label, FontSize = 16, FontWeight = FontWeights.SemiBold });
+            var strip = new WrapPanel();
+            if (candidate.Portrait is { } representative)
+            {
+                var image = new Image { Width = 100, Height = 100, ToolTip = "Portrait représentatif actuel, hors comparaison" };
+                var identity = new StackPanel();
+                identity.Children.Add(image);
+                identity.Children.Add(new TextBlock { Text = "Portrait actuel" });
+                strip.Children.Add(identity);
+                var token = lifetime.Token;
+                UiTasks.Start(async () =>
+                {
+                    try
+                    {
+                        var bitmap = await portraits.ReadAsync(representative, token);
+                        if (!token.IsCancellationRequested) image.Source = bitmap;
+                    }
+                    catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+                }, errors);
+            }
+            foreach (var reference in candidate.References)
+            {
+                string role = reference.Anchor ? "Ancrage" : "Référence";
+                if (reference.Best == true) role += " · Meilleure";
+                if (!reference.Current) role += " · Historique";
+                string score = reference.Cosine is { } value ? $"Cosinus {value:F5}" : "Score historique indisponible";
+                if (reference.Face is { } face)
+                    strip.Children.Add(Portrait(face, $"{role} · {score}", portraits, errors, lifetime.Token));
+                else strip.Children.Add(new TextBlock { Text = $"{role} indisponible · {reference.Occurrence:N}" });
+            }
+            if (candidate.ActiveId is { } active)
+            {
+                var browse = new Button { Content = "Voir les visages de cette personne", Margin = new Thickness(5) };
+                browse.Click += (_, _) =>
+                {
+                    person = active;
+                    heading = label;
+                    Browse(0);
+                    (Content as ScrollViewer)?.ScrollToHome();
+                };
+                strip.Children.Add(browse);
+            }
+            panel.Children.Add(strip);
+            if (candidate.ActiveId != candidate.Person || candidate.Rejected || !review.Target.CanAssociate ||
+                !current && !review.Candidates.Any(c => c.Rejected)) continue;
+            var actions = new WrapPanel();
+            foreach (bool accept in new[] { true, false })
+            {
+                if (accept && !current) continue;
+                var button = new Button { Content = accept ? "Confirmer cette personne" : "Rejeter cette candidature",
+                    Margin = new Thickness(4), Padding = new Thickness(8, 4, 8, 4) };
+                button.Click += (_, _) => { Candidate = candidate.Person; Accept = accept; DialogResult = true; };
+                actions.Children.Add(button);
+            }
+            panel.Children.Add(actions);
+        }
+        panel.Children.Add(new Button { Content = "Fermer", IsCancel = true, HorizontalAlignment = HorizontalAlignment.Right });
+    }
+
+    /// <summary>Loads just the frozen SQLite portrait and provides navigation to its precise occurrence.</summary>
+    private Button Portrait(CatalogOccurrenceSummary face, string title, PeoplePortraitLoader portraits, IErrorPresenter errors,
+        CancellationToken token)
+    {
+        var panel = new StackPanel();
+        var image = new Image { Width = 108, Height = 108 };
+        var caption = new TextBlock { Text = $"{title}\n{face.RelativePath} · {face.FaceOccurrenceId.ToString("N")[^6..]}",
+            TextWrapping = TextWrapping.Wrap, MaxWidth = 285 };
+        panel.Children.Add(image);
+        panel.Children.Add(caption);
+        var button = new Button { Content = panel, Margin = new Thickness(4), ToolTip = "Ouvrir cette occurrence" };
+        button.Click += (_, _) => { OpenFace = face; DialogResult = true; };
+        UiTasks.Start(async () =>
+        {
+            try
+            {
+                var bitmap = await portraits.ReadAsync(face.FaceOccurrenceId, token);
+                if (token.IsCancellationRequested) return;
+                image.Source = bitmap;
+                if (bitmap is null) caption.Text += "\nPortrait absent";
+            }
+            catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+        }, errors);
+        return button;
+    }
+}

@@ -145,6 +145,7 @@ public sealed partial class CatalogStore
             if (!row.Read()) throw new InvalidOperationException("Fusion réversible introuvable.");
             source = Id((byte[])row[0]); target = Id((byte[])row[1]); json = row.GetString(2); expected = (byte[])row[3];
         }
+        RequirePerson(db, tx, target);
         var before = JsonSerializer.Deserialize<RelationshipSnapshot>(json) ?? throw new InvalidDataException("Journal de fusion invalide.");
         if (before.Grouping is { Version: not 1 }) throw new InvalidDataException("Version de journal de regroupement inconnue.");
         if (!expected.AsSpan().SequenceEqual(Fingerprint(CaptureRelationship(db, tx, source, target, before.Grouping is not null))))
@@ -196,7 +197,7 @@ public sealed partial class CatalogStore
         var right = BuildProfile(snapshot, target, out var rightPhotos, out var rightWhole);
         return new(CatalogId, CatalogPrefix, left, right, leftPhotos.Intersect(rightPhotos).Count(),
             leftPhotos.Union(rightPhotos).Count(), leftWhole.Intersect(rightWhole).Count(),
-            Convert.ToHexString(Fingerprint(snapshot)));
+            Convert.ToHexString(Fingerprint(snapshot))) { TargetState = Lifecycle(db, tx, target) };
     }
 
     /// <summary>Builds a readable preview from exact underlying entity rows.</summary>

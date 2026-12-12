@@ -1225,3 +1225,130 @@ catalogue entier, aucune découverte de fichier n’est déclenchée. Le moteur
 de regroupement limite les décisions à la sélection et calcule toujours
 ses références à partir du catalogue entier. Les commandes CLI conservent
 leur périmètre d’origine. [Guide WPF](reconnaissance-wpf.md)
+
+## Cycle de vie et ambiguïtés v11
+
+### Audit de la base R5a
+
+Base examinée `183ab0f9161d57226ed81f5783f8f6b38ff81950`.
+L’index unique partiel de PersonAssociation garantit un seul lien par
+occurrence. Un autre protège le lien à une photo entière par personne.
+Les déclencheurs imposent de retirer le portrait représentatif avant de
+déplacer son lien. PersonMerge redirige les identités absorbées. Le journal
+de CatalogPersonJournal capture les colonnes de Person dans leur ordre
+physique et calcule une empreinte sur le JSON, avec des champs optionnels
+depuis v10. Ajouter une colonne à Person aurait modifié ces empreintes.
+La migration additive ne change ni ces colonnes ni les anciens instantanés.
+
+CatalogRecognitionPhoto et CatalogSimilarity rattachent une représentation
+au fournisseur, à la version de traitement, au contenu et à l’orientation.
+CatalogGrouping vérifie les références, les ancrages, les rejets redirigés
+et l’époque d’écriture. Les liens fragiles ne deviennent pas des références.
+GroupingAmbiguity contient déjà les identifiants des comparaisons et la
+marge. GroupingRejection conserve les veto humains indépendamment du modèle.
+ApplicablePersonAssociation, les confirmations et les noms principaux
+déterminent le contexte nominatif. FTS5 est dérivé des liens applicables.
+WritePeople notifie uniquement après validation de la transaction.
+
+### Migration et restauration
+
+La table sans rowid PersonLifecycle utilise PersonId (UUID_BLOB, clé
+étrangère vers Person) et un index sur State et PersonId. Une ligne absente
+correspond au classement normal. La valeur 1 signifie inconnue et la valeur
+2 supprimée. ChangedUtc date la décision. PreviousState, BeforeJson et
+BeforeHash sont réservés aux suppressions. La table est vide à la migration.
+Le catalogue conserve les lignes, UUID, noms, redirections, décisions,
+portraits et représentations existants. La sauvegarde avant migration,
+la transaction, le contrôle du DDL de référence, des clés étrangères et
+des deux marqueurs de version restent ceux du catalogue.
+
+Une personne inconnue reste active. Seule une action humaine change sa
+visibilité. La fusion conserve le classement de la destination. Une identité
+absorbée ne figure dans aucune liste de classement. Le statut ignoré appartient
+toujours à l’occurrence. Une personne supprimée garde sa ligne et ses noms
+pour la récupération. Le journal de suppression réutilise la représentation
+des relations du journal v10. L’application enlève ses associations actives
+sans effacer les portraits, les fichiers, les preuves ou les embeddings.
+Un regroupement ultérieur peut attribuer les visages libérés à une autre
+identité, y compris nouvelle. La suppression ne constitue pas un rejet de
+chacune des paires et ne déclenche pas de regroupement.
+
+La restauration réinsère les liens avec leurs identifiants d’origine dans
+une transaction, restitue le représentant, compare l’empreinte des relations
+et dépendances avec celle d’avant suppression, puis rétablit le classement.
+Un lien occupé, une occurrence purgée ou une dépendance incompatible
+annule l’opération entière. Le catalogue conserve l’instantané tant que
+la suppression est en vigueur. Ce mécanisme de récupération ne remplace
+pas la sauvegarde du fichier. Le retour à l’état visible conserve le nom.
+
+### Consultation et correction
+
+La file **Visages ambigus** ne propose que les évaluations courantes.
+**Visages candidats** recherche une personne dans les références JSON de
+la dernière évaluation persistée de chaque visage, y compris après attribution. Cette
+recherche peut parcourir les preuves et inclure des évaluations historiques.
+Une preuve devenue obsolète reste consultable tant qu’elle
+n’a pas été remplacée. Les candidats sont les personnes effectivement
+retenues par R4b, au plus deux. Une seule candidature peut échouer au contrôle
+d’ancrage. La fenêtre indique les écarts et les cosinus disponibles, sans
+pourcentage de fiabilité. Une référence absente reste signalée. Une ancienne
+preuve sans cosinus ne reçoit aucune valeur reconstituée à l’ouverture.
+Le prochain regroupement peut compléter ces données par une nouvelle évaluation.
+
+L’acceptation vérifie l’évaluation et la candidature sous verrou, puis
+associe manuellement le visage. Un rejet retire l’évaluation courante
+et enregistre le veto. Le prochain regroupement pourra proposer une autre
+personne. L’utilisateur peut aussi l’attribuer directement. L’attribution
+mixte revalide toutes les occurrences, déplace les liens existants avec
+rejet de l’ancien propriétaire, confirme les liens automatiques conservés
+et crée les liens absents dans la même transaction.
+
+### Essais Windows sur copie de catalogue
+
+1. Ouvrir une copie v10 avec des fusions, vérifier la sauvegarde et annuler
+   une fusion compatible. Contrôler le nom, les occurrences et le portrait.
+2. Examiner un cas à deux candidats et un cas refusé par l’ancrage. Ouvrir
+   les photos des références. Refaire le parcours avec le NAS déconnecté.
+3. Depuis une personne, rejeter une candidature, relancer le regroupement
+   et vérifier le veto. Confirmer une autre candidature puis contrôler le rejeu.
+4. Masquer une personne anonyme et une nommée, fermer et rouvrir le catalogue.
+   Filtrer les inconnues, vérifier leurs liens puis les rendre visibles.
+5. Supprimer une personne, vérifier la recherche et restaurer ses liens.
+   Répéter après réaffectation d’un visage et vérifier le refus sans perte.
+6. Depuis une photo, sélectionner des visages libres et attribués. Tester
+   l’annulation du sélecteur puis le transfert et la confirmation du lot.
+
+### Résolution après suppression d’une destination
+
+Les redirections aplaties restent historiques. Résoudre un ancien UUID pour
+une édition échoue tant que sa destination est supprimée. La consultation
+d’une preuve conserve l’UUID historique, indique la suppression et ne
+propose aucun destinataire actif. Une restauration compatible rend les
+redirections utilisables sans désabsorber les sources. L’annulation d’une
+fusion exige d’abord la restauration de sa destination.
+
+### Preuves et corrections indépendantes
+
+La consultation regroupe les références par personne d’origine et conserve
+le rang, les rôles d’ancrage et de meilleure référence ainsi que les causes
+cumulées lorsque le journal les précise. Le portrait actuel est distinct
+des occurrences comparées. Les preuves plus anciennes restent lisibles sans
+réécriture. La validité technique affichée repose sur les versions locales
+au moment de la lecture. La validité récursive et la politique en vigueur
+seront vérifiées lors du prochain regroupement.
+
+Le compteur de candidatures inclut les dernières preuves conservées, y
+compris après rejet ou attribution. La recherche compte chaque visage une
+seule fois par destination après résolution des redirections. Les filtres
+de la galerie peuvent réduire le résultat. La consultation se fait par clés
+UUID binaires. Les références JSON sont parcourues une fois par requête
+d’annuaire. Le catalogue ne constitue pas un historique de toutes les campagnes.
+
+Une ancienne évaluation ne peut pas être acceptée comme décision actuelle.
+Après un premier rejet, la réouverture permet de rejeter l’autre candidature
+pour un visage toujours libre et admissible. La commande de correction relit
+la paire d’origine et son horodatage. Elle retire uniquement ce veto. Une
+attribution manuelle explicite lève le rejet direct de la destination. Elle
+préserve les autres rejets, notamment ceux des identités absorbées. La
+correction ne relance aucun calcul. Le classement inconnu ne supprime
+aucun lien. Une scission crée par défaut une personne visible.

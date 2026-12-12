@@ -199,7 +199,7 @@ ImageCatalog.Cli --catalog photos.imc --backup-catalog sauvegarde.imc
 ImageCatalog.Cli --catalog restaure.imc --restore-catalog sauvegarde.imc
 ```
 
-Les nouveaux catalogues utilisent l’extension `.imc` et le format SQLite v10.
+Les nouveaux catalogues utilisent l’extension `.imc` et le format SQLite v11.
 Le CLI complète l’extension pour les nouvelles destinations de création,
 de sauvegarde et de restauration. Les fichiers `.sqlite`, `.sqlite3` et
 `.db` restent ouvrables sous leur nom d’origine. WPF valide le chemin
@@ -215,7 +215,7 @@ n’ont pas changé. Utilisez `--rebuild-catalog-search` pour reconstruire FTS5.
 Les dossiers imbriqués réutilisent les identifiants déjà enregistrés.
 La commande `--estimate-detection-cleanup` estime l’historique supprimable
 avant l’action explicite `--prune-detections`. Une ouverture normale migre
-les catalogues SQLite v1 à v9 vers le schéma v10 en conservant leurs données.
+les catalogues SQLite v1 à v10 vers le schéma v11 en conservant leurs données.
 Les identifiants sont des UUID binaires de 16 octets en ordre réseau.
 Le type déclaré SQLite `UUID_BLOB` a l’affinité BLOB. Les nouveaux identifiants
 générés sont des UUIDv7 et les UUID existants conservent leurs octets.
@@ -282,7 +282,7 @@ originaux dont le stamp a été vérifié durant le passage.
 ### Similarité faciale sur un catalogue existant
 
 Exécuter avec l’identité technique exacte de `RecognitionProvider` et
-l’UUID d’une occurrence connue. La commande ouvre un catalogue v10 sans
+l’UUID d’une occurrence connue. La commande ouvre un catalogue v11 sans
 le migrer et fonctionne avec les représentations déjà calculées.
 
 ```bash
@@ -338,3 +338,26 @@ reste disponible hors ligne pour une sélection unique lorsque le catalogue
 le contient. Il peut aussi être préféré à un cadrage trop peu détaillé.
 Les mentions « Historique » et « Validation humaine » peuvent coexister.
 [Guide et validation Windows](docs/validation-identites.md)
+
+### Examiner les ambiguïtés et gérer les identités
+
+Dans **Personnes**, choisissez **Accueil → Visages ambigus**, puis sélectionnez
+un visage et cliquez sur **Examiner les candidatures**. Cliquez sur un portrait
+pour ouvrir l’occurrence exacte dans sa photo. Depuis une personne, **Visages
+candidats** retrouve les comparaisons où elle figure. Un rejet exclut la
+paire lors du prochain regroupement. Une confirmation crée un lien humain.
+
+**Associer à une personne** traite en une fois une sélection de visages libres
+et déjà attribués. Le filtre **Inconnues** retrouve les personnes masquées
+volontairement. **Remettre à identifier** conserve leurs éventuels noms.
+**Supprimer la personne** libère ses liens. Pour les restaurer, choisissez
+**Supprimées → Annuler la suppression** avant toute réaffectation ou purge
+des occurrences concernées. Voir les [garanties et limites](docs/catalogue-sqlite.md#cycle-de-vie-et-ambiguïtés-v11).
+
+Les portraits associés ont un fond **blanc** pour une décision humaine,
+**vert** pour un lien automatique solide et **rouge à jaune puis vert**
+pour situer un lien automatique par rapport aux seuils enregistrés.
+Le rouge signale aussi une preuve à réexaminer. Lisez le libellé pour
+distinguer ces cas. Le contour bleu indique la sélection. Une erreur de
+rejet se corrige dans **Associations → Validation → Corriger un rejet**.
+[Échelle et protocole Windows](docs/validation-identites.md#lecture-des-portraits-associés)

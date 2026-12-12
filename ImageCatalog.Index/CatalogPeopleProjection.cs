@@ -8,7 +8,7 @@ public enum PeopleProjectionView { Faces, Photos, Names, Viewer }
 
 /// <summary>Captures a bounded request for one people workspace projection.</summary>
 public sealed record PeopleProjectionQuery(string Search, bool? Named, int Offset, Guid? Person, bool PersonFaces,
-    CatalogOccurrenceQuery Occurrences, long Cursor, Guid? Photograph, int Limit, bool IncludeHistorical, PeopleProjectionView View);
+    CatalogOccurrenceQuery Occurrences, long Cursor, Guid? Photograph, int Limit, bool IncludeHistorical, PeopleProjectionView View, PersonState? State = PersonState.Active);
 
 /// <summary>Pairs an editable association with its display name from the same observation.</summary>
 public sealed record NamedPeopleAssociation(ConfirmedPersonAssociation Association, string? Name, bool HumanConfirmed = true);
@@ -31,7 +31,7 @@ public sealed partial class CatalogStore
         token.ThrowIfCancellationRequested();
         using var db = Connect(readOnly: true);
         using var tx = db.BeginTransaction(deferred: true);
-        var directory = SearchPeople(db, tx, query.Search, query.Named, query.Offset, query.Limit);
+        var directory = SearchPeople(db, tx, query.Search, query.Named, query.Offset, query.Limit, query.State);
         afterDirectory?.Invoke();
         token.ThrowIfCancellationRequested();
         Guid? owner = directory.Any(row => row.PersonId == query.Person) ? query.Person : null;

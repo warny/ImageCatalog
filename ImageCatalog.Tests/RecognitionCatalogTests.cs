@@ -347,7 +347,7 @@ internal static class RecognitionCatalogTests
 
         var direct = CatalogStore.Create(Path.Combine(folder, "direct.imc"));
         assert(CatalogStore.Open(direct.Path).CatalogId == direct.CatalogId,
-            "A directly created v10 catalog passes the same structural validation as a migration.");
+            "A directly created v11 catalog passes the same structural validation as a migration.");
         using (var db = Connect(direct.Path))
             Reject<SqliteException>(() => Execute(db, """
                 INSERT INTO RecognitionProvider(RecognitionProviderId,Provider,ImplementationVersion,Model,ModelSha256,ModelBytes,ContractVersion,TechnicalIdentity) VALUES(randomblob(16),'fixture','1','model','not-a-hash',100,1,'bad')
@@ -372,7 +372,7 @@ internal static class RecognitionCatalogTests
         {
             Execute(db, "DROP INDEX IX_RecognitionProcessing_FaceOccurrence");
             Reject<InvalidDataException>(() => CatalogStore.Open(bad.Path));
-            assert((long)Scalar(db, "PRAGMA user_version")! == 10, "An incompatible v10 index is rejected without repair or version change.");
+            assert((long)Scalar(db, "PRAGMA user_version")! == 11, "An incompatible v11 index is rejected without repair or version change.");
         }
     }
 
@@ -406,6 +406,7 @@ internal static class RecognitionCatalogTests
         foreach (var name in names) Execute(db, "DROP TRIGGER " + name);
         Execute(db, """
             DROP VIEW GroupingAssociationReview;
+            DROP TABLE PersonLifecycle;
             DROP TABLE GroupingAmbiguity;
             DROP TABLE GroupingRejection;
             DROP TABLE AutomaticAssociationDecision;

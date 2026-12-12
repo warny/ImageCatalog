@@ -3,6 +3,12 @@ namespace ImageCatalog.Core;
 /// <summary>Defines explicit, transactional person edits independently of SQLite and WPF.</summary>
 public interface ICatalogPeopleEditor
 {
+    /// <summary>Atomically attaches or moves one observed mixed selection.</summary>
+    void AssignFaces(Guid target, IReadOnlyList<CatalogOccurrenceSummary> observed, CancellationToken token = default);
+
+    /// <summary>Changes the lifecycle of the reviewed identity under an optimistic fence.</summary>
+    void ChangePersonState(PersonStateReview review, PersonState state, CancellationToken token = default);
+
     /// <summary>Creates a distinct person and optionally confirms the supplied anonymous faces.</summary>
     Guid CreatePersonWithFaces(string? name, IReadOnlyList<Guid> faces);
 
@@ -42,6 +48,7 @@ public sealed record PersonMergeProfile(Guid PersonId, string? PrimaryName, stri
 public sealed record PersonMergePreview(Guid CatalogId, int CatalogPrefix, PersonMergeProfile Source, PersonMergeProfile Target,
     int SharedPhotos, int DistinctPhotos, int RedundantWholePhotos, string Reference)
 {
+    public PersonState TargetState { get; init; }
     public bool BirthDateConflict => Source.BirthDate is not null && Target.BirthDate is not null && Source.BirthDate != Target.BirthDate;
     public bool NotesConflict => Source.Notes is not null && Target.Notes is not null && Source.Notes != Target.Notes;
     public bool PortraitConflict => Source.RepresentativeFaceOccurrenceId.HasValue && Target.RepresentativeFaceOccurrenceId.HasValue;
@@ -76,3 +83,9 @@ public enum CatalogPeopleChangeKind { Identity, Name, Association, Merge, Split,
 /// <summary>Describes one committed batch of changes to the people catalog.</summary>
 public sealed record CatalogPeopleChange(CatalogPeopleChangeKind Kind, IReadOnlyList<Guid> PersonIds,
     IReadOnlyList<Guid> PhotographIds, IReadOnlyList<Guid> FaceOccurrenceIds, string? PhotographPath = null);
+
+/// <summary>Human directory classification, independent of names, redirects and ignored faces.</summary>
+public enum PersonState { Active, Unknown, Deleted }
+
+/// <summary>Captures the impact and exact version of a lifecycle change before confirmation.</summary>
+public sealed record PersonStateReview(Guid Catalog, Guid Person, PersonState State, int Links, int Photos, string Version, int Confirmed, int WholePhotos, int Historical, int Redirects);

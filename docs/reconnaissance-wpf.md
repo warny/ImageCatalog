@@ -67,3 +67,14 @@ retour d’une inférence native.
 Le corpus personnel, la réactivité du rendu et la durée de libération
 d’une inférence native sur un bureau Windows doivent être vérifiés sur
 le poste de validation.
+
+## Relecture des décisions dans Personnes
+
+Dans **Associations → Validation**, ouvrez les candidatures depuis un visage
+ou une personne. La comparaison utilise les références enregistrées, même
+si le portrait représentatif a changé. Elle fonctionne sans charger SFace.
+Les cadrages et la vue photographique à la demande dépendent des sources
+accessibles. Le fond blanc indique une décision humaine. Le dégradé
+rouge, jaune et vert situe les similarités par rapport à la politique
+enregistrée. Le score de détection reste distinct. Consultez le
+[guide de lecture](validation-identites.md#lecture-des-portraits-associés).

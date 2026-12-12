@@ -92,7 +92,7 @@ public sealed partial class CatalogStore
         using var command = Command(db, tx, """
             SELECT n.FirstName,n.LastName,n.DisplayName,p.BirthDate,p.Notes
             FROM Person p LEFT JOIN PersonName n ON n.PersonId=p.PersonId AND n.IsPrimary=1
-            WHERE p.PersonId=$id AND NOT EXISTS(SELECT 1 FROM PersonMerge WHERE SourcePersonId=p.PersonId)
+            WHERE p.PersonId=$id AND NOT EXISTS(SELECT 1 FROM PersonLifecycle WHERE PersonId=$id AND State=2) AND NOT EXISTS(SELECT 1 FROM PersonMerge WHERE SourcePersonId=p.PersonId)
             """, [("$id", Bytes(person))]);
         using var row = command.ExecuteReader();
         if (!row.Read()) throw StaleObservation();
