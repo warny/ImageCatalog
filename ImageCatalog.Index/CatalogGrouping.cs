@@ -476,7 +476,9 @@ public sealed partial class CatalogStore
             }
             if (lost is { Count: > 0 }) RetireReviewDependencies(db, tx, lost, token);
             return (Long(db, tx, "SELECT Epoch FROM GroupingEpoch WHERE Singleton=1"), changed, false, false);
-        }, _ => lost is { Count: > 0 } ? new(CatalogPeopleChangeKind.Association, [], [], [.. lost]) :
+        }, _ => lost is { Count: > 0 } ? new(CatalogPeopleChangeKind.Association,
+            plans.Select(p => p.Person).OfType<Guid>().Distinct().ToArray(), [plans[0].Evidence.Target.PhotographId],
+            lost.Union(plans.Select(p => p.Evidence.Target.FaceOccurrenceId)).ToArray()) :
             new(CatalogPeopleChangeKind.Association, plans.Select(plan => plan.Person).OfType<Guid>().Distinct().ToArray(),
             [plans[0].Evidence.Target.PhotographId], plans.Select(plan => plan.Evidence.Target.FaceOccurrenceId).ToArray()), token,
             outcome => outcome.Changed);

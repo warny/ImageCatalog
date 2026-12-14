@@ -145,6 +145,9 @@ internal static partial class Program
                     var run = new CampaignRun(store, action.ToString(), scope.ToString());
                     var report = await CatalogRecognitionWorkflow.RunAsync(store, action, new(descriptor.Identity), photos,
                         null, () => throw new InvalidOperationException(), new WorkflowProgress(), default, run);
+                    if (action == CatalogTreatment.Review)
+                        Assert(report.Contains("invalidations propagées") && report.Contains("hors périmètre") &&
+                            report.Contains("promotions abandonnées"), "The review report separates direct and propagated effects.");
                     Assert(run.Analysis is { Interrupted: false } && report.Contains("suggestions") && run.Writes == 0,
                         $"Offline {action} uses stored representations for {scope}.");
                 }

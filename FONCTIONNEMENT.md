@@ -1753,3 +1753,16 @@ Les tests couvrent les apparences multiples, la compatibilité v2, les
 corrections, le rejeu, la non-transitivité et les trois périmètres hors ligne.
 Voir [l’audit et les mesures](docs/multi-ancrages.md) et
 [le parcours WPF](docs/reconnaissance-wpf.md#réexamen-et-rapprochements-r4c).
+
+### Cohérence transactionnelle du réexamen R4c
+
+Une promotion qui perd son appui dans la même photographie est abandonnée
+avant écriture. Les compteurs distinguent promotions effectives, abandons,
+invalidations directes et propagées, y compris hors sélection. Un indicateur
+signale les campagnes pouvant bénéficier d’un autre passage explicite.
+Après modification du catalogue, les transferts proposés sont revérifiés
+sur l’état final avant présentation. L’annulation d’une fusion contrôle les
+onze champs des preuves et refuse les changements techniques non classables.
+Les tests couvrent notamment les décisions simultanées, le rejeu, la
+propagation et les altérations isolées du journal de preuves.
+Voir [les garanties de lot](docs/multi-ancrages.md#cohérence-du-lot-de-réexamen).

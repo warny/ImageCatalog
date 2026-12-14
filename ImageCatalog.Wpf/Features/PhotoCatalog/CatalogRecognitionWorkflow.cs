@@ -126,6 +126,9 @@ internal static class CatalogRecognitionWorkflow
             run.Analysis = analysis;
             return $"{analysis.Examined} éléments examinés · {analysis.Comparisons} comparaisons · " +
                 $"{analysis.Promoted} liens consolidés sur place · {analysis.Flagged} à réexaminer · {analysis.Suggestions.Count} suggestions" +
+                (treatment == CatalogTreatment.Review ?
+                    $" · {analysis.Propagated} invalidations propagées dont {analysis.OutsideScope} hors périmètre · {analysis.Abandoned} promotions abandonnées" +
+                    (analysis.MayNeedAnotherReview ? " · Un nouveau réexamen peut être utile." : "") : "") +
                 (treatment == CatalogTreatment.Consolidate ?
                     $" · créations initialement incomplètes : {analysis.IncompletePending} en attente, {analysis.IncompleteCompared} comparables, {analysis.IncompleteMatches} avec rapprochement" : "");
         }

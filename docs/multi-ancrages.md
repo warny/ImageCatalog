@@ -186,3 +186,51 @@ cumulées sur le processus et ne mesurent pas la mémoire résidente.
 | 5000 | 6544.6 | 11875000 | 12.94 |
 
 Chaque ajout a validé cinq transactions. Aucun rejeu, réexamen de liens déjà solides ou rapprochement n’a écrit. Les temps de décision regroupent cosinus et sélection. La lecture inclut la capture relationnelle. Les variations entre exécutions ne démontrent pas un gain de vitesse.
+
+## Cohérence du lot de réexamen
+
+Le graphe des preuves **admissibles** est acyclique au départ. Le contrôle
+itératif exclut les cycles historiques. Les promotions ne sont jamais
+ajoutées à l’ensemble des références de la campagne. Une cible qui était
+fragile, invalide ou transférée ne peut donc pas servir de référence à une
+autre promotion du lot. Une cible déjà utilisable comme référence solide
+ne peut changer de preuve que pour un appui entièrement humain, concurrent
+compris. Ces arêtes aboutissent à des racines sans dépendance automatique.
+Les références retirées restent exclues jusqu’à la fin de la campagne,
+même en cas de revalidation ultérieure. Avec l’exclusion de la cible et de
+ses descendants, aucune des nouvelles arêtes ne peut fermer un cycle.
+Cette propriété concerne les preuves utilisables, les preuves historiques
+invalides restant consultables.
+
+Le moteur prépare les changements d’une photo dans le graphe en mémoire.
+Si la fermeture des invalidations atteint une promotion préparée, il retire
+cette promotion, remet ses anciennes arêtes puis recalcule la fermeture.
+Une preuve antérieure indépendante reste intacte. Une preuve antérieure
+dépendante est invalidée avec ses scores historiques. Les décisions
+restantes et leurs effets sur les descendants sont publiés ensemble.
+Un conflit d’époque interrompt la campagne et écarte les suggestions.
+
+Après des écritures, si des transferts ont été proposés, une seule nouvelle
+lecture cohérente reprend les références admissibles du catalogue final.
+Elle doit retrouver l’époque attendue, le catalogue, le fournisseur et sa
+génération. Seules les cibles proposées sont recomparées, avec les concurrents
+et les exclusions du graphe actualisé. Le moteur retire toute proposition
+dont le gagnant change ou qui devient ambiguë. Il actualise les scores et
+l’ancrage des autres. Une nouvelle destination attend une autre campagne.
+La confirmation humaine contrôle encore l’époque dans la transaction.
+
+### Lecture du compte rendu
+
+- `Promoted` compte les preuves renforcées et encore actives en fin de passage.
+- `Flagged` compte les invalidations directes. `Propagated` compte les visages
+  distincts atteints par propagation, dont `OutsideScope` hors sélection.
+  Une invalidation propagée peut être suivie d’une revalidation. Ces nombres
+  décrivent des événements et ne s’additionnent pas en un stock de liens.
+- `Abandoned` compte les promotions préparées et écartées dans leur lot.
+- `MayNeedAnotherReview` signale prudemment une interruption, un abandon,
+  une propagation ou une modification des appuis avec plusieurs cibles.
+  L’ordre des photos ne garantit pas un tri topologique. Un concurrent
+  retiré plus tard ou un nouvel appui peuvent modifier le prochain classement
+  sans rendre invalide une preuve antérieure indépendante. L’indicateur
+  n’annonce ni corruption ni écriture certaine. Aucun passage automatique
+  supplémentaire n’est lancé.

@@ -129,6 +129,38 @@ public sealed partial class CatalogStore
         return operation;
     }, _ => new(CatalogPeopleChangeKind.Merge, [preview.Source.PersonId, preview.Target.PersonId], [], []), token);
 
+    /// <summary>Compares all SQLite values, including blob contents rather than array identities.</summary>
+    private static bool SameField(JournalValue a, JournalValue b) =>
+        a.Blob is { } bytes ? b.Blob is not null && bytes.AsSpan().SequenceEqual(b.Blob) : a == b;
+
+    /// <summary>Accepts only an exact invalidation or a coherent replacement produced by review.</summary>
+    private bool TechnicalRefresh(SqliteConnection db, SqliteTransaction tx, JournalValue[] oldRow, JournalValue[] row, Guid target)
+    {
+        if (row.Length != 11 || oldRow.Length != 11 || !SameField(oldRow[0], row[0]) ||
+            !SameField(oldRow[2], row[2]) || !SameField(oldRow[8], row[8]) ||
+            ReadProof(row[9].Text!) is not { } proof || ReadProof(oldRow[9].Text!) is not { } prior)
+            return false;
+        if (proof.Invalidated == true)
+        {
+            string? expected = Scalar(db, tx, "SELECT json_set($old,'$.Invalidated',json('true'))",
+                ("$old", oldRow[9].Text)) as string;
+            return expected == row[9].Text && Enumerable.Range(0, 11).All(i => i == 9 || SameField(oldRow[i], row[i]));
+        }
+        if (row[6].Integer != (long)GroupingKind.Solid || Id(row[3].Blob!) != target ||
+            row[10].Integer <= oldRow[10].Integer || proof.PreviousKind != (GroupingKind)oldRow[6].Integer!.Value ||
+            proof.PreviousAnchorScore != prior.AnchorScore || proof.Format != 1 || proof.Reason != prior.Reason ||
+            proof.Target.PhotographId != prior.Target.PhotographId || proof.Target.DetectionId != prior.Target.DetectionId)
+            return false;
+        return Long(db, tx, """
+            SELECT count(*) FROM AutomaticAssociationDecision d JOIN PersonAssociation a USING(PersonAssociationId)
+            JOIN RecognitionProvider rp USING(RecognitionProviderId)
+            WHERE d.PersonAssociationId=$id AND a.ConfirmedUtc IS NULL AND a.PersonId=d.OriginalPersonId
+                AND a.FaceOccurrenceId=d.OccurrenceId AND rp.PurgeGeneration=$generation
+                AND ValidDecision(d.Evidence,d.Policy,d.OriginalPersonId,d.RecognitionProviderId,
+                    d.OccurrenceId,d.ProcessingVersionId,d.Kind,d.Similarity,rp.TechnicalIdentity)
+            """, ("$id", row[0].Blob), ("$generation", proof.Generation)) == 1;
+    }
+
     /// <summary>Lists journal entries for an active or absorbed identity.</summary>
     public IReadOnlyList<PersonOperationSummary> PersonOperations(Guid person, int limit = 60)
     {
@@ -173,10 +205,10 @@ public sealed partial class CatalogStore
         {
             foreach (var (oldRow, newRow) in original.AutomaticProofs.Zip(active.AutomaticProofs))
             {
-                if (!oldRow[0].Blob!.AsSpan().SequenceEqual(newRow[0].Blob) ||
-                    !oldRow[2].Blob!.AsSpan().SequenceEqual(newRow[2].Blob)) throw StaleObservation();
-                if (oldRow[9].Text != newRow[9].Text || oldRow[10].Integer != newRow[10].Integer)
-                    refreshed.Add(Id(newRow[2].Blob!));
+                if (oldRow.Length == newRow.Length && oldRow.Zip(newRow, SameField).All(equal => equal)) continue;
+                if (!TechnicalRefresh(db, tx, oldRow, newRow, target))
+                    throw new InvalidOperationException("La preuve modifiée ne correspond pas à une réévaluation compatible.");
+                refreshed.Add(Id(newRow[2].Blob!));
             }
             current = current with { Grouping = active with { AutomaticProofs = original.AutomaticProofs } };
         }

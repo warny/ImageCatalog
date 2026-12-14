@@ -124,6 +124,9 @@ internal static class PersonGroupingTests
         CheckReviewGraph(work, assert);
         CheckBrokenProofs(work, assert);
         CheckReviewMerge(work, assert);
+        CheckReviewBatch(work, assert);
+        CheckReviewSiblings(work, assert);
+        CheckUndoProofFields(work, assert);
         var (conflicts, samplesWithVeto) = Seed(work, "conflict-lane", [Angle(0), Angle(0), Angle(.1), Angle(-.5)]);
         Guid left = conflicts.CreatePersonWithFaces(null, [samplesWithVeto[0], samplesWithVeto[1]]);
         Guid right = conflicts.CreatePersonWithFaces(null, [samplesWithVeto[2]]);
@@ -592,6 +595,111 @@ internal static class PersonGroupingTests
             "An unknown algorithm never supplies a reference.");
     }
 
+    /// <summary>Exercises a pair of solid or fragile siblings with a common independent human root.</summary>
+    private static void CheckReviewSiblings(string folder, Action<bool, string> assert)
+    {
+        foreach (bool fragile in (bool[])[false, true])
+        {
+            double angle = fragile ? 1.18 : .2;
+            var (store, ids) = Seed(folder, $"siblings-{fragile}", [Angle(0), Angle(angle), Angle(fragile ? angle : .35)]);
+            Guid owner = store.CreatePersonWithFaces(null, [ids[0]]);
+            var photo = store.ListOccurrences(new()).Single(f => f.FaceOccurrenceId == ids[1]).PhotographId;
+            var scope = new HashSet<Guid> { photo };
+            var sibling = Guid.NewGuid();
+            using (var db = Connect(store.Path))
+                Execute(db, $"""
+                    UPDATE Detection SET OccurrenceCount=2 WHERE PhotographId=X'{photo:N}';
+                    INSERT INTO FaceOccurrence(FaceOccurrenceId,DetectionId,PhotographId,SortOrder,X,Y,Width,Height,Confidence)
+                    SELECT X'{sibling:N}',DetectionId,PhotographId,1,0.2,0.2,0.5,0.5,0.8 FROM Detection WHERE PhotographId=X'{photo:N}';
+                    """);
+            Publish(store, sibling, Angle(angle));
+            var initial = store.GroupPeople(Policy, scope, null);
+            assert(initial.Associated == 2 && initial.Fragile == (fragile ? 2 : 0), "Sibling setup has the expected roles.");
+            store.AssociateFaces(owner, [ids[2]]);
+            long writes = store.WriteCount;
+            var report = store.ReevaluatePeople(Policy, scope);
+            assert(report.Promoted == (fragile ? 2 : 0) && store.WriteCount == writes + (fragile ? 1 : 0) &&
+                store.GroupPeople(Policy, scope, null) is { SolidReferences: 2, Review: 0 } &&
+                store.ReevaluatePeople(Policy, scope) is { Promoted: 0, Flagged: 0, MayNeedAnotherReview: false },
+                "Neither sibling can derive a cyclic proof from the other or a staged promotion.");
+        }
+    }
+
+    /// <summary>Stages a fragile link and a newly disputed support on the same photograph.</summary>
+    private static void CheckReviewBatch(string folder, Action<bool, string> assert)
+    {
+        foreach (bool transfer in (bool[])[false, true])
+        {
+            var (store, ids) = Seed(folder, $"review-batch-{transfer}",
+                [Angle(0), Angle(1.18), Angle(.6), Angle(.65), Angle(2.37)]);
+            Guid original = store.CreatePersonWithFaces(null, [transfer ? ids[4] : ids[0]]);
+            CatalogOccurrenceSummary Face(Guid id) => store.ListOccurrences(new()).Single(f => f.FaceOccurrenceId == id);
+            var photo = Face(ids[1]).PhotographId;
+            var scope = new HashSet<Guid> { photo };
+            assert(store.GroupPeople(Policy, scope, null).Fragile == 1, "The first face is fragile before adding a support.");
+            var initial = Face(ids[1]);
+            Guid owner = transfer ? store.CreatePersonWithFaces(null, [ids[0]]) : original;
+            var support = Guid.NewGuid();
+            using (var db = Connect(store.Path))
+                Execute(db, $"""
+                    UPDATE Detection SET OccurrenceCount=2 WHERE PhotographId=X'{photo:N}';
+                    INSERT INTO FaceOccurrence(FaceOccurrenceId,DetectionId,PhotographId,SortOrder,X,Y,Width,Height,Confidence)
+                    SELECT X'{support:N}',DetectionId,PhotographId,1,0.2,0.2,0.5,0.5,0.8 FROM Detection WHERE PhotographId=X'{photo:N}';
+                    """);
+            Publish(store, support, Angle(.8));
+            store.GroupPeople(Policy, scope, null);
+            assert(Face(support).AutomaticStatus == AutomaticFaceStatus.Solid, "A second face supplies solid independent evidence.");
+            store.AssociateFaces(owner, [ids[2]]);
+            store.CreatePersonWithFaces(null, [ids[3]]);
+            long writes = store.WriteCount;
+            List<CatalogPeopleChange> changes = [];
+            store.PeopleChanged += changes.Add;
+            var review = store.ReevaluatePeople(Policy, scope);
+            assert(store.WriteCount == writes + 1 && changes.Count == 1 && changes[0].FaceOccurrenceIds.Contains(support) &&
+                review.Promoted == 0 && review.MayNeedAnotherReview && Face(support).AutomaticStatus == AutomaticFaceStatus.NeedsReview &&
+                Face(ids[1]).AssociationId == initial.AssociationId && Face(ids[1]).PersonId == original,
+                "One transaction retires a disputed reference without counting a dependent promotion.");
+            if (!transfer)
+                assert(review.Abandoned == 1 && Face(ids[1]).AutomaticStatus == AutomaticFaceStatus.Fragile &&
+                    Face(ids[1]).AssociationSimilarity == initial.AssociationSimilarity,
+                    "A discarded promotion leaves the previous independent proof intact.");
+            else
+                assert(review.Suggestions.Count == 0 && review.Flagged == 2,
+                    "The final epoch cannot endorse a proposal whose winning support was retired.");
+            using var check = Connect(store.Path);
+            using var command = check.CreateCommand();
+            command.CommandText = "PRAGMA integrity_check";
+            assert((string?)command.ExecuteScalar() == "ok", "Batch integrity check.");
+            command.CommandText = "PRAGMA foreign_key_check";
+            assert(command.ExecuteScalar() == null, "Batch foreign keys.");
+        }
+    }
+
+    /// <summary>Refuses isolated column mutations instead of normalizing a corrupted decision.</summary>
+    private static void CheckUndoProofFields(string folder, Action<bool, string> assert)
+    {
+        var (store, ids) = Seed(folder, "undo-fields", [Angle(0), Angle(.2)]);
+        store.GroupPeople(Policy);
+        var source = store.ListPeople().Single().PersonId;
+        var target = store.CreatePerson();
+        var operation = store.MergePeople(store.PreviewPersonMerge(source, target), new(), default);
+        using var db = Connect(store.Path);
+        Execute(db, "CREATE TEMP TABLE saved AS SELECT * FROM AutomaticAssociationDecision");
+        foreach (string mutation in (string[])["Confidence=50", "Similarity=.7", "Policy='{}'", "Kind=2",
+            "ProcessingVersionId=randomblob(16)", "EvaluatedUtc=EvaluatedUtc+1", "Evidence='{}'",
+            $"OriginalPersonId=X'{target:N}'", "OccurrenceId=randomblob(16)", "PersonAssociationId=randomblob(16)"])
+        {
+            Execute(db, $"UPDATE AutomaticAssociationDecision SET {mutation} WHERE Kind=1");
+            Reject<InvalidOperationException>(() => store.UndoPersonMerge(operation));
+            assert(store.ResolvePersonId(source) == target, $"Undo refuses {mutation} atomically.");
+            Execute(db, "DELETE FROM AutomaticAssociationDecision; INSERT INTO AutomaticAssociationDecision SELECT * FROM saved");
+        }
+        Execute(db, "UPDATE AutomaticAssociationDecision SET Evidence=json_set(Evidence,'$.Invalidated',json('true')) WHERE Kind=1");
+        store.UndoPersonMerge(operation);
+        assert(store.ListOccurrences(new()).Single(f => f.FaceOccurrenceId == ids[1]).AutomaticStatus == AutomaticFaceStatus.NeedsReview,
+            "An exact invalidation permits undo but never restores fresh status.");
+    }
+
     /// <summary>Checks mixed proof chains, independent ranking and a direct replacement.</summary>
     private static void CheckReviewGraph(string folder, Action<bool, string> assert)
     {
@@ -609,6 +717,8 @@ internal static class PersonGroupingTests
             if (cut) store.ConfirmAutomaticFaces([Face(2)]);
             store.CreatePersonWithFaces(null, [ids[4]]);
             var result = store.ReevaluatePeople(Policy, new HashSet<Guid> { Face(1).PhotographId });
+            assert(result.Propagated == (cut ? 0 : 2) && result.OutsideScope == result.Propagated,
+                "The report distinguishes out-of-scope consequences from direct decisions.");
             assert(result.Flagged == 1 && Face(1).AutomaticStatus == AutomaticFaceStatus.NeedsReview &&
                 (cut ? Face(2).IsHumanConfirmed && Face(3).AutomaticStatus == AutomaticFaceStatus.Solid :
                     Face(2).AutomaticStatus == AutomaticFaceStatus.NeedsReview && Face(3).AutomaticStatus == AutomaticFaceStatus.NeedsReview),

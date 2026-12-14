@@ -1423,3 +1423,29 @@ Le réexamen change le fournisseur et le propriétaire de la preuve active
 uniquement après nouvelle comparaison indépendante réussie. Les preuves
 historiques contenues dans les journaux restent soumises au nettoyage
 lors d’une suppression physique.
+
+### Filtrage des différences de preuves lors d’une annulation
+
+Les onze champs de chaque ligne `AutomaticAssociationDecision` sont comparés
+par valeur, octets inclus. L’ordre, le nombre de preuves, les liens, les
+décisions humaines, les rejets et les autres dépendances restent couverts
+par le journal et l’empreinte relationnelle. Seuls deux changements techniques
+peuvent être normalisés avant calcul de cette empreinte.
+
+1. Invalidation exacte par `json_set` du seul marqueur `Invalidated`. Les
+   dix autres colonnes doivent être identiques.
+2. Remplacement cohérent par une décision solide de format 1 produite après
+   l’ancienne évaluation. `PersonAssociationId`, `OccurrenceId` et
+   `Confidence` restent identiques. `OriginalPersonId` doit correspondre à la
+   destination actuelle, avec un lien automatique non confirmé. La cible
+   conserve photo et détection. La preuve rappelle le type et le score
+   d’ancrage précédents ainsi que le motif de création. Le fournisseur et sa
+   génération, la version de traitement, la politique, le type et le score
+   doivent correspondre à la nouvelle preuve validée. Un changement isolé
+   de date, de politique ou de score ne suffit pas.
+
+Les différences non classables bloquent l’annulation, y compris si plusieurs
+réévaluations ne permettent plus de relier la preuve au journal. Une preuve
+modifiée conservée est invalidée après retour aux propriétaires antérieurs,
+avec propagation. Il n’y a ni restauration silencieuse d’un score ancien
+ni modification du format des journaux v9 à v11.

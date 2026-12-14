@@ -275,3 +275,11 @@ le NAS pour l’ouverture de la photo. Lancer aussi
   de campagne, puis la fusion manuelle indépendante.
 - Avec la création dérogatoire, comparer les compteurs avant et après retour
   des représentations. Confirmer le fondateur puis contrôler son badge historique.
+
+Pour vérifier le bilan du réexamen, choisir une photo contenant deux visages
+dont l’un sert d’appui à l’autre. Provoquer une ambiguïté sur cet appui.
+Contrôler le nombre de promotions abandonnées, les invalidations propagées
+hors dossier et les couleurs après actualisation. Une suggestion retirée
+après recalcul final ne doit ouvrir aucun dialogue. Si le bilan conseille
+un autre réexamen, le lancer explicitement et contrôler l’absence d’écriture
+une fois les relations stabilisées.
