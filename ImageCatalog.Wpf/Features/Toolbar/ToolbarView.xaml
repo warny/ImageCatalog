@@ -23,6 +23,8 @@
                                   IsChecked="{Binding Catalog.Connection.IndexFaces, Mode=TwoWay}"/>
                         <MenuItem Header="Indexer le dossier courant" Command="{Binding Catalog.Index}"/>
                         <MenuItem Header="Arrêter le traitement du catalogue" Command="{Binding Catalog.Cancel}"/>
+                        <MenuItem Header="Copier le dernier compte rendu du catalogue" Command="{Binding Catalog.CopyReport}"
+                                  ToolTip="Inclut les chemins et diagnostics de la tentative, même après une déconnexion."/>
                     </MenuItem>
                 </Menu>
                 <TextBlock Text="{Binding Catalog.Status}" ToolTip="{Binding Catalog.Status}" MaxWidth="260" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>

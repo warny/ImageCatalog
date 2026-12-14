@@ -199,7 +199,7 @@ ImageCatalog.Cli --catalog photos.imc --backup-catalog sauvegarde.imc
 ImageCatalog.Cli --catalog restaure.imc --restore-catalog sauvegarde.imc
 ```
 
-Les nouveaux catalogues utilisent l’extension `.imc` et le format SQLite v10.
+Les nouveaux catalogues utilisent l’extension `.imc` et le format SQLite v11.
 Le CLI complète l’extension pour les nouvelles destinations de création,
 de sauvegarde et de restauration. Les fichiers `.sqlite`, `.sqlite3` et
 `.db` restent ouvrables sous leur nom d’origine. WPF valide le chemin
@@ -215,7 +215,7 @@ n’ont pas changé. Utilisez `--rebuild-catalog-search` pour reconstruire FTS5.
 Les dossiers imbriqués réutilisent les identifiants déjà enregistrés.
 La commande `--estimate-detection-cleanup` estime l’historique supprimable
 avant l’action explicite `--prune-detections`. Une ouverture normale migre
-les catalogues SQLite v1 à v9 vers le schéma v10 en conservant leurs données.
+les catalogues SQLite v1 à v10 vers le schéma v11 en conservant leurs données.
 Les identifiants sont des UUID binaires de 16 octets en ordre réseau.
 Le type déclaré SQLite `UUID_BLOB` a l’affinité BLOB. Les nouveaux identifiants
 générés sont des UUIDv7 et les UUID existants conservent leurs octets.
@@ -282,7 +282,7 @@ originaux dont le stamp a été vérifié durant le passage.
 ### Similarité faciale sur un catalogue existant
 
 Exécuter avec l’identité technique exacte de `RecognitionProvider` et
-l’UUID d’une occurrence connue. La commande ouvre un catalogue v10 sans
+l’UUID d’une occurrence connue. La commande ouvre un catalogue v11 sans
 le migrer et fonctionne avec les représentations déjà calculées.
 
 ```bash
@@ -338,3 +338,48 @@ reste disponible hors ligne pour une sélection unique lorsque le catalogue
 le contient. Il peut aussi être préféré à un cadrage trop peu détaillé.
 Les mentions « Historique » et « Validation humaine » peuvent coexister.
 [Guide et validation Windows](docs/validation-identites.md)
+
+### Examiner les ambiguïtés et gérer les identités
+
+Dans **Personnes**, choisissez **Accueil → Visages ambigus**, puis sélectionnez
+un visage et cliquez sur **Examiner les candidatures**. Cliquez sur un portrait
+pour ouvrir l’occurrence exacte dans sa photo. Depuis une personne, **Visages
+candidats** retrouve les comparaisons où elle figure. Un rejet exclut la
+paire lors du prochain regroupement. Une confirmation crée un lien humain.
+
+**Associer à une personne** traite en une fois une sélection de visages libres
+et déjà attribués. Le filtre **Inconnues** retrouve les personnes masquées
+volontairement. **Remettre à identifier** conserve leurs éventuels noms.
+**Supprimer la personne** efface définitivement cette identité et ses
+sources absorbées. Les photographies, visages, portraits et embeddings
+restent disponibles. Pour simplement masquer la personne, utilisez
+**Déclarer comme inconnue**. [Garanties et migration v11](docs/catalogue-sqlite.md#migration-011-et-compatibilité)
+
+Après un rejet, la comparaison permet de confirmer manuellement un autre
+candidat. **Corriger un rejet** retire un veto sans attribuer le visage.
+Le fond blanc indique une décision humaine, le vert un lien solide documenté
+et le gris bleuté une échelle indisponible. Les liens fragiles passent du
+rouge au jaune-vert. Le libellé distingue les preuves à réexaminer.
+[Échelle et protocole Windows](docs/validation-identites.md#lecture-des-portraits-associés)
+
+Dans l’annuaire, sélectionnez une personne pour retrouver **Supprimer la
+personne** dans **Outils de personne** ou en fin de menu contextuel.
+Un clic droit sur un visage sélectionné conserve le groupe. La touche Menu
+ou Maj+F10 donne également accès aux [actions contextuelles](docs/validation-identites.md#actions-contextuelles-et-examen-après-suppression).
+Après une suppression, un examen manuel déjà commencé peut continuer
+avec les candidats admissibles. L’écart historique conserve son sens initial.
+
+Si aucun regroupement n’apparaît, dépliez **Dernier compte rendu du catalogue**
+dans **Personnes** et copiez le texte avec Ctrl+A puis Ctrl+C.
+[Interpréter les résultats de campagne](docs/reconnaissance-wpf.md#diagnostiquer-un-regroupement-sans-résultat)
+
+Dans la fiche photo, le menu d’un lien permet de le modifier même si le
+visage est hors de la page. **Afficher l’occurrence exacte** permet de le
+retrouver. Une actualisation des commandes conserve le menu tant que sa
+cible reste valide.
+
+Pour les décisions différées, dépliez **Identités bloquantes** dans le
+dernier compte rendu. Ce volet nominatif est distinct du résumé. Après une
+déconnexion, utilisez **Copier le dernier compte rendu du catalogue** dans
+le menu Catalogue de la fenêtre principale avant de vous reconnecter.
+[Diagnostic pas à pas](docs/reconnaissance-wpf.md#protocole-windows-sur-le-catalogue-existant)

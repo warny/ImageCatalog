@@ -205,7 +205,7 @@ public sealed class PersonPhotoViewer : UserControl
             string label = face.Summary.IsIgnored ? "Ignoré" : confirmed ? face.Person ?? "Sans nom" : "À identifier";
             var button = new Button
             {
-                Width = box.Width, Height = box.Height, Padding = new Thickness(0), Margin = new Thickness(0),
+                Tag = face.Summary.FaceOccurrenceId, Width = box.Width, Height = box.Height, Padding = new Thickness(0), Margin = new Thickness(0),
                 BorderBrush = border, BorderThickness = new Thickness(selection.Contains(face.Summary.FaceOccurrenceId) ? 4 : 2),
                 Background = Brushes.Transparent, ToolTip = face.Label,
                 Content = new TextBlock { Text = label, Background = border, Foreground = Brushes.White, TextTrimming = TextTrimming.CharacterEllipsis },
@@ -221,7 +221,12 @@ public sealed class PersonPhotoViewer : UserControl
 
     private void Open(bool folder)
     {
-        if (row?.Location.AbsolutePath is not { } path) return;
+        if (row?.Location.AbsolutePath is { } path) OpenPath(path, folder, status);
+    }
+
+    /// <summary>Uses the same shell operation from the viewer and the photograph list.</summary>
+    internal static void OpenPath(string path, bool folder, TextBlock status)
+    {
         try
         {
             Process.Start(new ProcessStartInfo(folder ? Path.GetDirectoryName(path)! : path) { UseShellExecute = true });

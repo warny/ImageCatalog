@@ -28,6 +28,53 @@ internal static partial class Program
         var historical = new CatalogOccurrenceSummary(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), null,
             false, true, null, true, new(.1f,.2f,.2f,.2f), .95f, PortraitAvailability.Stored, VerificationPending: true)
             { IsHumanConfirmed = true, HasHumanConflict = true };
+        var auto = historical with { PersonId = Guid.NewGuid(), IsHumanConfirmed = false,
+            AutomaticStatus = AutomaticFaceStatus.Fragile, Admission = .25, Reliable = .75, AssociationSimilarity = .85 };
+        var free = auto with { IsCurrent = true, VerificationPending = false, IsIgnored = false, PersonId = null, HasEvaluation = true };
+        var linked = free with { PersonId = auto.PersonId };
+        bool Allows(string action, params CatalogOccurrenceSummary[] rows) =>
+            PeopleActions.Allows(action, PersonState.Active, auto.PersonId, rows);
+        Assert(Allows("delete") && Allows("unknown") && !Allows("visible") &&
+            PeopleActions.Allows("visible", PersonState.Unknown, auto.PersonId, []) &&
+            PeopleActions.Allows("delete", PersonState.Unknown, auto.PersonId, []) &&
+            !PeopleActions.Allows("delete", null, null, []), "Directory actions depend on visible identity state.");
+        Assert(Allows("attach", free, linked) && !Allows("create-attach", free, linked) && Allows("create-attach", free) &&
+            Allows("confirm-auto", linked) && Allows("representative", linked) && Allows("review", free) &&
+            !Allows("review", free, linked) && !Allows("representative", linked, linked) && !Allows("veto", free, linked),
+            "Mixed and multiple selections share one assignment command and disable single-target actions.");
+        Assert(!Allows("attach", historical) && !Allows("attach", free with { IsIgnored = true }) &&
+            Allows("restore", free with { IsIgnored = true }) && Allows("ignore", free) &&
+            !Allows("confirm-auto", linked with { IsHumanConfirmed = true, AutomaticStatus = AutomaticFaceStatus.None }),
+            "Historical, ignored and confirmed rows retain their distinct actions.");
+        foreach (var (sample, expectedColour) in new[]
+        {
+            (auto with { IsHumanAssociation = true }, "#FFFFFF"),
+            (auto with { IsHumanConfirmed = true, AssociationSimilarity = null }, "#FFFFFF"),
+            (auto with { IsHumanConfirmed = true }, "#FFFFFF"),
+            (auto with { AnchorSimilarity = .25 }, "#FFABAB"),
+            (auto with { AnchorSimilarity = .5 }, "#FFE790"),
+            (auto with { AnchorSimilarity = .375 }, "#FFC99E"),
+            (auto, "#F0F3F8"),
+            (auto with { AnchorSimilarity = double.BitIncrement(.25) }, "#FFABAB"),
+            (auto with { AnchorSimilarity = double.BitDecrement(.5) }, "#FFE790"),
+            (auto with { AnchorSimilarity = double.BitDecrement(.75) }, "#D1E6A0"),
+            (auto with { AnchorSimilarity = .75 }, "#D1E6A0"),
+            (auto with { AnchorSimilarity = .85 }, "#D1E6A0"),
+            (auto with { AnchorSimilarity = .6, Reliable = .25 }, "#F0F3F8"),
+            (auto with { AnchorSimilarity = .6, AssociationSimilarity = null }, "#F0F3F8"),
+            (auto with { AnchorSimilarity = .6, Admission = null }, "#F0F3F8"),
+            (auto with { AnchorSimilarity = .6, AssociationSimilarity = double.NaN }, "#F0F3F8"),
+            (auto with { AnchorSimilarity = double.PositiveInfinity }, "#F0F3F8"),
+            (auto with { AnchorSimilarity = .6, Reliable = double.NegativeInfinity }, "#F0F3F8"),
+            (auto with { AnchorSimilarity = .8, AssociationSimilarity = .25 }, "#FFABAB"),
+            (auto with { AutomaticStatus = AutomaticFaceStatus.Solid }, "#F0F3F8"),
+            (auto with { AutomaticStatus = AutomaticFaceStatus.Solid, AnchorSimilarity = .8 }, "#A6E5B0"),
+            (auto with { AutomaticStatus = AutomaticFaceStatus.NeedsReview }, "#FFABAB"),
+            (auto with { PersonId = null }, "#F0F3F8")
+        }) Assert(ValidationPresentation.PortraitBackground(sample) == expectedColour, "Portrait decision colour " + expectedColour);
+        Assert(ValidationPresentation.Badge(auto).Contains("Échelle indisponible") &&
+            ValidationPresentation.Badge(auto with { CandidateRejected = true, UnknownOwner = true }).Contains("Candidature rejetée"),
+            "Missing proof and rejected candidates are identified in text.");
         var badge = ValidationPresentation.Badge(historical);
         Assert(new[] { "Historique", "Ignoré", "Continuité", "Conflit", "Validation humaine" }.All(badge.Contains),
             "Manual decisions do not mask technical limitations.");

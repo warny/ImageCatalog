@@ -208,6 +208,9 @@ internal static partial class Program
     /// <summary>Verifies category presets and a distinct vector definition for every icon.</summary>
     private static void CheckPeopleNavigationAndIcons()
     {
+        Assert(PeopleNavigation.ToFaces(FaceCategory.Candidates) is
+            { Tab: WorkspaceTab.Faces, Category: FaceCategory.Candidates, Current: true, Ignored: false },
+            "Reverse candidate lookup opens the same gallery with current, non-ignored occurrences.");
         Assert(PeopleNavigation.ToFaces(FaceCategory.Anonymous) is { Tab: WorkspaceTab.Faces, Current: true, Ignored: false } &&
             PeopleNavigation.ToFaces(FaceCategory.Ignored) is { Tab: WorkspaceTab.Faces, Current: null, Ignored: true } &&
             PeopleNavigation.ToFaces(FaceCategory.Person) is { Tab: WorkspaceTab.Faces, Current: null, Ignored: false },

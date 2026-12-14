@@ -11,17 +11,61 @@ namespace ImageCatalog.Wpf.Features.PhotoCatalog;
 public sealed partial class CatalogWorkspaceViewModel
 {
     public bool CanRunRecognition => CanRun && Connection.IsConnected;
+    private IReadOnlyList<GroupingBlocker> blockers = [];
+    public bool HasBlockers => blockers.Count != 0;
+    public string BlockerDetails => string.Join(Environment.NewLine, blockers.Select(b =>
+        $"{b.PersonId} · {b.Name ?? "Sans nom"} · {(b.Unknown ? "Inconnue" : "Visible")} · {b.Current} occurrences courantes non ignorées, " +
+        $"{b.Usable} représentations exploitables, {b.References} références avant contrôle d’ancrage · {b.Reason}"));
+
+    /// <summary>Exposes identity details separately from the shareable summary.</summary>
+    private void SetBlockers(IReadOnlyList<GroupingBlocker> value)
+    {
+        blockers = value;
+        Notify(nameof(HasBlockers));
+        Notify(nameof(BlockerDetails));
+    }
+
+    private CatalogStore? reportStore;
+    public string? LastCampaignReport { get; private set; }
+
+    /// <summary>Keeps the full report available independently of transient progress.</summary>
+    private void ReportCampaign(CampaignRun run, string text, bool running = false)
+    {
+        if (Connection.FaceCatalog is { } current && current.Store != run.Store) return;
+        reportStore = run.Store;
+        SetBlockers(run.Grouping?.Blockers ?? []);
+        LastCampaignReport = run.Describe(text, running);
+        Notify(nameof(LastCampaignReport));
+        CopyReport.Refresh();
+        SetStatus(text.Split('\n')[0].TrimEnd());
+    }
+
     public CampaignProgress? Progress { get; private set; }
 
     /// <summary>Captures the UI selection and preferences before giving work to the shared operation.</summary>
     internal Task RunRecognitionAsync(CatalogStore store, CatalogTreatment treatment, RecognitionScope scope,
         Func<IReadOnlyList<string>, string?> chooseProvider)
     {
-        if (!CanRunRecognition || Connection.FaceCatalog?.Store != store) return Task.CompletedTask;
+        if (!CanRun) return Task.CompletedTask;
         string? path = scope == RecognitionScope.Catalog ? null : directory.Current?.Path;
+        var run = new CampaignRun(store, treatment switch
+        {
+            CatalogTreatment.Detect => "Détection", CatalogTreatment.Group => "Regroupement",
+            CatalogTreatment.Represent => "Calcul des embeddings", _ => "Reconnaissance complète"
+        }, scope switch
+        {
+            RecognitionScope.Catalog => "Catalogue entier",
+            RecognitionScope.RecursiveFolder => "Dossier et sous-dossiers",
+            _ => "Dossier courant"
+        }, path);
+        if (Connection.FaceCatalog?.Store != store || !CanRunRecognition)
+        {
+            if (Connection.FaceCatalog is null) ReportCampaign(run, run.End("Échec", "Catalogue indisponible."));
+            return Task.CompletedTask;
+        }
         if (scope != RecognitionScope.Catalog && path is null)
         {
-            SetStatus("Sélectionnez un dossier dans la fenêtre principale.");
+            ReportCampaign(run, run.End("Interrompu", "Sélectionnez un dossier dans la fenêtre principale."));
             return Task.CompletedTask;
         }
 
@@ -34,21 +78,22 @@ public sealed partial class CatalogWorkspaceViewModel
             if (treatment == CatalogTreatment.Group)
             {
                 var providers = await Task.Run(store.GroupingProviderIdentities, token);
-                if (providers.Count == 0) return "Aucun fournisseur de représentations inscrit dans ce catalogue.";
+                if (providers.Count == 0) return run.End("Interrompu", "Aucun fournisseur de représentations inscrit dans ce catalogue.");
                 identity = providers.Count == 1 ? providers[0] : chooseProvider(providers) ?? "";
-                if (identity.Length == 0) return "Choix du fournisseur annulé.";
+                if (identity.Length == 0) return run.End("Annulé", "Choix du fournisseur annulé.");
             }
+            if (treatment != CatalogTreatment.Detect) run.Provider = identity;
             return await Task.Run(async () =>
             {
                 bool detect = treatment is CatalogTreatment.Detect or CatalogTreatment.Complete;
                 bool represent = treatment is CatalogTreatment.Represent or CatalogTreatment.Complete;
                 bool group = treatment is CatalogTreatment.Group or CatalogTreatment.Complete;
                 var policy = preferences.Recognition.Policy(identity);
-                if (group) policy.Validate();
+                if (group) { run.Policy = policy; policy.Validate(); }
 
                 var selectedRoot = path is not null && root is not null ? store.ResolveRoot(path, false, root) : null;
                 if (root is not null && path is not null && selectedRoot is null && !detect)
-                    return "La racine sélectionnée ne contient aucune photographie indexée.";
+                    return run.End("Périmètre vide", "La racine sélectionnée ne contient aucune photographie indexée.");
                 IReadOnlyList<RecognitionScopePhoto> selection = root is not null && path is not null && selectedRoot is null
                     ? [] : store.CaptureRecognitionScope(path, scope == RecognitionScope.RecursiveFolder, selectedRoot, token);
                 string[] discovery = detect && path is not null
@@ -61,16 +106,17 @@ public sealed partial class CatalogWorkspaceViewModel
                         var indexRoot = path is null ? null : store.ResolveRoot(path, true, root);
                         return await CatalogRecognitionWorkflow.IndexAsync(store, selection, discovery, indexRoot,
                             preferences.Naming == "append", progress, token, treatment == CatalogTreatment.Complete);
-                    }, progress, token);
+                    }, progress, token, run);
             }, token);
-        });
+        }, run);
     }
 
     /// <summary>Runs a single cancellable catalog operation for every window and waits through resource disposal.</summary>
     internal async Task RunCatalogOperationAsync(CatalogStore store,
-        Func<CancellationToken, IProgress<CampaignProgress>, Task<string>> operation)
+        Func<CancellationToken, IProgress<CampaignProgress>, Task<string>> operation, CampaignRun? run = null)
     {
         if (!CanRun || Connection.FaceCatalog?.Store != store) return;
+        run ??= new(store, "Traitement du catalogue", "Catalogue");
         using var request = new CancellationTokenSource();
         Volatile.Write(ref active, request);
         var completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -87,34 +133,41 @@ public sealed partial class CatalogWorkspaceViewModel
         {
             Progress = new("Préparation du traitement…");
             Notify(nameof(Progress));
-            SetStatus(Progress.Text);
+            ReportCampaign(run, Progress.Text, running: true);
             await Task.Run(() =>
             {
                 try { _ = store.ListStorageRoots(limit: 1); }
                 catch (Exception ex) when (CatalogConnectionViewModel.IsConnectionError(ex))
                 { throw new CatalogConnectionException(store.Path, ex, store); }
             }, request.Token);
-            SetStatus(await operation(request.Token, new CampaignReporter(dispatcher)));
+            string message = await operation(request.Token, new CampaignReporter(dispatcher));
+            ReportCampaign(run, message);
         }
         catch (OperationCanceledException) when (request.IsCancellationRequested)
         {
-            SetStatus("Traitement annulé · les écritures déjà validées sont conservées.");
+            ReportCampaign(run, run.End("Annulé", "Traitement annulé · les écritures déjà validées sont conservées."));
         }
-        catch (CatalogConnectionException error) { Connection.ReportUnavailable(error); }
-        catch (Microsoft.Data.Sqlite.SqliteException)
+        catch (CatalogConnectionException error)
         {
+            Connection.ReportUnavailable(error);
+            ReportCampaign(run, run.End("Échec de connexion", error.Message));
+        }
+        catch (Microsoft.Data.Sqlite.SqliteException sqlite)
+        {
+            string diagnostic = $"Erreur SQLite {sqlite.SqliteExtendedErrorCode} · {sqlite.Message}";
             try { await Task.Run(() => CatalogConnectionViewModel.OpenForOperation(store.Path, migrate: false)); }
             catch (CatalogConnectionException error)
             {
                 Connection.ReportUnavailable(new(store.Path, error, store));
+                ReportCampaign(run, run.End("Échec de réouverture", diagnostic + Environment.NewLine + error.Message));
                 return;
             }
-            SetStatus("Écriture ou lecture SQLite interrompue.");
+            ReportCampaign(run, run.End("Échec SQLite", diagnostic));
             throw;
         }
         catch (Exception error)
         {
-            SetStatus(error.Message);
+            ReportCampaign(run, run.End("Échec", $"{error.GetType().Name} · {error.Message}"));
             throw;
         }
         finally

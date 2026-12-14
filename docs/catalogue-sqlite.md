@@ -1110,8 +1110,7 @@ déjà validées sont conservées. Aucune réattribution implicite n’a lieu.
 La dissociation et la réaffectation manuelles mémorisent un rejet
 pour l’ancienne paire visage/personne. Une réaffectation est confirmée
 humainement. Une nouvelle confirmation explicite sur une même identité
-prévaut sur le veto de cette paire pour le lien actif, avec conservation
-du rejet historique. Une fusion qui rapproche des décisions opposées
+lève les veto directs et redirigés de cette destination. Une fusion qui rapproche des décisions opposées
 enregistre leur rencontre avec l’identifiant du lien et la date de
 confirmation concernée. Les rencontres suivent les redirections lors de
 fusions successives. Tant que le conflit subsiste, le lien humain est
@@ -1225,3 +1224,149 @@ catalogue entier, aucune découverte de fichier n’est déclenchée. Le moteur
 de regroupement limite les décisions à la sélection et calcule toujours
 ses références à partir du catalogue entier. Les commandes CLI conservent
 leur périmètre d’origine. [Guide WPF](reconnaissance-wpf.md)
+
+## Cycle de vie et ambiguïtés v11
+
+### Audit de la base R5a
+
+Base examinée `183ab0f9161d57226ed81f5783f8f6b38ff81950`.
+L’index unique partiel de PersonAssociation garantit un seul lien par
+occurrence. Un autre protège le lien à une photo entière par personne.
+Les déclencheurs imposent de retirer le portrait représentatif avant de
+déplacer son lien. PersonMerge redirige les identités absorbées. Le journal
+de CatalogPersonJournal capture les colonnes de Person dans leur ordre
+physique et calcule une empreinte sur le JSON, avec des champs optionnels
+depuis v10. Ajouter une colonne à Person aurait modifié ces empreintes.
+La migration additive ne change ni ces colonnes ni les anciens instantanés.
+
+CatalogRecognitionPhoto et CatalogSimilarity rattachent une représentation
+au fournisseur, à la version de traitement, au contenu et à l’orientation.
+CatalogGrouping vérifie les références, les ancrages, les rejets redirigés
+et l’époque d’écriture. Les liens fragiles ne deviennent pas des références.
+GroupingAmbiguity contient déjà les identifiants des comparaisons et la
+marge. GroupingRejection conserve les veto humains indépendamment du modèle.
+ApplicablePersonAssociation, les confirmations et les noms principaux
+déterminent le contexte nominatif. FTS5 est dérivé des liens applicables.
+WritePeople notifie uniquement après validation de la transaction.
+
+### Migration 011 et compatibilité
+
+La table indépendante `PersonLifecycle` ne contient que les inconnues, avec
+`PersonId` comme clé UUID_BLOB et `ChangedUtc` pour dater le classement.
+Son absence de ligne signifie que la personne est visible si elle n’est pas
+absorbée. Le nom, le statut ignoré d’un visage et ce classement sont
+indépendants. Les personnes inconnues gardent leurs associations, participent
+à la reconnaissance et peuvent être réactivées. La fusion vérifie explicitement
+les deux classements observés et conserve celui de la destination. L’annulation
+compatible retrouve le classement de la source. Une modification ultérieure
+de la destination invalide l’empreinte de fusion.
+
+La migration laisse intacts Person et les instantanés v9/v10. La première
+v11 expérimentale avec colonne State est refusée avant toute écriture.
+Conserver ce fichier. Ouvrir une copie de la sauvegarde v10 avec le nouveau
+binaire pour migrer. Cette copie ne contient pas les éditions ultérieures de
+la v11 expérimentale. Le binaire précédent permet de les consulter sur une
+copie séparée. Il n’existe pas de conversion automatique entre ces deux v11.
+
+### Suppression physique définitive
+
+La prévisualisation compte les liens, les photographies distinctes, les
+confirmations humaines et les sources absorbées. La transaction revalide
+l’identité du catalogue, le profil, le classement, les relations et
+l’ensemble récursif des sources avant toute écriture. Une source absorbée
+portant encore un lien actif signale une incohérence et bloque la suppression.
+La suppression de C après A → B → C retire les trois personnes.
+
+| Dépendance | Traitement dans la transaction |
+|---|---|
+| PersonOperation et PersonMerge | Les clés étrangères RESTRICT imposent le retrait préalable des opérations et redirections de la famille. Les instantanés sont lus avec leurs types historiques. Les UUID binaires de personnes, noms, associations, redirections, veto et propriétaires de preuves, les références JSON internes et les identifiants hexadécimaux des conflits sont contrôlés. Les opérations dépendantes, même annulées, sont retirées. Les opérations indépendantes conservent leurs empreintes. |
+| PersonAssociation | Le représentant est effacé avant les liens pour respecter les déclencheurs. Tous les liens de la famille disparaissent, y compris les présences globales et historiques. La clé vers Person est restrictive. |
+| PersonName et PersonLifecycle | Suppression en cascade avec Person, qui porte aussi les notes et les dates personnelles. |
+| GroupingRejection | Retrait des seules paires de la famille, y compris celles des sources absorbées. |
+| AutomaticAssociationDecision | Retrait des décisions des liens supprimés et de celles dont la clé OriginalPersonId vise la famille. Une réaffectation humaine à une autre personne reste confirmée. |
+| GroupingAmbiguity et références JSON | Retrait des références aux personnes supprimées, conservation des scores restants et classement historique de la preuve concernée. Aucune promotion de l’autre candidat. |
+| Recherche et concurrence | Reconstruction FTS5 des photographies touchées. Le contexte nominatif est dérivé des confirmations applicables restantes. Les déclencheurs et l’incrément explicite de GroupingEpoch interdisent la publication d’un lot antérieur. Les notifications suivent le commit. |
+
+La perte d’un candidat ayant contribué à la marge peut aussi rendre fragile
+la justification d’une autre association. Le moteur parcourt les dépendances
+inverses, interrompt la propagation aux confirmations humaines et marque
+les preuves touchées `Invalidated`. Les liens automatiques conservés passent
+à « À réexaminer » et ne fournissent plus de références. Les scores conservés
+restent historiques. Aucun score n’est reconstruit.
+
+Une erreur ou une annulation avant validation annule toutes les écritures.
+Les photos, détections, occurrences, portraits SQLite, embeddings, originaux
+et XMP restent intacts. Les visages libérés admissibles peuvent former de
+nouvelles identités. L’application ne propose ni corbeille ni annulation de
+suppression. La suppression des lignes ne constitue pas un effacement
+sécurisé des pages SQLite, du WAL ou des sauvegardes externes.
+
+### Décisions humaines et ambiguïtés
+
+Le premier rejet conserve la preuve et sa date, retire sa fraîcheur automatique
+et ouvre un examen manuel. Le dialogue relit les candidatures avant de proposer
+la suivante. La file **Visages ambigus** rassemble les évaluations courantes
+et les examens manuels ayant encore une candidature admissible. La validation
+relit la version de preuve, les personnes, les rejets et la cible dans la
+transaction. Après rejet de toutes les candidatures, le visage libre quitte
+cette file et reste disponible pour une attribution ou un futur regroupement.
+Le retrait d’un veto n’effectue aucune attribution. Une nouvelle évaluation
+peut remplacer la précédente. Les rejets restent indépendants du modèle.
+
+**Associer à une personne** valide en bloc une sélection mixte, transfère
+les liens existants avec rejet des anciennes paires, confirme les liens
+automatiques conservés et crée les liens absents. Une décision positive
+explicite lève pour cette occurrence les veto directs et ceux des sources
+redirigées vers la destination. Les fusions aplatissent les redirections.
+Cette correction conserve les rejets indépendants et rend incompatible une
+annulation de fusion qui contredirait la décision. Même sans changement
+du lien, retirer un veto est une écriture notifiée. Elle ne modifie ni
+l’horodatage du lien ni le texte FTS. Répéter sans changement n’écrit rien.
+
+Le compteur de candidatures porte sur la dernière preuve conservée par
+occurrence, y compris après attribution. Les références exactes et le
+portrait courant sont distincts. Les preuves anciennes sans cosinus restent
+lisibles sans réécriture. La lecture utilise le dernier état technique
+catalogué. La campagne contrôle la validité récursive et la politique
+courante. Voir le [protocole Windows](validation-identites.md#protocole-windows-r5a-bis).
+
+### Provenance et examen manuel après suppression
+
+Lorsqu’un lien automatique a ensuite été attribué humainement à une autre
+personne, supprimer son propriétaire d’origine peut retirer la ligne
+`AutomaticAssociationDecision` désignant cette origine. L’identifiant du
+lien humain, la confirmation et les veto indépendants restent intacts.
+Le portrait reste blanc et le lien peut fournir une référence humaine
+si sa représentation est exploitable. Aucune copie de la provenance
+supprimée n’est ajoutée.
+
+`Invalidated` signale la perte d’une dépendance. Pour une ambiguïté,
+`Retired` exclut la fraîcheur automatique et `CandidatesRemoved` indique
+que des références de candidats ont été retirées directement. Ce dernier
+marqueur facultatif ne contient aucun identifiant. Une ancienne preuve
+déjà élaguée sans ce marqueur ne permet pas toujours de distinguer la
+cause précise. Les valeurs d’origine restent historiques. Le nettoyage
+préserve `ManualReview` si l’examen avait commencé. La file et la
+transaction de confirmation exigent toujours une cible libre admissible
+et une candidature active non rejetée. La suppression ne valide aucun
+candidat. Une correction de veto depuis une candidature vérifie aussi
+la destination effective de la redirection au moment de l’écriture.
+Aucune migration supplémentaire et aucune conversion de la v11
+expérimentale ne sont effectuées.
+
+### Rejeu des anciennes comparaisons
+
+Une ambiguïté v10 reste consultable après migration. L’écriture compare
+la décision complète et sa forme historique exacte dépourvue des champs
+optionnels de présentation. Un rejeu identique conserve la date et les
+paramètres historiques. Il n’enrichit pas les rangs, scores, rôles ou motifs
+absents. Le dialogue indique les scores indisponibles. L’échelle des couleurs
+n’entraîne aucune écriture. Aucun score n’est reconstitué depuis un vecteur
+plus récent.
+
+Le candidat, l’ancrage, la référence, les versions techniques, la génération,
+la marge, la politique et le fournisseur restent discriminants. Les marqueurs
+d’invalidation, de retrait et d’examen manuel empêchent de confondre une
+ancienne preuve avec une nouvelle décision automatique valide. Le test
+CheckLegacyCampaign contrôle ces écarts indépendamment puis vérifie
+l’absence de publication au rejeu suivant.

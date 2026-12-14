@@ -43,6 +43,7 @@ public sealed partial class CatalogWorkspaceViewModel : ViewModel, IDisposable
     public Command ChooseRoot { get; }
     public Command ResetRoot { get; }
     public Command Cancel { get; }
+    public Command CopyReport { get; }
 
     /// <summary>Connects catalog commands to the current directory and validated path location.</summary>
     public CatalogWorkspaceViewModel(ICatalogLocation location, DirectorySession directory,
@@ -54,6 +55,8 @@ public sealed partial class CatalogWorkspaceViewModel : ViewModel, IDisposable
         Create = new(() => ChooseAsync(create: true), () => CanRun, errors);
         Index = new(() => IndexAsync(), CanIndex, errors);
         IndexPeople = new(() => IndexAsync(forceFaces: true), CanIndex, errors);
+        CopyReport = new(() => System.Windows.Clipboard.SetText(LastCampaignReport!),
+            () => LastCampaignReport is not null, errors);
         Cancel = new(() => active?.Cancel(), () => active is { IsCancellationRequested: false });
         ChooseRoot = new(ChoosePermanentRoot, () => active is null, errors);
         ResetRoot = new(() => SetPermanentRoot(null), () => active is null && PermanentRoot is not null);
@@ -76,6 +79,16 @@ public sealed partial class CatalogWorkspaceViewModel : ViewModel, IDisposable
     private void OnConnectionChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs args)
     {
         if (args.PropertyName != nameof(Connection.Status)) return;
+        // Preserve the last failure on disconnection. Only a new connected workspace supersedes it.
+        if (Connection.IsConnected && active is null &&
+            Connection.FaceCatalog?.Store != reportStore)
+        {
+            LastCampaignReport = null;
+            reportStore = null;
+            CopyReport.Refresh();
+            SetBlockers([]);
+            Notify(nameof(LastCampaignReport));
+        }
         indexStatus = null;
         Notify(nameof(Status));
         Refresh();
@@ -115,6 +128,7 @@ public sealed partial class CatalogWorkspaceViewModel : ViewModel, IDisposable
         var detect = forceFaces || Connection.IndexFaces;
         bool append = Connection.Settings.Current.Naming == "append";
         string label = forceFaces ? "Indexation des personnes" : "Catalogue";
+        var run = new CampaignRun(store, label, recurse ? "Dossier et sous-dossiers" : "Dossier courant", current.Path);
         await RunCatalogOperationAsync(store, async (token, progress) =>
         {
             var result = await Task.Run(async () =>
@@ -127,8 +141,9 @@ public sealed partial class CatalogWorkspaceViewModel : ViewModel, IDisposable
                 return await indexer.RunAsync(files, token, message => System.Diagnostics.Trace.TraceWarning(message),
                     (done, total) => progress.Report(new(label, done, total)));
             }, token);
+            if (result.Errors > 0) run.Outcome = "Terminé avec erreurs";
             return $"{label} · {result.Created} ajoutées, {result.Updated} actualisées, {result.Errors} erreurs";
-        });
+        }, run);
     }
 
     /// <summary>Checks whether the current directory can be indexed.</summary>

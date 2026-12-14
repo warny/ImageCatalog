@@ -725,7 +725,7 @@ accompagnent le [script SQL versionné](ImageCatalog.Index/Migrations/001.sql).
 La création explicite réserve un nouveau fichier et installe le schéma initial
 dans une transaction. La base contient une seule ligne `CatalogInfo` avec
 `CatalogId` permanent. `application_id` identifie ImageCatalog et `user_version` correspond à la
-version enregistrée dans `CatalogInfo`. Le schéma courant est la version 10.
+version enregistrée dans `CatalogInfo`. Le schéma courant est la version 11.
 La [migration 002](ImageCatalog.Index/Migrations/002.sql) ajoute la révision
 relationnelle, l’état technique et la dépendance au compagnon. La
 [migration 003](ImageCatalog.Index/Migrations/003.sql) ajoute l’empreinte du
@@ -757,7 +757,7 @@ concordance des versions avant toute migration, puis vérifie la structure cible
 et l’intégrité dans la transaction avant de la valider. Les contrôles incluent
 `quick_check` et les clés étrangères.
 
-L’extension officielle est `.imc` et le contenu est SQLite v10. WPF
+L’extension officielle est `.imc` et le contenu est SQLite v11. WPF
 complète l’extension dans le dialogue de création. Le CLI la complète pour
 une nouvelle destination de création, de sauvegarde ou de restauration.
 L’ouverture accepte aussi `.sqlite`, `.sqlite3` et `.db`, sans tenir compte
@@ -1628,3 +1628,95 @@ sont sauvegardées en série. Un nouvel enregistrement réussi de la galerie
 retire son seul diagnostic. Les tests portables contrôlent la concurrence,
 les badges et la résolution utile. Les tests Windows ajoutent le clavier,
 le zoom et la sélection de deux portraits hors ligne après actualisation.
+
+## Gestion des identités et des candidatures R5a bis
+
+En v11, PersonLifecycle ne mémorise que les personnes classées inconnues.
+Elles restent utilisables par la reconnaissance. La fusion vérifie le
+classement des deux personnes et conserve celui de la destination.
+La première v11 expérimentale est refusée sans modification. Conserver
+ce catalogue et repartir d’une copie de la sauvegarde v10 pour migrer.
+
+La suppression est physique et irréversible. Après confirmation, DeletePerson
+revalide la prévisualisation, parcourt les sources absorbées, nettoie les
+journaux et les preuves dépendantes, libère les liens, supprime les identités
+et actualise FTS5 dans une transaction. Une campagne antérieure ne peut pas
+publier son ancien résultat. Les dépendances nominatives suivent les liens
+restants. Les données photographiques et embeddings sont préservés.
+[Audit et règles de nettoyage](docs/catalogue-sqlite.md#suppression-physique-définitive)
+
+Un rejet rend la preuve historique. L’examen manuel se poursuit dans le
+même dialogue et la même file tant qu’une candidature reste disponible.
+La confirmation explicite lève les veto directs et redirigés de la seule
+destination. Une correction isolée est notifiée sans réindexation FTS.
+Les décisions automatiques R4b et leurs seuils restent inchangés.
+
+Le blanc désigne une décision humaine et le gris bleuté une échelle
+indisponible. Le rouge signale aussi les preuves à réexaminer. Pour les
+liens fragiles, la plus faible similarité entre meilleur score et ancrage
+est interpolée entre rouge, jaune et jaune-vert selon les seuils historiques.
+Le vert est réservé aux liens solides documentés. Les libellés, le cadrage
+et la sélection restent indépendants. Les tests couvrent les bornes, les
+données incomplètes, les rejets, la concurrence, les journaux historiques,
+les dépendances indirectes et le rollback d’une suppression.
+[Échelle et contrôles Windows](docs/validation-identites.md#lecture-des-portraits-associés)
+
+## Regroupement et actions contextuelles de Personnes (R5a bis)
+
+Le regroupement réutilise les preuves v10 dont la sérialisation ancienne
+correspond exactement à la décision courante. L’absence de champs
+d’affichage ne déclenche plus de publication isolée. Les critères de
+reconnaissance et la transaction par photographie restent inchangés.
+Le rapport conserve les compteurs du périmètre et les références globales
+observées dans le même instantané. Le panneau dépliable **Dernier compte
+rendu du catalogue** permet de copier le résultat. La fin de campagne
+relit aussi les projections sans écriture. Voir la [comparaison entre
+révisions et le diagnostic Windows](docs/reconnaissance-wpf.md#diagnostiquer-un-regroupement-sans-résultat).
+
+La suppression physique peut effacer la provenance automatique initiale
+d’un lien transféré humainement. La confirmation, l’identifiant du lien,
+le fond blanc et son admissibilité comme référence humaine sont préservés.
+La perte d’une dépendance invalide la preuve, sans abandonner un examen
+manuel encore possible. Les marges affichées restent celles de la comparaison
+initiale. [Détails du nettoyage](docs/catalogue-sqlite.md#provenance-et-examen-manuel-après-suppression).
+
+Le dernier espace manipulé détermine les outils contextuels du ruban.
+Le registre de la fenêtre fournit les commandes aux menus détachés de
+l’arbre WPF. La sélection, la génération du menu et la disponibilité du
+catalogue sont contrôlées avant exécution sur le Dispatcher. Les écritures
+conservent leurs observations transactionnelles. La galerie résout la
+tuile au moment du clic. Les cadres vérifiés désignent l’UUID exact de
+l’occurrence. Le dialogue de comparaison partage ses commandes entre
+boutons et menus. [Actions, sélections et vérifications Windows](docs/validation-identites.md#actions-contextuelles-et-examen-après-suppression).
+
+Les tests couvrent notamment le rejeu migré, la disparition des deux rangs
+de candidature, une dépendance indirecte, la correction d’un veto suivie
+d’une fusion et d’une suppression, les sélections mixtes et les six couples
+traitement/périmètre du regroupement et de la reconnaissance complète.
+La compilation native sous Linux ne valide pas les entrées Windows.
+
+## Stabilisation des menus et du diagnostic R5a bis
+
+Une actualisation de disponibilité conserve le menu si le catalogue,
+la navigation et les identifiants de sa surface restent valides. Une
+nouvelle intention supplante la précédente pendant la lecture de la personne.
+Les commandes recontrôlent le contexte puis les transactions vérifient les
+observations. Les liens de la fiche photo se modifient sans dépendre de la
+page des régions. Seule la consultation visuelle demande le chargement de
+l’occurrence exacte. [Cycle de vie et associations historiques](docs/validation-identites.md#durée-de-validité-dun-menu).
+
+Le dernier compte rendu appartient à une tentative en mémoire. Les sorties
+anticipées, annulations, erreurs et échecs de réouverture conservent le
+contexte initial et les transactions validées sur l’instance. Les notifications
+tardives sont ignorées. La fenêtre principale permet de copier le rapport
+après une déconnexion. Les références du catalogue entier et les occurrences
+du périmètre sont distinguées. Un volet séparé expose les personnes qui ont
+effectivement bloqué au moins une création après application des rejets.
+Il ne change ni les seuils ni le choix des ancrages.
+[Compteurs et protocole Windows](docs/reconnaissance-wpf.md#dernière-tentative-et-décisions-différées).
+
+Les tests couvrent les dépendances des preuves v10, les liens historiques
+absents de la projection, les décisions différées et les états de campagne.
+Les contrôles natifs des ouvertures concurrentes, menus et pertes de connexion
+nécessitent Windows. Le [rejeu historique](docs/catalogue-sqlite.md#rejeu-des-anciennes-comparaisons)
+conserve les scores absents sans enrichissement artificiel.

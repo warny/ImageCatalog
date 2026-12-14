@@ -42,13 +42,29 @@ public sealed record PersonGroupingPolicy(string ProviderIdentity, double Admiss
     }
 }
 
+/// <summary>Describes a person who actually prevented at least one new identity in this campaign.</summary>
+public sealed record GroupingBlocker(Guid PersonId, string? Name, bool Unknown, int Current, int Usable,
+    int References, string Reason);
+
 /// <summary>Reports durable campaign outcomes without exposing face representations.</summary>
 public sealed record PersonGroupingReport(PersonGroupingPolicy Policy, int Created, int Associated, int Fragile,
     int Ambiguous, int Protected, int Unchanged, int Review, int Unavailable, int Conflicts, int Invalidated,
     long Transactions, double SnapshotMilliseconds, double DecisionMilliseconds, double PublicationMilliseconds,
     bool Cancelled = false, int HumanConflicts = 0, int PeopleWithoutReferences = 0, int Deferred = 0,
     double ReferenceValidationMilliseconds = 0, int PeopleWithoutCurrentOccurrences = 0,
-    int PeopleWithoutValidEmbeddings = 0, int PeopleWithoutAdmissibleAnchors = 0);
+    int PeopleWithoutValidEmbeddings = 0, int PeopleWithoutAdmissibleAnchors = 0)
+{
+    public long CurrentOccurrences { get; init; }
+    public int UsableRepresentations { get; init; }
+    public int AdmissibleReferences { get; init; }
+    public int AnchoredPeople { get; init; }
+    public int HumanReferences { get; init; }
+    public int FounderReferences { get; init; }
+    public int SolidReferences { get; init; }
+    public int InvalidatedProofs { get; init; }
+    [JsonIgnore]
+    public IReadOnlyList<GroupingBlocker> Blockers { get; init; } = [];
+}
 
 
 /// <summary>Immutable grouping counters reported at photograph boundaries.</summary>

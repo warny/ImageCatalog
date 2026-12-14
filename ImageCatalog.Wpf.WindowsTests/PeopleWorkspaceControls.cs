@@ -91,6 +91,18 @@ internal static partial class Program
                 var faces = (FacePortraitGallery)window.FindName("Faces");
                 var rows = (ListBox)faces.FindName("Rows");
                 await WaitAsync(() => people.Items.Count == 2);
+                var state = (ComboBox)window.FindName("StateFilter");
+                Check(state.Items.Count == 3 && state.SelectedIndex == 0, "Directory visibility is independent of name availability.");
+                state.SelectedIndex = 1;
+                await WaitAsync(() => people.Items.Count == 0);
+                await Task.Run(() => store.ChangePersonState(store.ReviewPersonState(jeanne), PersonState.Unknown));
+                await WaitAsync(() => people.Items.Count == 1 && ((PersonRow)people.Items[0]).Summary.PersonId == jeanne);
+                state.SelectedIndex = 2;
+                await WaitAsync(() => people.Items.Count == 2);
+                await Task.Run(() => store.ChangePersonState(store.ReviewPersonState(jeanne), PersonState.Active));
+                await WaitAsync(() => people.Items.OfType<PersonRow>().All(row => row.Summary.State == PersonState.Active) && people.Items.Count == 2);
+                state.SelectedIndex = 0;
+                await WaitAsync(() => people.Items.Count == 2);
                 var pendingRibbon = (RibbonView)window.FindName("Actions");
                 var pendingEdit = pendingRibbon.VisibleTabs[1].Groups.SelectMany(group => group.Items)
                     .Single(item => item.CommandId == "people.identity");
@@ -120,6 +132,62 @@ internal static partial class Program
                         !string.IsNullOrWhiteSpace(item.Description) && item.Description != item.Label &&
                         !System.Windows.Media.Geometry.Parse(item.IconPath).IsEmpty()),
                     "Every ribbon command has a distinct ID, meaningful help and a valid vector icon.");
+                Check(new[] { "unknown", "visible", "delete", "review", "candidates", "attach", "veto" }
+                    .All(id => commands.Any(item => item.CommandId == "people." + id)) &&
+                    !commands.Any(item => item.CommandId is "people.reassign" or "people.undelete"),
+                    "Lifecycle and review commands are available and face assignment has a single entry point.");
+                var delete = commands.Single(item => item.CommandId == "people.delete");
+                Check(pendingRibbon.VisibleTabs.Last().Groups.SelectMany(g => g.Items).Contains(delete),
+                    "The person tools reuse the permanent deletion command.");
+                if (!background)
+                {
+                    window.Activate();
+                    await WaitAsync(() => window.IsActive && people.ItemContainerGenerator.ContainerFromIndex(1) is ListBoxItem { IsVisible: true });
+                    var target = (ListBoxItem)people.ItemContainerGenerator.ContainerFromIndex(1);
+                    var expectedPerson = ((PersonRow)target.Content).Summary.PersonId;
+                    NativeInput.RightClick(window, target);
+                    await WaitAsync(() => window.ActiveMenu?.IsOpen == true);
+                    Check(((PersonRow)people.SelectedItem).Summary.PersonId == expectedPerson &&
+                        window.ActiveMenu!.Items.OfType<MenuItem>().Last() is { Tag: "people.delete", IsEnabled: true },
+                        "Right-click changes the actual person before offering permanent deletion.");
+                    window.ActiveMenu!.IsOpen = false;
+                    for (int attempt = 0; attempt < 2; attempt++)
+                    {
+                        await WaitAsync(() => window.ActiveMenu is null && window.IsActive);
+                        people.UpdateLayout();
+                        var selectedRow = (ListBoxItem)people.ItemContainerGenerator.ContainerFromIndex(people.SelectedIndex);
+                        selectedRow.Focus();
+                        await WaitAsync(() => selectedRow.IsKeyboardFocused);
+                        if (attempt == 0) NativeInput.Press(window, selectedRow, Key.Apps);
+                        else NativeInput.ShiftF10(window, selectedRow);
+                        await WaitAsync(() => window.ActiveMenu?.IsOpen == true);
+                        var popup = window.ActiveMenu!;
+                        var firstAction = popup.Items.OfType<MenuItem>().First();
+                        await WaitAsync(() => firstAction.IsVisible);
+                        firstAction.Focus();
+                        await WaitAsync(() => firstAction.IsKeyboardFocused);
+                        window.RefreshMenu();
+                        NativeInput.Press(window, firstAction, Key.Down);
+                        await WaitAsync(() => popup.IsKeyboardFocusWithin && !firstAction.IsKeyboardFocused);
+                        Check(popup.IsOpen && ((PersonRow)people.SelectedItem).Summary.PersonId == expectedPerson,
+                            "Keyboard navigation inside the menu preserves the actual identity.");
+                        popup.IsOpen = false;
+                    }
+                }
+                people.UpdateLayout();
+                var firstRow = (ListBoxItem)people.ItemContainerGenerator.ContainerFromIndex(0);
+                var otherRow = (ListBoxItem)people.ItemContainerGenerator.ContainerFromIndex(1);
+                var previous = window.OpenMenuAsync(people, (ListBoxItem)people.ItemContainerGenerator.ContainerFromIndex(1 - people.SelectedIndex), false);
+                var latest = window.OpenMenuAsync(people, people.SelectedIndex == 1 ? firstRow : otherRow, true);
+                await Task.WhenAll(previous, latest);
+                var observedMenu = window.ActiveMenu!;
+                window.RefreshMenu();
+                Check(observedMenu.IsOpen && window.ActiveMenu == observedMenu,
+                    "The last menu survives a command refresh after overlapping requests.");
+                var staleDelete = observedMenu.Items.OfType<MenuItem>().Last().Command;
+                people.SelectedIndex = 1 - people.SelectedIndex;
+                Check(!observedMenu.IsOpen && !staleDelete.CanExecute(null), "A stale menu cannot target the next person.");
+                await WaitAsync(() => pendingEdit.Command.CanExecute(null));
                 var treatments = commands.Where(item => item.CommandId is "catalog.index-people" or "people.embeddings"
                     or "people.group" or "people.recognize").ToArray();
                 var scope = (ComboBox)window.FindName("ScopePicker");
@@ -133,6 +201,22 @@ internal static partial class Program
                     "The native settings expose the model path and all numeric thresholds.");
                 settingsWindow.Close();
                 scope.SelectedIndex = 2;
+                var connected = catalog.Connection.FaceCatalog!.Store;
+                await catalog.RunCatalogOperationAsync(connected, (_, _) => Task.FromResult("Succès initial"));
+                IProgress<CampaignProgress>? delayed = null;
+                try
+                {
+                    await catalog.RunCatalogOperationAsync(connected, (_, updates) =>
+                    {
+                        delayed = updates;
+                        throw new InvalidOperationException("Échec contrôlé");
+                    });
+                }
+                catch (InvalidOperationException failure) when (failure.Message == "Échec contrôlé") { }
+                delayed!.Report(new("Notification tardive"));
+                await System.Windows.Threading.Dispatcher.Yield(System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+                Check(catalog.LastCampaignReport!.Contains("Échec contrôlé") && !catalog.LastCampaignReport.Contains("Succès initial") &&
+                    catalog.Status.Contains("Échec contrôlé"), "A failed attempt replaces success and ignores queued updates.");
                 var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
                 var operation = catalog.RunCatalogOperationAsync(catalog.Connection.FaceCatalog!.Store, async (token, progress) =>
                 {
@@ -140,15 +224,17 @@ internal static partial class Program
                     entered.SetResult();
                     await Task.Delay(Timeout.Infinite, token);
                     return "Terminé";
-                });
+                }, new CampaignRun(connected, "Test", "Dossier initial"));
                 await entered.Task;
                 await WaitAsync(() => catalog.Progress is { Done: 2, Total: 4 });
-                Check(treatments.All(item => !item.Command.CanExecute(null)) && !scope.IsEnabled &&
+                Check(!delete.Command.CanExecute(null) && treatments.All(item => !item.Command.CanExecute(null)) && !scope.IsEnabled &&
                     !catalog.Open.CanExecute(null) && catalog.Cancel.CanExecute(null), "A campaign disables competing commands and leaves Stop enabled.");
                 window.Close();
                 Check(catalog.IsIndexing, "Closing People leaves the campaign owned by the shared workspace.");
                 await catalog.Cancel.ExecuteAsync();
                 await operation;
+                Check(catalog.LastCampaignReport!.Contains("Dossier initial") && catalog.LastCampaignReport.Contains("Annulé"),
+                    "Cancellation retains the original scope even after window closure.");
                 Check(!catalog.IsIndexing && catalog.Status.Contains("annulé"), "Stop waits for the operation to unwind after the People window closes.");
                 window = new PeopleWindow(catalog, catalog.Connection.FaceCatalog!.Store, new FaceDetectionCache(),
                     new FaceDetectionRestoreService("test-model"), errors) { ShowActivated = !background };
@@ -215,9 +301,30 @@ internal static partial class Program
                     await WaitAsync(() => reopenedFaces.SelectedFace?.Summary.FaceOccurrenceId != firstId);
                 }
                 cell.RaiseEvent(new System.Windows.RoutedEventArgs(Button.ClickEvent));
+                if (!background)
+                {
+                    cell.Focus();
+                    NativeInput.Move(window, cell);
+                    await WaitAsync(() => cell.IsMouseOver && cell.IsKeyboardFocused);
+                }
+                Check(cell.BorderThickness.Left == 3 && cell.BorderBrush is System.Windows.Media.SolidColorBrush outline &&
+                    outline.Color == System.Windows.Media.Color.FromRgb(29, 77, 128),
+                    "The selection outline wins over focus and hover.");
+                Check(Controls<DockPanel>(cell).Any(panel => panel.Background is System.Windows.Media.SolidColorBrush brush &&
+                    brush.Color == System.Windows.Media.Colors.White), "A selected human portrait retains its white decision background.");
                 var reopenedPresentation = (ComboBox)reopenedFaces.FindName("Presentation");
-                reopenedPresentation.SelectedIndex = 1;
-                reopenedPresentation.SelectedIndex = 2;
+                for (int mode = 0; mode < 3; mode++)
+                {
+                    reopenedPresentation.SelectedIndex = mode;
+                    reopenedFaces.UpdateLayout();
+                    var tile = Controls<Button>(reopenedFaces).First(b =>
+                        System.Windows.Automation.AutomationProperties.GetName(b) == accessibleName);
+                    await window.OpenMenuAsync(reopenedFaces, tile, true);
+                    Check(window.ActiveMenu!.Items.OfType<MenuItem>().Count(item => item.Tag is "people.attach") == 1,
+                        "Every presentation exposes exactly one assignment command.");
+                    window.ActiveMenu.IsOpen = false;
+                    cell = tile;
+                }
                 Check(reopenedFaces.SelectedFace?.Summary.FaceOccurrenceId == second.FaceOccurrenceId,
                     "Changing presentation twice preserves the exact selected occurrence.");
                 cell.RaiseEvent(new System.Windows.Input.MouseButtonEventArgs(System.Windows.Input.Mouse.PrimaryDevice, 0,
@@ -227,6 +334,33 @@ internal static partial class Program
                 Check(viewerFaces.Items.Count == 2, "Opening a gallery cell selects its precise region among multiple faces on the photo.");
                 var viewer = (PersonPhotoViewer)window.FindName("AssociationPreview");
                 await WaitAsync(() => Controls<Canvas>(viewer).Any(canvas => canvas.Children.OfType<Button>().Count() == 2));
+                var region = Controls<Button>(viewer).First(b => b.Tag is Guid id && id == second.FaceOccurrenceId);
+                await window.OpenMenuAsync(viewer, region, true);
+                Check(window.ActiveMenu!.Items.OfType<MenuItem>().Any(item => item.Tag is "people.attach"),
+                    "A verified region exposes the face actions.");
+                window.ActiveMenu.IsOpen = false;
+                viewerFaces.SelectAll();
+                var rowContainer = (ListBoxItem)viewerFaces.ItemContainerGenerator.ContainerFromIndex(0);
+                await window.OpenMenuAsync(viewerFaces, rowContainer, false);
+                Check(viewerFaces.SelectedItems.Count == 2 && !window.ActiveMenu!.Items.OfType<MenuItem>()
+                    .Single(item => item.Tag is "people.review").IsEnabled, "Context retains multiple selection.");
+                window.ActiveMenu!.IsOpen = false;
+                viewerFaces.SelectedItem = null;
+                viewerFaces.UnselectAll();
+                viewerFaces.SelectedItem = viewerFaces.Items.OfType<FaceRow>().Single(r => r.Summary.FaceOccurrenceId == second.FaceOccurrenceId);
+                var links = (ListBox)window.FindName("PhotoAssociations");
+                links.UpdateLayout();
+                var linkRow = (ListBoxItem)links.ItemContainerGenerator.ContainerFromIndex(0);
+                var projected = viewerFaces.ItemsSource;
+                viewerFaces.ItemsSource = null;
+                await window.OpenMenuAsync(links, linkRow, true);
+                Check(window.ActiveMenu!.Items.OfType<MenuItem>().Count(item => item.IsEnabled &&
+                    item.Tag is "link.focus" or "link.identity" or "people.photo-reassign" or "people.photo-dissociate") == 4,
+                    "An observed link retains all relational commands and exact navigation outside the face page.");
+                links.SelectAll();
+                Check(window.ActiveMenu is null, "A real change in association selection retires the menu.");
+                viewerFaces.ItemsSource = projected;
+                viewerFaces.SelectedItem = viewerFaces.Items.OfType<FaceRow>().Single(r => r.Summary.FaceOccurrenceId == second.FaceOccurrenceId);
                 var pixels = Controls<Canvas>(viewer).Single(canvas => canvas.Children.OfType<Image>().Any()).Children.OfType<Image>().Single();
                 var preview = pixels.Source;
                 Controls<Slider>(viewer).Single().Value = 3;
@@ -260,6 +394,24 @@ internal static partial class Program
                 Check(errors.Last is null, "The people window loads a catalog without binding or operation errors.");
             }
             finally { window.Close(); await settings.SavePeopleGalleryAsync(); }
+            var connectionStore = catalog.Connection.FaceCatalog!.Store;
+            await catalog.RunCatalogOperationAsync(connectionStore, (_, _) => Task.FromResult("Succès précédent"));
+            await catalog.RunCatalogOperationAsync(connectionStore, (_, _) =>
+                throw new CatalogConnectionException(connectionStore.Path, new IOException("Perte contrôlée"), connectionStore));
+            Check(!catalog.Connection.IsConnected && catalog.CopyReport.CanExecute(null) &&
+                catalog.LastCampaignReport!.Contains("Perte contrôlée") && !catalog.LastCampaignReport.Contains("Succès précédent"),
+                "Disconnecting leaves a copyable diagnostic for this attempt.");
+            await catalog.Connection.SelectAsync(store.Path, false);
+            var reopened = catalog.Connection.FaceCatalog!.Store;
+            await catalog.RunRecognitionAsync(reopened, CatalogTreatment.Group, RecognitionScope.Catalog, _ => null);
+            Check(catalog.LastCampaignReport!.Contains("Aucun fournisseur"), "Missing providers terminate with an explicit report.");
+            await catalog.RunCatalogOperationAsync(reopened, (_, _) =>
+            {
+                File.Move(reopened.Path, reopened.Path + ".offline");
+                throw new Microsoft.Data.Sqlite.SqliteException("Incident contrôlé", 10);
+            });
+            Check(!catalog.Connection.IsConnected && catalog.LastCampaignReport!.Contains("Échec de réouverture") &&
+                catalog.LastCampaignReport.Contains("Incident contrôlé"), "A failed reopen retains both diagnostics.");
         }
         finally { folder.Delete(recursive: true); }
     }
