@@ -19,6 +19,45 @@ public sealed record CampaignProgress(string Text, int Done = 0, int? Total = nu
     public int Maximum => Math.Max(1, Total ?? 1);
 }
 
+/// <summary>Captures one operation independently of later UI selection and queued progress.</summary>
+internal sealed class CampaignRun(CatalogStore store, string treatment, string scope, string? folder = null)
+{
+    private readonly DateTimeOffset start = DateTimeOffset.Now;
+    private readonly long clock = Stopwatch.GetTimestamp();
+    private readonly long writes = store.WriteCount;
+    internal string? Provider { get; set; }
+    internal PersonGroupingPolicy? Policy { get; set; }
+    internal string? Outcome { get; set; }
+    internal CatalogStore Store => store;
+    internal long Writes => store.WriteCount - writes;
+
+    /// <summary>Records a non-exceptional terminal condition at the stage that detected it.</summary>
+    internal string End(string outcome, string message)
+    {
+        Outcome = outcome;
+        return message;
+    }
+
+    /// <summary>Formats the captured context without vectors or original pixels.</summary>
+    internal string Describe(string message, bool running = false)
+    {
+        var count = Writes;
+        string state = running ? "En cours" : Outcome ?? (count == 0 ? "Terminé sans écriture" : "Terminé");
+        List<string> lines = [$"{treatment} · {state}", $"Catalogue {store.CatalogId} · {store.Path}",
+            $"Périmètre · {scope} {folder}", $"Début {start:yyyy-MM-dd HH:mm:ss zzz}"];
+        if (!running)
+        {
+            lines.Add($"Fin {DateTimeOffset.Now:yyyy-MM-dd HH:mm:ss zzz} · durée {Stopwatch.GetElapsedTime(clock).TotalSeconds:F2} s");
+            lines.Add($"Transactions validées sur cette instance pendant la tentative · {count}");
+        }
+        if (Provider is not null) lines.Add($"Fournisseur · {Provider}");
+        if (Policy is { } policy)
+            lines.Add($"Admission {policy.AdmissionThreshold}, référence {policy.ReliableReferenceThreshold}, marge {policy.MinimumCandidateMargin}, création sans référence {policy.AllowNewPeopleWithoutReferences}");
+        lines.Add(message);
+        return string.Join(Environment.NewLine, lines);
+    }
+}
+
 /// <summary>Runs the existing engines in order against one catalog and one captured selection.</summary>
 internal static class CatalogRecognitionWorkflow
 {
@@ -26,14 +65,15 @@ internal static class CatalogRecognitionWorkflow
     internal static async Task<string> RunAsync(CatalogStore store, CatalogTreatment treatment, PersonGroupingPolicy policy,
         IReadOnlyList<RecognitionScopePhoto> selection, IFaceRepresentationProvider? provider,
         Func<Task<(CatalogIndexResult Result, IReadOnlyList<Guid> Added)>> index,
-        IProgress<CampaignProgress> progress, CancellationToken token)
+        IProgress<CampaignProgress> progress, CancellationToken token, CampaignRun? run = null)
     {
+        run ??= new(store, treatment.ToString(), "Sélection");
         await using var ownedProvider = provider;
         if (provider is not null)
         {
             progress.Report(new("Validation du modèle SFace"));
             var status = await provider.InitializeAsync(token).ConfigureAwait(false);
-            if (status != ProviderStatus.Ready) return ProviderMessage(status);
+            if (status != ProviderStatus.Ready) return run.End("Échec du fournisseur", ProviderMessage(status));
         }
 
         string Prefix(int stage) => treatment == CatalogTreatment.Complete ? $"Étape {stage}/3 · " : "";
@@ -47,8 +87,9 @@ internal static class CatalogRecognitionWorkflow
             var (report, added) = await index().ConfigureAwait(false);
             ids = ids.Concat(added).Distinct().ToArray();
             summary.Add($"Détection · {report.Created} ajoutées, {report.Updated} actualisées, {report.Reused} réutilisées, {report.Errors} erreurs");
+            if (report.Errors != 0) run.Outcome = "Terminé avec erreurs";
             if (report.Errors != 0 && report.Created + report.Updated + report.Reused == 0)
-                return string.Join(" | ", summary) + " · traitement interrompu.";
+                return run.End("Interrompu", string.Join(" | ", summary) + " · traitement interrompu.");
         }
         if (provider is not null)
         {
@@ -60,14 +101,17 @@ internal static class CatalogRecognitionWorkflow
                 value.Examined, value.Total)));
             var result = await new IncrementalRecognition(store, provider).RunAsync(ids, stats, token).ConfigureAwait(false);
             if (result.ProviderStatus != ProviderStatus.Ready)
-                return string.Join(" | ", summary.Append(ProviderMessage(result.ProviderStatus)));
+                return run.End("Interrompu", string.Join(" | ", summary.Append(ProviderMessage(result.ProviderStatus))));
+            if (result.ReadErrors + result.DecodeErrors + result.PreparationErrors + result.InferenceErrors +
+                result.IncompatibleOutputs + result.SourceChanged + result.TooManyOccurrences > 0) run.Outcome = "Terminé avec erreurs";
             summary.Add($"Reconnaissance · {result.Examined} examinées, {result.Reused} réutilisées, {result.Calculated} calculées, {result.Persisted} persistées, " +
                 $"{result.NoDetection} sans détection, {result.PendingContinuity} continuités à vérifier, {result.ReadErrors} erreurs de lecture, " +
                 $"{result.DecodeErrors} de décodage, {result.PreparationErrors} de préparation, {result.InferenceErrors} d’inférence, " +
                 $"{result.IncompatibleOutputs} sorties incompatibles, {result.ProviderErrors} erreurs fournisseur, {result.SourceChanged} sources modifiées, {result.Refused} refus de publication");
             if (result.Refused != 0 || result.ProviderErrors != 0)
-                return string.Join(" | ", summary) + " · reconnaissance partielle, traitement interrompu.";
+                return run.End("Interrompu", string.Join(" | ", summary) + " · reconnaissance partielle, traitement interrompu.");
         }
+        if (ids.Length == 0 && run.Outcome is null) run.Outcome = "Périmètre vide";
         if (treatment is CatalogTreatment.Group or CatalogTreatment.Complete)
         {
             token.ThrowIfCancellationRequested();
@@ -77,6 +121,7 @@ internal static class CatalogRecognitionWorkflow
                 value.Examined, value.Total)));
             var result = store.GroupPeople(policy, ids.ToHashSet(), stats, token);
             token.ThrowIfCancellationRequested();
+            if (result.Conflicts + result.Invalidated > 0) run.Outcome = "Interrompu par un conflit";
             string outcome = ids.Length == 0 ? "Périmètre vide · vérifier le dossier et la racine" :
                 result.CurrentOccurrences == 0 ? "Aucune occurrence courante éligible" :
                 result.UsableRepresentations == 0 ? "Aucune représentation exploitable" :

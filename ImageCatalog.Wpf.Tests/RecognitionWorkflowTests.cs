@@ -51,8 +51,17 @@ internal static partial class Program
             Array.FindIndex(sequence, text => text.StartsWith("Étape 1/3")) < Array.FindIndex(sequence, text => text.StartsWith("Étape 2/3")) &&
             Array.FindIndex(sequence, text => text.StartsWith("Étape 2/3")) < Array.FindIndex(sequence, text => text.StartsWith("Étape 3/3")),
             "The complete workflow runs the three engines in order and releases its provider.");
+        var attempt = new CampaignRun(catalog, "Campagne", "Dossier courant", "dossier initial");
+        Assert(attempt.Describe("Départ", true).Contains("En cours") &&
+            attempt.Describe("Fin").Contains("sans écriture"), "A running attempt and a no-op are distinct.");
         var failure = new WorkflowProvider(ProviderStatus.Missing);
-        string error = await CatalogRecognitionWorkflow.RunAsync(catalog, CatalogTreatment.Complete, policy, [], failure, Index, progress, default);
+        string error = await CatalogRecognitionWorkflow.RunAsync(catalog, CatalogTreatment.Complete, policy, [], failure, Index, progress, default, attempt);
+        string report = attempt.Describe(error);
+        Assert(report.Contains("Échec du fournisseur") && report.Contains("dossier initial") &&
+            report.Contains(catalog.CatalogId.ToString()) && report.Contains("durée"), "Failure retains the original context.");
+        catalog.CreatePerson();
+        Assert(attempt.Writes == 1 && attempt.Describe(attempt.End("Annulé", "Arrêt")).Contains("Annulé"),
+            "Cancellation can report a partial commit.");
         Assert(indexed == 1 && failure.Disposed && error.Contains("introuvable"), "A missing model is reported before indexing.");
         string offline = await CatalogRecognitionWorkflow.RunAsync(catalog, CatalogTreatment.Group, policy, [], null, Index, progress, default);
         Assert(offline.Contains("Périmètre vide") && offline.Contains("0 transactions") && indexed == 1, "Grouping reuses a stored provider offline.");

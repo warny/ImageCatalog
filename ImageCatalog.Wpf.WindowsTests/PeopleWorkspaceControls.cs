@@ -179,6 +179,22 @@ internal static partial class Program
                     "The native settings expose the model path and all numeric thresholds.");
                 settingsWindow.Close();
                 scope.SelectedIndex = 2;
+                var connected = catalog.Connection.FaceCatalog!.Store;
+                await catalog.RunCatalogOperationAsync(connected, (_, _) => Task.FromResult("Succès initial"));
+                IProgress<CampaignProgress>? delayed = null;
+                try
+                {
+                    await catalog.RunCatalogOperationAsync(connected, (_, updates) =>
+                    {
+                        delayed = updates;
+                        throw new InvalidOperationException("Échec contrôlé");
+                    });
+                }
+                catch (InvalidOperationException failure) when (failure.Message == "Échec contrôlé") { }
+                delayed!.Report(new("Notification tardive"));
+                await System.Windows.Threading.Dispatcher.Yield(System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+                Check(catalog.LastCampaignReport!.Contains("Échec contrôlé") && !catalog.LastCampaignReport.Contains("Succès initial") &&
+                    catalog.Status.Contains("Échec contrôlé"), "A failed attempt replaces success and ignores queued updates.");
                 var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
                 var operation = catalog.RunCatalogOperationAsync(catalog.Connection.FaceCatalog!.Store, async (token, progress) =>
                 {
@@ -186,7 +202,7 @@ internal static partial class Program
                     entered.SetResult();
                     await Task.Delay(Timeout.Infinite, token);
                     return "Terminé";
-                });
+                }, new CampaignRun(connected, "Test", "Dossier initial"));
                 await entered.Task;
                 await WaitAsync(() => catalog.Progress is { Done: 2, Total: 4 });
                 Check(!delete.Command.CanExecute(null) && treatments.All(item => !item.Command.CanExecute(null)) && !scope.IsEnabled &&
@@ -195,6 +211,8 @@ internal static partial class Program
                 Check(catalog.IsIndexing, "Closing People leaves the campaign owned by the shared workspace.");
                 await catalog.Cancel.ExecuteAsync();
                 await operation;
+                Check(catalog.LastCampaignReport!.Contains("Dossier initial") && catalog.LastCampaignReport.Contains("Annulé"),
+                    "Cancellation retains the original scope even after window closure.");
                 Check(!catalog.IsIndexing && catalog.Status.Contains("annulé"), "Stop waits for the operation to unwind after the People window closes.");
                 window = new PeopleWindow(catalog, catalog.Connection.FaceCatalog!.Store, new FaceDetectionCache(),
                     new FaceDetectionRestoreService("test-model"), errors) { ShowActivated = !background };
