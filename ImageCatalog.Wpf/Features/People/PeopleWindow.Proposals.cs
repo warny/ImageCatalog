@@ -47,7 +47,9 @@ public partial class PeopleWindow
             panel.Children.Add(buttons);
             var accept = new Button { Content = pair.Correction ? "Associer à la personne 2…" : "Prévisualiser la fusion…", Margin = new Thickness(5) };
             accept.Click += (_, _) => dialog.DialogResult = true;
-            buttons.Children.Add(accept);
+            if (pair.Conflict && !pair.Correction)
+                panel.Children.Add(new TextBlock { Text = "Conflit humain · examinez les rejets dans la fiche avant toute fusion manuelle." });
+            else buttons.Children.Add(accept);
             bool advance = false;
             if (i + 1 < analysis.Suggestions.Count)
             {

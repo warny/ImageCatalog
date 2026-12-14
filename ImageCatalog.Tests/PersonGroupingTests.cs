@@ -123,6 +123,16 @@ internal static class PersonGroupingTests
         CheckReview(work, assert);
         CheckReviewGraph(work, assert);
         CheckReviewMerge(work, assert);
+        var (conflicts, samplesWithVeto) = Seed(work, "conflict-lane", [Angle(0), Angle(0), Angle(.1), Angle(-.5)]);
+        Guid left = conflicts.CreatePersonWithFaces(null, [samplesWithVeto[0], samplesWithVeto[1]]);
+        Guid right = conflicts.CreatePersonWithFaces(null, [samplesWithVeto[2]]);
+        conflicts.CreatePersonWithFaces(null, [samplesWithVeto[3]]);
+        using (var db = Connect(conflicts.Path))
+            Execute(db, $"INSERT INTO GroupingRejection VALUES(X'{samplesWithVeto[0]:N}',X'{right:N}',1)");
+        var lanes = conflicts.FindConsolidations(Policy);
+        assert(lanes.Suggestions.Count == 2 && !lanes.Suggestions[0].Conflict && lanes.Suggestions[1].Conflict,
+            "A contradicted stronger pair cannot hide an ordinary reciprocal match.");
+        Reject<IOException>(() => conflicts.PreviewConsolidation(lanes, left, right));
         var (pairs, samples) = Seed(work, "reciprocal", [Angle(0), Angle(.2), Angle(1.3)]);
         foreach (var sample in samples) pairs.CreatePersonWithFaces(null, [sample]);
         long pairWrites = pairs.WriteCount;

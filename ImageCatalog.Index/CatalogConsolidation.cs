@@ -21,18 +21,19 @@ public sealed partial class CatalogStore
         var counts = state.Owners.Values.GroupBy(o => o.Person).ToDictionary(g => g.Key, g => g.Count());
         var conflicts = state.Rejected.Where(v => state.Owners.ContainsKey(v.Face))
             .Select(v => (state.Owners[v.Face].Person, v.Person)).ToHashSet();
-        Dictionary<Guid, PersonProposal> nearest = [];
-        Dictionary<Guid, double> runner = [];
+        Dictionary<(Guid Person, bool Conflict), PersonProposal> nearest = [];
+        Dictionary<(Guid Person, bool Conflict), double> runner = [];
         long comparisons = 0;
         // Keep only the best proposal and the runner-up score per identity.
-        void Offer(Guid person, PersonProposal proposal)
+        void Offer(Guid id, PersonProposal proposal)
         {
+            var person = (id, proposal.Conflict);
             if (!nearest.TryGetValue(person, out var previous)) nearest[person] = proposal;
             else
             {
                 if (previous.Score < proposal.Score) nearest[person] = proposal;
-                runner[person] = Math.Max(runner.GetValueOrDefault(person, double.NegativeInfinity),
-                    Math.Min(previous.Score, proposal.Score));
+                runner[person] = double.Max(runner.GetValueOrDefault(person, double.NegativeInfinity),
+                    double.Min(previous.Score, proposal.Score));
             }
         }
         for (int i = 0; i < groups.Length; i++)
@@ -50,13 +51,13 @@ public sealed partial class CatalogStore
                 foreach (var y in b.Items)
                 {
                     token.ThrowIfCancellationRequested();
+                    if (!x.Anchor || !y.Anchor || a.Human && x.HumanAnchor != true || b.Human && y.HumanAnchor != true) continue;
                     var l = x.Occurrence.FaceOccurrenceId;
                     var r = y.Occurrence.FaceOccurrenceId;
                     if (state.Rejected.Contains((l, b.Id)) || state.Rejected.Contains((r, a.Id))) continue;
                     double score = snapshot.Compare(l, r);
                     comparisons++;
-                    raw = Math.Max(raw, score);
-                    if (!x.Anchor || !y.Anchor || a.Human && x.HumanAnchor != true || b.Human && y.HumanAnchor != true) continue;
+                    raw = double.Max(raw, score);
                     if (score >= policy.ReliableReferenceThreshold) support++;
                     if (score > strongest) (strongest, left, right) = (score, l, r);
                 }
@@ -68,12 +69,33 @@ public sealed partial class CatalogStore
             }
             progress?.Report(new("Rapprochements", i + 1, groups.Length, 0, 0, 0, 0, 0));
         }
-        bool Clear(Guid id, PersonProposal pair) => nearest[id] == pair && (!runner.TryGetValue(id, out double next) ||
+        bool Clear(Guid id, PersonProposal pair) => nearest[(id, pair.Conflict)] == pair && (!runner.TryGetValue((id, pair.Conflict), out double next) ||
             pair.Score > next && pair.Score - next >= policy.MinimumCandidateMargin);
-        var results = nearest.Where(kv => kv.Key == kv.Value.Left.Person).Select(kv => kv.Value)
+        var results = nearest.Where(kv => kv.Key.Person == kv.Value.Left.Person).Select(kv => kv.Value)
             .Where(p => selected.Contains(p.Left.Person) || selected.Contains(p.Right.Person))
             .Where(p => p.Score >= policy.ReliableReferenceThreshold && Clear(p.Left.Person, p) && Clear(p.Right.Person, p))
-            .OrderByDescending(p => p.Score).ThenBy(p => p.Left.Person).ToArray();
+            .OrderBy(p => p.Conflict).ThenByDescending(p => p.Score).ThenBy(p => p.Left.Person).ToArray();
+        // Non-anchor scores are display-only. Compute them only for surviving pairs.
+        var byPerson = groups.ToDictionary(g => g.Id);
+        for (int i = 0; i < results.Length; i++)
+        {
+            var pair = results[i];
+            var a = byPerson[pair.Left.Person];
+            var b = byPerson[pair.Right.Person];
+            double raw = pair.Score;
+            foreach (var x in a.Items)
+            foreach (var y in b.Items)
+            {
+                token.ThrowIfCancellationRequested();
+                if (x.Anchor && y.Anchor && (!a.Human || x.HumanAnchor == true) && (!b.Human || y.HumanAnchor == true)) continue;
+                var l = x.Occurrence.FaceOccurrenceId;
+                var r = y.Occurrence.FaceOccurrenceId;
+                if (state.Rejected.Contains((l, b.Id)) || state.Rejected.Contains((r, a.Id))) continue;
+                raw = double.Max(raw, snapshot.Compare(l, r));
+                comparisons++;
+            }
+            results[i] = pair with { BestReferenceScore = raw };
+        }
         return new(CatalogId, state.Epoch, selected.Count, 0, 0, comparisons, false, results);
     }
 }
