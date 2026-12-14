@@ -127,6 +127,7 @@ public partial class PeopleWindow : Window
         Loaded += (_, _) => UiTasks.Start(InitializeAsync, errors);
         Closed += (_, _) =>
         {
+            RetireMenu();
             gallerySaveTimer.Stop();
             Faces.CloseImages();
             UiTasks.Start(settings.SavePeopleGalleryAsync, errors);
@@ -202,6 +203,7 @@ public partial class PeopleWindow : Window
     private void OnPeopleChanged(CatalogPeopleChange change)
     {
         Interlocked.Increment(ref menuVersion);
+        Dispatcher.BeginInvoke(RefreshMenu);
         if (change.Kind == CatalogPeopleChangeKind.Portrait)
             foreach (var face in change.FaceOccurrenceIds) workspace.Portraits.Invalidate(face);
         if (change.Kind == CatalogPeopleChangeKind.Detection)
@@ -707,7 +709,7 @@ public partial class PeopleWindow : Window
     /// <summary>Updates action availability and shows tools only for the visible selection.</summary>
     private void RefreshEdits()
     {
-        RetireMenu();
+        RefreshMenu();
         if (publishing) return;
         foreach (var command in editCommands) command.Refresh();
         if (!reads.SelectionIsCurrent) { Actions.SetContext(null); return; }
@@ -757,6 +759,7 @@ public partial class PeopleWindow : Window
         RefreshEdits();
         if (catalog.IsIndexing)
         {
+            RetireMenu();
             // A replay can finish without a write notification, even with a stale directory on screen.
             Interlocked.Exchange(ref countsPending, 1);
             return;

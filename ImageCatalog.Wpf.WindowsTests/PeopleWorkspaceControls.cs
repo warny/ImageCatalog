@@ -152,6 +152,20 @@ internal static partial class Program
                         "Right-click changes the actual person before offering permanent deletion.");
                     window.ActiveMenu!.IsOpen = false;
                 }
+                people.UpdateLayout();
+                var firstRow = (ListBoxItem)people.ItemContainerGenerator.ContainerFromIndex(0);
+                var otherRow = (ListBoxItem)people.ItemContainerGenerator.ContainerFromIndex(1);
+                var previous = window.OpenMenuAsync(people, (ListBoxItem)people.ItemContainerGenerator.ContainerFromIndex(1 - people.SelectedIndex), false);
+                var latest = window.OpenMenuAsync(people, people.SelectedIndex == 1 ? firstRow : otherRow, true);
+                await Task.WhenAll(previous, latest);
+                var observedMenu = window.ActiveMenu!;
+                window.RefreshMenu();
+                Check(observedMenu.IsOpen && window.ActiveMenu == observedMenu,
+                    "The last menu survives a command refresh after overlapping requests.");
+                var staleDelete = observedMenu.Items.OfType<MenuItem>().Last().Command;
+                people.SelectedIndex = 1 - people.SelectedIndex;
+                Check(!observedMenu.IsOpen && !staleDelete.CanExecute(null), "A stale menu cannot target the next person.");
+                await WaitAsync(() => pendingEdit.Command.CanExecute(null));
                 var treatments = commands.Where(item => item.CommandId is "catalog.index-people" or "people.embeddings"
                     or "people.group" or "people.recognize").ToArray();
                 var scope = (ComboBox)window.FindName("ScopePicker");

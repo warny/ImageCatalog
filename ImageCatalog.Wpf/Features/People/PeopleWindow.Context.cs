@@ -12,6 +12,30 @@ namespace ImageCatalog.Wpf.Features.People;
 public partial class PeopleWindow
 {
     private long menuVersion;
+    private Func<bool>? menuCurrent;
+
+    /// <summary>Freezes logical keys only. Recycled containers and keyboard focus are not selection identities.</summary>
+    private IEnumerable<Guid?> MenuSelection(FrameworkElement host)
+    {
+        yield return (People.SelectedItem as PersonRow)?.Summary.PersonId;
+        if (host == People) yield break;
+        yield return photo;
+        yield return selectedPhoto?.Location.PhotographId;
+        if (host == PhotoAssociations)
+            foreach (AssociationRow link in PhotoAssociations.SelectedItems) yield return link.Association.PersonAssociationId;
+        else
+            foreach (var face in host == Faces ? Faces.SelectedFaces : ViewerFaces.SelectedItems.OfType<FaceRow>())
+                yield return face.Summary.FaceOccurrenceId;
+    }
+
+    /// <summary>Refreshes availability without closing a menu whose observed selection is unchanged.</summary>
+    internal void RefreshMenu()
+    {
+        if (ActiveMenu is not { } menu) return;
+        if (menuCurrent?.Invoke() != true) { RetireMenu(); return; }
+        foreach (var item in menu.Items.OfType<MenuItem>()) (item.Command as Command)?.Refresh();
+    }
+
     internal ContextMenu? ActiveMenu { get; private set; }
 
     /// <summary>Retires detached menus when a selection or its backing projection changes.</summary>
@@ -27,6 +51,11 @@ public partial class PeopleWindow
         RefreshEdits();
         if (!MenuAvailable()) return;
         long version = Interlocked.Read(ref menuVersion);
+        long navigation = reads.NavigationGeneration;
+        var store = catalog.Connection.FaceCatalog?.Store;
+        var keys = MenuSelection(host).ToArray();
+        bool Current() => version == Interlocked.Read(ref menuVersion) && navigation == reads.NavigationGeneration &&
+            store == catalog.Connection.FaceCatalog?.Store && MenuAvailable() && keys.SequenceEqual(MenuSelection(host));
         var menu = new ContextMenu
         {
             PlacementTarget = host, Placement = keyboard ? PlacementMode.Bottom : PlacementMode.MousePoint
@@ -37,7 +66,7 @@ public partial class PeopleWindow
         {
             if (id.Length == 0) { menu.Items.Add(new Separator()); continue; }
             var item = commands[id];
-            bool Available() => version == Interlocked.Read(ref menuVersion) && MenuAvailable() && item.Command.CanExecute(null);
+            bool Available() => Current() && item.Command.CanExecute(null);
             menu.Items.Add(new MenuItem
             {
                 Header = item.Label, ToolTip = item.Description, Tag = id,
@@ -46,8 +75,9 @@ public partial class PeopleWindow
                 Command = new Command(() => item.Command.Execute(null), Available, errors)
             });
         }
+        menuCurrent = Current;
         ActiveMenu = menu;
-        menu.Closed += (_, _) => { if (ActiveMenu == menu) ActiveMenu = null; };
+        menu.Closed += (_, _) => { if (ActiveMenu == menu) { ActiveMenu = null; menuCurrent = null; } };
         menu.IsOpen = true;
     }
 
@@ -122,7 +152,8 @@ public partial class PeopleWindow
     internal async Task OpenMenuAsync(FrameworkElement host, DependencyObject source, bool keyboard)
     {
         RetireMenu();
-        if (!reads.SelectionIsCurrent || reads.IsReading || publishing || !catalog.CanRunRecognition) return;
+        if (publishing || !catalog.CanRunRecognition || lifetime.IsCancellationRequested) return;
+        if (host != People && (!reads.SelectionIsCurrent || reads.IsReading)) return;
         var container = host is ListBox list ? ItemsControl.ContainerFromElement(list, source) as ListBoxItem : null;
         Button? button = null;
         for (DependencyObject? node = source; node is Visual && node != host; node = VisualTreeHelper.GetParent(node))
@@ -133,7 +164,10 @@ public partial class PeopleWindow
             directoryContext = true;
             People.SelectedItem = row;
             long generation = reads.NavigationGeneration;
+            // SelectionChanged starts the read synchronously. Capture the intent after its invalidations.
+            long intent = Interlocked.Read(ref menuVersion);
             await selectionRead;
+            if (intent != Interlocked.Read(ref menuVersion) || lifetime.IsCancellationRequested) return;
             if (generation != reads.NavigationGeneration || person?.PersonId != row.Summary.PersonId || !directoryContext) return;
             ShowMenu(People, keyboard, "people.identity", "people.faces", "people.photos", "people.names", "people.candidates",
                 "", "people.merge", "people.merge-history", person.State == PersonState.Unknown ? "people.visible" : "people.unknown",
