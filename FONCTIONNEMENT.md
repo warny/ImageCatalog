@@ -1660,3 +1660,37 @@ et la sélection restent indépendants. Les tests couvrent les bornes, les
 données incomplètes, les rejets, la concurrence, les journaux historiques,
 les dépendances indirectes et le rollback d’une suppression.
 [Échelle et contrôles Windows](docs/validation-identites.md#lecture-des-portraits-associés)
+
+## Regroupement et actions contextuelles de Personnes (R5a bis)
+
+Le regroupement réutilise les preuves v10 dont la sérialisation ancienne
+correspond exactement à la décision courante. L’absence de champs
+d’affichage ne déclenche plus de publication isolée. Les critères de
+reconnaissance et la transaction par photographie restent inchangés.
+Le rapport conserve les compteurs du périmètre et les références globales
+observées dans le même instantané. Le panneau dépliable **Dernier compte
+rendu du catalogue** permet de copier le résultat. La fin de campagne
+relit aussi les projections sans écriture. Voir la [comparaison entre
+révisions et le diagnostic Windows](docs/reconnaissance-wpf.md#diagnostiquer-un-regroupement-sans-résultat).
+
+La suppression physique peut effacer la provenance automatique initiale
+d’un lien transféré humainement. La confirmation, l’identifiant du lien,
+le fond blanc et son admissibilité comme référence humaine sont préservés.
+La perte d’une dépendance invalide la preuve, sans abandonner un examen
+manuel encore possible. Les marges affichées restent celles de la comparaison
+initiale. [Détails du nettoyage](docs/catalogue-sqlite.md#provenance-et-examen-manuel-après-suppression).
+
+Le dernier espace manipulé détermine les outils contextuels du ruban.
+Le registre de la fenêtre fournit les commandes aux menus détachés de
+l’arbre WPF. La sélection, la génération du menu et la disponibilité du
+catalogue sont contrôlées avant exécution sur le Dispatcher. Les écritures
+conservent leurs observations transactionnelles. La galerie résout la
+tuile au moment du clic. Les cadres vérifiés désignent l’UUID exact de
+l’occurrence. Le dialogue de comparaison partage ses commandes entre
+boutons et menus. [Actions, sélections et vérifications Windows](docs/validation-identites.md#actions-contextuelles-et-examen-après-suppression).
+
+Les tests couvrent notamment le rejeu migré, la disparition des deux rangs
+de candidature, une dépendance indirecte, la correction d’un veto suivie
+d’une fusion et d’une suppression, les sélections mixtes et les six couples
+traitement/périmètre du regroupement et de la reconnaissance complète.
+La compilation native sous Linux ne valide pas les entrées Windows.

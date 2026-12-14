@@ -86,3 +86,70 @@ y compris ceux des personnes absorbées. La suppression définitive retire
 la famille fusionnée et invalide ses dépendances. Les liens humains des
 autres personnes demeurent protégés. Les preuves insuffisantes sont gris
 bleuté, les liens solides documentés sont verts.
+
+## Diagnostiquer un regroupement sans résultat
+
+Dans **Personnes → Traitements**, vérifier le catalogue connecté et attendre
+la fin des analyses, modifications et campagnes concurrentes. Choisir le
+périmètre et lancer **Regrouper les personnes**. Avec plusieurs fournisseurs,
+sélectionner celui des représentations attendues. **Reconnaissance complète**
+passe d’abord par la validation SFace, la détection et le calcul incrémental.
+
+Déplier **Dernier compte rendu du catalogue**, placer le curseur dans le
+texte et utiliser Ctrl+A puis Ctrl+C. Le rapport est conservé en mémoire
+après la disparition de la progression. Copier le texte avant une autre
+opération ou un changement de catalogue. Relire les messages d’erreur pour
+retirer les chemins personnels avant transmission.
+
+| Observation | Vérification |
+| --- | --- |
+| Aucun départ ni nouvelle progression | Relever la disponibilité de la commande, la connexion et les traitements en cours. |
+| Zéro photo | Vérifier le dossier de la fenêtre principale et la racine permanente. Comparer avec le catalogue entier. |
+| Aucune occurrence éligible | Vérifier la détection courante, la disponibilité, la continuité et les visages ignorés. |
+| Occurrences sans représentation | Comparer le fournisseur et les compteurs d’erreur de reconnaissance. Le regroupement seul ne calcule aucun embedding. |
+| Décisions différées | Examiner les identités avec occurrences courantes sans vecteur ou sans ancrage admissible. Une identité purement historique ne bloque pas une création. |
+| Aucun nouveau lien | Comparer les liens humains protégés, les liens inchangés, les ambiguïtés et les réexamens. Une ambiguïté peut être retrouvée sans publication. |
+| Conflit ou interruption | Relever la dernière étape et les transactions déjà publiées. Une campagne concurrente peut rendre la photographie observée obsolète. |
+| Publications sans changement visible | Vérifier les filtres de nom, de classement, de racine et la pagination. Comparer les compteurs avant et après réouverture de Personnes. |
+
+Les occurrences et vecteurs sont comptés dans le périmètre figé. Les liens
+protégés comptent les cibles humaines du parcours des vecteurs exploitables.
+Les références de départ et les contradictions humaines portent sur le
+catalogue entier. Les personnes sans référence sont décomptées parmi les
+propriétaires d’occurrences. Les créations de fondateurs sont distinctes des
+rattachements à une personne. La fin de campagne relit l’annuaire et les
+compteurs de la fenêtre encore ouverte même en l’absence de notification
+d’écriture. Une erreur préalable peut interrompre le traitement avant que
+les compteurs du regroupement soient disponibles.
+
+### Comparaison R5a et R5a bis
+
+Même catalogue synthétique v10 copié avant chaque essai, dix photographies
+avec une occurrence chacune, deux identités humaines dont une sans nom,
+un veto, une représentation manquante, un fondateur automatique, des liens
+solide et fragile et une ambiguïté. Regroupement initial des six premières
+photos puis campagne sur le catalogue entier avec les mêmes vecteurs et seuils.
+Comparaison des membres par position de photographie, indépendamment des UUID.
+
+| Révision | Créations | Rattachements | Humains protégés | Ambiguïtés | Transactions puis rejeu |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 183ab0f (v10) | 1 | 2 | 2 | 3 | 5 puis 0 |
+| 28c7e44 (première v11) | 1 | 2 | 2 | 3 | 6 puis 0 |
+| 07978ff (v11 finale) | 1 | 2 | 2 | 3 | 6 puis 0 |
+| Correction 4099b5b | 1 | 2 | 2 | 3 | 5 puis 0 |
+
+La comparaison textuelle SQL réécrivait une preuve v10 inchangée dès
+l’ajout du cosinus aux références dans d8917b8, puis d’autres champs de
+présentation. Le test CheckLegacyCampaign échoue sur 07978ff. La publication
+accepte désormais aussi la sérialisation v10 exacte de la même décision.
+Les versions, l’ordre des références, la marge, la politique et le fournisseur
+restent déterminants. Une preuve retirée ou invalidée ne correspond pas à
+cette forme. Les décisions obtenues sont identiques dans les quatre essais.
+
+Cette écriture supplémentaire ne démontre pas la cause du blocage Windows
+signalé. Les tests portables des deux traitements et des trois périmètres
+utilisent des photos de test déjà indexées et un fournisseur de test.
+La comparaison sur le catalogue réel reste nécessaire. Sur des copies
+indépendantes, noter le SHA, le traitement, le périmètre, le fournisseur,
+le rapport et l’évolution des compteurs. Ne pas purger les représentations
+ni modifier les seuils pour faire cet essai.

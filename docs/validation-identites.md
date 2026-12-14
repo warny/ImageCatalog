@@ -342,3 +342,56 @@ WPF, le NAS et l’inférence. Elles ne simulent pas 5 000 ambiguïtés simultan
 | 1000 | 7,1 | 10,5 | 5,4 | 4,8 | 3,2 | 28,8 | 22,4 | 9,1 |
 | 2500 | 7,8 | 14,4 | 5,4 | 6,1 | 5,7 | 32,5 | 20,1 | 10,2 |
 | 5000 | 8,3 | 11,2 | 4,8 | 4,7 | 9,3 | 21,8 | 20,7 | 13,5 |
+
+## Actions contextuelles et examen après suppression
+
+Le ruban suit la zone d’interaction et la sélection. Revenir dans l’annuaire
+rend **Outils de personne** accessible malgré une ancienne sélection de visages.
+Un clic droit, la touche Menu ou Maj+F10 donne accès aux actions de l’élément.
+
+- Dans l’annuaire, la personne pointée est sélectionnée avant le menu.
+  Celui-ci propose la fiche, les visages, les photographies, les noms, les
+  candidatures, la fusion et son historique. Le classement proposé dépend
+  de l’état. **Supprimer la personne**, en dernier, exige la prévisualisation
+  et la confirmation définitive habituelles.
+- Les trois modes de galerie, la liste des régions et les cadres vérifiés
+  utilisent les commandes de visage. Cliquer dans la sélection conserve le
+  groupe. Cliquer en dehors sur un autre visage le sélectionne seul.
+  **Associer à une personne** accepte aussi les sélections mixtes.
+  Les actions individuelles, dont le portrait et l’examen, exigent un seul visage.
+- La liste et la grille photo ouvrent l’original, le dossier ou la fiche,
+  avec accès aux visages et associations. Une présence sur toute la photo
+  propose la consultation, le transfert ou le retrait du lien. Un lien facial
+  cible l’occurrence correspondante. Aucune action ne supprime le fichier.
+- Dans la comparaison, utiliser le menu de la candidature pour voir la
+  personne, ses visages ou les références, confirmer, rejeter ou corriger
+  un veto selon l’état. La correction est limitée à la destination active,
+  y compris les rejets issus d’identités absorbées.
+
+Une preuve historique peut être techniquement périmée, invalidée par la
+perte indirecte d’une référence ou incomplète après suppression d’une
+candidature. L’écart d’origine compare les candidats de l’époque. Les scores
+restants ne sont pas recalculés. Après rejet de A puis suppression de A,
+B reste examinable si l’examen était engagé et si le visage et B restent
+admissibles. La décision appartient à l’utilisateur. Sans candidat actif non
+rejeté, le visage libre quitte la file et reste disponible pour identification.
+
+### Vérifications complémentaires sur bureau Windows
+
+Exécuter les tests natifs au premier plan sans manipuler la souris pendant
+l’injection de clics, en Debug puis Release.
+
+```powershell
+dotnet run --project ImageCatalog.Wpf.WindowsTests -c Debug
+dotnet run --project ImageCatalog.Wpf.WindowsTests -c Release
+```
+
+Sur une copie de travail, ouvrir le menu d’une autre identité, contrôler
+le nom et les décomptes de la confirmation puis annuler. Répéter avec une
+inconnue. Vérifier les trois présentations, le contour bleu, Ctrl+clic,
+les zones vides et le clavier après défilement, changement de page et de
+personne. Contrôler une photo à plusieurs cadres et une présence globale.
+Tester le menu de candidature après un rejet et une suppression. Pendant
+une campagne, vérifier qu’aucun ancien menu ne permet une modification.
+Comparer le [rapport de campagne](reconnaissance-wpf.md#diagnostiquer-un-regroupement-sans-résultat)
+et les compteurs de l’annuaire.

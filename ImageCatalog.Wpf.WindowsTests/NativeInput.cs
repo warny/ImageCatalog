@@ -28,6 +28,14 @@ internal static class NativeInput
               new() { Data = new() { Mouse = new() { Flags = 4 } } }]);
     }
 
+    /// <summary>Right-clicks only after checking focus, presentation source and occlusion.</summary>
+    internal static void RightClick(Window window, FrameworkElement target)
+    {
+        Move(window, target);
+        Send([new() { Data = new() { Mouse = new() { Flags = 8 } } },
+              new() { Data = new() { Mouse = new() { Flags = 16 } } }]);
+    }
+
     /// <summary>Moves the pointer over a visible test control without clicking.</summary>
     public static void Move(Window window, FrameworkElement target)
     {

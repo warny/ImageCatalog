@@ -23,13 +23,13 @@ internal static class PeopleActions
     internal static bool Allows(string operation, PersonState? state, Guid? ownerId, CatalogOccurrenceSummary[] faces)
     {
         bool personSelected = ownerId.HasValue;
+        if (operation == "unknown") return state == PersonState.Active;
+        if (operation == "visible") return state == PersonState.Unknown;
+        if (operation is "delete" or "candidates") return personSelected;
+        if (operation is "veto" or "repair-portrait" or "face-photo") return faces.Length == 1;
         return operation switch
         {
-            "unknown" => state == PersonState.Active,
-            "visible" => state == PersonState.Unknown,
-            "delete" or "candidates" => personSelected,
             "review" => faces is [var row] && row.HasEvaluation,
-            "veto" => faces.Length == 1,
             "attach" => faces.Length > 0 && faces.All(face => face is { IsCurrent: true, VerificationPending: false, IsIgnored: false }),
             "create-attach" => faces.Length > 0 && faces.All(face => face.CanAssociate),
             "confirm-auto" => faces.Length > 0 && faces.All(face => face.IsCurrent && face.PersonId is not null &&
@@ -38,7 +38,6 @@ internal static class PeopleActions
             "restore" => faces.Length > 0 && faces.All(face => face.IsIgnored),
             "representative" => personSelected && faces is [var representative] &&
                                 representative.PersonId == ownerId,
-            "repair-portrait" => faces.Length == 1,
             "dissociate" => faces.Length > 0 && faces.All(face => face.Expectation is not null),
             "split" => personSelected && faces.Length > 0 &&
                        faces.All(face => face.Expectation?.PersonId == ownerId),

@@ -55,7 +55,7 @@ internal static partial class Program
         string error = await CatalogRecognitionWorkflow.RunAsync(catalog, CatalogTreatment.Complete, policy, [], failure, Index, progress, default);
         Assert(indexed == 1 && failure.Disposed && error.Contains("introuvable"), "A missing model is reported before indexing.");
         string offline = await CatalogRecognitionWorkflow.RunAsync(catalog, CatalogTreatment.Group, policy, [], null, Index, progress, default);
-        Assert(offline.Contains("0 transactions") && indexed == 1, "Grouping reuses a stored provider offline.");
+        Assert(offline.Contains("Périmètre vide") && offline.Contains("0 transactions") && indexed == 1, "Grouping reuses a stored provider offline.");
 
         var failedIndex = new WorkflowProvider(ProviderStatus.Ready);
         var indexFailureProgress = new WorkflowProgress();
@@ -99,7 +99,8 @@ internal static partial class Program
     /// <summary>Exercises the WPF campaign contract with real stored detections and reusable embeddings in three scopes.</summary>
     private static async Task CheckPopulatedWorkflowAsync(string root)
     {
-        foreach (var treatment in new[] { CatalogTreatment.Group, CatalogTreatment.Complete })
+        CatalogTreatment[] treatments = [CatalogTreatment.Group, CatalogTreatment.Complete];
+        foreach (var treatment in treatments)
         {
             string folder = Directory.CreateDirectory(Path.Combine(root, treatment.ToString())).FullName;
             string child = Directory.CreateDirectory(Path.Combine(folder, "child")).FullName;
@@ -107,7 +108,8 @@ internal static partial class Program
             var store = CatalogStore.Create(Path.Combine(root, treatment + ".imc"));
             var descriptor = new WorkflowProvider(ProviderStatus.Ready).Descriptor;
             var provider = store.RegisterRecognitionProvider(descriptor).RecognitionProviderId;
-            foreach (var directory in new[] { folder, child, other })
+            string[] directories = [folder, child, other];
+            foreach (var directory in directories)
             {
                 string path = Path.Combine(directory, "fixture.png");
                 using (var picture = new ImageMagick.MagickImage(ImageMagick.MagickColors.White, 200, 100)) picture.Write(path);
@@ -115,7 +117,7 @@ internal static partial class Program
                 var id = store.FindPhotographId(path)!.Value;
                 store.ImportDetection(id, Detection(path, ImageCatalog.Core.SourceStamp.Read(path)));
                 var snapshot = store.ReadRecognitionPhoto(provider, id);
-                store.PublishRecognitionPhoto(snapshot, [new(snapshot.Faces.Single().Observation.FaceOccurrenceId, new float[] { 1, 0 })]);
+                store.PublishRecognitionPhoto(snapshot, [new(snapshot.Faces.Single().Observation.FaceOccurrenceId, [1, 0])]);
             }
             int expected = 0;
             foreach (var scope in Enum.GetValues<RecognitionScope>())

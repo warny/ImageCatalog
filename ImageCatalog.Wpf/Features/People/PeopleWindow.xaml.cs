@@ -72,7 +72,8 @@ public partial class PeopleWindow : Window
         CampaignControls.DataContext = catalog;
         ConfigureRibbon();
         ConfigureMenus();
-        foreach (FrameworkElement area in new FrameworkElement[] { People, Faces, ViewerFaces, Photos, PhotoGridRows, PhotoAssociations, AssociationPreview, Names })
+        FrameworkElement[] areas = [People, Faces, ViewerFaces, Photos, PhotoGridRows, PhotoAssociations, AssociationPreview, Names];
+        foreach (var area in areas)
         {
             void Activate()
             {

@@ -1329,3 +1329,27 @@ portrait courant sont distincts. Les preuves anciennes sans cosinus restent
 lisibles sans réécriture. La lecture utilise le dernier état technique
 catalogué. La campagne contrôle la validité récursive et la politique
 courante. Voir le [protocole Windows](validation-identites.md#protocole-windows-r5a-bis).
+
+### Provenance et examen manuel après suppression
+
+Lorsqu’un lien automatique a ensuite été attribué humainement à une autre
+personne, supprimer son propriétaire d’origine peut retirer la ligne
+`AutomaticAssociationDecision` désignant cette origine. L’identifiant du
+lien humain, la confirmation et les veto indépendants restent intacts.
+Le portrait reste blanc et le lien peut fournir une référence humaine
+si sa représentation est exploitable. Aucune copie de la provenance
+supprimée n’est ajoutée.
+
+`Invalidated` signale la perte d’une dépendance. Pour une ambiguïté,
+`Retired` exclut la fraîcheur automatique et `CandidatesRemoved` indique
+que des références de candidats ont été retirées directement. Ce dernier
+marqueur facultatif ne contient aucun identifiant. Une ancienne preuve
+déjà élaguée sans ce marqueur ne permet pas toujours de distinguer la
+cause précise. Les valeurs d’origine restent historiques. Le nettoyage
+préserve `ManualReview` si l’examen avait commencé. La file et la
+transaction de confirmation exigent toujours une cible libre admissible
+et une candidature active non rejetée. La suppression ne valide aucun
+candidat. Une correction de veto depuis une candidature vérifie aussi
+la destination effective de la redirection au moment de l’écriture.
+Aucune migration supplémentaire et aucune conversion de la v11
+expérimentale ne sont effectuées.

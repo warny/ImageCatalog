@@ -30,9 +30,26 @@ internal static partial class Program
             { IsHumanConfirmed = true, HasHumanConflict = true };
         var auto = historical with { PersonId = Guid.NewGuid(), IsHumanConfirmed = false,
             AutomaticStatus = AutomaticFaceStatus.Fragile, Admission = .25, Reliable = .75, AssociationSimilarity = .85 };
+        var free = auto with { IsCurrent = true, VerificationPending = false, IsIgnored = false, PersonId = null, HasEvaluation = true };
+        var linked = free with { PersonId = auto.PersonId };
+        bool Allows(string action, params CatalogOccurrenceSummary[] rows) =>
+            PeopleActions.Allows(action, PersonState.Active, auto.PersonId, rows);
+        Assert(Allows("delete") && Allows("unknown") && !Allows("visible") &&
+            PeopleActions.Allows("visible", PersonState.Unknown, auto.PersonId, []) &&
+            PeopleActions.Allows("delete", PersonState.Unknown, auto.PersonId, []) &&
+            !PeopleActions.Allows("delete", null, null, []), "Directory actions depend on visible identity state.");
+        Assert(Allows("attach", free, linked) && !Allows("create-attach", free, linked) && Allows("create-attach", free) &&
+            Allows("confirm-auto", linked) && Allows("representative", linked) && Allows("review", free) &&
+            !Allows("review", free, linked) && !Allows("representative", linked, linked) && !Allows("veto", free, linked),
+            "Mixed and multiple selections share one assignment command and disable single-target actions.");
+        Assert(!Allows("attach", historical) && !Allows("attach", free with { IsIgnored = true }) &&
+            Allows("restore", free with { IsIgnored = true }) && Allows("ignore", free) &&
+            !Allows("confirm-auto", linked with { IsHumanConfirmed = true, AutomaticStatus = AutomaticFaceStatus.None }),
+            "Historical, ignored and confirmed rows retain their distinct actions.");
         foreach (var (sample, expectedColour) in new[]
         {
             (auto with { IsHumanAssociation = true }, "#FFFFFF"),
+            (auto with { IsHumanConfirmed = true, AssociationSimilarity = null }, "#FFFFFF"),
             (auto with { IsHumanConfirmed = true }, "#FFFFFF"),
             (auto with { AnchorSimilarity = .25 }, "#FFABAB"),
             (auto with { AnchorSimilarity = .5 }, "#FFE790"),

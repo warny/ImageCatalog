@@ -136,6 +136,22 @@ internal static partial class Program
                     .All(id => commands.Any(item => item.CommandId == "people." + id)) &&
                     !commands.Any(item => item.CommandId is "people.reassign" or "people.undelete"),
                     "Lifecycle and review commands are available and face assignment has a single entry point.");
+                var delete = commands.Single(item => item.CommandId == "people.delete");
+                Check(pendingRibbon.VisibleTabs.Last().Groups.SelectMany(g => g.Items).Contains(delete),
+                    "The person tools reuse the permanent deletion command.");
+                if (!background)
+                {
+                    window.Activate();
+                    await WaitAsync(() => window.IsActive && people.ItemContainerGenerator.ContainerFromIndex(1) is ListBoxItem { IsVisible: true });
+                    var target = (ListBoxItem)people.ItemContainerGenerator.ContainerFromIndex(1);
+                    var expectedPerson = ((PersonRow)target.Content).Summary.PersonId;
+                    NativeInput.RightClick(window, target);
+                    await WaitAsync(() => window.ActiveMenu?.IsOpen == true);
+                    Check(((PersonRow)people.SelectedItem).Summary.PersonId == expectedPerson &&
+                        window.ActiveMenu!.Items.OfType<MenuItem>().Last() is { Tag: "people.delete", IsEnabled: true },
+                        "Right-click changes the actual person before offering permanent deletion.");
+                    window.ActiveMenu!.IsOpen = false;
+                }
                 var treatments = commands.Where(item => item.CommandId is "catalog.index-people" or "people.embeddings"
                     or "people.group" or "people.recognize").ToArray();
                 var scope = (ComboBox)window.FindName("ScopePicker");
@@ -159,7 +175,7 @@ internal static partial class Program
                 });
                 await entered.Task;
                 await WaitAsync(() => catalog.Progress is { Done: 2, Total: 4 });
-                Check(treatments.All(item => !item.Command.CanExecute(null)) && !scope.IsEnabled &&
+                Check(!delete.Command.CanExecute(null) && treatments.All(item => !item.Command.CanExecute(null)) && !scope.IsEnabled &&
                     !catalog.Open.CanExecute(null) && catalog.Cancel.CanExecute(null), "A campaign disables competing commands and leaves Stop enabled.");
                 window.Close();
                 Check(catalog.IsIndexing, "Closing People leaves the campaign owned by the shared workspace.");
@@ -243,8 +259,18 @@ internal static partial class Program
                 Check(Controls<DockPanel>(cell).Any(panel => panel.Background is System.Windows.Media.SolidColorBrush brush &&
                     brush.Color == System.Windows.Media.Colors.White), "A selected human portrait retains its white decision background.");
                 var reopenedPresentation = (ComboBox)reopenedFaces.FindName("Presentation");
-                reopenedPresentation.SelectedIndex = 1;
-                reopenedPresentation.SelectedIndex = 2;
+                for (int mode = 0; mode < 3; mode++)
+                {
+                    reopenedPresentation.SelectedIndex = mode;
+                    reopenedFaces.UpdateLayout();
+                    var tile = Controls<Button>(reopenedFaces).First(b =>
+                        System.Windows.Automation.AutomationProperties.GetName(b) == accessibleName);
+                    await window.OpenMenuAsync(reopenedFaces, tile, true);
+                    Check(window.ActiveMenu!.Items.OfType<MenuItem>().Count(item => item.Tag is "people.attach") == 1,
+                        "Every presentation exposes exactly one assignment command.");
+                    window.ActiveMenu.IsOpen = false;
+                    cell = tile;
+                }
                 Check(reopenedFaces.SelectedFace?.Summary.FaceOccurrenceId == second.FaceOccurrenceId,
                     "Changing presentation twice preserves the exact selected occurrence.");
                 cell.RaiseEvent(new System.Windows.Input.MouseButtonEventArgs(System.Windows.Input.Mouse.PrimaryDevice, 0,
@@ -254,6 +280,20 @@ internal static partial class Program
                 Check(viewerFaces.Items.Count == 2, "Opening a gallery cell selects its precise region among multiple faces on the photo.");
                 var viewer = (PersonPhotoViewer)window.FindName("AssociationPreview");
                 await WaitAsync(() => Controls<Canvas>(viewer).Any(canvas => canvas.Children.OfType<Button>().Count() == 2));
+                var region = Controls<Button>(viewer).First(b => b.Tag is Guid id && id == second.FaceOccurrenceId);
+                await window.OpenMenuAsync(viewer, region, true);
+                Check(window.ActiveMenu!.Items.OfType<MenuItem>().Any(item => item.Tag is "people.attach"),
+                    "A verified region exposes the face actions.");
+                window.ActiveMenu.IsOpen = false;
+                viewerFaces.SelectAll();
+                var rowContainer = (ListBoxItem)viewerFaces.ItemContainerGenerator.ContainerFromIndex(0);
+                await window.OpenMenuAsync(viewerFaces, rowContainer, false);
+                Check(viewerFaces.SelectedItems.Count == 2 && !window.ActiveMenu!.Items.OfType<MenuItem>()
+                    .Single(item => item.Tag is "people.review").IsEnabled, "Context retains multiple selection.");
+                window.ActiveMenu!.IsOpen = false;
+                viewerFaces.SelectedItem = null;
+                viewerFaces.UnselectAll();
+                viewerFaces.SelectedItem = viewerFaces.Items.OfType<FaceRow>().Single(r => r.Summary.FaceOccurrenceId == second.FaceOccurrenceId);
                 var pixels = Controls<Canvas>(viewer).Single(canvas => canvas.Children.OfType<Image>().Any()).Children.OfType<Image>().Single();
                 var preview = pixels.Source;
                 Controls<Slider>(viewer).Single().Value = 3;

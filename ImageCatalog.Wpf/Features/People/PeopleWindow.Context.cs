@@ -22,7 +22,7 @@ public partial class PeopleWindow
     }
 
     /// <summary>Builds only the requested menu and delegates to the original dispatcher commands.</summary>
-    private void ShowMenu(FrameworkElement host, bool keyboard, params string[] ids)
+    private void ShowMenu(FrameworkElement host, bool keyboard, params IEnumerable<string> ids)
     {
         RefreshEdits();
         if (!MenuAvailable()) return;
@@ -76,7 +76,8 @@ public partial class PeopleWindow
     {
         void Add(string id, string label, RibbonIcon icon, Action run, Func<bool> enabled) =>
             commands.Add(id, new(id, label, label, icon, new Command(run, enabled, errors)));
-        foreach (bool folder in new[] { false, true })
+        bool[] choices = [false, true];
+        foreach (bool folder in choices)
             Add(folder ? "photo.folder" : "photo.original", folder ? "Ouvrir le dossier" : "Ouvrir l’original",
                 folder ? RibbonIcon.Folder : RibbonIcon.Photo,
                 () => PersonPhotoViewer.OpenPath(selectedPhoto!.Location.AbsolutePath!, folder, Status),
@@ -85,8 +86,8 @@ public partial class PeopleWindow
         {
             var face = VisibleTab == WorkspaceTab.Faces ? Faces.SelectedFace : ViewerFaces.SelectedItem as FaceRow;
             if (face is not null) UiTasks.Start(() => ShowPhotoAsync(face.Summary.PhotographId, face.Summary.FaceOccurrenceId), errors);
-        }, () => VisibleTab == WorkspaceTab.Faces ? Faces.SelectedFaces.Count() == 1 : ViewerFaces.SelectedItems.Count == 1);
-        foreach (bool links in new[] { true, false })
+        }, () => CanEdit("face-photo"));
+        foreach (bool links in choices)
             Add(links ? "photo.links" : "photo.faces", links ? "Consulter les associations" : "Consulter les visages",
                 links ? RibbonIcon.Link : RibbonIcon.Portrait, () =>
                 {
@@ -103,7 +104,8 @@ public partial class PeopleWindow
             UiTasks.Start(() => ShowIdentityAsync(this, workspace, id), errors);
         }, () => PhotoAssociations.SelectedItems.Count == 1);
 
-        foreach (FrameworkElement host in new FrameworkElement[] { People, Photos, PhotoGridRows, Faces, ViewerFaces, AssociationPreview, PhotoAssociations })
+        FrameworkElement[] hosts = [People, Photos, PhotoGridRows, Faces, ViewerFaces, AssociationPreview, PhotoAssociations];
+        foreach (var host in hosts)
             RegisterMenu(host, (source, keyboard) => OpenMenuAsync(host, source, keyboard));
     }
 
@@ -111,9 +113,9 @@ public partial class PeopleWindow
     internal static async Task ShowIdentityAsync(Window owner, PeopleWorkspace workspace, Guid id)
     {
         var info = await Task.Run(() => workspace.Store.ReadPersonIdentity(id));
+        string?[] details = [info.DisplayName ?? "Sans nom", info.FirstName, info.LastName, info.BirthDate, info.Notes];
         if (owner.IsVisible) MessageBox.Show(owner, string.Join(Environment.NewLine,
-            new[] { info.DisplayName ?? "Sans nom", info.FirstName, info.LastName, info.BirthDate, info.Notes }
-                .Where(s => !string.IsNullOrWhiteSpace(s))), "Identité");
+            details.Where(s => !string.IsNullOrWhiteSpace(s))), "Identité");
     }
 
     /// <summary>Targets the item under the pointer or keyboard, including verified overlay buttons.</summary>

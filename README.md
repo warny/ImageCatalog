@@ -361,3 +361,14 @@ Le fond blanc indique une décision humaine, le vert un lien solide documenté
 et le gris bleuté une échelle indisponible. Les liens fragiles passent du
 rouge au jaune-vert. Le libellé distingue les preuves à réexaminer.
 [Échelle et protocole Windows](docs/validation-identites.md#lecture-des-portraits-associés)
+
+Dans l’annuaire, sélectionnez une personne pour retrouver **Supprimer la
+personne** dans **Outils de personne** ou en fin de menu contextuel.
+Un clic droit sur un visage sélectionné conserve le groupe. La touche Menu
+ou Maj+F10 donne également accès aux [actions contextuelles](docs/validation-identites.md#actions-contextuelles-et-examen-après-suppression).
+Après une suppression, un examen manuel déjà commencé peut continuer
+avec les candidats admissibles. L’écart historique conserve son sens initial.
+
+Si aucun regroupement n’apparaît, dépliez **Dernier compte rendu du catalogue**
+dans **Personnes** et copiez le texte avec Ctrl+A puis Ctrl+C.
+[Interpréter les résultats de campagne](docs/reconnaissance-wpf.md#diagnostiquer-un-regroupement-sans-résultat)

@@ -763,7 +763,7 @@ internal static class PersonGroupingTests
     /// <summary>Separates incomplete automatic evidence from an ongoing manual decision.</summary>
     private static void CheckPrunedReviews(string folder, Action<bool, string> assert)
     {
-        foreach (int rank in new[] { 1, 2 })
+        for (int rank = 1; rank <= 2; rank++)
         {
             var (store, ids) = Seed(folder, $"pruned-{rank}", [Angle(0), Angle(0), Angle(0)]);
             store.CreatePersonWithFaces("A", [ids[0]]);
@@ -795,6 +795,22 @@ internal static class PersonGroupingTests
                     store.ListOccurrences(new(AmbiguousOnly: true)).Count == 0, "No phantom candidate survives both deletions.");
             }
         }
+        var (corrected, targets) = Seed(folder, "corrected-review", [Angle(0), Angle(0), Angle(0)]);
+        var a = corrected.CreatePersonWithFaces("A", [targets[0]]);
+        var b = corrected.CreatePersonWithFaces("B", [targets[1]]);
+        corrected.GroupPeople(Policy);
+        corrected.ResolveAmbiguity(corrected.ReadAmbiguity(targets[2]), a, false);
+        var veto = corrected.ListRejections(targets[2], a).Single();
+        Reject<IOException>(() => corrected.WithdrawRejection(veto, active: b));
+        corrected.WithdrawRejection(veto, active: a);
+        var parent = corrected.CreatePerson();
+        corrected.MergePeople(b, parent);
+        corrected.DeletePerson(corrected.ReviewPersonState(parent));
+        var remaining = corrected.ReadAmbiguity(targets[2]);
+        assert(remaining.CanResolve && !remaining.Current && remaining.Candidates.Single().Person == a,
+            "The corrected candidate survives deletion of a merged competitor.");
+        corrected.ResolveAmbiguity(remaining, a, true);
+
         var (catalog, faces) = Seed(folder, "indirect-review", [Angle(0), Angle(2), Angle(.2), Angle(1), Angle(.6)]);
         catalog.CreatePersonWithFaces("A", [faces[0]]);
         var competitor = catalog.CreatePersonWithFaces("Indirect", [faces[1]]);
