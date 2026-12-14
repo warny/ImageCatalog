@@ -1,0 +1,167 @@
+# R4c — Comparaison et consolidation
+
+## Audit et responsabilités
+
+Référence R4b, `e11c65b830bfd44a0f1b7314a79eedd2f9174dc0`. La sélection
+par premier UUID écartait des apparences documentées. Le maximum brut
+favorise les grands groupes. Une égalité textuelle avec la seule politique
+courante aurait écarté les anciens liens solides. La projection des
+ambiguïtés imposait la version 2. Enfin le regroupement ne revisitait
+pas les liens attribués et un propriétaire sans racine pouvait bloquer
+toute création.
+
+- `FaceSimilaritySnapshot` fournit les représentations techniques courantes
+  d’un fournisseur. `CatalogGrouping` capture dans la même lecture les
+  propriétaires, rejets redirigés et l’époque. Il valide les preuves,
+  compare puis publie. Le nom, le statut inconnu et le portrait de fiche
+  n’interviennent pas dans le classement.
+- `PersonGroupingPolicy` garde les paramètres CLI et WPF, avec rejet des
+  champs JSON inconnus. La version d’algorithme est externe au fichier.
+  `CatalogConsultation` et la lecture d’ambiguïté exposent les observations
+  enregistrées. Voir le [contrat v2/v3](catalogue-sqlite.md#contrat-r4c-des-preuves-et-des-transactions).
+- `CatalogReevaluation` et `CatalogConsolidation` utilisent les mêmes
+  références, sans fichier photo, réseau, modèle ni matrice de distances.
+  `CatalogRecognitionWorkflow` et la CLI les appellent directement.
+  `PeopleWindow` réemploie la galerie et les transactions de `CatalogLifecycle`
+  et de fusion. Ni le journal ni le nettoyage physique ne dépendent d’une
+  nouvelle table. Menus contextuels et sélections ordinaires restent séparés.
+
+## Décision pour un visage libre
+
+Pour chaque personne non rejetée disposant d’une racine, R est le maximum
+sur les ancrages et les références solides valides. A est le maximum parmi
+les confirmations humaines admissibles, sinon parmi les fondateurs
+compatibles. Une confirmation contradictoire ne participe pas. Les
+fondateurs restent dans R mais ne peuvent supplanter les humains dans A.
+Aucun lien fragile ne participe. Le fournisseur, la génération, la détection,
+l’orientation, le contenu, la disponibilité, les versions et propriétaires
+des références positives et concurrentes sont vérifiés. Une racine
+fondatrice peut retrouver une représentation compatible après recalcul.
+Les rejets ne valent que pour la paire visage et identité résolue.
+
+1. Classer les personnes distinctes par R décroissant. L’UUID départage
+   seulement les égalités de référence. Une égalité entre personnes
+   admissibles entraîne une abstention même avec une marge minimale nulle.
+2. Si R maximal est inférieur à 0,35 ou sans candidat, créer un fondateur.
+   Par défaut, différer si une personne non rejetée ayant un visage courant
+   non ignoré manque d’ancrage, y compris si elle n’a aucun vecteur.
+   Les propriétaires uniquement historiques ne bloquent pas. L’option
+   `AllowNewPeopleWithoutReferences=true` autorise une création ordinaire
+   signalée, sans statut provisoire ni classement inconnu. Relancer la
+   recherche de rapprochements après récupération des représentations.
+3. Si A du premier est inférieur à 0,35 ou si R1 − R2 est inférieur à 0,02,
+   laisser une ambiguïté. Un concurrent sous le seuil reste dans la marge.
+   Une référence solide isolée ne peut contourner la garde d’ancrage.
+4. Admettre le premier dans les autres cas. Le lien est solide si R et A
+   atteignent 0,40, fragile sinon. Ces valeurs sont les défauts. La couleur
+   utilise les scores et seuils historiques. Ni la confiance YuNet, ni la
+   taille de région, ni la résolution du portrait ne mesurent la fiabilité
+   de l’identité. Aucune pondération d’alignement n’est calibrée.
+
+La campagne parcourt les photos et occurrences dans un ordre stable.
+Une nouvelle racine ou référence solide peut servir aux suivantes. Changer
+l’ordre d’arrivée de nouveaux visages peut donc changer les groupes, même
+si permuter des ancrages préexistants de scores distincts ne change pas A.
+
+## Réexamen et rapprochements
+
+Après enrichissement, changement de modèle, de représentation, de seuils
+ou de relations, le réexamen est explicite et limité aux photos choisies.
+Il n’existe pas de file persistante de tâches. Il cible les liens comparés
+du fournisseur ayant conservé leur propriétaire initial et une représentation
+courante. Les fondateurs relèvent des rapprochements. Les confirmations
+humaines restent protégées. Les cibles indisponibles attendent le retour
+de leurs vecteurs. Le regroupement ordinaire réexamine les reports et
+ambiguïtés, sans transfert de propriétaire.
+
+Le réexamen restreint **tous** les candidats aux racines humaines et
+fondatrices. Aucun lien comparé, y compris ceux promus en cours de campagne,
+ne peut corroborer sa propre preuve ou celle d’un ascendant. Ce classement
+peut différer du classement des visages libres car il exclut aussi les
+références solides indépendantes. Une décision solide de même propriétaire
+permet la promotion ou la revalidation technique, avec le même identifiant
+de lien et sans confirmation humaine. Une preuve solide insuffisante ou
+une incompatibilité devient à réexaminer. Ses descendants sont exclus par
+la validation récursive des campagnes suivantes. Un autre candidat admis
+produit une proposition éphémère. Le transfert humain revérifie l’époque
+et la sélection dans la transaction. Un lien fragile inchangé reste fragile.
+
+La consolidation examine chaque paire interpersonnelle une fois. Le score
+brut maximal est informatif. Le choix exige une paire directe d’ancrages
+prioritaires atteignant le seuil fiable et une préférence réciproque avec
+marge de chaque côté parmi les paires admises. Une égalité interdit la
+suggestion. Le nombre de paires solides décrit les appuis, sans les traiter
+comme indépendants. Les rejets excluent les comparaisons concernées et
+sont signalés pour la paire d’identités si d’autres appuis subsistent.
+Les résultats ne forment aucune fermeture transitive. Les comparaisons
+sont quadratiques dans le pire cas, avec seulement les deux premiers
+niveaux par personne en mémoire. La validation reprend la prévisualisation
+de fusion. Les suggestions ne sont ni persistées ni rejetées définitivement.
+
+## Comparaison quantitative
+
+`python tools/compare-grouping.py` reproduit 13 profils de scores fixés,
+9 cibles connues et 4 nouvelles. Les colonnes VP et FP comptent les liens
+corrects et erronés. VN désigne une création nouvelle justifiée, FN une
+création en doublon. Les abstentions sont comptées séparément. Les taux
+portent sur les 13 profils. Aucun report pour référence indisponible dans
+ces profils. Le test SQLite dédié obtient deux reports par défaut puis
+deux créations signalées sur autorisation explicite.
+
+| Stratégie | VP | FP | VN | FN | Ambiguïtés | Créations | Corrects / erronés / abstentions (%) |
+|---|---:|---:|---:|---:|---:|---:|---|
+| A · R et premier ancrage | 3 | 0 | 2 | 0 | 8 | 2 | 23,1 / 0 / 61,5 |
+| B · R et meilleur ancrage | 5 | 0 | 2 | 0 | 6 | 2 | 38,5 / 0 / 46,2 |
+| C · A | 7 | 1 | 3 | 0 | 2 | 3 | 53,8 / 7,7 / 15,4 |
+| D · min(R,A) | 7 | 1 | 3 | 0 | 2 | 3 | 53,8 / 7,7 / 15,4 |
+| E · deuxième ancrage si disponible | 4 | 1 | 3 | 3 | 2 | 6 | 30,8 / 7,7 / 15,4 |
+
+B résout deux apparences auparavant écartées. C et D coïncident puisque
+A ≤ R. Dans deux profils de vérités opposées, R=0,82 et A=0,12 pour la
+première personne contre R=0,75 et A=0,72 pour la seconde. C, D et E
+choisissent la seconde à tort une fois. B s’abstient deux fois. E pénalise
+aussi les apparences rares. Le test de trois identités anonymes attend
+une suggestion directe correcte et zéro incorrecte. Le test de correction
+attend un transfert proposé et aucun transfert automatique. Ces exemples
+ne constituent pas des estimations de précision.
+
+Sur 1 000 tirages de vecteurs unitaires indépendants en dimension 128,
+le maximum moyen passe de 0,004 à 0,050, 0,101, 0,134 puis 0,189 pour
+1, 2, 5, 10 et 40 références. La garde et la marge limitent la propagation
+mais ne corrigent pas ce biais statistique. Le petit corpus V1c du
+propriétaire (12 occurrences, 8 personnes, minimum intra 0,375132,
+maximum inter 0,349451) ne permet aucune calibration. Sur deux copies
+identiques d’un catalogue annoté, réserver des apparences de test, figer
+ordre, seuils et confirmations, comparer les liens à la vérité terrain,
+examiner chaque nouveau faux positif et noter séparément les suggestions.
+Aucune mesure R4c sur photos personnelles n’est revendiquée.
+
+## Mesures locales
+
+Linux x64, .NET 10 Release, temps en ms arrondis, une exécution par taille,
+sans correction du démarrage ni de la charge concurrente. État de mesure
+R4b puis R4c avant durcissement final des contrôles de preuve.
+`ImageCatalog.Tests --person-grouping-benchmark` groupe N−5 vecteurs
+identiques en dimension 128, ajoute cinq visages puis rejoue. Le réexamen
+compare N−1 liens à un fondateur. Le test distinct
+`--consolidation-benchmark` répartit N confirmations entre 20 personnes,
+avec égalités partout et donc zéro suggestion. Les allocations sont
+cumulées sur le processus et ne mesurent pas la mémoire résidente.
+
+| N | Initial R4b / R4c | Lecture R4c | Décision | Publication | Cosinus | Mo alloués R4b / R4c | Transactions | +5 | Rejeu | Validation au rejeu | Réexamen |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 100 | 552 / 582 | 25 | 35 | 457 | 4465 | 3.6 / 3.705624 | 95 | 60.9 | 11.5 | 0.6 | 17.1 |
+| 500 | 1685 / 1530 | 12 | 103 | 1409 | 122265 | 18.1 / 18.100672 | 495 | 49.1 | 37.5 | 2.7 | 72.8 |
+| 1000 | 3400 / 3068 | 20 | 325 | 2715 | 494515 | 41.1 / 41.250184 | 995 | 116.5 | 111.8 | 4.6 | 80.5 |
+| 2500 | 8968 / 8847 | 19 | 1756 | 7055 | 3111265 | 150.5 / 151.090392 | 2495 | 103.1 | 119.5 | 4.7 | 88.3 |
+| 5000 | 21325 / 19981 | 35 | 6718 | 13201 | 12472515 | 450.0 / 451.166424 | 4995 | 205.1 | 175.4 | 13.6 | 195.4 |
+
+| N | Consolidation (ms) | Cosinus | Mo alloués |
+|---|---:|---:|---:|
+| 100 | 331.8 | 4750 | 0.57 |
+| 500 | 205.5 | 118750 | 1.36 |
+| 1000 | 595.6 | 475000 | 2.65 |
+| 2500 | 1965.1 | 2968750 | 6.50 |
+| 5000 | 6544.6 | 11875000 | 12.94 |
+
+Chaque ajout a validé cinq transactions. Aucun rejeu, réexamen de liens déjà solides ou rapprochement n’a écrit. Les temps de décision regroupent cosinus et sélection. La lecture inclut la capture relationnelle. Les variations entre exécutions ne démontrent pas un gain de vitesse.

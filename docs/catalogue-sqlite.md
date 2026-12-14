@@ -1009,7 +1009,7 @@ Une égalité au seuil est admise. Une égalité entre personnes reste
 ambiguë, même avec une marge de zéro. Une marge exactement égale au
 minimum positif est admise. Le fournisseur doit être inscrit et déclarer
 ses dimensions. Les décisions gardent le fournisseur, les paramètres
-et la version 2 de l’algorithme.
+et la version 3 de l’algorithme depuis R4c.
 
 Le parcours ordonne les photos puis les visages par UUID. Un visage sans
 candidat admissible peut créer une personne anonyme et son lien fondateur dans
@@ -1053,7 +1053,7 @@ sans création d’identité.
 Un ancrage est un fondateur dont le propriétaire et le contrat facial
 sont compatibles, ou une confirmation humaine courante disposant d’un
 vecteur frais et sans contradiction issue d’une fusion. En présence de
-plusieurs ancrages, l’UUID du visage départage de façon stable. Un lien
+plusieurs ancrages, le meilleur cosinus humain prime. L’UUID ne départage que les égalités. Un lien
 automatique solide doit avoir atteint le seuil fiable sur son meilleur
 score et sur l’ancrage. Sa preuve dépend à la fois des références du
 gagnant et des références concurrentes utilisées pour la marge. Une
@@ -1061,8 +1061,8 @@ visite itérative mémoïsée, bornée par le graphe des preuves accessibles,
 écarte les cycles et propage l’obsolescence des dépendances. Les liens
 fragiles restent consultables et ne servent jamais de références.
 
-La version 2 de l’algorithme conserve les liens de version 1. Les
-comparaisons réalisées sous d’autres seuils ou une autre version restent à
+La version 3 conserve les liens et accepte les preuves compatibles de version 2. Les
+comparaisons réalisées sous d’autres seuils ou une version non prise en charge restent à
 réexaminer et sortent des références admissibles. Le choix du mode de
 création est enregistré dans la politique v2 et n’invalide pas les
 comparaisons antérieures régies par les mêmes seuils. Après purge, un
@@ -1370,3 +1370,36 @@ d’invalidation, de retrait et d’examen manuel empêchent de confondre une
 ancienne preuve avec une nouvelle décision automatique valide. Le test
 CheckLegacyCampaign contrôle ces écarts indépendamment puis vérifie
 l’absence de publication au rejeu suivant.
+
+## Contrat R4c des preuves et des transactions
+
+Aucune migration. `Policy.Version=3` et `Evidence.Format=1` identifient les
+nouvelles décisions. Chaque entrée de `References` porte une occurrence
+versionnée, la personne, le rang, le cosinus et les rôles `Best`,
+`SelectedAnchor`, `Anchor`, `HumanAnchor`. La même occurrence peut jouer
+les deux rôles en une seule entrée. Au plus quatre références suffisent
+pour les deux premières personnes. Un fondateur n’a pas de comparaison
+justifiant son rattachement. `IncompleteCreation` conserve le motif d’une
+création autorisée en présence d’une autre identité sans ancrage et non
+exclue par un rejet. Il ne modifie pas `PersonLifecycle`.
+
+Les politiques v2 avec les mêmes seuils et fournisseur restent acceptées,
+y compris la sérialisation sans option de création. Le lecteur JSON strict
+des paramètres reste inchangé. Le format historique absent reste absent
+à la sérialisation. Les preuves d’ambiguïté v2 équivalentes, y compris
+la forme v10 sans détails d’affichage, ne sont pas enrichies au rejeu.
+Les projections vérifient les dépendances directes. La campagne contrôle
+également les dépendances indirectes et les cycles. La suppression physique
+continue d’élaguer les identités dans `References`. Aucun nouveau champ
+persisté ne duplique leurs identifiants.
+
+Une seule preuve active par association. Le réexamen enregistre le type
+précédent et le score d’ancrage antérieur lorsqu’il réécrit une comparaison
+solide. Une dégradation marque le JSON existant invalide sans perdre ses
+scores. Les décisions humaines restent hors réécriture. Les instantanés
+des journaux restent intacts. Une différence d’empreinte après évolution
+réelle peut interdire une annulation devenue incompatible. Les calculs ont
+lieu après fermeture de la transaction de lecture. La publication revérifie
+catalogue, génération et époque dans chaque transaction photographique.
+Les déclencheurs v10 sur les décisions font avancer cette époque.
+Les notifications suivent la validation. Voir [les règles détaillées](multi-ancrages.md).

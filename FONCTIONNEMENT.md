@@ -1568,7 +1568,7 @@ virgule décimale et le fichier contient des nombres. Les éditeurs
 repartent de la préférence complète et les écritures concurrentes depuis
 le même espace de préférences sont exclues.
 
-L’indexation du ruban principal, les quatre traitements de Personnes et
+L’indexation du ruban principal, les six traitements de Personnes et
 l’analyse s’excluent dans l’application. Les transactions SQLite par
 photographie et les protections contre un autre processus restent
 actives. La progression publie des instantanés aux frontières des
@@ -1649,7 +1649,7 @@ Un rejet rend la preuve historique. L’examen manuel se poursuit dans le
 même dialogue et la même file tant qu’une candidature reste disponible.
 La confirmation explicite lève les veto directs et redirigés de la seule
 destination. Une correction isolée est notifiée sans réindexation FTS.
-Les décisions automatiques R4b et leurs seuils restent inchangés.
+R5a bis a conservé la stratégie R4b. R4c conserve ses seuils et change la sélection des ancrages.
 
 Le blanc désigne une décision humaine et le gris bleuté une échelle
 indisponible. Le rouge signale aussi les preuves à réexaminer. Pour les
@@ -1720,3 +1720,26 @@ absents de la projection, les décisions différées et les états de campagne.
 Les contrôles natifs des ouvertures concurrentes, menus et pertes de connexion
 nécessitent Windows. Le [rejeu historique](docs/catalogue-sqlite.md#rejeu-des-anciennes-comparaisons)
 conserve les scores absents sans enrichissement artificiel.
+
+## Reconnaissance multi-ancrages R4c
+
+Le modèle, le contrat des représentations et SQLite v11 restent inchangés.
+La stratégie 3 sélectionne par cosinus le meilleur ancrage humain, à défaut
+le meilleur fondateur compatible. Le classement et la marge comparent les
+maxima bruts de personnes distinctes. Les liens fragiles ne propagent pas
+une reconnaissance. Les preuves v2 compatibles restent utilisables.
+La création dérogatoire reste facultative et signale les comparaisons incomplètes.
+
+Les commandes CLI et WPF de réexamen et de rapprochement sont explicites.
+Le réexamen vérifie les liens automatiques comparés à partir des racines
+indépendantes du catalogue. Il publie par photographie les promotions à
+propriétaire constant et les invalidations. Les visages libres, y compris
+les reports et ambiguïtés, restent traités par le regroupement incrémental.
+La recherche de doublons exige des ancrages directement similaires et un
+choix réciproque. Elle n’écrit rien. Les suggestions restent en mémoire.
+La validation reprend les transactions d’association et de fusion existantes.
+
+Les tests couvrent les apparences multiples, la compatibilité v2, les
+corrections, le rejeu, la non-transitivité et les trois périmètres hors ligne.
+Voir [l’audit et les mesures](docs/multi-ancrages.md) et
+[le parcours WPF](docs/reconnaissance-wpf.md#réexamen-et-rapprochements-r4c).

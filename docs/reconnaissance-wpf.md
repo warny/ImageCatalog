@@ -6,7 +6,7 @@ fermeture principale, un regroupement jusque-là lié à la durée de vie de
 la fenêtre Personnes, et une lecture des personnes protégée par génération.
 L’intégration réutilise la connexion active, le mécanisme d’arrêt,
 l’indexeur YuNet, le fournisseur CPU SFace, la reconnaissance incrémentale
-et le regroupement. Le schéma reste en SQLite v10.
+et le regroupement. Cette étape utilisait SQLite v10. R4c utilise le catalogue v11 de R5a bis.
 
 ## Configuration et commandes
 
@@ -29,9 +29,11 @@ campagne.
 | Calculer les embeddings | Calcule les représentations SFace manquantes ou obsolètes et réutilise les fraîches. |
 | Regrouper les personnes | Regroupe les représentations admissibles en conservant les décisions humaines. Les références hors périmètre restent disponibles. |
 | Reconnaissance complète | Valide le modèle puis enchaîne les trois étapes et actualise l’annuaire. |
+| Réexaminer les liens | Vérifie les liens automatiques et propose les transferts. |
+| Rechercher les rapprochements | Compare les personnes et propose des fusions à examiner. |
 
 Si plusieurs fournisseurs de représentations sont inscrits dans le
-catalogue, le regroupement seul demande de sélectionner le fournisseur
+catalogue, chaque opération hors ligne demande de sélectionner le fournisseur
 voulu. Une erreur de modèle ne déconnecte pas un catalogue valide. Le
 bilan de reconnaissance distingue les états de détection, les sources et
 continuités à vérifier, les erreurs par photographie et les refus de
@@ -229,3 +231,29 @@ dans la copie migrée. Le scénario séparé avec une personne inconnue dont
 la seule représentation manque produit bien deux décisions différées pour
 une seule identité bloquante. Ces observations ne suffisent pas à attribuer
 le problème du catalogue Windows à cette protection.
+
+## Réexamen et rapprochements R4c
+
+1. Choisir le périmètre et, si nécessaire, le fournisseur déjà inscrit.
+   Les références restent globales. Ces commandes n’ouvrent pas de session SFace.
+2. Après une correction, une fusion, une nouvelle représentation ou un
+   changement de politique, lancer **Réexaminer les liens**. La progression
+   suit les photographies. Un arrêt préserve les transactions terminées.
+   Relancer **Regrouper les personnes** pour les visages encore libres.
+3. Lancer **Rechercher les rapprochements** pour les doublons potentiels,
+   notamment après rétablissement de références indisponibles. Une des
+   personnes doit avoir une référence dans la sélection. Les concurrents
+   extérieurs restent pris en compte.
+4. Comparer les portraits, les statuts, les effectifs et les scores. Ouvrir
+   la photo par la galerie si elle est accessible. La validation est
+   volontaire et termine cette consultation. Le rapport partageable donne
+   les compteurs sans noms ni vecteurs. Les chemins et identifiants
+   techniques peuvent rester sensibles.
+
+Contrôle Windows sur une copie de catalogue avec deux personnes proches et
+un lien fragile, en Debug puis Release. Déconnecter le NAS, choisir chaque
+périmètre, vérifier progression, arrêt et actualisation des badges. Tester
+les commandes contextuelles, la fermeture sans modification, le transfert
+confirmé et la prévisualisation avec permutation de destination. Rétablir
+le NAS pour l’ouverture de la photo. Lancer aussi
+`dotnet run --project ImageCatalog.Wpf.WindowsTests -c Release` sur bureau interactif.
