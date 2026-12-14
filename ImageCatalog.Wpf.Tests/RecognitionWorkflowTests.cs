@@ -140,6 +140,14 @@ internal static partial class Program
                     treatment == CatalogTreatment.Complete ? new WorkflowProvider(ProviderStatus.Ready) : null,
                     () => Task.FromResult<(CatalogIndexResult, IReadOnlyList<Guid>)>((new(0, 0, photos.Count, 0, 0, 0, 0, 0, 0, 0), [])),
                     new WorkflowProgress(), default);
+                foreach (var action in (CatalogTreatment[])[CatalogTreatment.Review, CatalogTreatment.Consolidate])
+                {
+                    var run = new CampaignRun(store, action.ToString(), scope.ToString());
+                    var report = await CatalogRecognitionWorkflow.RunAsync(store, action, new(descriptor.Identity), photos,
+                        null, () => throw new InvalidOperationException(), new WorkflowProgress(), default, run);
+                    Assert(run.Analysis is { Interrupted: false } && report.Contains("suggestions") && run.Writes == 0,
+                        $"Offline {action} uses stored representations for {scope}.");
+                }
                 store.PeopleChanged -= Observe;
                 expected++;
                 Assert(photos.Count == expected && store.ListPeople().Single().OccurrenceCount == expected && notifications == 1 &&
