@@ -11,18 +11,18 @@ namespace ImageCatalog.Tests;
 internal static class PersonGroupingBenchmark
 {
     /// <summary>Runs isolated fixtures without requiring a recognizer or image files.</summary>
-    internal static void Run(bool identities = false)
+    internal static void Run(bool identities = false, bool pairs = false)
     {
         foreach (int count in (int[])[100, 500, 1000, 2500, 5000])
         {
             var folder = Directory.CreateTempSubdirectory("imagecatalog-grouping-");
-            try { Measure(folder.FullName, count, identities); }
+            try { Measure(folder.FullName, count, identities, pairs); }
             finally { folder.Delete(recursive: true); }
         }
     }
 
     /// <summary>Measures a dense group and a five-occurrence incremental continuation.</summary>
-    private static void Measure(string folder, int count, bool identities)
+    private static void Measure(string folder, int count, bool identities, bool pairs)
     {
         var store = CatalogStore.Create(Path.Combine(folder, "perf.imc"));
         var descriptor = new ProviderDescriptor("group-perf", "1", "fixture", new string('b', 64), 100, 1, 128);
@@ -32,6 +32,30 @@ internal static class PersonGroupingBenchmark
         BinaryPrimitives.WriteSingleLittleEndian(representation, 1);
         using var db = Connect(store.Path);
         RecognitionCatalogBenchmark.Seed(db, root, count);
+        if (pairs)
+        {
+            AddRepresentations(db, provider, representation, count);
+            // Equal vectors force an exact tie between every pair of identities.
+            Execute(db, """
+                CREATE TEMP TABLE groups AS SELECT FaceOccurrenceId, (row_number() OVER (ORDER BY FaceOccurrenceId) % 20) AS bucket
+                    FROM FaceOccurrence;
+                CREATE TEMP TABLE owners AS SELECT DISTINCT bucket FROM groups;
+                ALTER TABLE owners ADD COLUMN identityId BLOB;
+                UPDATE owners SET identityId=randomblob(16);
+                INSERT INTO Person(PersonId,CreatedUtc,ModifiedUtc) SELECT identityId,1,1 FROM owners;
+                INSERT INTO PersonAssociation(PersonAssociationId,PersonId,PhotographId,FaceOccurrenceId,Origin,ConfirmedUtc,CreatedUtc,ModifiedUtc)
+                    SELECT randomblob(16),identityId,PhotographId,FaceOccurrenceId,0,1,1,1
+                    FROM groups JOIN owners USING(bucket) JOIN FaceOccurrence USING(FaceOccurrenceId);
+                """);
+            long start = GC.GetTotalAllocatedBytes(true);
+            var watch = Stopwatch.StartNew();
+            var matches = store.FindConsolidations(new(descriptor.Identity));
+            if (matches.Suggestions.Count != 0 || matches.Comparisons != 19L * count * count / 40)
+                throw new InvalidDataException("Unexpected reciprocal matches.");
+            Console.WriteLine(JsonSerializer.Serialize(new { count, matches.Comparisons,
+                milliseconds = watch.Elapsed.TotalMilliseconds, bytes = GC.GetTotalAllocatedBytes(true) - start }));
+            return;
+        }
         if (identities)
         {
             AddRepresentations(db, provider, representation, count);

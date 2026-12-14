@@ -51,13 +51,14 @@ internal static class ValidationPresentation
         if (face.VerificationPending) parts.Add("Continuité à vérifier");
         if (face.IsIgnored) parts.Add("Ignoré");
         if (face.HasHumanConflict) parts.Add("Conflit humain");
-        if (face.IsHumanConfirmed) parts.Add("Validation humaine");
+        if (face.IsHumanConfirmed) parts.Add(face.IsCurrent && !face.IsIgnored && !face.VerificationPending && !face.HasHumanConflict
+            ? "Validation humaine · ancrage si représentation valide" : "Validation humaine");
         else if (face.IsHumanAssociation) parts.Add("Lien manuel");
         else if (face.AutomaticStatus != AutomaticFaceStatus.None)
             parts.Add(face.AutomaticStatus switch
             {
                 AutomaticFaceStatus.Fragile => "Auto fragile",
-                AutomaticFaceStatus.Solid => "Lien solide",
+                AutomaticFaceStatus.Solid => "Lien solide · référence conditionnelle",
                 AutomaticFaceStatus.Founder => face.IncompleteCreation ? "Fondateur · comparaison incomplète" : "Fondateur",
                 AutomaticFaceStatus.Ambiguous => "Ambiguïté",
                 AutomaticFaceStatus.HistoricalAmbiguity => "Ambiguïté historique",

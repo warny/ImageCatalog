@@ -16,6 +16,8 @@ public sealed partial class CatalogStore
             .Where(g => g.Any(r => r.Anchor)).OrderBy(g => g.Key)
             .Select(g => (Id: g.Key, Items: g.ToArray(), Human: g.Any(r => r.HumanAnchor == true),
                 Selected: photographs is null || g.Any(r => photographs.Contains(r.Occurrence.PhotographId)))).ToArray();
+        var selected = groups.Where(g => g.Selected).Select(g => g.Id).ToHashSet();
+        if (selected.Count == 0) return new(CatalogId, state.Epoch, 0, 0, 0, 0, false, []);
         var counts = state.Owners.Values.GroupBy(o => o.Person).ToDictionary(g => g.Key, g => g.Count());
         var conflicts = state.Rejected.Where(v => state.Owners.ContainsKey(v.Face))
             .Select(v => (state.Owners[v.Face].Person, v.Person)).ToHashSet();
@@ -40,7 +42,7 @@ public sealed partial class CatalogStore
             for (int j = i + 1; j < groups.Length; j++)
             {
                 var b = groups[j];
-                if (!a.Selected && !b.Selected) continue;
+                // Out-of-scope identities can still defeat a reciprocal match.
                 double strongest = double.NegativeInfinity, raw = strongest;
                 Guid left = default, right = default;
                 int support = 0;
@@ -69,8 +71,9 @@ public sealed partial class CatalogStore
         bool Clear(Guid id, PersonProposal pair) => nearest[id] == pair && (!runner.TryGetValue(id, out double next) ||
             pair.Score > next && pair.Score - next >= policy.MinimumCandidateMargin);
         var results = nearest.Where(kv => kv.Key == kv.Value.Left.Person).Select(kv => kv.Value)
+            .Where(p => selected.Contains(p.Left.Person) || selected.Contains(p.Right.Person))
             .Where(p => p.Score >= policy.ReliableReferenceThreshold && Clear(p.Left.Person, p) && Clear(p.Right.Person, p))
             .OrderByDescending(p => p.Score).ThenBy(p => p.Left.Person).ToArray();
-        return new(CatalogId, state.Epoch, groups.Length, 0, 0, comparisons, false, results);
+        return new(CatalogId, state.Epoch, selected.Count, 0, 0, comparisons, false, results);
     }
 }

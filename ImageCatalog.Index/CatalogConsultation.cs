@@ -133,7 +133,19 @@ public sealed partial class CatalogStore : ICatalogPeopleReader
         (SELECT base.PersonAssociationId,base.PersonId,base.FaceOccurrenceId,
             CASE WHEN base.ReviewStatus<>0 AND (json_extract(proof.Evidence,'$.Invalidated')=1
                  OR coalesce(json_extract(proof.Policy,'$.Version'),0) NOT IN (2,3)
-                 OR (json_extract(proof.Policy,'$.Version')=3 AND json_extract(proof.Evidence,'$.Format') IS NOT 1))
+                 OR (json_extract(proof.Policy,'$.Version')=3 AND (
+                     json_extract(proof.Evidence,'$.Format') IS NOT 1 OR (proof.Kind<>0 AND NOT EXISTS (
+                         SELECT 1 FROM json_each(proof.Evidence,'$.References') ref
+                         WHERE json_extract(ref.value,'$.Rank')=1 AND json_extract(ref.value,'$.SelectedAnchor')=1
+                           AND json_extract(ref.value,'$.Anchor')=1
+                           AND json_extract(ref.value,'$.Cosine')=json_extract(proof.Evidence,'$.AnchorScore')
+                           AND unhex(json_extract(ref.value,'$.Person'),'-')=base.PersonId))
+                     OR EXISTS (SELECT 1 FROM json_each(proof.Evidence,'$.References') ref
+                        WHERE NOT EXISTS (SELECT 1 FROM PersonAssociation link
+                            LEFT JOIN AutomaticAssociationDecision dep USING(PersonAssociationId)
+                            WHERE link.FaceOccurrenceId=unhex(json_extract(ref.value,'$.Occurrence.FaceOccurrenceId'),'-')
+                              AND (link.ConfirmedUtc IS NOT NULL OR (json_extract(ref.value,'$.HumanAnchor')=0
+                                AND dep.Kind IN (0,1) AND json_extract(dep.Evidence,'$.Invalidated') IS NOT 1)))))))
                  THEN 4 ELSE base.ReviewStatus END AS ReviewStatus
          FROM GroupingAssociationReview base LEFT JOIN AutomaticAssociationDecision proof USING(PersonAssociationId))
         """;
@@ -193,10 +205,13 @@ public sealed partial class CatalogStore : ICatalogPeopleReader
             WHERE rejection.FaceOccurrenceId=o.FaceOccurrenceId AND rejection.CreatedUtc>ambiguity.EvaluatedUtc)
         AND NOT EXISTS(SELECT 1 FROM json_each(ambiguity.Evidence,'$.References') reference
             WHERE NOT EXISTS(SELECT 1 FROM PersonAssociation candidate
+                LEFT JOIN AutomaticAssociationDecision dep USING(PersonAssociationId)
                 JOIN RecognitionProcessing r USING(FaceOccurrenceId) JOIN FaceOccurrence f USING(FaceOccurrenceId)
                 JOIN Photograph photo ON photo.PhotographId=f.PhotographId
                 WHERE candidate.FaceOccurrenceId=unhex(json_extract(reference.value,'$.Occurrence.FaceOccurrenceId'),'-')
-                    AND (json_extract(reference.value,'$.HumanAnchor') IS NOT 1 OR candidate.ConfirmedUtc IS NOT NULL)
+                    AND (json_extract(ambiguity.Policy,'$.Version')=2 OR candidate.ConfirmedUtc IS NOT NULL OR
+                        (json_extract(reference.value,'$.HumanAnchor')=0 AND dep.Kind IN (0,1)
+                         AND json_extract(dep.Evidence,'$.Invalidated') IS NOT 1))
                     AND candidate.PersonId=unhex(json_extract(reference.value,'$.Person'),'-')
                     AND r.RecognitionProviderId=ambiguity.RecognitionProviderId AND r.State=1 AND r.Representation IS NOT NULL
                     AND lower(hex(r.RecognitionProcessingVersionId))=replace(json_extract(reference.value,'$.Occurrence.ProcessingVersionId'),'-','')

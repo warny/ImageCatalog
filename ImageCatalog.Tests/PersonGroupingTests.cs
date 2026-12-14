@@ -106,13 +106,27 @@ internal static class PersonGroupingTests
         assert(vetoed.Invalidated == 1 && invalidation.ListPeople().Count == 0,
             "Invalidation between scoring and publication cannot orphan a created person.");
         CheckMultiAnchor(work, assert);
+        var (oldProof, keys) = Seed(work, "v2-admission", [Angle(0), Angle(.2)]);
+        oldProof.CreatePersonWithFaces(null, [keys[0]]);
+        oldProof.GroupPeople(Policy);
+        using (var db = Connect(oldProof.Path))
+        {
+            Execute(db, """
+                UPDATE AutomaticAssociationDecision SET Policy=json_set(Policy,'$.Version',2),
+                    Evidence=json_remove(Evidence,'$.Format','$.References[0].HumanAnchor')
+                """);
+            assert(CatalogStore.Open(oldProof.Path).GroupPeople(Policy) is { SolidReferences: 1, Transactions: 0 },
+                "A v2 solid proof remains usable on reopening a v11 catalog.");
+            Execute(db, "UPDATE AutomaticAssociationDecision SET Evidence=json_set(Evidence,'$.Invalidated',json('true'))");
+            assert(oldProof.GroupPeople(Policy) is { SolidReferences: 0, Review: 1 }, "Legacy validation honors invalidation.");
+        }
         CheckReview(work, assert);
         var (pairs, samples) = Seed(work, "reciprocal", [Angle(0), Angle(.2), Angle(1.3)]);
         foreach (var sample in samples) pairs.CreatePersonWithFaces(null, [sample]);
         long pairWrites = pairs.WriteCount;
         var analysis = pairs.FindConsolidations(Policy);
         assert(analysis.Comparisons == 3 && analysis.Suggestions.Count == 1 &&
-            !new[] { analysis.Suggestions[0].Left.Face, analysis.Suggestions[0].Right.Face }.Contains(samples[2]) &&
+            analysis.Suggestions[0].Left.Face != samples[2] && analysis.Suggestions[0].Right.Face != samples[2] &&
             pairs.WriteCount == pairWrites && pairs.ListPeople().Count == 3 && pairs.IsAnalysisCurrent(analysis),
             "Only a direct reciprocal pair is offered and no transitive merge occurs.");
         pairs.Dissociate(pairs.ListOccurrences(new()).First().AssociationId!.Value);
@@ -498,7 +512,7 @@ internal static class PersonGroupingTests
     {
         foreach (bool same in (bool[])[true, false])
         {
-            var (store, ids) = Seed(folder, $"review-{same}", [Angle(0), Angle(Math.Acos(.375)), Angle(1)]);
+            var (store, ids) = Seed(folder, $"review-{same}", [Angle(0), Angle(double.Acos(.375)), Angle(1)]);
             Guid owner = store.CreatePersonWithFaces(null, [ids[0]]);
             CatalogOccurrenceSummary Target() => store.ListOccurrences(new()).Single(f => f.FaceOccurrenceId == ids[1]);
             var scope = new HashSet<Guid> { Target().PhotographId };
@@ -515,6 +529,13 @@ internal static class PersonGroupingTests
             long writes = store.WriteCount;
             assert(store.ReevaluatePeople(Policy) is { Promoted: 0, Flagged: 0 } && store.WriteCount == writes,
                 "Replay does not rewrite an unchanged proof.");
+            if (!same)
+            {
+                var proposal = result.Suggestions.Single();
+                store.AcceptCorrection(result, proposal, Target(), default);
+                assert(Target().PersonId == proposal.Right.Person && Target().IsHumanConfirmed && !store.IsAnalysisCurrent(result),
+                    "A reviewed suggestion uses the human transfer transaction and expires.");
+            }
         }
     }
 

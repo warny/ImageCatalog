@@ -15,7 +15,7 @@ public partial class PeopleWindow
         for (int i = 0; i < analysis.Suggestions.Count && !token.IsCancellationRequested; i++)
         {
             var pair = analysis.Suggestions[i];
-            var rows = await Task.Run(() => new[] { pair.Left, pair.Right }.Select(endpoint =>
+            var rows = await Task.Run(() => ((PersonEndpoint[])[pair.Left, pair.Right]).Select(endpoint =>
                 store.ListOccurrences(new(ExactOccurrence: endpoint.Face)).SingleOrDefault()).ToArray(), token);
             if (rows[0] is not { } left || rows[1] is not { } right || !await Task.Run(() => store.IsAnalysisCurrent(analysis), token))
             {
@@ -77,7 +77,7 @@ public partial class PeopleWindow
                 else if (MessageBox.Show(this, "Transférer le premier visage et rejeter son ancienne identité pour ce visage ?",
                     "Associer à une personne", MessageBoxButton.OKCancel) == MessageBoxResult.OK)
                 {
-                    await Task.Run(() => store.AssignFaces(pair.Right.Person, [left], token), token);
+                    await Task.Run(() => store.AcceptCorrection(analysis, pair, left, token), token);
                     await ReloadAsync();
                 }
             }

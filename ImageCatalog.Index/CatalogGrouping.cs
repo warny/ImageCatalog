@@ -199,19 +199,19 @@ public sealed partial class CatalogStore
     }
 
     /// <summary>Accepts only known policy encodings with identical scoring parameters.</summary>
-    private static HashSet<string> CompatiblePolicies(PersonGroupingPolicy policy)
+    private static Dictionary<string, int> CompatiblePolicies(PersonGroupingPolicy policy)
     {
-        HashSet<string> accepted = new(StringComparer.Ordinal);
+        Dictionary<string, int> accepted = new(StringComparer.Ordinal);
         for (int version = 2; version <= PersonGroupingPolicy.AlgorithmVersion; version++)
         {
-            accepted.Add(SerializeGroupingPolicy(policy with { AllowNewPeopleWithoutReferences = true }, version));
-            accepted.Add(SerializeGroupingPolicy(policy with { AllowNewPeopleWithoutReferences = false }, version));
+            accepted.Add(SerializeGroupingPolicy(policy with { AllowNewPeopleWithoutReferences = true }, version), version);
+            accepted.Add(SerializeGroupingPolicy(policy with { AllowNewPeopleWithoutReferences = false }, version), version);
         }
         accepted.Add(JsonSerializer.Serialize(new
         {
             Version = 2, Policy = new { policy.ProviderIdentity, policy.AdmissionThreshold,
                 policy.ReliableReferenceThreshold, policy.MinimumCandidateMargin }
-        }));
+        }), 2);
         return accepted;
     }
 
@@ -273,9 +273,24 @@ public sealed partial class CatalogStore
             }).ToList();
 
     /// <summary>Evaluates positive and competing proof dependencies once per campaign, conservatively rejecting long paths and cycles.</summary>
-    private sealed class GroupingValidity(FaceSimilaritySnapshot snapshot, Dictionary<Guid, GroupOwner> owners, HashSet<string> scoringPolicies)
+    private sealed class GroupingValidity(FaceSimilaritySnapshot snapshot, Dictionary<Guid, GroupOwner> owners, Dictionary<string, int> scoringPolicies)
     {
         private readonly Dictionary<Guid, bool> results = [];
+
+        /// <summary>Requires the winning and competing roles recorded by the multi-anchor strategy.</summary>
+        private static bool HasDecisionRoles(GroupEvidence proof, Guid winner)
+        {
+            if (proof.AnchorScore is null || proof.References.Length > 4) return false;
+            foreach (var r in proof.References)
+                if (r.Rank is not (1 or 2) || (r.Rank == 1) != (r.Person == winner) ||
+                    r.HumanAnchor is null || r.Cosine is null or < -1 or > 1 ||
+                    r.SelectedAnchor == true && !r.Anchor || r.Best != true && r.SelectedAnchor != true)
+                    return false;
+            var groups = proof.References.GroupBy(r => r.Person).ToArray();
+            return groups.Length == (proof.Margin.HasValue ? 2 : 1) &&
+                proof.References.Any(r => r.Person == winner && r.SelectedAnchor == true && r.Cosine == proof.AnchorScore) &&
+                groups.All(g => g.Count(r => r.Best == true) == 1 && g.Count(r => r.SelectedAnchor == true) == 1);
+        }
 
         /// <summary>Visits each reachable association once and rejects cycles without recursive stack growth.</summary>
         public bool IsCurrent(Guid face)
@@ -317,13 +332,12 @@ public sealed partial class CatalogStore
             if (owner.Kind == GroupingKind.Founder)
                 return owner.Person == owner.OriginalPerson &&
                     (evidence.Target with { ProcessingVersionId = current.ProcessingVersionId }) == current ? [] : null;
-            if (owner.Policy is null || !scoringPolicies.Contains(owner.Policy) || evidence.Generation != snapshot.PurgeGeneration || evidence.Target != current ||
+            if (owner.Policy is null || !scoringPolicies.TryGetValue(owner.Policy, out int version) || evidence.Generation != snapshot.PurgeGeneration || evidence.Target != current ||
                 evidence.References.Length == 0)
                 return null;
 
-            if (evidence.Format != (owner.Policy.StartsWith("{\"Version\":3,", StringComparison.Ordinal) ? 1 : (int?)null) ||
-                evidence.Format == 1 &&
-                !evidence.References.Any(r => r.Person == owner.Person && r.Anchor && r.SelectedAnchor == true))
+            if (evidence.Format != (version == 3 ? 1 : (int?)null) ||
+                version == 3 && !HasDecisionRoles(evidence, owner.Person))
                 return null;
             // Both the winning evidence and the competing evidence used for the margin must remain valid.
             foreach (var reference in evidence.References)
@@ -385,11 +399,11 @@ public sealed partial class CatalogStore
         }
         var first = best[0];
         double? difference = best.Length == 2 ? first.Score - best[1].Score : null;
-        var evidenceReferences = best.SelectMany((candidate, index) => new[]
-        {
+        var evidenceReferences = best.SelectMany((candidate, index) => (GroupReference[])
+        [
             candidate.Best with { Cosine = candidate.Score, Rank = index + 1, Best = true, SelectedAnchor = candidate.Best == candidate.Anchor },
             candidate.Anchor with { Cosine = candidate.AnchorScore, Rank = index + 1, Best = candidate.Best == candidate.Anchor, SelectedAnchor = true }
-        }).Distinct().ToArray();
+        ]).Distinct().ToArray();
         if (first.AnchorScore < policy.AdmissionThreshold || difference is { } margin && (margin == 0 || margin < policy.MinimumCandidateMargin))
         {
             var causes = first.AnchorScore < policy.AdmissionThreshold ? AmbiguityCause.Anchor : AmbiguityCause.None;
