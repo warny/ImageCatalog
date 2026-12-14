@@ -17,7 +17,10 @@ public sealed partial class CatalogStore
             .Select(g => (Id: g.Key, Items: g.ToArray(), Human: g.Any(r => r.HumanAnchor == true),
                 Selected: photographs is null || g.Any(r => photographs.Contains(r.Occurrence.PhotographId)))).ToArray();
         var selected = groups.Where(g => g.Selected).Select(g => g.Id).ToHashSet();
-        if (selected.Count == 0) return new(CatalogId, state.Epoch, 0, 0, 0, 0, false, []);
+        var incomplete = state.Owners.Where(row => !row.Value.Human && row.Value.Evidence?.Reason == "IncompleteCreation" &&
+            (photographs is null || photographs.Contains(row.Value.Photo))).ToArray();
+        if (selected.Count == 0) return new PersonAnalysis(CatalogId, state.Epoch, 0, 0, 0, 0, false, [])
+            { IncompletePending = incomplete.Length };
         var counts = state.Owners.Values.GroupBy(o => o.Person).ToDictionary(g => g.Key, g => g.Count());
         var conflicts = state.Rejected.Where(v => state.Owners.ContainsKey(v.Face))
             .Select(v => (state.Owners[v.Face].Person, v.Person)).ToHashSet();
@@ -96,6 +99,18 @@ public sealed partial class CatalogStore
             }
             results[i] = pair with { BestReferenceScore = raw };
         }
-        return new(CatalogId, state.Epoch, selected.Count, 0, 0, comparisons, false, results);
+        // Preserve the creation reason. Availability is an observation of this run, not a human decision.
+        var available = groups.Select(g => g.Id).ToHashSet();
+        var missing = state.Owners.Values.Where(o => o.HasCurrentOccurrence && !available.Contains(o.Person))
+            .Select(o => o.Person).Distinct().ToArray();
+        var proposed = results.SelectMany(pair => (Guid[])[pair.Left.Person, pair.Right.Person]).ToHashSet();
+        int pending = incomplete.Count(row => !validity.IsCurrent(row.Key) ||
+            missing.Any(person => !state.Rejected.Contains((row.Key, person))));
+        return new PersonAnalysis(CatalogId, state.Epoch, selected.Count, 0, 0, comparisons, false, results)
+        {
+            IncompletePending = pending,
+            IncompleteCompared = incomplete.Length - pending,
+            IncompleteMatches = incomplete.Count(row => proposed.Contains(row.Value.Person))
+        };
     }
 }

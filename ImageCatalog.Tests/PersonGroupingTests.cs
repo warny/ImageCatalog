@@ -440,6 +440,14 @@ internal static class PersonGroupingTests
             mixed.GroupPeople(allowing).Transactions == 0 &&
             mixed.ListOccurrences(new()).Single(row => row.FaceOccurrenceId == faces[2]).AssociationId == manual.AssociationId,
             "The JSON opt-in permits creation and leaves prior comparisons and unavailable human identities intact.");
+        assert(mixed.FindConsolidations(allowing).IncompletePending == 2, "Unavailable roots keep the creation warning pending.");
+        using (var db = Connect(mixed.Path))
+            Execute(db, $"UPDATE Photograph SET Availability=0 WHERE PhotographId=X'{manual.PhotographId:N}'");
+        assert(mixed.FindConsolidations(allowing).IncompleteCompared == 2, "A new search observes recovery without deleting creation history.");
+        mixed.ConfirmAutomaticFaces([mixed.ListOccurrences(new()).First(f => f.IncompleteCreation)]);
+        assert(mixed.FindConsolidations(allowing).IncompleteCompared == 1 &&
+            mixed.ListOccurrences(new()).Any(f => f.IncompleteCreation && f.IsHumanConfirmed),
+            "Confirmation resolves the active warning and preserves provenance.");
         var (switched, switches) = Seed(folder, "provider-change", [Angle(0), Angle(1.6)]);
         using (var db = Connect(switched.Path)) RemoveRepresentation(db, switches[1]);
         switched.GroupPeople(Policy);

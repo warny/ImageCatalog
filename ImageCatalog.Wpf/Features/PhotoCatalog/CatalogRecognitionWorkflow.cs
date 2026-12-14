@@ -125,7 +125,9 @@ internal static class CatalogRecognitionWorkflow
             if (analysis.Interrupted) run.Outcome = "Interrompu par un conflit";
             run.Analysis = analysis;
             return $"{analysis.Examined} éléments examinés · {analysis.Comparisons} comparaisons · " +
-                $"{analysis.Promoted} liens consolidés sur place · {analysis.Flagged} à réexaminer · {analysis.Suggestions.Count} suggestions";
+                $"{analysis.Promoted} liens consolidés sur place · {analysis.Flagged} à réexaminer · {analysis.Suggestions.Count} suggestions" +
+                (treatment == CatalogTreatment.Consolidate ?
+                    $" · créations initialement incomplètes : {analysis.IncompletePending} en attente, {analysis.IncompleteCompared} comparables, {analysis.IncompleteMatches} avec rapprochement" : "");
         }
         if (treatment is CatalogTreatment.Group or CatalogTreatment.Complete)
         {

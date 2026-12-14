@@ -51,6 +51,7 @@ internal static class ValidationPresentation
         if (face.VerificationPending) parts.Add("Continuité à vérifier");
         if (face.IsIgnored) parts.Add("Ignoré");
         if (face.HasHumanConflict) parts.Add("Conflit humain");
+        if (face.IncompleteCreation && face.IsHumanConfirmed) parts.Add("Création initialement incomplète · validée");
         if (face.IsHumanConfirmed) parts.Add(face.IsCurrent && !face.IsIgnored && !face.VerificationPending && !face.HasHumanConflict
             ? "Validation humaine · ancrage si représentation valide" : "Validation humaine");
         else if (face.IsHumanAssociation) parts.Add("Lien manuel");

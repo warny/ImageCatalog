@@ -13,7 +13,12 @@ public sealed record PersonProposal(PersonEndpoint Left, PersonEndpoint Right, d
 
 /// <summary>Summarizes a scoped campaign and fences its short-lived proposals.</summary>
 public sealed record PersonAnalysis(Guid Catalog, long Epoch, int Examined, int Promoted, int Flagged,
-    long Comparisons, bool Interrupted, IReadOnlyList<PersonProposal> Suggestions);
+    long Comparisons, bool Interrupted, IReadOnlyList<PersonProposal> Suggestions)
+{
+    public int IncompletePending { get; init; }
+    public int IncompleteCompared { get; init; }
+    public int IncompleteMatches { get; init; }
+}
 
 public sealed partial class CatalogStore
 {
