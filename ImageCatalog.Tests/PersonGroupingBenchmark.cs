@@ -74,13 +74,21 @@ internal static class PersonGroupingBenchmark
         double incrementalMs = timer.Elapsed.TotalMilliseconds;
         timer.Restart();
         var replay = store.GroupPeople(new(descriptor.Identity));
+        double replayMs = timer.Elapsed.TotalMilliseconds;
+        timer.Restart();
+        var review = store.ReevaluatePeople(new(descriptor.Identity));
+        double reviewMs = timer.Elapsed.TotalMilliseconds;
+        timer.Restart();
+        var consolidation = store.FindConsolidations(new(descriptor.Identity));
+        double consolidationMs = timer.Elapsed.TotalMilliseconds;
         if (initial.Created != 1 || incremental.Associated != 5 || replay.Transactions != 0)
             throw new InvalidDataException("Unexpected benchmark grouping.");
         Console.WriteLine(JsonSerializer.Serialize(new
         {
             count, initialMs, allocated, initial.SnapshotMilliseconds, initial.DecisionMilliseconds,
             initial.PublicationMilliseconds, initial.Transactions, incrementalMs,
-            incrementalTransactions = incremental.Transactions, replayMs = timer.Elapsed.TotalMilliseconds,
+            incrementalTransactions = incremental.Transactions, replayMs, initial.Comparisons, reviewMs, consolidationMs,
+            reviewComparisons = review.Comparisons, pairComparisons = consolidation.Comparisons,
             replayTransactions = replay.Transactions, replay.ReferenceValidationMilliseconds
         }));
     }

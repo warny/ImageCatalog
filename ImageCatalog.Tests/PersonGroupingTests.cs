@@ -107,6 +107,16 @@ internal static class PersonGroupingTests
             "Invalidation between scoring and publication cannot orphan a created person.");
         CheckMultiAnchor(work, assert);
         CheckReview(work, assert);
+        var (pairs, samples) = Seed(work, "reciprocal", [Angle(0), Angle(.2), Angle(1.3)]);
+        foreach (var sample in samples) pairs.CreatePersonWithFaces(null, [sample]);
+        long pairWrites = pairs.WriteCount;
+        var analysis = pairs.FindConsolidations(Policy);
+        assert(analysis.Comparisons == 3 && analysis.Suggestions.Count == 1 &&
+            !new[] { analysis.Suggestions[0].Left.Face, analysis.Suggestions[0].Right.Face }.Contains(samples[2]) &&
+            pairs.WriteCount == pairWrites && pairs.ListPeople().Count == 3 && pairs.IsAnalysisCurrent(analysis),
+            "Only a direct reciprocal pair is offered and no transitive merge occurs.");
+        pairs.Dissociate(pairs.ListOccurrences(new()).First().AssociationId!.Value);
+        assert(!pairs.IsAnalysisCurrent(analysis), "Old suggestions expire after a concurrent relationship edit.");
         CheckMarginAndAmbiguity(work, assert);
         CheckDependenciesAndReconciliation(work, assert);
         CheckHumanConflicts(work, assert);
