@@ -728,7 +728,13 @@ public partial class PeopleWindow : Window
             foreach (var command in campaignCommands) command.Refresh();
         if (args.PropertyName != nameof(catalog.IsIndexing)) return;
         RefreshEdits();
-        if (catalog.IsIndexing || Interlocked.Exchange(ref countsPending, 0) == 0) return;
+        if (catalog.IsIndexing)
+        {
+            // A replay can finish without a write notification, even with a stale directory on screen.
+            Interlocked.Exchange(ref countsPending, 1);
+            return;
+        }
+        if (Interlocked.Exchange(ref countsPending, 0) == 0) return;
         refreshTimer.Stop();
         countTimer.Stop();
         counts.Invalidate();

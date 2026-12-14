@@ -348,12 +348,22 @@ public sealed partial class CatalogStore
         var face = plan.Evidence.Target;
         string evidence = JsonSerializer.Serialize(plan.Evidence);
         if (plan.Person is not { } person)
+        {
+            // v10 omitted presentation fields. Compare the exact old payload, including versions,
+            // order and margin. A retired or partially rejected evaluation must never match.
+            var legacy = plan.Evidence with
+            {
+                Causes = null,
+                References = plan.Evidence.References.Select(r => new GroupReference(r.Person, r.Occurrence, r.Anchor)).ToArray()
+            };
             return Execute(db, tx, """
                 INSERT INTO GroupingAmbiguity VALUES($face,$provider,$policy,$evidence,$now)
                 ON CONFLICT(FaceOccurrenceId) DO UPDATE SET RecognitionProviderId=excluded.RecognitionProviderId,
                     Policy=excluded.Policy,Evidence=excluded.Evidence,EvaluatedUtc=excluded.EvaluatedUtc
-                WHERE RecognitionProviderId<>excluded.RecognitionProviderId OR Policy<>excluded.Policy OR Evidence<>excluded.Evidence
-                """, ("$face", Bytes(face.FaceOccurrenceId)), ("$provider", Bytes(provider)), ("$policy", policy), ("$evidence", evidence), ("$now", Now())) != 0;
+                WHERE RecognitionProviderId<>excluded.RecognitionProviderId OR Policy<>excluded.Policy OR (Evidence<>excluded.Evidence AND Evidence<>$legacy)
+                """, ("$face", Bytes(face.FaceOccurrenceId)), ("$provider", Bytes(provider)), ("$policy", policy), ("$evidence", evidence),
+                ("$legacy", JsonSerializer.Serialize(legacy)), ("$now", Now())) != 0;
+        }
 
         if (plan.Create)
             Execute(db, tx, "INSERT INTO Person(PersonId,CreatedUtc,ModifiedUtc) VALUES($id,$now,$now)",

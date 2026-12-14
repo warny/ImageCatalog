@@ -111,6 +111,7 @@ internal static class PersonGroupingTests
         CheckComposedHumanConflicts(work, assert);
         CheckUnavailablePeople(work, assert);
         CheckScopedGrouping(work, assert);
+        CheckLegacyCampaign(work, assert);
         CheckValidationProjections(work, assert);
         CheckCampaignEdits(work, assert);
         CheckPhotoAtomicity(work, assert);
@@ -451,6 +452,30 @@ internal static class PersonGroupingTests
             progress.Values.Last() is { Examined: 1, Total: 1 } &&
             store.GroupPeople(Policy, targets, null).Transactions == 0,
             "Scoped grouping uses catalog-wide anchors, leaves unselected photos untouched and replays without writes.");
+    }
+
+    /// <summary>Replays the exact score-free v10 evidence through migration without rewriting history.</summary>
+    private static void CheckLegacyCampaign(string folder, Action<bool, string> assert)
+    {
+        var (store, ids) = Seed(folder, "legacy-replay", [Angle(0), Angle(0), Angle(0)]);
+        store.CreatePersonWithFaces("A", [ids[0]]);
+        store.CreatePersonWithFaces(null, [ids[1]]);
+        store.GroupPeople(Policy);
+        using (var db = Connect(store.Path))
+            Execute(db, """
+                UPDATE GroupingAmbiguity SET Evidence=json_remove(Evidence,'$.Causes',
+                    '$.References[0].Cosine','$.References[0].Rank','$.References[0].Best','$.References[0].SelectedAnchor',
+                    '$.References[1].Cosine','$.References[1].Rank','$.References[1].Best','$.References[1].SelectedAnchor');
+                DROP TABLE PersonLifecycle;
+                PRAGMA user_version=10;
+                UPDATE CatalogInfo SET SchemaVersion=10;
+                """);
+        var migrated = CatalogStore.Open(store.Path);
+        var original = migrated.ReadAmbiguity(ids[2]);
+        var result = migrated.GroupPeople(Policy, migrated.CaptureRecognitionScope().Select(p => p.PhotographId).ToHashSet(), null);
+        assert(result is { Transactions: 0, Protected: 2, Ambiguous: 1 } &&
+            original.Version == migrated.ReadAmbiguity(ids[2]).Version,
+            "An unchanged v10 ambiguity must not be republished for missing optional display fields.");
     }
 
     /// <summary>Checks SQL sorting, original provenance and precise focus before pagination.</summary>

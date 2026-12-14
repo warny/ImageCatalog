@@ -34,6 +34,7 @@ internal static partial class Program
             (await preferences.LoadAsync()).Recognition == saved.Recognition,
             "An inaccessible destination leaves the editor open with its unsaved draft.");
 
+        await CheckPopulatedWorkflowAsync(root);
         var catalog = CatalogStore.Create(Path.Combine(root, "workflow.imc"));
         var provider = new WorkflowProvider(ProviderStatus.Ready);
         var policy = new PersonGroupingPolicy(provider.Descriptor.Identity);
@@ -91,6 +92,47 @@ internal static partial class Program
             {
                 Assert(cancelled.Disposed && cancellingProgress.Values.All(value => !value.Text.StartsWith($"Étape {stage + 1}/3")),
                     "Each cancellation boundary blocks subsequent phases and disposes resources before returning.");
+            }
+        }
+    }
+
+    /// <summary>Exercises the WPF campaign contract with real stored detections and reusable embeddings in three scopes.</summary>
+    private static async Task CheckPopulatedWorkflowAsync(string root)
+    {
+        foreach (var treatment in new[] { CatalogTreatment.Group, CatalogTreatment.Complete })
+        {
+            string folder = Directory.CreateDirectory(Path.Combine(root, treatment.ToString())).FullName;
+            string child = Directory.CreateDirectory(Path.Combine(folder, "child")).FullName;
+            string other = Directory.CreateDirectory(Path.Combine(root, treatment + "-other")).FullName;
+            var store = CatalogStore.Create(Path.Combine(root, treatment + ".imc"));
+            var descriptor = new WorkflowProvider(ProviderStatus.Ready).Descriptor;
+            var provider = store.RegisterRecognitionProvider(descriptor).RecognitionProviderId;
+            foreach (var directory in new[] { folder, child, other })
+            {
+                string path = Path.Combine(directory, "fixture.png");
+                using (var picture = new ImageMagick.MagickImage(ImageMagick.MagickColors.White, 200, 100)) picture.Write(path);
+                await new CatalogIndexer(store, store.GetOrAddRoot(directory == child ? folder : directory)).RunAsync([path], default);
+                var id = store.FindPhotographId(path)!.Value;
+                store.ImportDetection(id, Detection(path, ImageCatalog.Core.SourceStamp.Read(path)));
+                var snapshot = store.ReadRecognitionPhoto(provider, id);
+                store.PublishRecognitionPhoto(snapshot, [new(snapshot.Faces.Single().Observation.FaceOccurrenceId, new float[] { 1, 0 })]);
+            }
+            int expected = 0;
+            foreach (var scope in Enum.GetValues<RecognitionScope>())
+            {
+                var photos = store.CaptureRecognitionScope(scope == RecognitionScope.Catalog ? null : folder,
+                    scope == RecognitionScope.RecursiveFolder);
+                int notifications = 0;
+                void Observe(ImageCatalog.Core.CatalogPeopleChange change) => notifications++;
+                store.PeopleChanged += Observe;
+                var text = await CatalogRecognitionWorkflow.RunAsync(store, treatment, new(descriptor.Identity), photos,
+                    treatment == CatalogTreatment.Complete ? new WorkflowProvider(ProviderStatus.Ready) : null,
+                    () => Task.FromResult<(CatalogIndexResult, IReadOnlyList<Guid>)>((new(0, 0, photos.Count, 0, 0, 0, 0, 0, 0, 0), [])),
+                    new WorkflowProgress(), default);
+                store.PeopleChanged -= Observe;
+                expected++;
+                Assert(photos.Count == expected && store.ListPeople().Single().OccurrenceCount == expected && notifications == 1 &&
+                    text.Contains("1 transactions"), $"Campaign {treatment} updates the directory for {scope}.");
             }
         }
     }
