@@ -33,9 +33,16 @@ public sealed partial class CatalogStore
         [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
         public double? AnchorScore { get; init; }
         [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        public GroupingKind? PreviousKind { get; init; }
+        [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        public double? PreviousAnchorScore { get; init; }
+        [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
         public int? Format { get; init; }
     }
-    private sealed record GroupPlan(Guid? Person, bool Create, GroupingKind? Kind, double? Score, GroupEvidence Evidence);
+    private sealed record GroupPlan(Guid? Person, bool Create, GroupingKind? Kind, double? Score, GroupEvidence Evidence)
+    {
+        public bool Review { get; init; }
+    }
     private sealed record GroupingState(long Epoch, Dictionary<Guid, GroupOwner> Owners, HashSet<(Guid Face, Guid Person)> Rejected,
         long AvailableFaces, Dictionary<Guid, (string? Name, bool Unknown)> Identities);
 
@@ -106,7 +113,7 @@ public sealed partial class CatalogStore
         double referenceMs = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
         var epoch = observed.Epoch;
         int created = 0, associated = 0, fragile = 0, ambiguous = 0, unchanged = 0, manual = 0, review = 0, conflicts = 0, invalidated = 0;
-        long transactions = 0;
+        long transactions = 0, comparisons = 0;
         int deferred = 0, incomplete = 0;
         double decisionMs = 0, publicationMs = 0;
         review = observed.Owners.Count(pair => !pair.Value.Human && (photographs is null || photographs.Contains(pair.Value.Photo)) && snapshot.FindOccurrence(pair.Key) is null);
@@ -131,7 +138,7 @@ public sealed partial class CatalogStore
                         else review++;
                         continue;
                     }
-                    var plan = DecideGrouping(snapshot, policy, face, references.Concat(staged), observed.Rejected, unavailablePeople, token);
+                    var plan = DecideGrouping(snapshot, policy, face, references.Concat(staged), observed.Rejected, unavailablePeople, token, ref comparisons);
                     plans.Add(plan);
                     if (plan.Person is { } person && plan.Kind is GroupingKind.Founder or GroupingKind.Solid)
                         staged.Add(new(person, face, plan.Kind == GroupingKind.Founder) { HumanAnchor = false });
@@ -176,6 +183,7 @@ public sealed partial class CatalogStore
             snapshotMs, decisionMs, publicationMs, cancelled, observed.Owners.Values.Count(owner => owner.HumanConflict),
             unavailablePeople.Count + withoutOccurrence, deferred, referenceMs, withoutOccurrence, withoutEmbedding, withoutAnchor)
         {
+            Comparisons = comparisons,
             IncompleteCreations = incomplete,
             CurrentOccurrences = observed.AvailableFaces,
             UsableRepresentations = targets.Length,
@@ -340,7 +348,7 @@ public sealed partial class CatalogStore
     /// <summary>Ranks distinct people by their strongest score and checks stable anchors to limit drift.</summary>
     private GroupPlan DecideGrouping(FaceSimilaritySnapshot snapshot, PersonGroupingPolicy policy, SimilarityOccurrence face,
         IEnumerable<GroupReference> references, HashSet<(Guid Face, Guid Person)> rejected,
-        HashSet<Guid> unavailablePeople, CancellationToken token)
+        HashSet<Guid> unavailablePeople, CancellationToken token, ref long comparisons, bool create = true)
     {
         var eligible = references.Where(reference => !rejected.Contains((face.FaceOccurrenceId, reference.Person)))
             .GroupBy(reference => reference.Person);
@@ -353,6 +361,7 @@ public sealed partial class CatalogStore
             foreach (var reference in group)
             {
                 token.ThrowIfCancellationRequested();
+                comparisons++;
                 double score = snapshot.Compare(face.FaceOccurrenceId, reference.Occurrence.FaceOccurrenceId);
                 if (Better(reference, score, bestReference, highest)) (bestReference, highest) = (reference, score);
                 if (!reference.Anchor) continue;
@@ -368,6 +377,7 @@ public sealed partial class CatalogStore
             new(snapshot.CatalogId, snapshot.ProviderId, snapshot.PurgeGeneration, face, used, margin) { Format = 1 };
         if (best.Length == 0 || best[0].Score < policy.AdmissionThreshold)
         {
+            if (!create) return new(null, false, null, null, Evidence([], null));
             bool incomplete = unavailablePeople.Any(person => !rejected.Contains((face.FaceOccurrenceId, person)));
             if (!policy.AllowNewPeopleWithoutReferences && incomplete)
                 return new(null, false, null, null, Evidence([], null) with { Reason = "UnavailableReferences" });
@@ -375,7 +385,7 @@ public sealed partial class CatalogStore
         }
         var first = best[0];
         double? difference = best.Length == 2 ? first.Score - best[1].Score : null;
-        var comparisons = best.SelectMany((candidate, index) => new[]
+        var evidenceReferences = best.SelectMany((candidate, index) => new[]
         {
             candidate.Best with { Cosine = candidate.Score, Rank = index + 1, Best = true, SelectedAnchor = candidate.Best == candidate.Anchor },
             candidate.Anchor with { Cosine = candidate.AnchorScore, Rank = index + 1, Best = candidate.Best == candidate.Anchor, SelectedAnchor = true }
@@ -385,10 +395,10 @@ public sealed partial class CatalogStore
             var causes = first.AnchorScore < policy.AdmissionThreshold ? AmbiguityCause.Anchor : AmbiguityCause.None;
             if (difference == 0) causes |= AmbiguityCause.Tie;
             else if (difference < policy.MinimumCandidateMargin) causes |= AmbiguityCause.Margin;
-            return new(null, false, null, null, Evidence(comparisons, difference) with { Causes = causes });
+            return new(null, false, null, null, Evidence(evidenceReferences, difference) with { Causes = causes });
         }
         bool solid = first.Score >= policy.ReliableReferenceThreshold && first.AnchorScore >= policy.ReliableReferenceThreshold;
-        return new(first.Person, false, solid ? GroupingKind.Solid : GroupingKind.Fragile, first.Score, Evidence(comparisons, difference) with { AnchorScore = first.AnchorScore });
+        return new(first.Person, false, solid ? GroupingKind.Solid : GroupingKind.Fragile, first.Score, Evidence(evidenceReferences, difference) with { AnchorScore = first.AnchorScore });
     }
 
     /// <summary>Applies an entire photograph under a transactionally fenced snapshot.</summary>
@@ -423,6 +433,7 @@ public sealed partial class CatalogStore
     {
         var face = plan.Evidence.Target;
         string evidence = JsonSerializer.Serialize(plan.Evidence);
+        if (plan.Review) return UpdateReview(db, tx, plan, policy, evidence);
         if (plan.Person is not { } person)
         {
             // v10 omitted presentation fields. Compare the exact old payload, including versions,

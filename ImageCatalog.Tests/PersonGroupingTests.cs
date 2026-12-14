@@ -106,6 +106,7 @@ internal static class PersonGroupingTests
         assert(vetoed.Invalidated == 1 && invalidation.ListPeople().Count == 0,
             "Invalidation between scoring and publication cannot orphan a created person.");
         CheckMultiAnchor(work, assert);
+        CheckReview(work, assert);
         CheckMarginAndAmbiguity(work, assert);
         CheckDependenciesAndReconciliation(work, assert);
         CheckHumanConflicts(work, assert);
@@ -479,6 +480,31 @@ internal static class PersonGroupingTests
             assert(report is { Associated: 2, HumanReferences: 2, Fragile: 0 } &&
                 store.ListOccurrences(new()).All(f => f.PersonId == owner && (f.IsHumanConfirmed || f.AnchorSimilarity > .99)) &&
                 store.GroupPeople(Policy).Transactions == 0, "Both human appearances independently support a solid link.");
+        }
+    }
+
+    /// <summary>Requires an independent root, stable identity and explicit approval of transfers.</summary>
+    private static void CheckReview(string folder, Action<bool, string> assert)
+    {
+        foreach (bool same in (bool[])[true, false])
+        {
+            var (store, ids) = Seed(folder, $"review-{same}", [Angle(0), Angle(Math.Acos(.375)), Angle(1)]);
+            Guid owner = store.CreatePersonWithFaces(null, [ids[0]]);
+            CatalogOccurrenceSummary Target() => store.ListOccurrences(new()).Single(f => f.FaceOccurrenceId == ids[1]);
+            var scope = new HashSet<Guid> { Target().PhotographId };
+            assert(store.GroupPeople(Policy, scope, null).Fragile == 1 && store.ReevaluatePeople(Policy).Promoted == 0,
+                "The target cannot corroborate its own admission.");
+            var link = Target().AssociationId;
+            if (same) store.AssociateFaces(owner, [ids[2]]);
+            else store.CreatePersonWithFaces("Other", [ids[2]]);
+            var result = store.ReevaluatePeople(Policy, scope);
+            assert(Target().PersonId == owner && Target().AssociationId == link && !Target().IsHumanConfirmed &&
+                (same ? result.Promoted == 1 && Target().AutomaticStatus == AutomaticFaceStatus.Solid :
+                    result.Flagged == 1 && result.Suggestions.Single().Right.Face == ids[2]),
+                "Independent support upgrades in place or suggests a correction without moving ownership.");
+            long writes = store.WriteCount;
+            assert(store.ReevaluatePeople(Policy) is { Promoted: 0, Flagged: 0 } && store.WriteCount == writes,
+                "Replay does not rewrite an unchanged proof.");
         }
     }
 

@@ -54,6 +54,7 @@ public sealed record PersonGroupingReport(PersonGroupingPolicy Policy, int Creat
     double ReferenceValidationMilliseconds = 0, int PeopleWithoutCurrentOccurrences = 0,
     int PeopleWithoutValidEmbeddings = 0, int PeopleWithoutAdmissibleAnchors = 0)
 {
+    public long Comparisons { get; init; }
     public int IncompleteCreations { get; init; }
     public long CurrentOccurrences { get; init; }
     public int UsableRepresentations { get; init; }
