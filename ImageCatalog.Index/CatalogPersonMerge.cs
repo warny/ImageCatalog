@@ -47,7 +47,8 @@ public sealed partial class CatalogStore
         var source = preview.Source.PersonId;
         var target = preview.Target.PersonId;
         var checkedPreview = DescribeMerge(db, tx, source, target);
-        if (checkedPreview.Reference != preview.Reference) throw StaleObservation();
+        if (checkedPreview.Reference != preview.Reference || checkedPreview.SourceState != preview.SourceState ||
+            checkedPreview.TargetState != preview.TargetState) throw StaleObservation();
         var before = CaptureRelationship(db, tx, source, target, includeGrouping);
         if (includeGrouping) before = before with { EncounteredHumanConflicts = CaptureEncounteredHumanConflicts(db, tx, source, target) };
         string? birth = Decide(checkedPreview.Source.BirthDate, checkedPreview.Target.BirthDate, decision.BirthDate);
@@ -197,7 +198,7 @@ public sealed partial class CatalogStore
         var right = BuildProfile(snapshot, target, out var rightPhotos, out var rightWhole);
         return new(CatalogId, CatalogPrefix, left, right, leftPhotos.Intersect(rightPhotos).Count(),
             leftPhotos.Union(rightPhotos).Count(), leftWhole.Intersect(rightWhole).Count(),
-            Convert.ToHexString(Fingerprint(snapshot))) { TargetState = Lifecycle(db, tx, target) };
+            Convert.ToHexString(Fingerprint(snapshot))) { SourceState = Lifecycle(db, tx, source), TargetState = Lifecycle(db, tx, target) };
     }
 
     /// <summary>Builds a readable preview from exact underlying entity rows.</summary>

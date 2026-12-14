@@ -37,11 +37,27 @@ internal static partial class Program
             (auto with { AnchorSimilarity = .25 }, "#FFABAB"),
             (auto with { AnchorSimilarity = .5 }, "#FFE790"),
             (auto with { AnchorSimilarity = .375 }, "#FFC99E"),
-            (auto, "#FFE790"),
-            (auto with { AutomaticStatus = AutomaticFaceStatus.Solid }, "#A6E5B0"),
+            (auto, "#F0F3F8"),
+            (auto with { AnchorSimilarity = double.BitIncrement(.25) }, "#FFABAB"),
+            (auto with { AnchorSimilarity = double.BitDecrement(.5) }, "#FFE790"),
+            (auto with { AnchorSimilarity = double.BitDecrement(.75) }, "#D1E6A0"),
+            (auto with { AnchorSimilarity = .75 }, "#D1E6A0"),
+            (auto with { AnchorSimilarity = .85 }, "#D1E6A0"),
+            (auto with { AnchorSimilarity = .6, Reliable = .25 }, "#F0F3F8"),
+            (auto with { AnchorSimilarity = .6, AssociationSimilarity = null }, "#F0F3F8"),
+            (auto with { AnchorSimilarity = .6, Admission = null }, "#F0F3F8"),
+            (auto with { AnchorSimilarity = .6, AssociationSimilarity = double.NaN }, "#F0F3F8"),
+            (auto with { AnchorSimilarity = double.PositiveInfinity }, "#F0F3F8"),
+            (auto with { AnchorSimilarity = .6, Reliable = double.NegativeInfinity }, "#F0F3F8"),
+            (auto with { AnchorSimilarity = .8, AssociationSimilarity = .25 }, "#FFABAB"),
+            (auto with { AutomaticStatus = AutomaticFaceStatus.Solid }, "#F0F3F8"),
+            (auto with { AutomaticStatus = AutomaticFaceStatus.Solid, AnchorSimilarity = .8 }, "#A6E5B0"),
             (auto with { AutomaticStatus = AutomaticFaceStatus.NeedsReview }, "#FFABAB"),
             (auto with { PersonId = null }, "#F0F3F8")
         }) Assert(ValidationPresentation.PortraitBackground(sample) == expectedColour, "Portrait decision colour " + expectedColour);
+        Assert(ValidationPresentation.Badge(auto).Contains("Échelle indisponible") &&
+            ValidationPresentation.Badge(auto with { CandidateRejected = true, UnknownOwner = true }).Contains("Candidature rejetée"),
+            "Missing proof and rejected candidates are identified in text.");
         var badge = ValidationPresentation.Badge(historical);
         Assert(new[] { "Historique", "Ignoré", "Continuité", "Conflit", "Validation humaine" }.All(badge.Contains),
             "Manual decisions do not mask technical limitations.");

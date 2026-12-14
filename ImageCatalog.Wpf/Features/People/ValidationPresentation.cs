@@ -8,23 +8,26 @@ internal static class ValidationPresentation
     /// <summary>Interpolates only within the recorded decision policy. A cosine is not a probability.</summary>
     internal static string PortraitBackground(CatalogOccurrenceSummary face)
     {
-        const string neutral = "#F0F3F8", red = "#FFABAB", yellow = "#FFE790", green = "#A6E5B0";
+        const string neutral = "#F0F3F8", red = "#FFABAB", green = "#A6E5B0";
         if (face.PersonId is null) return neutral;
         if (face.IsHumanConfirmed || face.IsHumanAssociation) return "#FFFFFF";
         if (face.AutomaticStatus == AutomaticFaceStatus.NeedsReview) return red;
+        if (face.AutomaticStatus is not (AutomaticFaceStatus.Fragile or AutomaticFaceStatus.Solid) ||
+            face.AssociationSimilarity is not double score || face.AnchorSimilarity is not double anchor ||
+            face.Admission is not double low || face.Reliable is not double high ||
+            !Valid(score) || !Valid(anchor) || !Valid(low) || !Valid(high) || high < low) return neutral;
         if (face.AutomaticStatus == AutomaticFaceStatus.Solid) return green;
-        if (face.AutomaticStatus != AutomaticFaceStatus.Fragile) return neutral;
-        if (face.AssociationSimilarity is not double score || face.Admission is not double low ||
-            face.Reliable is not double high || high <= low) return yellow;
-        double t = Math.Clamp((Math.Min(score, face.AnchorSimilarity ?? score) - low) / (high - low), 0, 1);
-        if (!double.IsFinite(t) || face.AnchorSimilarity is null && t > .5) return yellow;
-        if (t <= 0) return red;
-        if (t >= 1) return yellow;
+        if (high == low) return neutral;
+        double t = double.Clamp((double.Min(score, anchor) - low) / (high - low), 0, 1);
+        // Keep the upper endpoint yellow-green so a fragile link never looks solid.
         double weight = t < .5 ? 2 * t : 2 * t - 1;
-        int Channel(int start, int end) => (int)Math.Round(start + weight * (end - start));
+        int Channel(int start, int end) => (int)double.Round(start + weight * (end - start));
         return t < .5 ? $"#FF{Channel(171,231):X2}{Channel(171,144):X2}"
-            : $"#{Channel(255,166):X2}{Channel(231,229):X2}{Channel(144,176):X2}";
+            : $"#{Channel(255,209):X2}{Channel(231,230):X2}{Channel(144,160):X2}";
     }
+
+    /// <summary>Rejects missing, non-finite and out-of-domain cosine data.</summary>
+    private static bool Valid(double value) => value is >= -1 and <= 1;
 
     /// <summary>A root relocation has no individual path. Windows also folds UNC path case.</summary>
     internal static bool Affects(string? changed, string? candidate) => changed is null ||
@@ -56,10 +59,13 @@ internal static class ValidationPresentation
                 AutomaticFaceStatus.Fragile => "Auto fragile",
                 AutomaticFaceStatus.Solid => "Lien solide",
                 AutomaticFaceStatus.Founder => "Fondateur",
-                AutomaticFaceStatus.Ambiguous or AutomaticFaceStatus.HistoricalAmbiguity => "Ambiguïté",
+                AutomaticFaceStatus.Ambiguous => "Ambiguïté",
+                AutomaticFaceStatus.HistoricalAmbiguity => "Ambiguïté historique",
                 AutomaticFaceStatus.ReferencesUnavailable => "Références indisponibles",
                 _ => "À réexaminer"
             });
+        if (face.AutomaticStatus is AutomaticFaceStatus.Solid or AutomaticFaceStatus.Fragile &&
+            PortraitBackground(face) == "#F0F3F8") parts.Add("Échelle indisponible");
         return string.Join(" · ", parts);
     }
 }

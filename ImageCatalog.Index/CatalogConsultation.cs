@@ -73,7 +73,7 @@ public sealed partial class CatalogStore : ICatalogPeopleReader
     public long UnknownPeopleCount()
     {
         using var db = Connect(readOnly: true);
-        return Long(db, null, "SELECT count(*) FROM PersonLifecycle l WHERE State=1 AND NOT EXISTS(SELECT 1 FROM PersonMerge WHERE SourcePersonId=l.PersonId)");
+        return Long(db, null, "SELECT count(*) FROM PersonLifecycle l WHERE NOT EXISTS(SELECT 1 FROM PersonMerge WHERE SourcePersonId=l.PersonId)");
     }
 
     /// <summary>Pages a lifecycle category independently of name availability.</summary>
@@ -103,17 +103,17 @@ public sealed partial class CatalogStore : ICatalogPeopleReader
                  SELECT 1 FROM ApplicablePersonAssociation current WHERE current.PersonId=p.PersonId AND current.PhotographId=a.PhotographId)),
               p.RepresentativeFaceOccurrenceId,
               (SELECT count(*) FROM PersonAssociation a WHERE a.PersonId=p.PersonId AND a.FaceOccurrenceId IS NOT NULL),
-              (SELECT count(*) FROM GroupingAssociationReview g WHERE g.PersonId=p.PersonId AND g.ReviewStatus=3),
-              (SELECT count(*) FROM GroupingAssociationReview g WHERE g.PersonId=p.PersonId AND g.ReviewStatus=4
+              (SELECT count(*) FROM {GroupingReview} g WHERE g.PersonId=p.PersonId AND g.ReviewStatus=3),
+              (SELECT count(*) FROM {GroupingReview} g WHERE g.PersonId=p.PersonId AND g.ReviewStatus=4
                   AND NOT EXISTS(SELECT 1 FROM AutomaticAssociationDecision decision JOIN FaceOccurrence o ON o.FaceOccurrenceId=g.FaceOccurrenceId
                     JOIN Photograph p USING(PhotographId)
                     WHERE decision.PersonAssociationId=g.PersonAssociationId AND ({CompatibleFounder}))),
               (SELECT count(*) FROM PersonAssociation a WHERE a.PersonId=p.PersonId AND a.ConfirmedUtc IS NOT NULL AND ({HumanGroupingConflict})),
-              coalesce(life.State,0),coalesce(c.total,0)
+              (life.PersonId IS NOT NULL),coalesce(c.total,0)
             FROM Person p LEFT JOIN PersonLifecycle life USING(PersonId)
             LEFT JOIN candidacies c ON c.owner=p.PersonId LEFT JOIN PersonName n ON n.PersonId=p.PersonId AND n.IsPrimary=1
             WHERE NOT EXISTS(SELECT 1 FROM PersonMerge WHERE SourcePersonId=p.PersonId)
-            AND CASE WHEN $state IS NULL THEN coalesce(life.State,0)<>2 ELSE coalesce(life.State,0)=$state END
+            AND ($state IS NULL OR (life.PersonId IS NOT NULL)=$state)
             AND ($named IS NULL OR (n.PersonNameId IS NOT NULL)=$named)
             AND ($text IS NULL OR EXISTS (SELECT 1 FROM PersonName alias
                 WHERE alias.PersonId=p.PersonId AND (instr(alias.NormalizedName,$text)>0
@@ -127,6 +127,14 @@ public sealed partial class CatalogStore : ICatalogPeopleReader
             result.Add(new(Id((byte[])rows[0]), Text(rows, 1), rows.IsDBNull(2) ? null : Id((byte[])rows[2]), rows.GetInt64(3), rows.GetInt64(4), OptionalId(rows, 5), rows.GetInt64(6)) { State = (PersonState)rows.GetInt32(10), Candidacies = rows.GetInt64(11), FragileAssociations = rows.GetInt64(7), AssociationsToReview = rows.GetInt64(8), HumanConflicts = rows.GetInt64(9) });
         return result;
     }
+
+    // A deleted upstream reference can invalidate a surviving link even across several hops.
+    private const string GroupingReview = """
+        (SELECT base.PersonAssociationId,base.PersonId,base.FaceOccurrenceId,
+            CASE WHEN base.ReviewStatus<>0 AND json_extract(proof.Evidence,'$.Invalidated')=1
+                 THEN 4 ELSE base.ReviewStatus END AS ReviewStatus
+         FROM GroupingAssociationReview base LEFT JOIN AutomaticAssociationDecision proof USING(PersonAssociationId))
+        """;
 
     // A fresh explicit decision supersedes encounters recorded for an earlier confirmation.
     // The fallback covers redirects created before encounter information was recorded.
@@ -236,7 +244,7 @@ public sealed partial class CatalogStore : ICatalogPeopleReader
                         WHEN NOT ({CurrentAmbiguityEvidence}) THEN 6
                         WHEN json_extract(ambiguity.Evidence,'$.Reason')='UnavailableReferences' THEN 7 ELSE 5 END) END AS AutomaticStatus,
                    decision.Similarity, a.ConfirmedUtc IS NOT NULL, coalesce(a.Origin<>2,0), ({HumanGroupingConflict}) AS HumanConflict,
-                   {ValidationSourceColumns},life.State IS 1,ambiguity.FaceOccurrenceId IS NOT NULL,
+                   {ValidationSourceColumns},life.PersonId IS NOT NULL,ambiguity.FaceOccurrenceId IS NOT NULL,
                    json_extract(decision.Policy,'$.Policy.AdmissionThreshold'),
                    json_extract(decision.Policy,'$.Policy.ReliableReferenceThreshold'),
                    json_extract(decision.Evidence,'$.AnchorScore'),a.ModifiedUtc,
@@ -246,7 +254,7 @@ public sealed partial class CatalogStore : ICatalogPeopleReader
             FROM {from} JOIN Detection d ON d.DetectionId=o.DetectionId
             JOIN StorageRoot r ON r.StorageRootId=p.StorageRootId
             LEFT JOIN PersonAssociation a ON a.FaceOccurrenceId=o.FaceOccurrenceId
-            LEFT JOIN GroupingAssociationReview g ON g.PersonAssociationId=a.PersonAssociationId
+            LEFT JOIN {GroupingReview} g ON g.PersonAssociationId=a.PersonAssociationId
             LEFT JOIN AutomaticAssociationDecision decision ON decision.PersonAssociationId=a.PersonAssociationId
             LEFT JOIN PersonLifecycle life ON life.PersonId=a.PersonId
             LEFT JOIN GroupingAmbiguity ambiguity ON ambiguity.FaceOccurrenceId=o.FaceOccurrenceId
@@ -255,7 +263,14 @@ public sealed partial class CatalogStore : ICatalogPeopleReader
             LEFT JOIN PersonName n ON n.PersonId=a.PersonId AND n.IsPrimary=1
             WHERE {(query.ExactOccurrence.HasValue ? "o.FaceOccurrenceId=$exact" : "$exact IS NULL")}
             AND ($ambiguous=0 OR (a.PersonAssociationId IS NULL AND ambiguity.FaceOccurrenceId IS NOT NULL AND json_extract(ambiguity.Evidence,'$.Reason') IS NULL
-                AND ({CurrentAmbiguityEvidence})))
+                AND (({CurrentAmbiguityEvidence}) OR (
+                    json_extract(ambiguity.Evidence,'$.ManualReview')=1 AND p.CurrentDetectionId=o.DetectionId
+                    AND p.ContentVerificationPending=0 AND o.IsIgnored=0
+                    AND EXISTS(SELECT 1 FROM json_each(ambiguity.Evidence,'$.References') ref
+                        JOIN Person candidate ON candidate.PersonId=unhex(json_extract(ref.value,'$.Person'),'-')
+                        WHERE NOT EXISTS(SELECT 1 FROM PersonMerge WHERE SourcePersonId=candidate.PersonId)
+                          AND NOT EXISTS(SELECT 1 FROM GroupingRejection veto LEFT JOIN PersonMerge m ON m.SourcePersonId=veto.PersonId
+                            WHERE veto.FaceOccurrenceId=o.FaceOccurrenceId AND coalesce(m.TargetPersonId,veto.PersonId)=candidate.PersonId))))))
             {candidateFilter}
             AND ($photo IS NULL OR o.PhotographId=$photo) AND ($person IS NULL OR a.PersonId=$person)
             AND ($current IS NULL OR (p.CurrentDetectionId IS o.DetectionId)=$current OR o.FaceOccurrenceId=$focus)

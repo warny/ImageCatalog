@@ -246,14 +246,14 @@ public sealed partial class CatalogStore : ICatalogPeopleEditor
         foreach (var face in observed)
         {
             token.ThrowIfCancellationRequested();
-            using var command = Command(db, tx, """
+            using var command = Command(db, tx, $"""
                 SELECT f.PhotographId,f.DetectionId,p.CurrentDetectionId IS f.DetectionId,f.IsIgnored,
-                       a.PersonId,p.ContentVerificationPending,p.ContentVersion,a.PersonAssociationId,a.ConfirmedUtc IS NOT NULL,a.ModifiedUtc,p.FileLength,p.LastWriteUtc,coalesce(p.Orientation,1)
+                       a.PersonId,p.ContentVerificationPending,p.ContentVersion,a.PersonAssociationId,a.ConfirmedUtc IS NOT NULL,a.ModifiedUtc,p.FileLength,p.LastWriteUtc,coalesce(p.Orientation,1),({HumanGroupingConflict})
                 FROM FaceOccurrence f JOIN Photograph p USING(PhotographId)
                 LEFT JOIN PersonAssociation a USING(FaceOccurrenceId) WHERE f.FaceOccurrenceId=$id
                 """, [("$id", Bytes(face.FaceOccurrenceId))]);
             using var row = command.ExecuteReader();
-            if (!row.Read() || OptionalId(row, 0) != face.PhotographId || OptionalId(row, 1) != face.DetectionId ||
+            if (!row.Read() || row.GetBoolean(13) != face.HasHumanConflict || OptionalId(row, 0) != face.PhotographId || OptionalId(row, 1) != face.DetectionId ||
                 row.GetBoolean(2) != face.IsCurrent || row.GetBoolean(3) != face.IsIgnored || OptionalId(row, 4) != face.PersonId ||
                 row.GetBoolean(5) != face.VerificationPending || row.GetInt64(6) != face.ContentVersion ||
                 OptionalId(row, 7) != face.AssociationId || row.GetBoolean(8) != face.IsHumanConfirmed ||
@@ -293,19 +293,26 @@ public sealed partial class CatalogStore : ICatalogPeopleEditor
     /// <summary>Rejects a missing person even when an operation has no associations.</summary>
     private static void RequirePerson(SqliteConnection db, SqliteTransaction tx, Guid person)
     {
-        if (Scalar(db, tx, "SELECT 1 FROM Person WHERE PersonId=$id AND NOT EXISTS(SELECT 1 FROM PersonLifecycle WHERE PersonId=$id AND State=2) AND NOT EXISTS(SELECT 1 FROM PersonMerge WHERE SourcePersonId=$id)", ("$id", Bytes(person))) is null)
+        if (Scalar(db, tx, "SELECT 1 FROM Person WHERE PersonId=$id AND NOT EXISTS(SELECT 1 FROM PersonMerge WHERE SourcePersonId=$id)", ("$id", Bytes(person))) is null)
             throw new InvalidOperationException("Personne introuvable.");
     }
+
+    /// <summary>A positive decision covers the active destination and all sources flattened into it by merge.</summary>
+    private static bool ClearDestinationVetoes(SqliteConnection db, SqliteTransaction tx, Guid person, Guid face) =>
+        Execute(db, tx, """
+            DELETE FROM GroupingRejection WHERE FaceOccurrenceId=$face AND
+                (PersonId=$person OR PersonId IN (SELECT SourcePersonId FROM PersonMerge WHERE TargetPersonId=$person))
+            """, ("$face", Bytes(face)), ("$person", Bytes(person))) != 0;
 
     /// <summary>Binds selected faces by stable occurrence ID after checking their current eligibility.</summary>
     private bool AttachFaces(SqliteConnection db, SqliteTransaction tx, Guid person, IReadOnlyList<Guid> faces)
     {
         RequirePerson(db, tx, person);
         var affected = new HashSet<Guid>();
+        bool corrected = false;
         foreach (var face in faces.Distinct())
         {
-            Execute(db, tx, "DELETE FROM GroupingRejection WHERE FaceOccurrenceId=$face AND PersonId=$person",
-                ("$face", Bytes(face)), ("$person", Bytes(person)));
+            corrected |= ClearDestinationVetoes(db, tx, person, face);
             var owner = Scalar(db, tx, """
                 SELECT a.PersonId FROM FaceOccurrence f JOIN Photograph p USING(PhotographId)
                 LEFT JOIN PersonAssociation a USING(FaceOccurrenceId)
@@ -334,6 +341,6 @@ public sealed partial class CatalogStore : ICatalogPeopleEditor
             affected.Add(Id(key));
         }
         foreach (var photo in affected) RefreshSearch(db, tx, photo);
-        return affected.Count != 0;
+        return corrected || affected.Count != 0;
     }
 }

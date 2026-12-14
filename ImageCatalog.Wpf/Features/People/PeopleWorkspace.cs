@@ -17,7 +17,7 @@ internal sealed record PersonRow(CatalogPersonSummary Summary) : IPortraitRow
 {
     public Guid? PortraitId => Summary.RepresentativeFaceOccurrenceId;
     public string Label => (Summary.PrimaryName ?? $"Sans nom · {Summary.PersonId.ToString("N")[^6..]}") +
-        (Summary.State switch { PersonState.Unknown => " · Inconnue", PersonState.Deleted => " · Supprimée", _ => "" }) +
+        (Summary.State switch { PersonState.Unknown => " · Inconnue", _ => "" }) +
         (Summary.RequiresAssociationReview ? " · Liens signalés" : "");
 }
 

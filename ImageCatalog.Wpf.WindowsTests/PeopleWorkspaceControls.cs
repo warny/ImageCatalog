@@ -92,12 +92,12 @@ internal static partial class Program
                 var rows = (ListBox)faces.FindName("Rows");
                 await WaitAsync(() => people.Items.Count == 2);
                 var state = (ComboBox)window.FindName("StateFilter");
-                Check(state.Items.Count == 4 && state.SelectedIndex == 0, "Directory visibility is independent of name availability.");
+                Check(state.Items.Count == 3 && state.SelectedIndex == 0, "Directory visibility is independent of name availability.");
                 state.SelectedIndex = 1;
                 await WaitAsync(() => people.Items.Count == 0);
                 await Task.Run(() => store.ChangePersonState(store.ReviewPersonState(jeanne), PersonState.Unknown));
                 await WaitAsync(() => people.Items.Count == 1 && ((PersonRow)people.Items[0]).Summary.PersonId == jeanne);
-                state.SelectedIndex = 3;
+                state.SelectedIndex = 2;
                 await WaitAsync(() => people.Items.Count == 2);
                 await Task.Run(() => store.ChangePersonState(store.ReviewPersonState(jeanne), PersonState.Active));
                 await WaitAsync(() => people.Items.OfType<PersonRow>().All(row => row.Summary.State == PersonState.Active) && people.Items.Count == 2);
@@ -132,9 +132,9 @@ internal static partial class Program
                         !string.IsNullOrWhiteSpace(item.Description) && item.Description != item.Label &&
                         !System.Windows.Media.Geometry.Parse(item.IconPath).IsEmpty()),
                     "Every ribbon command has a distinct ID, meaningful help and a valid vector icon.");
-                Check(new[] { "unknown", "visible", "delete", "undelete", "review", "candidates", "attach", "veto" }
+                Check(new[] { "unknown", "visible", "delete", "review", "candidates", "attach", "veto" }
                     .All(id => commands.Any(item => item.CommandId == "people." + id)) &&
-                    !commands.Any(item => item.CommandId == "people.reassign"),
+                    !commands.Any(item => item.CommandId is "people.reassign" or "people.undelete"),
                     "Lifecycle and review commands are available and face assignment has a single entry point.");
                 var treatments = commands.Where(item => item.CommandId is "catalog.index-people" or "people.embeddings"
                     or "people.group" or "people.recognize").ToArray();
@@ -231,6 +231,15 @@ internal static partial class Program
                     await WaitAsync(() => reopenedFaces.SelectedFace?.Summary.FaceOccurrenceId != firstId);
                 }
                 cell.RaiseEvent(new System.Windows.RoutedEventArgs(Button.ClickEvent));
+                if (!background)
+                {
+                    cell.Focus();
+                    NativeInput.Move(window, cell);
+                    await WaitAsync(() => cell.IsMouseOver && cell.IsKeyboardFocused);
+                }
+                Check(cell.BorderThickness.Left == 3 && cell.BorderBrush is System.Windows.Media.SolidColorBrush outline &&
+                    outline.Color == System.Windows.Media.Color.FromRgb(29, 77, 128),
+                    "The selection outline wins over focus and hover.");
                 Check(Controls<DockPanel>(cell).Any(panel => panel.Background is System.Windows.Media.SolidColorBrush brush &&
                     brush.Color == System.Windows.Media.Colors.White), "A selected human portrait retains its white decision background.");
                 var reopenedPresentation = (ComboBox)reopenedFaces.FindName("Presentation");

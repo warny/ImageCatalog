@@ -75,6 +75,14 @@ ou une personne. La comparaison utilise les références enregistrées, même
 si le portrait représentatif a changé. Elle fonctionne sans charger SFace.
 Les cadrages et la vue photographique à la demande dépendent des sources
 accessibles. Le fond blanc indique une décision humaine. Le dégradé
-rouge, jaune et vert situe les similarités par rapport à la politique
+rouge, jaune et jaune-vert situe les similarités par rapport à la politique
 enregistrée. Le score de détection reste distinct. Consultez le
 [guide de lecture](validation-identites.md#lecture-des-portraits-associés).
+
+Après un rejet, la comparaison relit les candidatures et permet de confirmer
+une autre personne. La preuve reste historique. Si tout est rejeté, le visage
+reste libre. Une confirmation humaine lève les rejets de la seule destination,
+y compris ceux des personnes absorbées. La suppression définitive retire
+la famille fusionnée et invalide ses dépendances. Les liens humains des
+autres personnes demeurent protégés. Les preuves insuffisantes sont gris
+bleuté, les liens solides documentés sont verts.

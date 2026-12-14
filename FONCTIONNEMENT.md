@@ -1631,48 +1631,32 @@ le zoom et la sélection de deux portraits hors ligne après actualisation.
 
 ## Gestion des identités et des candidatures R5a bis
 
-La [migration 011](ImageCatalog.Index/Migrations/011.sql) distingue les
-personnes visibles, inconnues et supprimées dans une table séparée.
-Le nom et la redirection de fusion restent indépendants. Les personnes
-inconnues conservent leurs liens, leurs références de reconnaissance et
-leurs éventuels noms confirmés dans la recherche des photos et le contexte
-Ollama. Le répertoire et ses compteurs usuels les omettent. Le sélecteur
-peut les rechercher explicitement. Les personnes supprimées restent dans
-une liste de récupération. La suppression retire les liens et le choix
-de portrait, actualise FTS5 et invalide les traitements de regroupement
-concurrents. La restauration est intégrale ou refusée.
+En v11, PersonLifecycle ne mémorise que les personnes classées inconnues.
+Elles restent utilisables par la reconnaissance. La fusion vérifie le
+classement des deux personnes et conserve celui de la destination.
+La première v11 expérimentale est refusée sans modification. Conserver
+ce catalogue et repartir d’une copie de la sauvegarde v10 pour migrer.
 
-Les files de candidatures et d’ambiguïtés utilisent la galerie virtualisée
-et les filtres SQL avant pagination. La fenêtre de comparaison charge les
-portraits SQLite par identifiant d’occurrence. Le clic ouvre le visualiseur
-R5a, soumis aux mêmes règles de géométrie. Le sélecteur d’attribution et la
-fenêtre de comparaison capturent les choix WPF avant les écritures hors
-Dispatcher. Le catalogue revalide les décisions et publie les notifications
-après transaction. Le regroupement garde ses seuils et ses critères R4b.
-Les nouvelles preuves ambiguës consignent aussi les cosinus déjà calculés.
+La suppression est physique et irréversible. Après confirmation, DeletePerson
+revalide la prévisualisation, parcourt les sources absorbées, nettoie les
+journaux et les preuves dépendantes, libère les liens, supprime les identités
+et actualise FTS5 dans une transaction. Une campagne antérieure ne peut pas
+publier son ancien résultat. Les dépendances nominatives suivent les liens
+restants. Les données photographiques et embeddings sont préservés.
+[Audit et règles de nettoyage](docs/catalogue-sqlite.md#suppression-physique-définitive)
 
-Les tests vérifient les migrations, le journal des fusions, le refus
-d’une restauration en conflit, les compteurs et dépendances de recherche,
-la protection des décisions humaines, la navigation et les commandes.
-Voir le [protocole de validation v11](docs/catalogue-sqlite.md#cycle-de-vie-et-ambiguïtés-v11).
+Un rejet rend la preuve historique. L’examen manuel se poursuit dans le
+même dialogue et la même file tant qu’une candidature reste disponible.
+La confirmation explicite lève les veto directs et redirigés de la seule
+destination. Une correction isolée est notifiée sans réindexation FTS.
+Les décisions automatiques R4b et leurs seuils restent inchangés.
 
-La galerie conserve un contour de sélection indépendant du fond. La décision
-humaine a priorité et s’affiche en blanc. Le lien solide apparaît en vert et
-le lien à réexaminer en rouge. Pour un lien fragile, la galerie compare la
-plus faible des deux similarités conservées aux seuils d’admission et de
-référence fiable de sa propre politique. Le fond passe du rouge au jaune puis
-au vert. Une ancienne preuve fragile sans ancrage chiffré ne dépasse pas le
-jaune. Ces couleurs ne changent aucune décision et ne représentent pas des
-probabilités. Les badges d’historique, de conflit et de continuité restent
-indépendants. Les tests portables contrôlent les couleurs et la priorité
-humaine. Le test natif contrôle le fond après sélection.
-
-Le répertoire peut réunir toutes les personnes actives, y compris les inconnues.
-Il distingue le nombre de candidatures enregistrées du nombre de liens.
-Le détail présente les causes cumulées, l’écart, les rangs disponibles et
-les portraits représentatifs à part des comparaisons. Une seconde galerie
-réutilise les caches du même espace de travail et s’ouvre sur les portraits
-SQLite. Une nouvelle détection ferme la comparaison en cours. Un rejet peut
-être levé individuellement sans nouvelle inférence, même après remplacement
-de l’évaluation. La réassociation affiche les transferts humains avant
-validation et recontrôle le catalogue, les liens et la source en transaction.
+Le blanc désigne une décision humaine et le gris bleuté une échelle
+indisponible. Le rouge signale aussi les preuves à réexaminer. Pour les
+liens fragiles, la plus faible similarité entre meilleur score et ancrage
+est interpolée entre rouge, jaune et jaune-vert selon les seuils historiques.
+Le vert est réservé aux liens solides documentés. Les libellés, le cadrage
+et la sélection restent indépendants. Les tests couvrent les bornes, les
+données incomplètes, les rejets, la concurrence, les journaux historiques,
+les dépendances indirectes et le rollback d’une suppression.
+[Échelle et contrôles Windows](docs/validation-identites.md#lecture-des-portraits-associés)

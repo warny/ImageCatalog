@@ -227,7 +227,11 @@ public sealed partial class CatalogStore : IPersonAssociationReader, IPersonAsso
                     ConfirmedUtc,CreatedUtc,ModifiedUtc,ConfirmedContentVersion)
                 VALUES($id,$person,$photo,$face,0,$stamp,$stamp,$stamp,$version)
                 """, ("$id", id), ("$person", person), ("$photo", photo), ("$face", face), ("$stamp", now), ("$version", contentVersion));
-            if (face is not null) RetireGroupingAmbiguity(db, tx, Id(face));
+            if (face is not null)
+            {
+                ClearDestinationVetoes(db, tx, association.PersonId, Id(face));
+                RetireGroupingAmbiguity(db, tx, Id(face));
+            }
             RefreshSearch(db, tx, association.PhotographId);
             return true;
         }, _ => new(CatalogPeopleChangeKind.Association, [association.PersonId], [association.PhotographId],
@@ -281,6 +285,8 @@ public sealed partial class CatalogStore : IPersonAssociationReader, IPersonAsso
                 SELECT PhotographId FROM PersonAssociation WHERE PersonAssociationId=$id AND ($from IS NULL OR PersonId=$from)
                 """, ("$id", key), ("$from", from is { } former ? Bytes(former) : null)) is not byte[] photo)
                 throw new InvalidOperationException("Association confirmée introuvable.");
+            if (to is { } destination && Scalar(db, tx, "SELECT FaceOccurrenceId FROM PersonAssociation WHERE PersonAssociationId=$id",
+                ("$id", key)) is byte[] occurrence) ClearDestinationVetoes(db, tx, destination, Id(occurrence));
             if (to is { } currentTarget && Scalar(db, tx, "SELECT 1 FROM PersonAssociation WHERE PersonAssociationId=$id AND PersonId=$target",
                 ("$id", key), ("$target", Bytes(currentTarget))) is not null) continue;
             // A human move or dissociation vetoes the old face/person pair, including after a merge.
@@ -317,6 +323,7 @@ public sealed partial class CatalogStore : IPersonAssociationReader, IPersonAsso
             RETURNING PhotographId
             """, ("$person", Bytes(person)), ("$face", Bytes(face)), ("$now", Now()),
             ("$association", association is { } id ? Bytes(id) : null)) is not byte[] photo) return null;
+        ClearDestinationVetoes(db, tx, person, face);
         return Id(photo);
     }
 

@@ -14,22 +14,21 @@ public partial class PeopleWindow
         var next = operation switch
         {
             "unknown" => PersonState.Unknown,
-            "delete" => PersonState.Deleted,
             _ => PersonState.Active
         };
         var message = operation switch
         {
-            "delete" => $"Retirer {review.Links} lien(s) sur {review.Photos} photo(s) ?\n" +
-                $"{review.Confirmed} confirmé(s), {review.WholePhotos} présence(s) globale(s), {review.Historical} historique(s). " +
-                $"{review.Redirects} redirection(s) conservée(s).\nPour masquer sans délier, choisissez le classement comme inconnue. " +
-                "Les visages libérés pourront être regroupés de nouveau. Une réaffectation peut empêcher la restauration.",
-            "undelete" => "Restaurer la personne, son classement et les liens encore compatibles ? En cas de conflit, aucune modification ne sera faite.",
+            "delete" => $"Supprimer définitivement {review.Name ?? person.PersonId.ToString()} et {review.Redirects} identité(s) absorbée(s) ?\n" +
+                $"{review.Links} lien(s) sur {review.Photos} photo(s), dont {review.Confirmed} validé(s) humainement.\n" +
+                "Les photographies, visages, portraits et embeddings seront conservés. Les visages libérés pourront former de nouvelles identités.\n" +
+                "Cette suppression est irréversible. Pour masquer la personne, le classement comme inconnue est réversible.",
             "unknown" => "Masquer cette personne dans le répertoire courant ? Ses liens et ses références de reconnaissance seront conservés.",
             _ => "Réintégrer cette personne dans le répertoire courant ?"
         };
         if (MessageBox.Show(this, message, new PersonRow(person).Label, MessageBoxButton.YesNo,
             MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes || !EditNavigationIsCurrent(navigation)) return;
-        await Task.Run(() => workspace.Store.ChangePersonState(review, next, token), token);
+        if (operation == "delete") await Task.Run(() => workspace.Store.DeletePerson(review, token), token);
+        else await Task.Run(() => workspace.Store.ChangePersonState(review, next, token), token);
         if (!EditNavigationIsCurrent(navigation)) return;
         ClearDirectorySelection();
         peopleOffset = 0;
@@ -88,6 +87,12 @@ public partial class PeopleWindow
         if (dialog.Candidate is not { } person) return;
         bool accept = dialog.Accept;
         await Task.Run(() => workspace.Store.ResolveAmbiguity(review, person, accept, token), token);
+        if (!EditNavigationIsCurrent(navigation)) return;
+        if (!accept && review.Candidates.Any(c => c.Person != person && c.ActiveId == c.Person && !c.Rejected))
+        {
+            // Reopen from a fresh read so the next decision has its own optimistic token.
+            await ReviewCandidatesAsync(face, navigation);
+        }
         if (EditNavigationIsCurrent(navigation)) await ReloadAsync();
     }
 }

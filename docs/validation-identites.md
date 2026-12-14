@@ -202,16 +202,26 @@ pour 20 éléments et de 0,4 à 3,0 ms pour les deux lots suivants de
 |---|---|
 | Blanc | Association manuelle ou confirmée par une personne, même si sa première origine était automatique. |
 | Vert | Association automatique solide selon la décision enregistrée. |
-| Rouge, jaune puis vert | Association fragile, du seuil d’admission au seuil de référence fiable. Le jaune marque le milieu de l’intervalle. |
+| Rouge, jaune puis jaune-vert | Association fragile, du seuil d’admission au seuil de référence fiable. Le jaune marque le milieu de l’intervalle. |
 | Rouge avec « À réexaminer » | Preuve technique à revoir. La similarité peut avoir été élevée. |
 | Gris bleuté | Visage libre ou fondateur sans comparaison exploitable. |
 
-Le dégradé utilise la plus faible similarité entre la meilleure comparaison
-et l’ancrage. Sans ancrage enregistré, la couleur d’un lien fragile est
-plafonnée au jaune. Sans échelle exploitable, le jaune accompagne le
-libellé « Auto fragile ». La couleur ne mesure ni la qualité du cadrage,
-ni la probabilité d’identité. Les mentions textuelles restent disponibles
-en cas de conflit ou d’obsolescence. Le contour bleu matérialise la sélection.
+Le dégradé utilise le minimum du meilleur cosinus et du cosinus d’ancrage.
+Avec les seuils historiques d’admission et de référence fiable, la position
+est le rapport de la distance au seuil bas sur l’écart des seuils, borné
+entre 0 et 1. L’interpolation sRGB relie le rouge `#FFABAB` à 0, le jaune
+`#FFE790` à 0,5 et le jaune-vert `#D1E6A0` à 1. Les dépassements saturent
+aux extrémités. Le vert `#A6E5B0` est réservé aux liens solides documentés.
+Des seuils égaux ne définissent pas de dégradé pour un lien fragile.
+
+Les liens automatiques sans score, ancrage ou seuil exploitable, avec
+valeur non finie, hors de [-1, 1] ou seuils inversés sont gris bleuté
+`#F0F3F8`. « À réexaminer » reste rouge et la confirmation humaine reste
+blanche en priorité. Aucun paramètre courant ne recolore les anciennes
+preuves. Il ne s’agit pas d’une probabilité. La sélection conserve son
+contour bleu au survol et au focus clavier. Le contraste calculé du texte #172332 sur les six fonds de référence
+varie de 8,82 à 15,87 pour 1. Le texte foncé et les badges
+indiquent les conflits, l’historique, les rejets et la continuité.
 
 Une personne anonyme n’a pas de nom principal. Une personne inconnue a
 été masquée volontairement, avec ou sans nom. **Toutes les personnes
@@ -256,7 +266,7 @@ préserve les badges. Fermer une comparaison pendant une lecture réseau.
 
 1. Sélectionner une ambiguïté.
 2. Rejeter une personne candidate.
-3. Vérifier que les autres candidatures ne sont pas rejetées.
+3. Vérifier la réouverture de la preuve historique, la mention du rejet et la possibilité de confirmer directement le second candidat. Fermer sans confirmer pour contrôler la file. Sur une copie distincte, confirmer puis vérifier la conservation au rejeu.
 4. Relancer le regroupement.
 5. Vérifier que la personne rejetée n'est pas attribuée automatiquement.
 6. Corriger volontairement le rejet si nécessaire.
@@ -281,8 +291,8 @@ préserve les badges. Fermer une comparaison pendant une lecture réseau.
 4. Vérifier sa disparition de l'annuaire actif.
 5. Vérifier que ses anciens visages restent disponibles.
 6. Vérifier la conservation des photographies et des embeddings.
-7. Annuler la suppression.
-8. Vérifier la restauration.
+7. Vérifier que les sources absorbées ont disparu et qu’aucune annulation de suppression n’est proposée.
+8. Relancer le regroupement et vérifier que les identifiants supprimés ne réapparaissent pas.
 
 ### Scénario F — Réassociation directe
 
@@ -320,15 +330,15 @@ Exécution Linux x64 Release par `dotnet run --project ImageCatalog.Tests -c Rel
 Chaque catalogue synthétique contient deux personnes, dont une inconnue.
 Le regroupement se limite à 52 photographies avec deux références et
 50 candidatures ambiguës. Les 50 liens sont attribués en bloc puis la
-personne est supprimée et restaurée. Temps en millisecondes pour un passage
+personne est supprimée définitivement. Temps en millisecondes pour un passage
 par taille, premier passage à froid. Le rafraîchissement relit l’annuaire
-et les occurrences de la personne. Ces mesures excluent le rendu WPF, le NAS
-et l’inférence. Elles ne simulent pas 5 000 ambiguïtés simultanées.
+et vérifie que la personne n’a plus de liens. Ces mesures excluent le rendu
+WPF, le NAS et l’inférence. Elles ne simulent pas 5 000 ambiguïtés simultanées.
 
-| Occurrences | Page | Détail | Annuaire | Filtre | Compteurs | Attribution | Suppression | Restauration | Actualisation |
-|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| 100 | 5,9 | 36,6 | 5,8 | 4,4 | 3,3 | 21,7 | 77,1 | 33,4 | 12,1 |
-| 500 | 6,1 | 8,0 | 3,8 | 3,4 | 2,5 | 14,6 | 13,4 | 18,2 | 12,6 |
-| 1000 | 7,5 | 8,2 | 3,8 | 3,7 | 3,1 | 17,3 | 15,3 | 24,9 | 11,1 |
-| 2500 | 7,3 | 9,1 | 3,9 | 3,9 | 4,7 | 78,6 | 21,6 | 22,2 | 12,7 |
-| 5000 | 7,8 | 8,7 | 3,8 | 3,6 | 9,9 | 17,5 | 13,9 | 16,8 | 15,6 |
+| Occurrences | Page | Détail | Annuaire | Filtre | Compteurs | Attribution | Suppression | Actualisation |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 100 | 8,1 | 46,4 | 6,2 | 4,4 | 2,9 | 35,2 | 36,6 | 8,3 |
+| 500 | 6,9 | 9,5 | 4,7 | 4,7 | 2,9 | 26,4 | 21,5 | 8,1 |
+| 1000 | 7,1 | 10,5 | 5,4 | 4,8 | 3,2 | 28,8 | 22,4 | 9,1 |
+| 2500 | 7,8 | 14,4 | 5,4 | 6,1 | 5,7 | 32,5 | 20,1 | 10,2 |
+| 5000 | 8,3 | 11,2 | 4,8 | 4,7 | 9,3 | 21,8 | 20,7 | 13,5 |

@@ -350,14 +350,14 @@ paire lors du prochain regroupement. Une confirmation crée un lien humain.
 **Associer à une personne** traite en une fois une sélection de visages libres
 et déjà attribués. Le filtre **Inconnues** retrouve les personnes masquées
 volontairement. **Remettre à identifier** conserve leurs éventuels noms.
-**Supprimer la personne** libère ses liens. Pour les restaurer, choisissez
-**Supprimées → Annuler la suppression** avant toute réaffectation ou purge
-des occurrences concernées. Voir les [garanties et limites](docs/catalogue-sqlite.md#cycle-de-vie-et-ambiguïtés-v11).
+**Supprimer la personne** efface définitivement cette identité et ses
+sources absorbées. Les photographies, visages, portraits et embeddings
+restent disponibles. Pour simplement masquer la personne, utilisez
+**Déclarer comme inconnue**. [Garanties et migration v11](docs/catalogue-sqlite.md#migration-011-et-compatibilité)
 
-Les portraits associés ont un fond **blanc** pour une décision humaine,
-**vert** pour un lien automatique solide et **rouge à jaune puis vert**
-pour situer un lien automatique par rapport aux seuils enregistrés.
-Le rouge signale aussi une preuve à réexaminer. Lisez le libellé pour
-distinguer ces cas. Le contour bleu indique la sélection. Une erreur de
-rejet se corrige dans **Associations → Validation → Corriger un rejet**.
+Après un rejet, la comparaison permet de confirmer manuellement un autre
+candidat. **Corriger un rejet** retire un veto sans attribuer le visage.
+Le fond blanc indique une décision humaine, le vert un lien solide documenté
+et le gris bleuté une échelle indisponible. Les liens fragiles passent du
+rouge au jaune-vert. Le libellé distingue les preuves à réexaminer.
 [Échelle et protocole Windows](docs/validation-identites.md#lecture-des-portraits-associés)

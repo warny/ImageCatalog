@@ -22,6 +22,9 @@ public sealed record AmbiguityReview(Guid Catalog, CatalogOccurrenceSummary Targ
     PersonGroupingPolicy Policy, IReadOnlyList<AmbiguousCandidate> Candidates, DateTime EvaluatedUtc,
     Guid Provider, long Generation, int PolicyVersion, AmbiguityCause Causes)
 {
+    public bool ManualReview { get; init; }
+    public bool CanResolve => Target.CanAssociate && (Target.AutomaticStatus == AutomaticFaceStatus.Ambiguous || ManualReview) &&
+        Candidates.Any(c => c.Person == c.ActiveId && !c.Rejected);
     public double Admission => Policy.AdmissionThreshold;
     public double RequiredMargin => Policy.MinimumCandidateMargin;
     public bool Current => Target.PersonId is null && Target.AutomaticStatus is AutomaticFaceStatus.Ambiguous or AutomaticFaceStatus.ReferencesUnavailable;
@@ -55,6 +58,8 @@ public sealed partial class CatalogStore
             policy = row.GetString(1);
             evaluated = row.GetInt64(2);
         }
+        using var saved = JsonDocument.Parse(json);
+        bool manual = saved.RootElement.TryGetProperty("ManualReview", out var pending) && pending.GetInt32() == 1;
         var proof = JsonSerializer.Deserialize<GroupEvidence>(json) ?? throw StaleObservation();
         if (proof.Catalog != CatalogId || proof.Target.FaceOccurrenceId != occurrence) throw StaleObservation();
         using var document = JsonDocument.Parse(policy);
@@ -93,16 +98,16 @@ public sealed partial class CatalogStore
                         ("$version", Bytes(reference.Occurrence.ProcessingVersionId))) != null;
                 return new CandidateReference(id, reference.SelectedAnchor ?? reference.Anchor, reference.Cosine, face,
                     reference.Occurrence.ProcessingVersionId, reference.Best, valid);
-            }).ToArray(), state == PersonState.Deleted ? null : resolved, portrait == null ? null : Id(portrait), group.First().Rank, rejected));
+            }).ToArray(), resolved, portrait == null ? null : Id(portrait), group.First().Rank, rejected));
         }
         // The confirmation also belongs to the displayed names and classifications.
         var version = Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new
         {
-            json, policy, evaluated,
+            json, policy, evaluated, target.ContentVersion, target.DetectionId, target.AutomaticStatus,
             identities = candidates.Select(item => new { item.Person, item.Name, item.State, item.ActiveId, item.Rejected })
         })));
         return new(CatalogId, target, version, proof.Margin, settings, candidates, new(evaluated, DateTimeKind.Utc),
-            proof.Provider, proof.Generation, document.RootElement.GetProperty("Version").GetInt32(), causes);
+            proof.Provider, proof.Generation, document.RootElement.GetProperty("Version").GetInt32(), causes) { ManualReview = manual };
     }
 
     /// <summary>Lists persistent rejections independently of the most recent evaluation.</summary>
@@ -132,7 +137,7 @@ public sealed partial class CatalogStore
             return true;
         }, _ => new(CatalogPeopleChangeKind.Association, [veto.Person], [], [veto.Face]), token);
 
-    /// <summary>Accepts or vetoes only a still-current candidate after re-reading its persisted evidence.</summary>
+    /// <summary>Accepts or vetoes a reviewed candidate independently of automatic freshness after re-reading its persisted evidence.</summary>
     public void ResolveAmbiguity(AmbiguityReview review, Guid candidate, bool accept, CancellationToken token = default) =>
         WritePeople((db, tx) =>
         {
@@ -140,9 +145,7 @@ public sealed partial class CatalogStore
             var id = review.Target.FaceOccurrenceId;
             var current = ReadAmbiguity(db, tx, id);
             if (review.Catalog != CatalogId || current.Version != review.Version ||
-                !current.Target.CanAssociate ||
-                current.Target.AutomaticStatus != AutomaticFaceStatus.Ambiguous &&
-                    (accept || !current.Candidates.Any(item => item.Rejected)) ||
+                !current.CanResolve ||
                 !current.Candidates.Any(item => item.Person == candidate && item.ActiveId == candidate && !item.Rejected)) throw StaleObservation();
             ValidateFaces(db, tx, [review.Target], token);
             RequirePerson(db, tx, candidate);
@@ -151,7 +154,10 @@ public sealed partial class CatalogStore
                 INSERT INTO GroupingRejection VALUES($face,$person,$now)
                 ON CONFLICT(FaceOccurrenceId,PersonId) DO UPDATE SET CreatedUtc=excluded.CreatedUtc
                 """, ("$face", Bytes(id)), ("$person", Bytes(candidate)), ("$now", Now()));
-            RetireGroupingAmbiguity(db, tx, id);
+            Execute(db, tx, """
+                UPDATE GroupingAmbiguity SET Evidence=json_set(Evidence,'$.Retired',1,'$.ManualReview',1)
+                WHERE FaceOccurrenceId=$face
+                """, ("$face", Bytes(id)));
             return true;
         }, _ => new(CatalogPeopleChangeKind.Association, [candidate], [review.Target.PhotographId], [review.Target.FaceOccurrenceId]), token);
 }

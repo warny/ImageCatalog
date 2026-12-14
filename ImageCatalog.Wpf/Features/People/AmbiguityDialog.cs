@@ -24,7 +24,9 @@ internal sealed class AmbiguityDialog : Window
         Height = 670;
         var panel = new StackPanel { Margin = new Thickness(18) };
         Content = new ScrollViewer { Content = panel, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
-        bool current = review.Target.AutomaticStatus == AutomaticFaceStatus.Ambiguous && review.Target.CanAssociate;
+        bool current = review.CanResolve;
+        bool exhausted = review.ManualReview && review.Target.CanAssociate &&
+            !review.Candidates.Any(c => c.Person == c.ActiveId && !c.Rejected);
         List<string> reasons = [];
         if (review.Causes.HasFlag(AmbiguityCause.Margin)) reasons.Add("Marge insuffisante");
         if (review.Causes.HasFlag(AmbiguityCause.Tie)) reasons.Add("Égalité");
@@ -33,7 +35,8 @@ internal sealed class AmbiguityDialog : Window
         if (reasons.Count == 0) reasons.Add("Motif historique indisponible");
         panel.Children.Add(new TextBlock
         {
-            Text = (review.Current ? "Dernière évaluation" : "Évaluation historique") +
+            Text = (review.Current ? "Dernière évaluation" : exhausted ? "Toutes les candidatures disponibles sont rejetées · visage libre" :
+                review.ManualReview && current ? "Examen manuel · preuve historique" : "Évaluation historique") +
                 $" · {review.EvaluatedUtc:u} · {string.Join(" · ", reasons)}\n" +
                 $"Politique v{review.PolicyVersion} · admission {review.Admission:F5} · marge requise {review.RequiredMargin:F5} · " +
                 $"écart {review.Margin?.ToString("F5") ?? "indisponible"}\nFournisseur {review.Provider} · génération {review.Generation}\n" +
@@ -114,7 +117,6 @@ internal sealed class AmbiguityDialog : Window
             label += $" · {candidate.Person.ToString("N")[^6..]}" + (candidate.State switch
             {
                 PersonState.Unknown => " · Inconnue",
-                PersonState.Deleted => " · Supprimée",
                 _ => ""
             });
             if (candidate.Rank is { } rank) label = $"Rang {rank} · " + label;
@@ -163,12 +165,10 @@ internal sealed class AmbiguityDialog : Window
                 strip.Children.Add(browse);
             }
             panel.Children.Add(strip);
-            if (candidate.ActiveId != candidate.Person || candidate.Rejected || !review.Target.CanAssociate ||
-                !current && !review.Candidates.Any(c => c.Rejected)) continue;
+            if (candidate.ActiveId != candidate.Person || candidate.Rejected || !current) continue;
             var actions = new WrapPanel();
             foreach (bool accept in new[] { true, false })
             {
-                if (accept && !current) continue;
                 var button = new Button { Content = accept ? "Confirmer cette personne" : "Rejeter cette candidature",
                     Margin = new Thickness(4), Padding = new Thickness(8, 4, 8, 4) };
                 button.Click += (_, _) => { Candidate = candidate.Person; Accept = accept; DialogResult = true; };

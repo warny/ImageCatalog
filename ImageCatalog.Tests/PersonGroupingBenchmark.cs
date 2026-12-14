@@ -55,13 +55,11 @@ internal static class PersonGroupingBenchmark
             var counters = Lap();
             store.AssignFaces(a, candidates);
             var assign = Lap();
-            store.ChangePersonState(store.ReviewPersonState(a), ImageCatalog.Core.PersonState.Deleted);
+            store.DeletePerson(store.ReviewPersonState(a));
             var delete = Lap();
-            store.ChangePersonState(store.ReviewPersonState(a), ImageCatalog.Core.PersonState.Active);
-            var restore = Lap();
             store.ListPeople();
             store.ListOccurrences(new(PersonId: a));
-            Console.WriteLine(JsonSerializer.Serialize(new { count, links = candidates.Count, page, detail, directory, filter, counters, assign, delete, restore, refresh = Lap() }));
+            Console.WriteLine(JsonSerializer.Serialize(new { count, links = candidates.Count, page, detail, directory, filter, counters, assign, delete, refresh = Lap() }));
             return;
         }
         AddRepresentations(db, provider, representation, count - 5);

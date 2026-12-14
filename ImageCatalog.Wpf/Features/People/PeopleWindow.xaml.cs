@@ -474,7 +474,7 @@ public partial class PeopleWindow : Window
         var tab = VisibleTab;
         var chosenPhoto = tab == WorkspaceTab.Viewer ? photo : null;
         var requestedFace = chosenPhoto.HasValue ? focusedViewerOccurrence : null;
-        PersonState? state = StateFilter.SelectedIndex == 3 ? null : (PersonState)StateFilter.SelectedIndex;
+        PersonState? state = StateFilter.SelectedIndex == 2 ? null : (PersonState)StateFilter.SelectedIndex;
         bool? named = NamesFilter.SelectedIndex == 0 ? null : NamesFilter.SelectedIndex == 1;
         string search = PersonSearch.Text;
         var occurrences = new CatalogOccurrenceQuery(chosenPhoto, current == FaceCategory.Person ? owner : null,
@@ -602,7 +602,7 @@ public partial class PeopleWindow : Window
             EditItem("create", "Créer une personne", RibbonIcon.AddPerson, "Ajoute une identité distincte au catalogue. Le nom est facultatif."),
             new("people.anonymous", "Visages à identifier", "Affiche les visages courants, vérifiés et sans association.", RibbonIcon.Detect,
                 new Command(() => NavigateAsync(WorkspaceTab.Faces, FaceCategory.Anonymous), errors: errors)),
-            new("people.ambiguous", "Visages ambigus", "Affiche les ambiguïtés actuelles à examiner.", RibbonIcon.Search,
+            new("people.ambiguous", "Visages ambigus", "Affiche les ambiguïtés actuelles et les examens manuels à poursuivre.", RibbonIcon.Search,
                 new Command(() => NavigateAsync(WorkspaceTab.Faces, FaceCategory.Ambiguous), errors: errors)),
             new("people.ignored", "Visages ignorés", "Affiche les visages exclus de la file d’identification.", RibbonIcon.Ignore,
                 new Command(() => NavigateAsync(WorkspaceTab.Faces, FaceCategory.Ignored), errors: errors))
@@ -620,8 +620,7 @@ public partial class PeopleWindow : Window
         ]), new("Classement", [
             EditItem("unknown", "Déclarer comme inconnue", RibbonIcon.Ignore, "Masque la personne sans modifier ses associations."),
             EditItem("visible", "Remettre à identifier", RibbonIcon.Restore, "Réintègre la personne au répertoire courant."),
-            EditItem("delete", "Supprimer la personne", RibbonIcon.Trash, "Retire ses associations et conserve un instantané de restauration."),
-            EditItem("undelete", "Annuler la suppression", RibbonIcon.Restore, "Restaure la personne si les associations sont encore compatibles.")
+            EditItem("delete", "Supprimer la personne", RibbonIcon.Trash, "Supprime définitivement cette identité et les personnes absorbées.")
         ]), new("Organisation", [
             EditItem("merge", "Fusionner les personnes", RibbonIcon.Merge, "Choisit une seconde personne et présente les effets avant validation."),
             EditItem("split", "Scinder la personne", RibbonIcon.Split, "Transfère les visages sélectionnés de la personne vers une nouvelle identité."),
@@ -750,7 +749,6 @@ public partial class PeopleWindow : Window
         if (catalog.IsIndexing || catalog.IsPeopleEditing || catalog.IsAnalysisRunning?.Invoke() == true) return false;
         if (operation != "create" && (publishing || !reads.SelectionIsCurrent)) return false;
         var identity = (People.SelectedItem as PersonRow)?.Summary;
-        if (identity?.State == PersonState.Deleted) return operation == "undelete";
         bool personSelected = identity is not null;
         var faces = (VisibleTab switch { WorkspaceTab.Faces => Faces.SelectedFaces, WorkspaceTab.Viewer => ViewerFaces.SelectedItems.OfType<FaceRow>(), _ => Enumerable.Empty<FaceRow>() }).ToArray();
         return operation switch
@@ -891,7 +889,7 @@ public partial class PeopleWindow : Window
             await ReviewCandidatesAsync(selected.Single(), navigation);
             return;
         }
-        if (selectedOwner is not null && operation is "unknown" or "visible" or "delete" or "undelete")
+        if (selectedOwner is not null && operation is "unknown" or "visible" or "delete")
         {
             await ChangeLifecycleAsync(selectedOwner, operation, navigation);
             return;

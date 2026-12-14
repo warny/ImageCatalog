@@ -25,6 +25,8 @@ public sealed partial class CatalogStore
         GroupReference[] References, double? Margin, string? Reason = null)
     {
         [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        public bool? Invalidated { get; init; }
+        [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
         public AmbiguityCause? Causes { get; init; }
         [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
         public double? AnchorScore { get; init; }
@@ -244,7 +246,7 @@ public sealed partial class CatalogStore
             if (!owners.TryGetValue(face, out var owner) || snapshot.FindOccurrence(face) is not { } current)
                 return null;
             if (owner.Human) return owner.HumanConflict ? null : [];
-            if (owner.Evidence is not { } evidence || evidence.Catalog != snapshot.CatalogId || evidence.Provider != snapshot.ProviderId)
+            if (owner.Evidence is not { Invalidated: not true } evidence || evidence.Catalog != snapshot.CatalogId || evidence.Provider != snapshot.ProviderId)
                 return null;
             if (owner.Kind == GroupingKind.Founder)
                 return owner.Person == owner.OriginalPerson &&
@@ -336,8 +338,8 @@ public sealed partial class CatalogStore
     /// <summary>Retires an unassigned evaluation while preserving the previous evidence.</summary>
     private static void RetireGroupingAmbiguity(SqliteConnection db, SqliteTransaction tx, Guid face) =>
         Execute(db, tx, """
-            UPDATE GroupingAmbiguity SET Evidence=json_set(Evidence,'$.Retired',1)
-            WHERE FaceOccurrenceId=$face AND json_extract(Evidence,'$.Retired') IS NULL
+            UPDATE GroupingAmbiguity SET Evidence=json_remove(json_set(Evidence,'$.Retired',1),'$.ManualReview')
+            WHERE FaceOccurrenceId=$face AND (json_extract(Evidence,'$.Retired') IS NULL OR json_extract(Evidence,'$.ManualReview')=1)
             """, ("$face", Bytes(face)));
 
     /// <summary>Persists ambiguity or atomically creates the effective link and its immutable evaluation.</summary>
