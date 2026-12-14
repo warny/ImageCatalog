@@ -51,6 +51,7 @@ public sealed record PersonMergeProfile(Guid PersonId, string? PrimaryName, stri
 public sealed record PersonMergePreview(Guid CatalogId, int CatalogPrefix, PersonMergeProfile Source, PersonMergeProfile Target,
     int SharedPhotos, int DistinctPhotos, int RedundantWholePhotos, string Reference)
 {
+    public long? SuggestionEpoch { get; init; }
     public PersonState SourceState { get; init; }
     public PersonState TargetState { get; init; }
     public bool BirthDateConflict => Source.BirthDate is not null && Target.BirthDate is not null && Source.BirthDate != Target.BirthDate;

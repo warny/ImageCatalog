@@ -35,6 +35,19 @@ public sealed partial class CatalogStore
         return DescribeMerge(db, tx, source, target);
     }
 
+    /// <summary>Fences a reciprocal proposal in the same read snapshot as its ordinary merge preview.</summary>
+    public PersonMergePreview PreviewConsolidation(PersonAnalysis analysis, Guid source, Guid target)
+    {
+        using var db = Connect(readOnly: true);
+        using var tx = db.BeginTransaction(deferred: true);
+        if (analysis.Catalog != CatalogId || analysis.Interrupted ||
+            !analysis.Suggestions.Any(p => !p.Correction && !p.Conflict &&
+                ((p.Left.Person == source && p.Right.Person == target) || (p.Left.Person == target && p.Right.Person == source))) ||
+            Long(db, tx, "SELECT Epoch FROM GroupingEpoch WHERE Singleton=1") != analysis.Epoch)
+            throw StaleObservation();
+        return DescribeMerge(db, tx, source, target) with { SuggestionEpoch = analysis.Epoch };
+    }
+
     /// <summary>Revalidates the preview and commits an explicit merge with its exact undo snapshot.</summary>
     public Guid MergePeople(PersonMergePreview preview, PersonMergeDecisions decision, CancellationToken token) =>
         MergePeople(preview, decision, token, includeGrouping: true);
@@ -44,6 +57,8 @@ public sealed partial class CatalogStore
     {
         token.ThrowIfCancellationRequested();
         if (preview.CatalogId != CatalogId || preview.CatalogPrefix != CatalogPrefix) throw StaleObservation();
+        if (preview.SuggestionEpoch is long epoch && Long(db, tx, "SELECT Epoch FROM GroupingEpoch WHERE Singleton=1") != epoch)
+            throw StaleObservation();
         var source = preview.Source.PersonId;
         var target = preview.Target.PersonId;
         var checkedPreview = DescribeMerge(db, tx, source, target);
@@ -114,6 +129,38 @@ public sealed partial class CatalogStore
         return operation;
     }, _ => new(CatalogPeopleChangeKind.Merge, [preview.Source.PersonId, preview.Target.PersonId], [], []), token);
 
+    /// <summary>Compares all SQLite values, including blob contents rather than array identities.</summary>
+    private static bool SameField(JournalValue a, JournalValue b) =>
+        a.Blob is { } bytes ? b.Blob is not null && bytes.AsSpan().SequenceEqual(b.Blob) : a == b;
+
+    /// <summary>Accepts only an exact invalidation or a coherent replacement produced by review.</summary>
+    private bool TechnicalRefresh(SqliteConnection db, SqliteTransaction tx, JournalValue[] oldRow, JournalValue[] row, Guid target)
+    {
+        if (row.Length != 11 || oldRow.Length != 11 || !SameField(oldRow[0], row[0]) ||
+            !SameField(oldRow[2], row[2]) || !SameField(oldRow[8], row[8]) ||
+            ReadProof(row[9].Text!) is not { } proof || ReadProof(oldRow[9].Text!) is not { } prior)
+            return false;
+        if (proof.Invalidated == true)
+        {
+            string? expected = Scalar(db, tx, "SELECT json_set($old,'$.Invalidated',json('true'))",
+                ("$old", oldRow[9].Text)) as string;
+            return expected == row[9].Text && Enumerable.Range(0, 11).All(i => i == 9 || SameField(oldRow[i], row[i]));
+        }
+        if (row[6].Integer != (long)GroupingKind.Solid || Id(row[3].Blob!) != target ||
+            row[10].Integer <= oldRow[10].Integer || proof.PreviousKind != (GroupingKind)oldRow[6].Integer!.Value ||
+            proof.PreviousAnchorScore != prior.AnchorScore || proof.Format != 1 || proof.Reason != prior.Reason ||
+            proof.Target.PhotographId != prior.Target.PhotographId || proof.Target.DetectionId != prior.Target.DetectionId)
+            return false;
+        return Long(db, tx, """
+            SELECT count(*) FROM AutomaticAssociationDecision d JOIN PersonAssociation a USING(PersonAssociationId)
+            JOIN RecognitionProvider rp USING(RecognitionProviderId)
+            WHERE d.PersonAssociationId=$id AND a.ConfirmedUtc IS NULL AND a.PersonId=d.OriginalPersonId
+                AND a.FaceOccurrenceId=d.OccurrenceId AND rp.PurgeGeneration=$generation
+                AND ValidDecision(d.Evidence,d.Policy,d.OriginalPersonId,d.RecognitionProviderId,
+                    d.OccurrenceId,d.ProcessingVersionId,d.Kind,d.Similarity,rp.TechnicalIdentity)
+            """, ("$id", row[0].Blob), ("$generation", proof.Generation)) == 1;
+    }
+
     /// <summary>Lists journal entries for an active or absorbed identity.</summary>
     public IReadOnlyList<PersonOperationSummary> PersonOperations(Guid person, int limit = 60)
     {
@@ -149,7 +196,23 @@ public sealed partial class CatalogStore
         RequirePerson(db, tx, target);
         var before = JsonSerializer.Deserialize<RelationshipSnapshot>(json) ?? throw new InvalidDataException("Journal de fusion invalide.");
         if (before.Grouping is { Version: not 1 }) throw new InvalidDataException("Version de journal de regroupement inconnue.");
-        if (!expected.AsSpan().SequenceEqual(Fingerprint(CaptureRelationship(db, tx, source, target, before.Grouping is not null))))
+        var current = CaptureRelationship(db, tx, source, target, before.Grouping is not null);
+        // Merge does not edit technical proofs. Normalize only the proof rows for the
+        // fingerprint, keeping all relationship, veto and applicability observations.
+        HashSet<Guid> refreshed = [];
+        if (before.Grouping is { } original && current.Grouping is { } active &&
+            active.AutomaticProofs.Length == original.AutomaticProofs.Length)
+        {
+            foreach (var (oldRow, newRow) in original.AutomaticProofs.Zip(active.AutomaticProofs))
+            {
+                if (oldRow.Length == newRow.Length && oldRow.Zip(newRow, SameField).All(equal => equal)) continue;
+                if (!TechnicalRefresh(db, tx, oldRow, newRow, target))
+                    throw new InvalidOperationException("La preuve modifiée ne correspond pas à une réévaluation compatible.");
+                refreshed.Add(Id(newRow[2].Blob!));
+            }
+            current = current with { Grouping = active with { AutomaticProofs = original.AutomaticProofs } };
+        }
+        if (!expected.AsSpan().SequenceEqual(Fingerprint(current)))
             throw new InvalidOperationException("La fusion a été suivie de modifications. Corrigez les associations par scission ou réaffectation.");
         var from = Bytes(source);
         var to = Bytes(target);
@@ -160,6 +223,12 @@ public sealed partial class CatalogStore
         RestoreRows(db, tx, "PersonAssociation", before.Associations, token);
         RestoreRows(db, tx, "PersonName", before.Names, token);
         RestoreRows(db, tx, "PersonMerge", before.Redirects, token);
+        if (refreshed.Count > 0)
+        {
+            // Keep the latest scores, but never trust evidence evaluated under the merged ownership.
+            RetireReviewDependencies(db, tx, refreshed, token);
+            RetireDeletedReferences(db, tx, [], refreshed, token);
+        }
         foreach (var person in before.People)
             Execute(db, tx, """
                 UPDATE Person SET BirthDate=$1,RepresentativeFaceOccurrenceId=$2,Notes=$3,CreatedUtc=$4,ModifiedUtc=$5 WHERE PersonId=$0

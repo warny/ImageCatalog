@@ -237,6 +237,8 @@ public sealed partial class CatalogStore : IPhotographCatalog
         try
         {
             db.Open();
+            db.CreateFunction<string, string, byte[], byte[], byte[], byte[], long, double?, string, bool>(
+                "ValidDecision", ValidDecision, isDeterministic: true);
             if (Long(db, null, "PRAGMA foreign_keys") != 1)
                 throw new InvalidDataException("Clés étrangères SQLite indisponibles.");
             if (CatalogId != Guid.Empty &&

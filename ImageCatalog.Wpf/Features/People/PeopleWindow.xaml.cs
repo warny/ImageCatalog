@@ -669,6 +669,8 @@ public partial class PeopleWindow : Window
             Treatment("catalog.index-people", "Détecter et indexer les visages", "Actualise les détections et les portraits du périmètre.", RibbonIcon.Index, CatalogTreatment.Detect),
             Treatment("people.embeddings", "Calculer les embeddings", "Calcule les représentations manquantes ou obsolètes avec SFace.", RibbonIcon.Portrait, CatalogTreatment.Represent),
             Treatment("people.group", "Regrouper les personnes", "Utilise les représentations enregistrées et la politique des paramètres.", RibbonIcon.Merge, CatalogTreatment.Group),
+            Treatment("people.review-links", "Réexaminer les liens", "Réévalue les liens automatiques sans transfert.", RibbonIcon.Check, CatalogTreatment.Review),
+            Treatment("people.consolidate", "Rechercher les rapprochements", "Compare les ancrages sans fusion automatique.", RibbonIcon.Merge, CatalogTreatment.Consolidate),
             Treatment("people.recognize", "Reconnaissance complète", "Enchaîne la détection, les embeddings et le regroupement.", RibbonIcon.Check, CatalogTreatment.Complete),
             new("people.recognition-settings", "Paramètres de reconnaissance", "Configure le modèle SFace et les seuils.", RibbonIcon.Settings,
                 catalog.Connection.Settings.Edit),
@@ -722,9 +724,15 @@ public partial class PeopleWindow : Window
     }
 
     /// <summary>Runs a treatment against the selection captured by the shared catalog workspace.</summary>
-    private Task RunTreatmentAsync(CatalogTreatment treatment) =>
-        catalog.RunRecognitionAsync(workspace.Store, treatment,
+    private async Task RunTreatmentAsync(CatalogTreatment treatment)
+    {
+        var previous = catalog.LastAnalysis;
+        await catalog.RunRecognitionAsync(workspace.Store, treatment,
             (RecognitionScope)ScopePicker.SelectedIndex, PickProvider);
+        if (!lifetime.IsCancellationRequested && catalog.LastAnalysis is { Suggestions.Count: > 0 } result &&
+            !ReferenceEquals(result, previous) && result.Catalog == workspace.Store.CatalogId)
+            await ShowProposalsAsync(result);
+    }
 
     /// <summary>Requires an explicit selection when multiple persisted providers are available.</summary>
     private string? PickProvider(IReadOnlyList<string> identities)
@@ -832,12 +840,13 @@ public partial class PeopleWindow : Window
     }
 
     /// <summary>Obtains a preview before any dialog and revalidates it when the user confirms.</summary>
-    private async Task ReviewMergeAsync(Guid source, Guid destination, long navigation)
+    private async Task ReviewMergeAsync(Guid source, Guid destination, long navigation, PersonAnalysis? analysis = null)
     {
         var token = lifetime.Token;
         while (!token.IsCancellationRequested)
         {
-            var preview = await Task.Run(() => workspace.Store.PreviewPersonMerge(source, destination), token);
+            var preview = await Task.Run(() => analysis == null ? workspace.Store.PreviewPersonMerge(source, destination)
+                : workspace.Store.PreviewConsolidation(analysis, source, destination), token);
             if (!EditNavigationIsCurrent(navigation)) return;
             var dialog = new PersonMergeReview(preview) { Owner = this };
             if (dialog.ShowDialog() == true && EditNavigationIsCurrent(navigation))

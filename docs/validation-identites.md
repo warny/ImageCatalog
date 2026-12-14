@@ -444,3 +444,38 @@ Le mode `--background` conserve les contrôles WPF et les vérifications
 programmatiques, sans injection d’entrée système. Il ne valide pas les
 gestes natifs. Pour les deux modes, la compilation seule laisse les essais
 Windows en attente.
+
+## Examiner un lien ou un rapprochement
+
+Le badge distingue confirmation humaine, fondateur, lien solide, fragile et
+lien à réexaminer. La disponibilité effective comme référence dépend aussi
+du fournisseur et de la fraîcheur vérifiés en campagne. Le portrait choisi
+pour l’annuaire ne décide jamais de cette admissibilité. Le blanc reste
+réservé aux liens humains. Le vert documente une décision solide. Le dégradé
+fragile utilise le plus faible des scores bruts et d’ancrage enregistrés avec
+les seuils de la décision. Le rouge signale le réexamen, le gris bleuté les
+données insuffisantes. Le contour de sélection reste indépendant.
+
+Dans une correction, le premier portrait est le visage à transférer et le
+second l’ancrage proposé. La confirmation explicite applique la commande
+d’association et rejette l’ancienne identité pour ce visage. Une fusion
+passe par sa prévisualisation habituelle avec inversion possible. Fermer
+ou passer à la suite n’enregistre aucun rejet entre personnes. Une édition
+peut rendre la liste caduque. Relancer la recherche après validation.
+
+### Après stabilisation R4c
+
+Une invalidation technique conserve les rôles, scores et personnes de la
+preuve. Elle signale immédiatement les descendants automatiques et rend
+historiques les ambiguïtés dépendantes. Une confirmation humaine indépendante
+coupe la chaîne. Un lien renforcé reste automatique et conserve son identifiant.
+La fusion volontaire utilise la même prévisualisation dans les deux sens.
+Un conflit humain apparaît séparément sans bouton de fusion. Vérifier les
+rejets dans la fiche et corriger explicitement si nécessaire. Une fusion
+manuelle indépendante reste accessible depuis la fiche.
+
+Le motif de création avec comparaison incomplète est historique. La recherche
+de rapprochements indique si des personnes sont encore indisponibles, si la
+comparaison est désormais possible et si une proposition concerne la personne.
+Le dernier indicateur peut recouper les deux premiers. Une confirmation humaine
+du fondateur résout le signalement courant. Aucun classement inconnu implicite.

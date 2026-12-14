@@ -48,6 +48,7 @@ public sealed partial class CatalogStore
             if (state == PersonState.Unknown)
                 Execute(db, tx, "INSERT INTO PersonLifecycle(PersonId,ChangedUtc) VALUES($id,$now)", ("$id", key), ("$now", Now()));
             else Execute(db, tx, "DELETE FROM PersonLifecycle WHERE PersonId=$id", ("$id", key));
+            Execute(db, tx, "UPDATE GroupingEpoch SET Epoch=Epoch+1 WHERE Singleton=1");
             TouchPerson(db, tx, id);
             return new CatalogPeopleChange(CatalogPeopleChangeKind.Identity, [id], AffectedPhotos(snapshot).ToArray(),
                 snapshot.Associations.Where(row => row[3].Blob != null).Select(row => Id(row[3].Blob!)).ToArray());
@@ -55,8 +56,23 @@ public sealed partial class CatalogStore
 
     /// <inheritdoc />
     public void AssignFaces(Guid target, IReadOnlyList<CatalogOccurrenceSummary> observed, CancellationToken token = default) =>
+        AssignObservedFaces(target, observed, null, token);
+
+    /// <summary>Revalidates the reviewed suggestion inside the ordinary assignment transaction.</summary>
+    public void AcceptCorrection(PersonAnalysis analysis, PersonProposal proposal, CatalogOccurrenceSummary observed, CancellationToken token)
+    {
+        if (analysis.Catalog != CatalogId || analysis.Interrupted || !proposal.Correction || !analysis.Suggestions.Contains(proposal) ||
+            observed.FaceOccurrenceId != proposal.Left.Face || observed.PersonId != proposal.Left.Person || observed.IsHumanConfirmed)
+            throw StaleObservation();
+        AssignObservedFaces(proposal.Right.Person, [observed], analysis.Epoch, token);
+    }
+
+    /// <summary>Shares the same atomic transfer and veto rules for manual edits and proposed corrections.</summary>
+    private void AssignObservedFaces(Guid target, IReadOnlyList<CatalogOccurrenceSummary> observed, long? epoch, CancellationToken token) =>
         WritePeople((db, tx) =>
         {
+            if (epoch.HasValue && Long(db, tx, "SELECT Epoch FROM GroupingEpoch WHERE Singleton=1") != epoch)
+                throw StaleObservation();
             if (observed.Count == 0 || observed.Any(face => face.CatalogId != CatalogId || face.IsIgnored || face.VerificationPending || !face.IsCurrent ||
                 face.PersonId.HasValue != (face.Expectation != null) || face.Expectation is { } link &&
                 (link.FaceOccurrenceId != face.FaceOccurrenceId || link.PersonId != face.PersonId || link.PersonAssociationId != face.AssociationId)))

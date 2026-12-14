@@ -36,10 +36,23 @@ static async Task<int> Run(Options o)
     Console.CancelKeyPress += cancel;
     try
     {
+        if (o.GroupAction != null && o.GroupPeoplePolicy == null)
+            throw new ArgumentException("--group-action requires --group-people.");
         if (o.GroupPeoplePolicy is { } policyFile)
         {
             var policy = PersonGroupingPolicy.Load(policyFile);
             var store = CatalogStore.Open(o.Catalog!);
+            if (o.GroupAction is not (null or "group"))
+            {
+                var analysis = o.GroupAction switch
+                {
+                    "review" => store.ReevaluatePeople(policy, token: stop.Token),
+                    "consolidate" => store.FindConsolidations(policy, token: stop.Token),
+                    _ => throw new ArgumentException("--group-action: group, review or consolidate.")
+                };
+                Console.WriteLine(JsonSerializer.Serialize(analysis));
+                return analysis.Interrupted ? 1 : 0;
+            }
             var result = store.GroupPeople(policy, stop.Token);
             Console.WriteLine(JsonSerializer.Serialize(result));
             return result.Cancelled ? 130 : result.Conflicts == 0 ? 0 : 1;

@@ -55,6 +55,12 @@ if (args is ["--identity-benchmark"])
     return;
 }
 
+if (args is ["--consolidation-benchmark"])
+{
+    ImageCatalog.Tests.PersonGroupingBenchmark.Run(pairs: true);
+    return;
+}
+
 if (args is ["--person-grouping-benchmark"])
 {
     ImageCatalog.Tests.PersonGroupingBenchmark.Run();

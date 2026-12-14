@@ -10,7 +10,7 @@ namespace ImageCatalog.Wpf.Features.PhotoCatalog;
 public enum RecognitionScope { Folder, RecursiveFolder, Catalog }
 
 /// <summary>Names the stages requested by the user.</summary>
-internal enum CatalogTreatment { Detect, Represent, Group, Complete }
+internal enum CatalogTreatment { Detect, Represent, Group, Complete, Review, Consolidate }
 
 /// <summary>Reports a stage and optionally a measured completed/total ratio.</summary>
 public sealed record CampaignProgress(string Text, int Done = 0, int? Total = null)
@@ -27,6 +27,7 @@ internal sealed class CampaignRun(CatalogStore store, string treatment, string s
     private readonly long writes = store.WriteCount;
     internal string? Provider { get; set; }
     internal PersonGroupingPolicy? Policy { get; set; }
+    internal PersonAnalysis? Analysis { get; set; }
     internal PersonGroupingReport? Grouping { get; set; }
     internal string? Outcome { get; set; }
     internal CatalogStore Store => store;
@@ -113,6 +114,24 @@ internal static class CatalogRecognitionWorkflow
                 return run.End("Interrompu", string.Join(" | ", summary) + " · reconnaissance partielle, traitement interrompu.");
         }
         if (ids.Length == 0 && run.Outcome is null) run.Outcome = "Périmètre vide";
+        if (treatment is CatalogTreatment.Review or CatalogTreatment.Consolidate)
+        {
+            token.ThrowIfCancellationRequested();
+            var stats = new ForwardProgress<PersonGroupingProgress>(p => progress.Report(new(p.Phase, p.Examined, p.Total)));
+            var analysis = treatment == CatalogTreatment.Review
+                ? store.ReevaluatePeople(policy, ids.ToHashSet(), stats, token)
+                : store.FindConsolidations(policy, ids.ToHashSet(), stats, token);
+            token.ThrowIfCancellationRequested();
+            if (analysis.Interrupted) run.Outcome = "Interrompu par un conflit";
+            run.Analysis = analysis;
+            return $"{analysis.Examined} éléments examinés · {analysis.Comparisons} comparaisons · " +
+                $"{analysis.Promoted} liens consolidés sur place · {analysis.Flagged} à réexaminer · {analysis.Suggestions.Count} suggestions" +
+                (treatment == CatalogTreatment.Review ?
+                    $" · {analysis.Propagated} invalidations propagées dont {analysis.OutsideScope} hors périmètre · {analysis.Abandoned} promotions abandonnées" +
+                    (analysis.MayNeedAnotherReview ? " · Un nouveau réexamen peut être utile." : "") : "") +
+                (treatment == CatalogTreatment.Consolidate ?
+                    $" · créations initialement incomplètes : {analysis.IncompletePending} en attente, {analysis.IncompleteCompared} comparables, {analysis.IncompleteMatches} avec rapprochement" : "");
+        }
         if (treatment is CatalogTreatment.Group or CatalogTreatment.Complete)
         {
             token.ThrowIfCancellationRequested();
@@ -140,6 +159,7 @@ internal static class CatalogRecognitionWorkflow
             summary.Add($"Catalogue · {result.AdmissibleReferences} références admissibles au départ, {result.PeopleWithoutReferences} propriétaires de visages sans ancrage " +
                 $"({result.PeopleWithoutCurrentOccurrences} sans occurrence courante non ignorée, {result.PeopleWithoutValidEmbeddings} sans représentation, " +
                 $"{result.PeopleWithoutAdmissibleAnchors} sans ancrage)");
+            summary.Add($"{result.Comparisons} comparaisons · {result.IncompleteCreations} créations avec comparaison incomplète");
             summary.Add($"Catalogue · {result.AnchoredPeople} identités avec ancrage, références humaines {result.HumanReferences}, " +
                 $"fondatrices {result.FounderReferences}, solides utilisables {result.SolidReferences}, " +
                 $"{result.InvalidatedProofs} preuves de liens invalidées, {result.HumanConflicts} contradictions humaines");

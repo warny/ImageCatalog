@@ -85,6 +85,7 @@ public sealed record CatalogOccurrenceSummary(Guid FaceOccurrenceId, Guid Photog
     public Guid CatalogId { get; init; }
     public bool UnknownOwner { get; init; }
     public bool HasEvaluation { get; init; }
+    public bool IncompleteCreation { get; init; }
     public bool CandidateRejected { get; init; }
     public bool CandidateResolved { get; init; }
     public double? Admission { get; init; }

@@ -25,6 +25,7 @@ public sealed partial class CatalogWorkspaceViewModel
         Notify(nameof(BlockerDetails));
     }
 
+    internal PersonAnalysis? LastAnalysis { get; private set; }
     private CatalogStore? reportStore;
     public string? LastCampaignReport { get; private set; }
 
@@ -33,6 +34,7 @@ public sealed partial class CatalogWorkspaceViewModel
     {
         if (Connection.FaceCatalog is { } current && current.Store != run.Store) return;
         reportStore = run.Store;
+        LastAnalysis = running ? null : run.Analysis;
         SetBlockers(run.Grouping?.Blockers ?? []);
         LastCampaignReport = run.Describe(text, running);
         Notify(nameof(LastCampaignReport));
@@ -50,6 +52,7 @@ public sealed partial class CatalogWorkspaceViewModel
         string? path = scope == RecognitionScope.Catalog ? null : directory.Current?.Path;
         var run = new CampaignRun(store, treatment switch
         {
+            CatalogTreatment.Review => "Réexamen", CatalogTreatment.Consolidate => "Rapprochements",
             CatalogTreatment.Detect => "Détection", CatalogTreatment.Group => "Regroupement",
             CatalogTreatment.Represent => "Calcul des embeddings", _ => "Reconnaissance complète"
         }, scope switch
@@ -75,7 +78,7 @@ public sealed partial class CatalogWorkspaceViewModel
         return RunCatalogOperationAsync(store, async (token, progress) =>
         {
             string identity = SFaceProvider.ModelDescriptor.Identity;
-            if (treatment == CatalogTreatment.Group)
+            if (treatment is CatalogTreatment.Group or CatalogTreatment.Review or CatalogTreatment.Consolidate)
             {
                 var providers = await Task.Run(store.GroupingProviderIdentities, token);
                 if (providers.Count == 0) return run.End("Interrompu", "Aucun fournisseur de représentations inscrit dans ce catalogue.");
@@ -87,7 +90,7 @@ public sealed partial class CatalogWorkspaceViewModel
             {
                 bool detect = treatment is CatalogTreatment.Detect or CatalogTreatment.Complete;
                 bool represent = treatment is CatalogTreatment.Represent or CatalogTreatment.Complete;
-                bool group = treatment is CatalogTreatment.Group or CatalogTreatment.Complete;
+                bool group = treatment is CatalogTreatment.Review or CatalogTreatment.Consolidate or CatalogTreatment.Group or CatalogTreatment.Complete;
                 var policy = preferences.Recognition.Policy(identity);
                 if (group) { run.Policy = policy; policy.Validate(); }
 

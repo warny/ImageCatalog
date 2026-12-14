@@ -84,6 +84,7 @@ public sealed partial class CatalogWorkspaceViewModel : ViewModel, IDisposable
             Connection.FaceCatalog?.Store != reportStore)
         {
             LastCampaignReport = null;
+            LastAnalysis = null;
             reportStore = null;
             CopyReport.Refresh();
             SetBlockers([]);

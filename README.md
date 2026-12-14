@@ -383,3 +383,22 @@ dernier compte rendu. Ce volet nominatif est distinct du résumé. Après une
 déconnexion, utilisez **Copier le dernier compte rendu du catalogue** dans
 le menu Catalogue de la fenêtre principale avant de vous reconnecter.
 [Diagnostic pas à pas](docs/reconnaissance-wpf.md#protocole-windows-sur-le-catalogue-existant)
+
+### Reconnaissance multi-ancrages R4c
+
+Dans **Personnes → Traitements**, **Regrouper les personnes** utilise les
+différentes apparences confirmées. **Réexaminer les liens** peut renforcer
+un lien automatique existant ou signaler une correction à valider.
+**Rechercher les rapprochements** compare les identités et propose une
+prévisualisation de fusion. Aucune fusion ni réaffectation automatique.
+Ces opérations utilisent le catalogue local, sans modèle ni originaux.
+
+```sh
+ImageCatalog.Cli --catalog photos.imc --group-people politique.json --group-action group
+ImageCatalog.Cli --catalog photos.imc --group-people politique.json --group-action review
+ImageCatalog.Cli --catalog photos.imc --group-people politique.json --group-action consolidate
+```
+
+La CLI porte sur tout le catalogue. Le paramètre facultatif `--group-action`
+vaut `group` par défaut. Utiliser la [politique existante](docs/catalogue-sqlite.md#regroupement-incrémental-r4b).
+[Choix de la stratégie, mesures et limites](docs/multi-ancrages.md).

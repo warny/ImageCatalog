@@ -10,7 +10,7 @@ public sealed record PersonGroupingPolicy(string ProviderIdentity, double Admiss
     bool AllowNewPeopleWithoutReferences = false)
 {
     public const double DefaultAdmission = .35, DefaultReliableReference = .40, DefaultMargin = .02;
-    public const int AlgorithmVersion = 2;
+    public const int AlgorithmVersion = 3;
 
     /// <summary>Loads the user-selected JSON configuration without accepting misspelled fields.</summary>
     public static PersonGroupingPolicy Load(string path)
@@ -54,6 +54,8 @@ public sealed record PersonGroupingReport(PersonGroupingPolicy Policy, int Creat
     double ReferenceValidationMilliseconds = 0, int PeopleWithoutCurrentOccurrences = 0,
     int PeopleWithoutValidEmbeddings = 0, int PeopleWithoutAdmissibleAnchors = 0)
 {
+    public long Comparisons { get; init; }
+    public int IncompleteCreations { get; init; }
     public long CurrentOccurrences { get; init; }
     public int UsableRepresentations { get; init; }
     public int AdmissibleReferences { get; init; }

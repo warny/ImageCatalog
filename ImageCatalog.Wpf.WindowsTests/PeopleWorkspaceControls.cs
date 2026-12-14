@@ -189,9 +189,9 @@ internal static partial class Program
                 Check(!observedMenu.IsOpen && !staleDelete.CanExecute(null), "A stale menu cannot target the next person.");
                 await WaitAsync(() => pendingEdit.Command.CanExecute(null));
                 var treatments = commands.Where(item => item.CommandId is "catalog.index-people" or "people.embeddings"
-                    or "people.group" or "people.recognize").ToArray();
+                    or "people.group" or "people.recognize" or "people.review-links" or "people.consolidate").ToArray();
                 var scope = (ComboBox)window.FindName("ScopePicker");
-                Check(treatments.Length == 4 && scope.Items.Count == 3 && scope.SelectedIndex == 0 &&
+                Check(treatments.Length == 6 && scope.Items.Count == 3 && scope.SelectedIndex == 0 &&
                     commands.Any(item => item.CommandId == "people.recognition-settings"),
                     "The native workspace exposes all treatments, scopes and recognition settings.");
                 var settingsWindow = new SettingsWindow(new SettingsEditor(settings.Current,

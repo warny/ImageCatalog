@@ -12,6 +12,8 @@ public sealed class Options
     [Option("catalog", HelpText = "Local ImageCatalog (.imc; legacy .sqlite, .sqlite3 and .db are supported).")]
     public string? Catalog { get; set; }
 
+    [Option("group-action", HelpText = "With --group-people: group (default), review or consolidate.")]
+    public string? GroupAction { get; set; }
     [Option("group-people", HelpText = "Run local grouping with this persisted JSON policy.")]
     public string? GroupPeoplePolicy { get; set; }
 
@@ -208,5 +210,7 @@ internal sealed class SimilarityOptions
 internal sealed class GroupingOptions
 {
     [Option("catalog", Required = true)] public string Catalog { get; set; } = "";
+    [Option("group-action", HelpText = "With --group-people: group (default), review or consolidate.")]
+    public string? GroupAction { get; set; }
     [Option("group-people", Required = true)] public string Policy { get; set; } = "";
 }

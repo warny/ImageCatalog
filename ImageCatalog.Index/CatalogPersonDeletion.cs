@@ -78,6 +78,16 @@ public sealed partial class CatalogStore
                     JsonSerializer.Deserialize<GroupEvidence>(row[9].Text!)!.References.Any(reference => ids.Contains(reference.Person))));
     }
 
+    /// <summary>Walks reverse proof edges once per affected face, including competing dependencies.</summary>
+    private static void ExpandLostReferences(Dictionary<Guid, List<Guid>> reverse, HashSet<Guid> lost)
+    {
+        var pending = new Queue<Guid>(lost);
+        while (pending.TryDequeue(out var face))
+            if (reverse.TryGetValue(face, out var children))
+                foreach (var child in children)
+                    if (lost.Add(child)) pending.Enqueue(child);
+    }
+
     /// <summary>Propagates lost evidence through automatic references only. Human decisions terminate the chain.</summary>
     private static void RetireDeletedReferences(SqliteConnection db, SqliteTransaction tx, HashSet<Guid> ids,
         HashSet<Guid> lost, CancellationToken token)
@@ -100,11 +110,7 @@ public sealed partial class CatalogStore
                 children.Add(face);
             }
         }
-        var pending = new Queue<Guid>(lost);
-        while (pending.TryDequeue(out var face))
-            if (reverse.TryGetValue(face, out var children))
-                foreach (var child in children)
-                    if (lost.Add(child)) pending.Enqueue(child);
+        ExpandLostReferences(reverse, lost);
 
         foreach (var (row, proof) in decisions)
         {

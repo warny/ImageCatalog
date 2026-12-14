@@ -75,6 +75,10 @@ internal static partial class Program
         Assert(ValidationPresentation.Badge(auto).Contains("Échelle indisponible") &&
             ValidationPresentation.Badge(auto with { CandidateRejected = true, UnknownOwner = true }).Contains("Candidature rejetée"),
             "Missing proof and rejected candidates are identified in text.");
+        Assert(ValidationPresentation.Badge(auto with { AutomaticStatus = AutomaticFaceStatus.Founder, IncompleteCreation = true })
+            .Contains("comparaison incomplète"), "An incomplete founder is distinct from an unknown identity.");
+        Assert(ValidationPresentation.Badge(auto with { IncompleteCreation = true, IsHumanConfirmed = true }).Contains("validée"),
+            "Historical incomplete creation remains visible after explicit validation.");
         var badge = ValidationPresentation.Badge(historical);
         Assert(new[] { "Historique", "Ignoré", "Continuité", "Conflit", "Validation humaine" }.All(badge.Contains),
             "Manual decisions do not mask technical limitations.");
