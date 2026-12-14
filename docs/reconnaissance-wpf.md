@@ -257,3 +257,21 @@ les commandes contextuelles, la fermeture sans modification, le transfert
 confirmé et la prévisualisation avec permutation de destination. Rétablir
 le NAS pour l’ouverture de la photo. Lancer aussi
 `dotnet run --project ImageCatalog.Wpf.WindowsTests -c Release` sur bureau interactif.
+
+### Contrôles supplémentaires de stabilisation
+
+- Sur une copie locale, confirmer deux apparences d’une personne, regrouper
+  puis réexaminer. Vérifier le propriétaire, le badge solide et la couleur
+  après promotion, puis le rejeu sans écriture.
+- Invalider un appui automatique. Vérifier les compteurs, le rouge des
+  descendants, les ambiguïtés historiques et le blanc des décisions humaines.
+- Provoquer un rejet partiel. Comparer les rapprochements ordinaires et les
+  conflits présentés ensuite sans bouton de fusion. Ouvrir les photographies,
+  revenir à la galerie puis tester sans NAS.
+- Dans une autre instance, modifier un classement, un rejet ou une représentation
+  pendant la prévisualisation. La validation et l’inversion de destination doivent
+  refuser la proposition périmée. Relancer la recherche pour obtenir une nouvelle
+  proposition. Vérifier séparément l’annulation de la boîte de dialogue et l’arrêt
+  de campagne, puis la fusion manuelle indépendante.
+- Avec la création dérogatoire, comparer les compteurs avant et après retour
+  des représentations. Confirmer le fondateur puis contrôler son badge historique.

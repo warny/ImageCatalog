@@ -67,33 +67,50 @@ si permuter des ancrages préexistants de scores distincts ne change pas A.
 
 Après enrichissement, changement de modèle, de représentation, de seuils
 ou de relations, le réexamen est explicite et limité aux photos choisies.
-Il n’existe pas de file persistante de tâches. Il cible les liens comparés
-du fournisseur ayant conservé leur propriétaire initial et une représentation
-courante. Les fondateurs relèvent des rapprochements. Les confirmations
-humaines restent protégées. Les cibles indisponibles attendent le retour
-de leurs vecteurs. Le regroupement ordinaire réexamine les reports et
-ambiguïtés, sans transfert de propriétaire.
+Il n’existe pas de file persistante de tâches. Les confirmations humaines
+restent protégées. Les cibles indisponibles attendent le retour de leurs
+vecteurs. Le regroupement ordinaire réexamine les reports et ambiguïtés.
 
-Le réexamen restreint **tous** les candidats aux racines humaines et
-fondatrices. Aucun lien comparé, y compris ceux promus en cours de campagne,
-ne peut corroborer sa propre preuve ou celle d’un ascendant. Ce classement
-peut différer du classement des visages libres car il exclut aussi les
-références solides indépendantes. Une décision solide de même propriétaire
-permet la promotion ou la revalidation technique, avec le même identifiant
-de lien et sans confirmation humaine. Une preuve solide insuffisante ou
-une incompatibilité devient à réexaminer. Ses descendants sont exclus par
-la validation récursive des campagnes suivantes. Un autre candidat admis
-produit une proposition éphémère. Le transfert humain revérifie l’époque
-et la sélection dans la transaction. Un lien fragile inchangé reste fragile.
+### Stabilisation du réexamen
 
-La consolidation examine chaque paire interpersonnelle une fois. Le score
+Dans le scénario de divergence, A possède R=0,68 et A=0,45, B possède
+R=A=0,52. Les racines seules classent B devant A. Les références
+indépendantes maintiennent A. La variante conservatrice retenue utilise
+ces références quand le graphe les valide et se réduit aux racines lorsqu’il
+ne subsiste aucune référence solide indépendante. Si les appuis manquent,
+le lien est signalé, sans transfert. Un index inverse construit une fois
+par campagne couvre aussi les concurrents v2 et v3. La fermeture issue
+de chaque cible exclut celle-ci et ses descendants. Les arêtes des preuves
+remplacées sont actualisées. Les promotions ne deviennent pas des références
+pendant la même campagne. Les racines humaines interrompent la propagation.
+
+La réévaluation peut employer un nouveau fournisseur si ses représentations
+sont disponibles. Elle vise le propriétaire courant, y compris pour un
+fondateur absorbé. Une fusion n’est pas une confirmation individuelle.
+Seule une nouvelle décision solide indépendante au bénéfice du propriétaire
+courant autorise une promotion ou une revalidation. L’identifiant du lien
+reste stable. Un lien solide valide peut aussi être renforcé si tout
+l’appui déterminant, concurrent compris, devient humain et que la preuve
+précédente dépendait d’au moins un lien automatique. Un gain numérique
+isolé ne suffit pas. Le compteur Promoted inclut ces réécritures.
+Une incompatibilité retire immédiatement la preuve et sa descendance
+automatique des références utilisables, y compris hors périmètre, dans
+la même transaction. Les scores et candidatures historiques sont conservés.
+Les changements de propriétaire proposés nécessitent une confirmation.
+
+La consolidation compare d’abord les paires d’ancrages prioritaires, y
+compris les concurrents hors périmètre. Elle calcule le maximum brut sur
+les autres références uniquement pour les propositions retenues. Le score
 brut maximal est informatif. Le choix exige une paire directe d’ancrages
 prioritaires atteignant le seuil fiable et une préférence réciproque avec
 marge de chaque côté parmi les paires admises. Une égalité interdit la
 suggestion. Le nombre de paires solides décrit les appuis, sans les traiter
 comme indépendants. Les rejets excluent les comparaisons concernées et
 sont signalés pour la paire d’identités si d’autres appuis subsistent.
-Les résultats ne forment aucune fermeture transitive. Les comparaisons
+Les paires contradictoires disposant encore d’appuis sont classées dans
+une liste réciproque séparée, affichée après les propositions ordinaires
+sans bouton de fusion. Elles ne peuvent masquer un rapprochement admissible.
+Une paire sans appui autorisé disparaît. Les résultats ne forment aucune fermeture transitive. Les comparaisons
 sont quadratiques dans le pire cas, avec seulement les deux premiers
 niveaux par personne en mémoire. La validation reprend la prévisualisation
 de fusion. Les suggestions ne sont ni persistées ni rejetées définitivement.
@@ -142,8 +159,8 @@ Linux x64, .NET 10 Release, temps en ms arrondis, une exécution par taille,
 sans correction du démarrage ni de la charge concurrente. État de mesure
 R4b puis R4c avant durcissement final des contrôles de preuve.
 `ImageCatalog.Tests --person-grouping-benchmark` groupe N−5 vecteurs
-identiques en dimension 128, ajoute cinq visages puis rejoue. Le réexamen
-compare N−1 liens à un fondateur. Le test distinct
+identiques en dimension 128, ajoute cinq visages puis rejoue. Cette première mesure du réexamen
+comparait N−1 liens à un fondateur. Le réexamen stabilisé compare aussi les références indépendantes. Le test distinct
 `--consolidation-benchmark` répartit N confirmations entre 20 personnes,
 avec égalités partout et donc zéro suggestion. Les allocations sont
 cumulées sur le processus et ne mesurent pas la mémoire résidente.

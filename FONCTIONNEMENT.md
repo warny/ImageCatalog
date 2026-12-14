@@ -1731,13 +1731,21 @@ une reconnaissance. Les preuves v2 compatibles restent utilisables.
 La création dérogatoire reste facultative et signale les comparaisons incomplètes.
 
 Les commandes CLI et WPF de réexamen et de rapprochement sont explicites.
-Le réexamen vérifie les liens automatiques comparés à partir des racines
-indépendantes du catalogue. Il publie par photographie les promotions à
+Le réexamen classe les références solides et les ancrages indépendants,
+après exclusion de la cible et de sa descendance. Il peut raccourcir une
+preuve en remplaçant une chaîne automatique par des appuis humains directs.
+Une invalidation se propage aux descendants et ambiguïtés dans la même
+transaction. Les racines humaines coupent ce parcours. Il publie par photographie les promotions à
 propriétaire constant et les invalidations. Les visages libres, y compris
 les reports et ambiguïtés, restent traités par le regroupement incrémental.
 La recherche de doublons exige des ancrages directement similaires et un
 choix réciproque. Elle n’écrit rien. Les suggestions restent en mémoire.
 La validation reprend les transactions d’association et de fusion existantes.
+Une suggestion de fusion reste liée à l’époque de la recherche jusqu’à la
+validation SQLite. Les conflits sont consultables à part sans action de fusion.
+Le bilan des rapprochements distingue les créations encore en attente,
+comparables et concernées par une proposition. La validation humaine
+résout l’incertitude sans effacer le motif initial.
 
 Les tests couvrent les apparences multiples, la compatibilité v2, les
 corrections, le rejeu, la non-transitivité et les trois périmètres hors ligne.

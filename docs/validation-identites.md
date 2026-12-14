@@ -462,3 +462,20 @@ d’association et rejette l’ancienne identité pour ce visage. Une fusion
 passe par sa prévisualisation habituelle avec inversion possible. Fermer
 ou passer à la suite n’enregistre aucun rejet entre personnes. Une édition
 peut rendre la liste caduque. Relancer la recherche après validation.
+
+### Après stabilisation R4c
+
+Une invalidation technique conserve les rôles, scores et personnes de la
+preuve. Elle signale immédiatement les descendants automatiques et rend
+historiques les ambiguïtés dépendantes. Une confirmation humaine indépendante
+coupe la chaîne. Un lien renforcé reste automatique et conserve son identifiant.
+La fusion volontaire utilise la même prévisualisation dans les deux sens.
+Un conflit humain apparaît séparément sans bouton de fusion. Vérifier les
+rejets dans la fiche et corriger explicitement si nécessaire. Une fusion
+manuelle indépendante reste accessible depuis la fiche.
+
+Le motif de création avec comparaison incomplète est historique. La recherche
+de rapprochements indique si des personnes sont encore indisponibles, si la
+comparaison est désormais possible et si une proposition concerne la personne.
+Le dernier indicateur peut recouper les deux premiers. Une confirmation humaine
+du fondateur résout le signalement courant. Aucun classement inconnu implicite.

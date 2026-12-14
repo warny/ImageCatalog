@@ -1397,9 +1397,29 @@ Une seule preuve active par association. Le réexamen enregistre le type
 précédent et le score d’ancrage antérieur lorsqu’il réécrit une comparaison
 solide. Une dégradation marque le JSON existant invalide sans perdre ses
 scores. Les décisions humaines restent hors réécriture. Les instantanés
-des journaux restent intacts. Une différence d’empreinte après évolution
-réelle peut interdire une annulation devenue incompatible. Les calculs ont
+des journaux restent intacts. L’annulation compare les mêmes identifiants de décisions et d’occurrences
+dans l’ordre journalisé. Pour le calcul d’empreinte uniquement, elle utilise
+les lignes techniques de l’instantané initial, puisque la fusion ne les
+modifie pas. Les autres dépendances restent exactes, notamment les rejets,
+les liens humains, les noms et la continuité. Une modification relationnelle
+incompatible interdit l’annulation. Les preuves actualisées depuis la fusion
+restent sur disque avec leurs derniers scores et sont invalidées avec leur
+descendance au retour des propriétaires précédents. Aucun historique exhaustif
+de chaque version de score n’est nécessaire à cette garantie. Les calculs ont
 lieu après fermeture de la transaction de lecture. La publication revérifie
 catalogue, génération et époque dans chaque transaction photographique.
 Les déclencheurs v10 sur les décisions font avancer cette époque.
 Les notifications suivent la validation. Voir [les règles détaillées](multi-ancrages.md).
+
+La fonction locale `ValidDecision` est enregistrée sur chaque connexion
+ImageCatalog. Elle vérifie les rôles v3, les scores finis, les rangs, la
+marge, la politique, le catalogue, le fournisseur et la version de cible.
+Elle ne change pas le schéma SQLite. La projection contrôle aussi les
+dépendances techniques directes. La validation de campagne parcourt en
+plus le graphe complet. Une preuve invalide ne doit pas servir de référence.
+Le recalcul des cosinus depuis les vecteurs ne fait pas partie de la lecture
+de galerie. Les évolutions de classement inconnu incrémentent l’époque.
+Le réexamen change le fournisseur et le propriétaire de la preuve active
+uniquement après nouvelle comparaison indépendante réussie. Les preuves
+historiques contenues dans les journaux restent soumises au nettoyage
+lors d’une suppression physique.
