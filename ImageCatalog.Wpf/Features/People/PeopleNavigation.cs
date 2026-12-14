@@ -1,3 +1,5 @@
+using ImageCatalog.Core;
+
 namespace ImageCatalog.Wpf.Features.People;
 
 /// <summary>Identifies the data and presentation behind each workspace tab.</summary>
@@ -12,4 +14,35 @@ internal sealed record PeopleNavigation(WorkspaceTab Tab, FaceCategory? Category
     /// <summary>Resolves the category's default filters and opens the corresponding gallery.</summary>
     internal static PeopleNavigation ToFaces(FaceCategory category) =>
         new(WorkspaceTab.Faces, category, category is FaceCategory.Anonymous or FaceCategory.Candidates or FaceCategory.Ambiguous ? true : null, category == FaceCategory.Ignored);
+}
+
+/// <summary>Shared selection rules for directory and occurrence actions in every presentation.</summary>
+internal static class PeopleActions
+{
+    /// <summary>Checks the full selection without promoting one arbitrary member.</summary>
+    internal static bool Allows(string operation, PersonState? state, Guid? ownerId, CatalogOccurrenceSummary[] faces)
+    {
+        bool personSelected = ownerId.HasValue;
+        return operation switch
+        {
+            "unknown" => state == PersonState.Active,
+            "visible" => state == PersonState.Unknown,
+            "delete" or "candidates" => personSelected,
+            "review" => faces is [var row] && row.HasEvaluation,
+            "veto" => faces.Length == 1,
+            "attach" => faces.Length > 0 && faces.All(face => face is { IsCurrent: true, VerificationPending: false, IsIgnored: false }),
+            "create-attach" => faces.Length > 0 && faces.All(face => face.CanAssociate),
+            "confirm-auto" => faces.Length > 0 && faces.All(face => face.IsCurrent && face.PersonId is not null &&
+                face.AutomaticStatus is AutomaticFaceStatus.Founder or AutomaticFaceStatus.Solid or AutomaticFaceStatus.Fragile or AutomaticFaceStatus.NeedsReview),
+            "ignore" => faces.Length > 0 && faces.All(face => face is { IsIgnored: false, PersonId: null }),
+            "restore" => faces.Length > 0 && faces.All(face => face.IsIgnored),
+            "representative" => personSelected && faces is [var representative] &&
+                                representative.PersonId == ownerId,
+            "repair-portrait" => faces.Length == 1,
+            "dissociate" => faces.Length > 0 && faces.All(face => face.Expectation is not null),
+            "split" => personSelected && faces.Length > 0 &&
+                       faces.All(face => face.Expectation?.PersonId == ownerId),
+            _ => false
+        };
+    }
 }

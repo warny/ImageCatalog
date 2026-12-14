@@ -198,6 +198,7 @@ public partial class PeopleWindow : Window
     /// <summary>Coalesces committed edits and index updates into one refresh of the current page.</summary>
     private void OnPeopleChanged(CatalogPeopleChange change)
     {
+        Interlocked.Increment(ref menuVersion);
         if (change.Kind == CatalogPeopleChangeKind.Portrait)
             foreach (var face in change.FaceOccurrenceIds) workspace.Portraits.Invalidate(face);
         if (change.Kind == CatalogPeopleChangeKind.Detection)
@@ -477,6 +478,7 @@ public partial class PeopleWindow : Window
     /// <summary>Captures filters on the dispatcher and publishes only the latest asynchronous page.</summary>
     private async Task ReloadAsync()
     {
+        RetireMenu();
         if (lifetime.IsCancellationRequested) return;
         long generation = technicalGeneration;
         using var request = reads.Begin(lifetime.Token);
@@ -681,10 +683,11 @@ public partial class PeopleWindow : Window
             return new(id, name, help, icon, command);
         }
 
+        commands = Actions.Tabs.SelectMany(tab => tab.Groups).SelectMany(group => group.Items)
+            .ToDictionary(item => item.CommandId);
+
         RibbonTab Tools(string title, string group, params string[] ids)
         {
-            var commands = Actions.Tabs.SelectMany(tab => tab.Groups).SelectMany(ribbonGroup => ribbonGroup.Items)
-                .ToDictionary(item => item.CommandId);
             return new(title, [new(group, ids.Select(id => commands[id]).ToArray())]);
         }
 
@@ -694,11 +697,13 @@ public partial class PeopleWindow : Window
         photoTools = Tools("Outils de photographie", "Photographie sélectionnée", "photo.viewer", "people.whole", "people.photo-dissociate");
     }
 
+    private Dictionary<string, RibbonItem> commands = [];
     private bool directoryContext;
 
     /// <summary>Updates action availability and shows tools only for the visible selection.</summary>
     private void RefreshEdits()
     {
+        RetireMenu();
         if (publishing) return;
         foreach (var command in editCommands) command.Refresh();
         if (!reads.SelectionIsCurrent) { Actions.SetContext(null); return; }
@@ -782,24 +787,7 @@ public partial class PeopleWindow : Window
             "promote" or "remove-name" or "edit-alias" => VisibleTab == WorkspaceTab.Names && Names.SelectedItem is CatalogPersonName { IsPrimary: false },
             "whole" => VisibleTab == WorkspaceTab.Viewer && photo.HasValue && viewedContentVersion.HasValue && personSelected,
             "photo-dissociate" or "photo-reassign" => VisibleTab == WorkspaceTab.Viewer && PhotoAssociations.SelectedItems.Count > 0,
-            "unknown" => identity?.State == PersonState.Active,
-            "visible" => identity?.State == PersonState.Unknown,
-            "delete" or "candidates" => personSelected,
-            "review" => faces is [var row] && row.Summary.HasEvaluation,
-            "veto" => faces.Length == 1,
-            "attach" => faces.Length > 0 && faces.All(face => face.Summary is { IsCurrent: true, VerificationPending: false, IsIgnored: false }),
-            "create-attach" => faces.Length > 0 && faces.All(face => face.Summary.CanAssociate),
-            "confirm-auto" => faces.Length > 0 && faces.All(face => face.Summary.IsCurrent && face.Summary.PersonId is not null &&
-                face.Summary.AutomaticStatus is AutomaticFaceStatus.Founder or AutomaticFaceStatus.Solid or AutomaticFaceStatus.Fragile or AutomaticFaceStatus.NeedsReview),
-            "ignore" => faces.Length > 0 && faces.All(face => face.Summary is { IsIgnored: false, PersonId: null }),
-            "restore" => faces.Length > 0 && faces.All(face => face.Summary.IsIgnored),
-            "representative" => People.SelectedItem is PersonRow selectedPerson && faces is [var representative] &&
-                                representative.Summary.PersonId == selectedPerson.Summary.PersonId,
-            "repair-portrait" => faces.Length == 1,
-            "dissociate" => faces.Length > 0 && faces.All(face => face.Summary.Expectation is not null),
-            "split" => personSelected && People.SelectedItem is PersonRow owner && faces.Length > 0 &&
-                       faces.All(face => face.Summary.Expectation?.PersonId == owner.Summary.PersonId),
-            _ => false
+            _ => PeopleActions.Allows(operation, identity?.State, identity?.PersonId, faces.Select(f => f.Summary).ToArray())
         };
     }
 
