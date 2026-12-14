@@ -81,6 +81,7 @@ public sealed partial class CatalogWorkspaceViewModel : ViewModel, IDisposable
             Connection.FaceCatalog?.Store != reportStore)
         {
             LastCampaignReport = null;
+            SetBlockers([]);
             Notify(nameof(LastCampaignReport));
         }
         indexStatus = null;

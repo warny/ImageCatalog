@@ -11,6 +11,20 @@ namespace ImageCatalog.Wpf.Features.PhotoCatalog;
 public sealed partial class CatalogWorkspaceViewModel
 {
     public bool CanRunRecognition => CanRun && Connection.IsConnected;
+    private IReadOnlyList<GroupingBlocker> blockers = [];
+    public bool HasBlockers => blockers.Count != 0;
+    public string BlockerDetails => string.Join(Environment.NewLine, blockers.Select(b =>
+        $"{b.PersonId} · {b.Name ?? "Sans nom"} · {(b.Unknown ? "Inconnue" : "Visible")} · {b.Current} occurrences courantes non ignorées, " +
+        $"{b.Usable} représentations exploitables, {b.References} références avant contrôle d’ancrage · {b.Reason}"));
+
+    /// <summary>Exposes identity details separately from the shareable summary.</summary>
+    private void SetBlockers(IReadOnlyList<GroupingBlocker> value)
+    {
+        blockers = value;
+        Notify(nameof(HasBlockers));
+        Notify(nameof(BlockerDetails));
+    }
+
     private CatalogStore? reportStore;
     public string? LastCampaignReport { get; private set; }
 
@@ -19,6 +33,7 @@ public sealed partial class CatalogWorkspaceViewModel
     {
         if (Connection.FaceCatalog is { } current && current.Store != run.Store) return;
         reportStore = run.Store;
+        SetBlockers(run.Grouping?.Blockers ?? []);
         LastCampaignReport = run.Describe(text, running);
         Notify(nameof(LastCampaignReport));
         SetStatus(text.Split('\n')[0].TrimEnd());

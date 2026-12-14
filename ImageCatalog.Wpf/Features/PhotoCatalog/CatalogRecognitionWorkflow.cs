@@ -27,6 +27,7 @@ internal sealed class CampaignRun(CatalogStore store, string treatment, string s
     private readonly long writes = store.WriteCount;
     internal string? Provider { get; set; }
     internal PersonGroupingPolicy? Policy { get; set; }
+    internal PersonGroupingReport? Grouping { get; set; }
     internal string? Outcome { get; set; }
     internal CatalogStore Store => store;
     internal long Writes => store.WriteCount - writes;
@@ -122,6 +123,7 @@ internal static class CatalogRecognitionWorkflow
             var result = store.GroupPeople(policy, ids.ToHashSet(), stats, token);
             token.ThrowIfCancellationRequested();
             if (result.Conflicts + result.Invalidated > 0) run.Outcome = "Interrompu par un conflit";
+            run.Grouping = result;
             string outcome = ids.Length == 0 ? "Périmètre vide · vérifier le dossier et la racine" :
                 result.CurrentOccurrences == 0 ? "Aucune occurrence courante éligible" :
                 result.UsableRepresentations == 0 ? "Aucune représentation exploitable" :
@@ -135,12 +137,15 @@ internal static class CatalogRecognitionWorkflow
             summary.Add($"Périmètre · {ids.Length} photographies, {result.CurrentOccurrences} occurrences courantes éligibles, " +
                 $"{result.UsableRepresentations} représentations exploitables, {result.Unavailable} sans représentation, " +
                 $"{result.Protected} liens humains protégés, {result.Unchanged} inchangés, {result.Review} à réexaminer");
-            summary.Add($"Catalogue · {result.AdmissibleReferences} références admissibles au départ, {result.PeopleWithoutReferences} personnes sans référence " +
-                $"({result.PeopleWithoutCurrentOccurrences} sans occurrence courante, {result.PeopleWithoutValidEmbeddings} sans représentation, " +
+            summary.Add($"Catalogue · {result.AdmissibleReferences} références admissibles au départ, {result.PeopleWithoutReferences} propriétaires de visages sans ancrage " +
+                $"({result.PeopleWithoutCurrentOccurrences} sans occurrence courante non ignorée, {result.PeopleWithoutValidEmbeddings} sans représentation, " +
                 $"{result.PeopleWithoutAdmissibleAnchors} sans ancrage)");
+            summary.Add($"Catalogue · {result.AnchoredPeople} identités avec ancrage, références humaines {result.HumanReferences}, " +
+                $"fondatrices {result.FounderReferences}, solides utilisables {result.SolidReferences}, " +
+                $"{result.InvalidatedProofs} preuves de liens invalidées, {result.HumanConflicts} contradictions humaines");
             summary.Add($"Regroupement · {result.Created} personnes, {result.Associated} associations, {result.Fragile} fragiles, " +
-                $"{result.Ambiguous} ambiguïtés, {result.Deferred} reports, {result.HumanConflicts} contradictions humaines, " +
-                $"{result.Conflicts} conflits de publication, {result.Invalidated} invalidations, {result.Transactions} transactions");
+                $"{result.Ambiguous} ambiguïtés, {result.Deferred} décisions différées, {result.Blockers.Count} identités bloquantes, " +
+                $"{result.Conflicts} conflits de publication, {result.Invalidated} décisions interrompues par invalidation, {result.Transactions} transactions");
             summary.Add($"Fournisseur · {policy.ProviderIdentity} · admission {policy.AdmissionThreshold}, référence {policy.ReliableReferenceThreshold}, " +
                 $"marge {policy.MinimumCandidateMargin}, création sans référence {policy.AllowNewPeopleWithoutReferences}");
             return string.Join(Environment.NewLine, summary);

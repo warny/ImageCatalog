@@ -355,9 +355,21 @@ internal static class PersonGroupingTests
             RemoveRepresentation(db, faces[3]);
             RemoveRepresentation(db, faces[4]);
         }
+        mixed.ChangePersonState(mixed.ReviewPersonState(manual.PersonId!.Value), PersonState.Unknown);
         var initial = mixed.GroupPeople(Policy);
+        assert(initial.Blockers is [{ Unknown: true, Current: 1, Usable: 0, References: 0, Name: "Confirmée" }] &&
+            initial.Blockers.Single().PersonId == manual.PersonId && initial is { CurrentOccurrences: 5, UsableRepresentations: 2, Unavailable: 3 },
+            "An unknown identity blocks creation only when its missing reference matters.");
         assert(initial is { Created: 0, Deferred: 2, PeopleWithoutValidEmbeddings: 1 },
             "A current manual face without an embedding can cause the same deferral as an automatic face.");
+        using (var connection = Connect(mixed.Path))
+        {
+            Execute(connection, $"INSERT INTO GroupingRejection VALUES(X'{faces[0]:N}',X'{manual.PersonId:N}',1)");
+            var exempt = mixed.GroupPeople(Policy, new HashSet<Guid> { manual.PhotographId }, null);
+            assert(exempt is { CurrentOccurrences: 1, UsableRepresentations: 0, Unavailable: 1, PeopleWithoutReferences: 1, Blockers.Count: 0 },
+                "No deferred target means no effective blocker, even with missing global references.");
+            Execute(connection, "DELETE FROM GroupingRejection");
+        }
         Publish(mixed, faces[2], Angle(1.8));
         assert(mixed.ListOccurrences(new()).Single(row => row.FaceOccurrenceId == faces[0]).AutomaticStatus ==
             AutomaticFaceStatus.ReferencesUnavailable, "A deferral remains a past result when a reference recovers between campaigns.");

@@ -33,7 +33,7 @@ public sealed partial class CatalogStore
     }
     private sealed record GroupPlan(Guid? Person, bool Create, GroupingKind? Kind, double? Score, GroupEvidence Evidence);
     private sealed record GroupingState(long Epoch, Dictionary<Guid, GroupOwner> Owners, HashSet<(Guid Face, Guid Person)> Rejected,
-        long AvailableFaces);
+        long AvailableFaces, Dictionary<Guid, (string? Name, bool Unknown)> Identities);
 
     /// <summary>Groups current persisted embeddings without opening photos or an inference session.</summary>
     public PersonGroupingReport GroupPeople(PersonGroupingPolicy policy, CancellationToken token = default) =>
@@ -77,9 +77,14 @@ public sealed partial class CatalogStore
         progress?.Report(new("Validation des références", 0, null, 0, 0, 0, 0, 0));
         var validity = new GroupingValidity(snapshot, observed.Owners, scoringPolicies);
         var references = ResolveGroupingReferences(snapshot, observed.Owners, validity);
-        int initialReferences = references.Count;
+        int humanReferences = references.Count(r => observed.Owners[r.Occurrence.FaceOccurrenceId].Human);
+        int founderReferences = references.Count(r => r.Anchor) - humanReferences;
         var anchored = references.Where(reference => reference.Anchor).Select(reference => reference.Person).ToHashSet();
+        int initialReferences = references.Count(r => anchored.Contains(r.Person));
         HashSet<Guid> unavailablePeople = [];
+        Dictionary<Guid, GroupingBlocker> unavailable = [];
+        var referenceCounts = references.GroupBy(r => r.Person).ToDictionary(g => g.Key, g => g.Count());
+        HashSet<Guid> deferredFaces = [];
         int withoutOccurrence = 0, withoutEmbedding = 0, withoutAnchor = 0;
         foreach (var person in observed.Owners.GroupBy(pair => pair.Value.Person))
         {
@@ -89,9 +94,17 @@ public sealed partial class CatalogStore
                 withoutOccurrence++;
                 continue;
             }
-            if (!person.Any(pair => snapshot.FindOccurrence(pair.Key) is not null)) withoutEmbedding++;
+            int usable = person.Count(pair => snapshot.FindOccurrence(pair.Key) is not null);
+            if (usable == 0) withoutEmbedding++;
             else withoutAnchor++;
             unavailablePeople.Add(person.Key);
+            var identity = observed.Identities[person.Key];
+            string reason = usable == 0 ? "Aucune représentation exploitable" :
+                person.Any(pair => pair.Value.HumanConflict) ? "Contradiction humaine" :
+                person.Any(pair => pair.Value.Evidence?.Invalidated == true) ? "Preuve invalidée" :
+                "Aucun ancrage humain ou fondateur admissible";
+            unavailable.Add(person.Key, new(person.Key, identity.Name, identity.Unknown,
+                person.Count(pair => pair.Value.HasCurrentOccurrence), usable, referenceCounts.GetValueOrDefault(person.Key), reason));
         }
         double referenceMs = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
         var epoch = observed.Epoch;
@@ -150,11 +163,16 @@ public sealed partial class CatalogStore
                 associated += plans.Count(plan => plan.Kind is GroupingKind.Solid or GroupingKind.Fragile);
                 fragile += plans.Count(plan => plan.Kind == GroupingKind.Fragile);
                 ambiguous += plans.Count(plan => plan.Person is null && plan.Evidence.Reason is null);
-                deferred += plans.Count(plan => plan.Evidence.Reason is not null);
+                foreach (var plan in plans.Where(plan => plan.Evidence.Reason == "UnavailableReferences"))
+                    deferredFaces.Add(plan.Evidence.Target.FaceOccurrenceId);
+                deferred = deferredFaces.Count;
                 progress?.Report(new("Regroupement", examined, targets.Length, created, associated, fragile, ambiguous, deferred));
             }
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { cancelled = true; }
+        // A veto exempts the person only for that target. Count each effective pair once.
+        var exempt = observed.Rejected.Where(pair => deferredFaces.Contains(pair.Face))
+            .GroupBy(pair => pair.Person).ToDictionary(group => group.Key, group => group.Count());
         return new(policy, created, associated, fragile, ambiguous, manual, unchanged, review,
             checked((int)(observed.AvailableFaces - targets.Length)), conflicts, invalidated, transactions,
             snapshotMs, decisionMs, publicationMs, cancelled, observed.Owners.Values.Count(owner => owner.HumanConflict),
@@ -162,7 +180,14 @@ public sealed partial class CatalogStore
         {
             CurrentOccurrences = observed.AvailableFaces,
             UsableRepresentations = targets.Length,
-            AdmissibleReferences = initialReferences
+            AdmissibleReferences = initialReferences,
+            AnchoredPeople = anchored.Count,
+            HumanReferences = humanReferences,
+            FounderReferences = founderReferences,
+            SolidReferences = initialReferences - founderReferences - humanReferences,
+            InvalidatedProofs = observed.Owners.Values.Count(owner => owner.Evidence?.Invalidated == true),
+            Blockers = unavailable.Values.Where(item => exempt.GetValueOrDefault(item.PersonId) < deferred)
+                .OrderBy(item => item.PersonId).ToArray()
         };
     }
 
@@ -197,10 +222,18 @@ public sealed partial class CatalogStore
             """, []))
         using (var rows = command.ExecuteReader())
             while (rows.Read()) rejected.Add((Id((byte[])rows[0]), Id((byte[])rows[1])));
+        Dictionary<Guid, (string? Name, bool Unknown)> identities = [];
+        using (var command = Command(db, tx, """
+            SELECT p.PersonId,n.DisplayName,l.PersonId IS NOT NULL FROM Person p
+            LEFT JOIN PersonName n ON n.PersonId=p.PersonId AND n.IsPrimary=1
+            LEFT JOIN PersonLifecycle l ON l.PersonId=p.PersonId
+            """, []))
+        using (var rows = command.ExecuteReader())
+            while (rows.Read()) identities.Add(Id((byte[])rows[0]), (Text(rows, 1), rows.GetBoolean(2)));
         const string count = "SELECT count(*) FROM FaceOccurrence o JOIN Photograph p USING(PhotographId) WHERE " + CurrentRecognitionFace;
         return new(epoch, owners, rejected, photographs is null ? Long(db, tx, count) :
             Long(db, tx, count + " AND o.PhotographId IN (SELECT unhex(value,'-') FROM json_each($scope))",
-                ("$scope", JsonSerializer.Serialize(photographs))));
+                ("$scope", JsonSerializer.Serialize(photographs))), identities);
     }
 
     /// <summary>Admits current manual and founder anchors and solid references with current recorded evidence.</summary>
