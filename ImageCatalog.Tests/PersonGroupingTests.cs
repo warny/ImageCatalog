@@ -105,6 +105,7 @@ internal static class PersonGroupingTests
             .InvalidateRecognitionProcessing(registration.RecognitionProviderId, 1));
         assert(vetoed.Invalidated == 1 && invalidation.ListPeople().Count == 0,
             "Invalidation between scoring and publication cannot orphan a created person.");
+        CheckMultiAnchor(work, assert);
         CheckMarginAndAmbiguity(work, assert);
         CheckDependenciesAndReconciliation(work, assert);
         CheckHumanConflicts(work, assert);
@@ -467,6 +468,20 @@ internal static class PersonGroupingTests
             "Scoped grouping uses catalog-wide anchors, leaves unselected photos untouched and replays without writes.");
     }
 
+    /// <summary>Exercises distinct appearances with both UUID permutations.</summary>
+    private static void CheckMultiAnchor(string folder, Action<bool, string> assert)
+    {
+        for (int i = 0; i < 2; i++)
+        {
+            var (store, ids) = Seed(folder, $"appearances-{i}", [Angle(0), Angle(2), Angle(0), Angle(2)]);
+            Guid owner = store.CreatePersonWithFaces(null, [ids[i], ids[1-i]]);
+            var report = store.GroupPeople(Policy);
+            assert(report is { Associated: 2, HumanReferences: 2, Fragile: 0 } &&
+                store.ListOccurrences(new()).All(f => f.PersonId == owner && (f.IsHumanConfirmed || f.AnchorSimilarity > .99)) &&
+                store.GroupPeople(Policy).Transactions == 0, "Both human appearances independently support a solid link.");
+        }
+    }
+
     /// <summary>Replays the exact score-free v10 evidence through migration without rewriting history.</summary>
     private static void CheckLegacyCampaign(string folder, Action<bool, string> assert)
     {
@@ -476,7 +491,8 @@ internal static class PersonGroupingTests
         store.GroupPeople(Policy);
         using (var db = Connect(store.Path))
             Execute(db, """
-                UPDATE GroupingAmbiguity SET Evidence=json_remove(Evidence,'$.Causes',
+                UPDATE GroupingAmbiguity SET Policy=json_set(Policy,'$.Version',2),
+                    Evidence=json_remove(Evidence,'$.Causes','$.Format','$.References[0].HumanAnchor','$.References[1].HumanAnchor',
                     '$.References[0].Cosine','$.References[0].Rank','$.References[0].Best','$.References[0].SelectedAnchor',
                     '$.References[1].Cosine','$.References[1].Rank','$.References[1].Best','$.References[1].SelectedAnchor');
                 DROP TABLE PersonLifecycle;

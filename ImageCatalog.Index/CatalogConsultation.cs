@@ -131,7 +131,9 @@ public sealed partial class CatalogStore : ICatalogPeopleReader
     // A deleted upstream reference can invalidate a surviving link even across several hops.
     private const string GroupingReview = """
         (SELECT base.PersonAssociationId,base.PersonId,base.FaceOccurrenceId,
-            CASE WHEN base.ReviewStatus<>0 AND json_extract(proof.Evidence,'$.Invalidated')=1
+            CASE WHEN base.ReviewStatus<>0 AND (json_extract(proof.Evidence,'$.Invalidated')=1
+                 OR coalesce(json_extract(proof.Policy,'$.Version'),0) NOT IN (2,3)
+                 OR (json_extract(proof.Policy,'$.Version')=3 AND json_extract(proof.Evidence,'$.Format') IS NOT 1))
                  THEN 4 ELSE base.ReviewStatus END AS ReviewStatus
          FROM GroupingAssociationReview base LEFT JOIN AutomaticAssociationDecision proof USING(PersonAssociationId))
         """;
@@ -164,7 +166,7 @@ public sealed partial class CatalogStore : ICatalogPeopleReader
 
     // A founder has no scored dependency to invalidate when the same facial input is recalculated.
     private const string CompatibleFounder = """
-        decision.Kind=0 AND decision.OriginalPersonId=g.PersonId AND decision.OccurrenceId=o.FaceOccurrenceId
+        decision.Kind=0 AND json_extract(decision.Evidence,'$.Invalidated') IS NOT 1 AND decision.OriginalPersonId=g.PersonId AND decision.OccurrenceId=o.FaceOccurrenceId
         AND p.CurrentDetectionId=o.DetectionId AND p.ContentVerificationPending=0 AND p.Availability=0 AND o.IsIgnored=0
         AND json_extract(decision.Evidence,'$.Target.ContentVersion')=p.ContentVersion
         AND json_extract(decision.Evidence,'$.Target.EffectiveOrientation')=coalesce(p.Orientation,1)
@@ -178,7 +180,9 @@ public sealed partial class CatalogStore : ICatalogPeopleReader
     // are evaluated by the campaign, outside the paged catalog projection.
     private const string CurrentAmbiguityEvidence = """
         p.CurrentDetectionId=o.DetectionId AND p.ContentVerificationPending=0 AND p.Availability=0 AND o.IsIgnored=0
-        AND json_extract(ambiguity.Policy,'$.Version')=2
+        AND (json_extract(ambiguity.Policy,'$.Version')=2 OR
+             (json_extract(ambiguity.Policy,'$.Version')=3 AND json_extract(ambiguity.Evidence,'$.Format') IS 1))
+        AND json_extract(ambiguity.Evidence,'$.Invalidated') IS NOT 1
         AND json_extract(ambiguity.Evidence,'$.Retired') IS NULL
         AND EXISTS(SELECT 1 FROM RecognitionProcessing r JOIN RecognitionProvider rp USING(RecognitionProviderId)
             WHERE r.FaceOccurrenceId=o.FaceOccurrenceId AND r.RecognitionProviderId=ambiguity.RecognitionProviderId
@@ -192,6 +196,7 @@ public sealed partial class CatalogStore : ICatalogPeopleReader
                 JOIN RecognitionProcessing r USING(FaceOccurrenceId) JOIN FaceOccurrence f USING(FaceOccurrenceId)
                 JOIN Photograph photo ON photo.PhotographId=f.PhotographId
                 WHERE candidate.FaceOccurrenceId=unhex(json_extract(reference.value,'$.Occurrence.FaceOccurrenceId'),'-')
+                    AND (json_extract(reference.value,'$.HumanAnchor') IS NOT 1 OR candidate.ConfirmedUtc IS NOT NULL)
                     AND candidate.PersonId=unhex(json_extract(reference.value,'$.Person'),'-')
                     AND r.RecognitionProviderId=ambiguity.RecognitionProviderId AND r.State=1 AND r.Representation IS NOT NULL
                     AND lower(hex(r.RecognitionProcessingVersionId))=replace(json_extract(reference.value,'$.Occurrence.ProcessingVersionId'),'-','')
