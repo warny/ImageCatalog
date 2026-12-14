@@ -27,6 +27,11 @@ internal sealed class AmbiguityDialog : Window
         bool current = review.CanResolve;
         bool exhausted = review.ManualReview && review.Target.CanAssociate &&
             !review.Candidates.Any(c => c.Person == c.ActiveId && !c.Rejected);
+        string diagnostic = review.CandidatesRemoved
+            ? "Preuve historique incomplète · une ou plusieurs candidatures ont été supprimées."
+            : review.Invalidated ? "Preuve historique invalidée par la perte d’une référence."
+            : !review.Current ? "Évaluation historique · validité automatique non établie." : "";
+        string comparison = review.Current ? "Écart" : "Écart historique entre les candidats d’origine";
         List<string> reasons = [];
         if (review.Causes.HasFlag(AmbiguityCause.Margin)) reasons.Add("Marge insuffisante");
         if (review.Causes.HasFlag(AmbiguityCause.Tie)) reasons.Add("Égalité");
@@ -35,11 +40,12 @@ internal sealed class AmbiguityDialog : Window
         if (reasons.Count == 0) reasons.Add("Motif historique indisponible");
         panel.Children.Add(new TextBlock
         {
-            Text = (review.Current ? "Dernière évaluation" : exhausted ? "Toutes les candidatures disponibles sont rejetées · visage libre" :
+            Text = (review.Current ? "Dernière évaluation" : exhausted ? "Aucune candidature admissible · visage libre" :
                 review.ManualReview && current ? "Examen manuel · preuve historique" : "Évaluation historique") +
                 $" · {review.EvaluatedUtc:u} · {string.Join(" · ", reasons)}\n" +
+                (diagnostic.Length == 0 ? "" : diagnostic + "\n") +
                 $"Politique v{review.PolicyVersion} · admission {review.Admission:F5} · marge requise {review.RequiredMargin:F5} · " +
-                $"écart {review.Margin?.ToString("F5") ?? "indisponible"}\nFournisseur {review.Provider} · génération {review.Generation}\n" +
+                $"{comparison} {review.Margin?.ToString("F5") ?? "indisponible"}\nFournisseur {review.Provider} · génération {review.Generation}\n" +
                 $"Cible {review.Target.RelativePath} · détection {review.Target.Confidence:P0} · {ValidationPresentation.Badge(review.Target)}",
             TextWrapping = TextWrapping.Wrap, FontSize = 14
         });

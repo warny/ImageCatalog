@@ -22,6 +22,8 @@ public sealed record AmbiguityReview(Guid Catalog, CatalogOccurrenceSummary Targ
     PersonGroupingPolicy Policy, IReadOnlyList<AmbiguousCandidate> Candidates, DateTime EvaluatedUtc,
     Guid Provider, long Generation, int PolicyVersion, AmbiguityCause Causes)
 {
+    public bool Invalidated { get; init; }
+    public bool CandidatesRemoved { get; init; }
     public bool ManualReview { get; init; }
     public bool CanResolve => Target.CanAssociate && (Target.AutomaticStatus == AutomaticFaceStatus.Ambiguous || ManualReview) &&
         Candidates.Any(c => c.Person == c.ActiveId && !c.Rejected);
@@ -107,7 +109,12 @@ public sealed partial class CatalogStore
             identities = candidates.Select(item => new { item.Person, item.Name, item.State, item.ActiveId, item.Rejected })
         })));
         return new(CatalogId, target, version, proof.Margin, settings, candidates, new(evaluated, DateTimeKind.Utc),
-            proof.Provider, proof.Generation, document.RootElement.GetProperty("Version").GetInt32(), causes) { ManualReview = manual };
+            proof.Provider, proof.Generation, document.RootElement.GetProperty("Version").GetInt32(), causes)
+        {
+            ManualReview = manual,
+            Invalidated = proof.Invalidated == true,
+            CandidatesRemoved = saved.RootElement.TryGetProperty("CandidatesRemoved", out var removed) && removed.GetBoolean()
+        };
     }
 
     /// <summary>Lists persistent rejections independently of the most recent evaluation.</summary>

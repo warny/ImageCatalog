@@ -120,6 +120,7 @@ internal static class PersonGroupingTests
         CheckCorrections(work, assert);
         CheckDeletion(work, assert);
         CheckDeletedEvidence(work, assert);
+        CheckPrunedReviews(work, assert);
         CheckMigrationRollback(work, assert);
     }
 
@@ -759,6 +760,56 @@ internal static class PersonGroupingTests
             "An old campaign cannot publish after deletion and a new campaign can reuse released faces.");
     }
 
+    /// <summary>Separates incomplete automatic evidence from an ongoing manual decision.</summary>
+    private static void CheckPrunedReviews(string folder, Action<bool, string> assert)
+    {
+        foreach (int rank in new[] { 1, 2 })
+        {
+            var (store, ids) = Seed(folder, $"pruned-{rank}", [Angle(0), Angle(0), Angle(0)]);
+            store.CreatePersonWithFaces("A", [ids[0]]);
+            store.CreatePersonWithFaces("B", [ids[1]]);
+            store.GroupPeople(Policy);
+            var original = store.ReadAmbiguity(ids[2]);
+            var rejected = original.Candidates.Single(c => c.Rank == rank).Person;
+            var survivor = original.Candidates.Single(c => c.Person != rejected);
+            store.ResolveAmbiguity(original, rejected, false);
+            var pending = store.ReadAmbiguity(ids[2]);
+            store.DeletePerson(store.ReviewPersonState(rejected));
+            var review = store.ReadAmbiguity(ids[2]);
+            assert(review is { Current: false, Invalidated: true, CandidatesRemoved: true, CanResolve: true } &&
+                review.Margin == original.Margin && review.Candidates.Single().References.Select(r => r.Cosine)
+                    .SequenceEqual(survivor.References.Select(r => r.Cosine)) &&
+                store.ListOccurrences(new(AmbiguousOnly: true)).Single().FaceOccurrenceId == ids[2],
+                "Deleting either rejected candidate preserves original scores and manual review.");
+            Reject<IOException>(() => store.ResolveAmbiguity(pending, survivor.Person, true));
+            if (rank == 1)
+            {
+                store.ResolveAmbiguity(review, survivor.Person, true);
+                store.GroupPeople(Policy);
+                assert(store.ReadAmbiguity(ids[2]).Target.IsHumanConfirmed, "Replay respects the remaining manual choice.");
+            }
+            else
+            {
+                store.DeletePerson(store.ReviewPersonState(survivor.Person));
+                assert(store.ReadAmbiguity(ids[2]) is { CanResolve: false, Candidates.Count: 0, Target.CanAssociate: true } &&
+                    store.ListOccurrences(new(AmbiguousOnly: true)).Count == 0, "No phantom candidate survives both deletions.");
+            }
+        }
+        var (catalog, faces) = Seed(folder, "indirect-review", [Angle(0), Angle(2), Angle(.2), Angle(1), Angle(.6)]);
+        catalog.CreatePersonWithFaces("A", [faces[0]]);
+        var competitor = catalog.CreatePersonWithFaces("Indirect", [faces[1]]);
+        void Group(int index) => catalog.GroupPeople(Policy, new HashSet<Guid>
+            { catalog.ListOccurrences(new(ExactOccurrence: faces[index])).Single().PhotographId }, null);
+        Group(2);
+        catalog.CreatePersonWithFaces("B", [faces[3]]);
+        Group(4);
+        var before = catalog.ReadAmbiguity(faces[4]);
+        catalog.DeletePerson(catalog.ReviewPersonState(competitor));
+        var after = catalog.ReadAmbiguity(faces[4]);
+        assert(after is { Invalidated: true, CandidatesRemoved: false, Current: false } &&
+            after.Candidates.Count == 2 && before.Margin == after.Margin, "Indirect loss does not remove either candidate.");
+    }
+
     /// <summary>Exercises margin and second-order reference loss without erasing another person's links.</summary>
     private static void CheckDeletedEvidence(string folder, Action<bool, string> assert)
     {
@@ -779,10 +830,19 @@ internal static class PersonGroupingTests
             store.ListPeople().Single().AssociationsToReview == 2 && Face(0).IsHumanConfirmed,
             "Direct and indirect dependencies need review while scores, links and human decisions survive.");
         var moved = store.CreatePerson();
-        store.ReassignMany(moved, [direct.AssociationId!.Value]);
+        var independent = store.CreatePerson();
+        store.ReassignMany(independent, [direct.AssociationId!.Value]);
+        store.ReassignMany(moved, [Face(2).AssociationId!.Value]);
+        var confirmed = Face(2);
         store.DeletePerson(store.ReviewPersonState(keep));
         assert(Face(2).PersonId == moved && Face(2).IsHumanConfirmed && Face(3).CanAssociate,
             "Deleting the original owner cannot delete another person's manual reassignment.");
+
+        assert(Face(2).AssociationId == confirmed.AssociationId && Face(2).AssociationSimilarity is null &&
+            store.ListRejections(ids[2]).Any(r => r.Person == independent),
+            "Removing original provenance preserves the human link and independent veto.");
+        store.GroupPeople(Policy, new HashSet<Guid> { Face(3).PhotographId }, null);
+        assert(Face(3).PersonId == moved, "The confirmed link remains an admissible human reference.");
 
         var old = CatalogStore.Create(Path.Combine(folder, "early-v11.imc"));
         var person = old.CreatePersonWithFaces("Unchanged", []);

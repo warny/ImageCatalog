@@ -129,13 +129,16 @@ public sealed partial class CatalogStore
     {
         var node = JsonNode.Parse(json)!.AsObject();
         var references = node["References"]!.AsArray();
+        int originalCount = references.Count;
         for (int i = references.Count - 1; i >= 0; --i)
             if (ids.Contains(references[i]!["Person"]!.GetValue<Guid>())) references.RemoveAt(i);
         node["Invalidated"] = true;
         if (ambiguity)
         {
             node["Retired"] = 1;
-            node.Remove("ManualReview");
+            if (references.Count != originalCount) node["CandidatesRemoved"] = true;
+            // Keep the human review independent of technical freshness. Both the queue
+            // and the transaction check remaining active, non-rejected candidates.
         }
         return node.ToJsonString();
     }
