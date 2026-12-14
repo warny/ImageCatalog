@@ -417,7 +417,7 @@ public sealed partial class CatalogStore
 
     /// <summary>Applies an entire photograph under a transactionally fenced snapshot.</summary>
     private (long Epoch, bool Changed, bool Conflict, bool Invalidated) PublishGroupingPhoto(FaceSimilaritySnapshot snapshot,
-        string policy, string priorPolicy, long expectedEpoch, IReadOnlyList<GroupPlan> plans, CancellationToken token) =>
+        string policy, string priorPolicy, long expectedEpoch, IReadOnlyList<GroupPlan> plans, CancellationToken token, HashSet<Guid>? lost = null) =>
         WritePeople<(long Epoch, bool Changed, bool Conflict, bool Invalidated)>((db, tx) =>
         {
             long currentEpoch = Long(db, tx, "SELECT Epoch FROM GroupingEpoch WHERE Singleton=1");
@@ -430,8 +430,10 @@ public sealed partial class CatalogStore
                 token.ThrowIfCancellationRequested();
                 changed |= WriteGroupingPlan(db, tx, snapshot.ProviderId, policy, priorPolicy, plan);
             }
+            if (lost is { Count: > 0 }) RetireReviewDependencies(db, tx, lost, token);
             return (Long(db, tx, "SELECT Epoch FROM GroupingEpoch WHERE Singleton=1"), changed, false, false);
-        }, _ => new(CatalogPeopleChangeKind.Association, plans.Select(plan => plan.Person).OfType<Guid>().Distinct().ToArray(),
+        }, _ => lost is { Count: > 0 } ? new(CatalogPeopleChangeKind.Association, [], [], [.. lost]) :
+            new(CatalogPeopleChangeKind.Association, plans.Select(plan => plan.Person).OfType<Guid>().Distinct().ToArray(),
             [plans[0].Evidence.Target.PhotographId], plans.Select(plan => plan.Evidence.Target.FaceOccurrenceId).ToArray()), token,
             outcome => outcome.Changed);
 

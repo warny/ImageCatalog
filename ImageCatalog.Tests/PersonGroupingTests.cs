@@ -121,6 +121,7 @@ internal static class PersonGroupingTests
             assert(oldProof.GroupPeople(Policy) is { SolidReferences: 0, Review: 1 }, "Legacy validation honors invalidation.");
         }
         CheckReview(work, assert);
+        CheckReviewGraph(work, assert);
         var (pairs, samples) = Seed(work, "reciprocal", [Angle(0), Angle(.2), Angle(1.3)]);
         foreach (var sample in samples) pairs.CreatePersonWithFaces(null, [sample]);
         long pairWrites = pairs.WriteCount;
@@ -505,6 +506,43 @@ internal static class PersonGroupingTests
                 store.ListOccurrences(new()).All(f => f.PersonId == owner && (f.IsHumanConfirmed || f.AnchorSimilarity > .99)) &&
                 store.GroupPeople(Policy).Transactions == 0, "Both human appearances independently support a solid link.");
         }
+    }
+
+    /// <summary>Checks mixed proof chains, independent ranking and a direct replacement.</summary>
+    private static void CheckReviewGraph(string folder, Action<bool, string> assert)
+    {
+        foreach (bool cut in (bool[])[false, true])
+        {
+            var (store, ids) = Seed(folder, $"cascade-{cut}", [Angle(0), Angle(.3), Angle(.6), Angle(.9), Angle(.3)]);
+            store.CreatePersonWithFaces(null, [ids[0]]);
+            CatalogOccurrenceSummary Face(int i) => store.ListOccurrences(new()).Single(f => f.FaceOccurrenceId == ids[i]);
+            store.GroupPeople(Policy, ids.Take(4).Select((_, i) => Face(i).PhotographId).ToHashSet(), null);
+            using (var db = Connect(store.Path))
+                Execute(db, $"""
+                    UPDATE AutomaticAssociationDecision SET Policy=json_set(Policy,'$.Version',2),
+                    Evidence=json_remove(Evidence,'$.Format') WHERE OccurrenceId=X'{ids[2]:N}'
+                    """);
+            if (cut) store.ConfirmAutomaticFaces([Face(2)]);
+            store.CreatePersonWithFaces(null, [ids[4]]);
+            var result = store.ReevaluatePeople(Policy, new HashSet<Guid> { Face(1).PhotographId });
+            assert(result.Flagged == 1 && Face(1).AutomaticStatus == AutomaticFaceStatus.NeedsReview &&
+                (cut ? Face(2).IsHumanConfirmed && Face(3).AutomaticStatus == AutomaticFaceStatus.Solid :
+                    Face(2).AutomaticStatus == AutomaticFaceStatus.NeedsReview && Face(3).AutomaticStatus == AutomaticFaceStatus.NeedsReview),
+                "Mixed v2/v3 invalidation reaches grandchildren immediately and stops at confirmed roots.");
+        }
+
+        var (rank, keys) = Seed(folder, "independent-ranking",
+            [Angle(double.Acos(.45)), Angle(double.Acos(.68)), Angle(0), Angle(-double.Acos(.52)), Angle(0)]);
+        Guid person = rank.CreatePersonWithFaces(null, [keys[0]]);
+        rank.CreatePersonWithFaces(null, [keys[3]]);
+        CatalogOccurrenceSummary Row(int i) => rank.ListOccurrences(new()).Single(f => f.FaceOccurrenceId == keys[i]);
+        var scope = new HashSet<Guid> { Row(2).PhotographId };
+        rank.GroupPeople(Policy, new HashSet<Guid> { Row(1).PhotographId, Row(2).PhotographId }, null);
+        assert(Row(2).PersonId == person && rank.ReevaluatePeople(Policy, scope) is { Flagged: 0, Suggestions.Count: 0 },
+            "Independent .68 support keeps A despite B's .52 anchor exceeding A's .45.");
+        rank.AssociateFaces(person, [keys[4]]);
+        assert(rank.ReevaluatePeople(Policy, scope).Promoted == 1 && rank.ReevaluatePeople(Policy, scope).Promoted == 0,
+            "An entirely human proof replaces an automatic chain once.");
     }
 
     /// <summary>Requires an independent root, stable identity and explicit approval of transfers.</summary>
