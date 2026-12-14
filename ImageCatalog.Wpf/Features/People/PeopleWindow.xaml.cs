@@ -71,6 +71,16 @@ public partial class PeopleWindow : Window
         DataContext = workspace;
         CampaignControls.DataContext = catalog;
         ConfigureRibbon();
+        foreach (FrameworkElement area in new FrameworkElement[] { People, Faces, ViewerFaces, Photos, PhotoGridRows, PhotoAssociations, AssociationPreview, Names })
+        {
+            void Activate()
+            {
+                directoryContext = area == People;
+                RefreshEdits();
+            }
+            area.PreviewMouseDown += (_, _) => Activate();
+            area.GotKeyboardFocus += (_, _) => Activate();
+        }
         catalog.PropertyChanged += OnCampaignChanged;
         Actions.RestoreCollapseState("PeopleRibbonCollapsed");
         foreach (var list in new[] { People, Names, ViewerFaces, PhotoAssociations, Photos })
@@ -288,6 +298,7 @@ public partial class PeopleWindow : Window
     {
         if (publishing) return;
         InvalidateNavigation();
+        directoryContext = true;
         person = (People.SelectedItem as PersonRow)?.Summary;
         if (person is not null && VisibleTab == WorkspaceTab.Faces) category = FaceCategory.Person;
         faceOffset = 0;
@@ -677,10 +688,13 @@ public partial class PeopleWindow : Window
             return new(title, [new(group, ids.Select(id => commands[id]).ToArray())]);
         }
 
-        personTools = Tools("Outils de personne", "Identité sélectionnée", "people.identity", "people.candidates", "people.merge", "people.merge-history");
+        personTools = Tools("Outils de personne", "Identité sélectionnée", "people.identity", "people.candidates", "people.merge",
+            "people.unknown", "people.visible", "people.merge-history", "people.delete");
         faceTools = Tools("Outils de visage", "Régions sélectionnées", "people.attach", "people.review", "people.dissociate", "people.ignore", "people.restore");
         photoTools = Tools("Outils de photographie", "Photographie sélectionnée", "photo.viewer", "people.whole", "people.photo-dissociate");
     }
+
+    private bool directoryContext;
 
     /// <summary>Updates action availability and shows tools only for the visible selection.</summary>
     private void RefreshEdits()
@@ -688,7 +702,8 @@ public partial class PeopleWindow : Window
         if (publishing) return;
         foreach (var command in editCommands) command.Refresh();
         if (!reads.SelectionIsCurrent) { Actions.SetContext(null); return; }
-        var context = VisibleTab == WorkspaceTab.Photos && selectedPhoto is not null ||
+        var context = directoryContext && People.SelectedItem is PersonRow ? personTools :
+            VisibleTab == WorkspaceTab.Photos && selectedPhoto is not null ||
             VisibleTab == WorkspaceTab.Viewer && photo.HasValue ? photoTools :
             VisibleTab == WorkspaceTab.Faces && Faces.SelectedFace is not null ? faceTools :
             People.SelectedItem is PersonRow ? personTools : null;
@@ -725,7 +740,10 @@ public partial class PeopleWindow : Window
     private void OnCampaignChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs args)
     {
         if (args.PropertyName == nameof(catalog.CanRunRecognition))
+        {
             foreach (var command in campaignCommands) command.Refresh();
+            RefreshEdits();
+        }
         if (args.PropertyName != nameof(catalog.IsIndexing)) return;
         RefreshEdits();
         if (catalog.IsIndexing)
@@ -752,7 +770,7 @@ public partial class PeopleWindow : Window
 
     private bool CanEdit(string operation)
     {
-        if (catalog.IsIndexing || catalog.IsPeopleEditing || catalog.IsAnalysisRunning?.Invoke() == true) return false;
+        if (!catalog.CanRunRecognition || catalog.Connection.FaceCatalog?.Store.CatalogId != workspace.Store.CatalogId) return false;
         if (operation != "create" && (publishing || !reads.SelectionIsCurrent)) return false;
         var identity = (People.SelectedItem as PersonRow)?.Summary;
         bool personSelected = identity is not null;
