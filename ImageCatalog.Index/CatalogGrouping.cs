@@ -9,7 +9,7 @@ namespace ImageCatalog.Index;
 public sealed partial class CatalogStore
 {
     private enum GroupingKind { Founder, Solid, Fragile }
-    private sealed record GroupOwner(Guid Person, bool Human, bool HumanConflict, bool HasCurrentOccurrence, Guid? OriginalPerson, string? Policy, GroupingKind? Kind, GroupEvidence? Evidence);
+    private sealed record GroupOwner(Guid Person, bool Human, bool HumanConflict, bool HasCurrentOccurrence, Guid? OriginalPerson, string? Policy, GroupingKind? Kind, GroupEvidence? Evidence, Guid Photo);
     private sealed record GroupReference(Guid Person, SimilarityOccurrence Occurrence, bool Anchor,
         [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
         double? Cosine = null)
@@ -70,13 +70,14 @@ public sealed partial class CatalogStore
         GroupingState? state = null;
         progress?.Report(new("Instantané", 0, null, 0, 0, 0, 0, 0));
         var snapshot = ReadFaceSimilaritySnapshot(policy.ProviderIdentity, token, null,
-            captureRelated: (db, tx) => state = ReadGroupingState(db, tx));
+            captureRelated: (db, tx) => state = ReadGroupingState(db, tx, photographs));
         double snapshotMs = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
         started = Stopwatch.GetTimestamp();
         var observed = state!;
         progress?.Report(new("Validation des références", 0, null, 0, 0, 0, 0, 0));
         var validity = new GroupingValidity(snapshot, observed.Owners, scoringPolicies);
         var references = ResolveGroupingReferences(snapshot, observed.Owners, validity);
+        int initialReferences = references.Count;
         var anchored = references.Where(reference => reference.Anchor).Select(reference => reference.Person).ToHashSet();
         HashSet<Guid> unavailablePeople = [];
         int withoutOccurrence = 0, withoutEmbedding = 0, withoutAnchor = 0;
@@ -98,7 +99,7 @@ public sealed partial class CatalogStore
         long transactions = 0;
         int deferred = 0;
         double decisionMs = 0, publicationMs = 0;
-        review = observed.Owners.Count(pair => !pair.Value.Human && snapshot.FindOccurrence(pair.Key) is null);
+        review = observed.Owners.Count(pair => !pair.Value.Human && (photographs is null || photographs.Contains(pair.Value.Photo)) && snapshot.FindOccurrence(pair.Key) is null);
         var targets = snapshot.Occurrences.Where(face => photographs is null || photographs.Contains(face.PhotographId))
             .OrderBy(face => face.PhotographId).ThenBy(face => face.FaceOccurrenceId).ToArray();
         int examined = 0;
@@ -155,9 +156,14 @@ public sealed partial class CatalogStore
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { cancelled = true; }
         return new(policy, created, associated, fragile, ambiguous, manual, unchanged, review,
-            checked((int)(observed.AvailableFaces - snapshot.Count)), conflicts, invalidated, transactions,
+            checked((int)(observed.AvailableFaces - targets.Length)), conflicts, invalidated, transactions,
             snapshotMs, decisionMs, publicationMs, cancelled, observed.Owners.Values.Count(owner => owner.HumanConflict),
-            unavailablePeople.Count + withoutOccurrence, deferred, referenceMs, withoutOccurrence, withoutEmbedding, withoutAnchor);
+            unavailablePeople.Count + withoutOccurrence, deferred, referenceMs, withoutOccurrence, withoutEmbedding, withoutAnchor)
+        {
+            CurrentOccurrences = observed.AvailableFaces,
+            UsableRepresentations = targets.Length,
+            AdmissibleReferences = initialReferences
+        };
     }
 
     /// <summary>Records the full effective policy, including the fallback used for unassigned faces.</summary>
@@ -165,7 +171,7 @@ public sealed partial class CatalogStore
         JsonSerializer.Serialize(new { Version = PersonGroupingPolicy.AlgorithmVersion, Policy = policy });
 
     /// <summary>Loads ownership, the write fence and redirect-aware rejections in the same vector snapshot.</summary>
-    private static GroupingState ReadGroupingState(SqliteConnection db, SqliteTransaction tx)
+    private static GroupingState ReadGroupingState(SqliteConnection db, SqliteTransaction tx, IReadOnlySet<Guid>? photographs)
     {
         long epoch = Long(db, tx, "SELECT Epoch FROM GroupingEpoch WHERE Singleton=1");
         Dictionary<Guid, GroupOwner> owners = [];
@@ -173,7 +179,7 @@ public sealed partial class CatalogStore
             SELECT a.FaceOccurrenceId,a.PersonId,a.ConfirmedUtc IS NOT NULL,
                 ({HumanGroupingConflict}),
                 p.CurrentDetectionId IS o.DetectionId AND o.IsIgnored=0,
-                d.OriginalPersonId,d.Policy,d.Kind,d.Evidence
+                d.OriginalPersonId,d.Policy,d.Kind,d.Evidence,o.PhotographId
             FROM PersonAssociation a JOIN FaceOccurrence o ON o.FaceOccurrenceId=a.FaceOccurrenceId
             JOIN Photograph p ON p.PhotographId=a.PhotographId LEFT JOIN AutomaticAssociationDecision d USING(PersonAssociationId)
             WHERE a.FaceOccurrenceId IS NOT NULL
@@ -182,7 +188,7 @@ public sealed partial class CatalogStore
             while (rows.Read())
                 owners.Add(Id((byte[])rows[0]), new(Id((byte[])rows[1]), rows.GetBoolean(2), rows.GetBoolean(3), rows.GetBoolean(4), OptionalId(rows, 5), Text(rows, 6),
                     rows.IsDBNull(7) ? null : (GroupingKind)rows.GetInt32(7),
-                    rows.IsDBNull(8) ? null : JsonSerializer.Deserialize<GroupEvidence>(rows.GetString(8))));
+                    rows.IsDBNull(8) ? null : JsonSerializer.Deserialize<GroupEvidence>(rows.GetString(8)), Id((byte[])rows[9])));
 
         HashSet<(Guid, Guid)> rejected = [];
         using (var command = Command(db, tx, """
@@ -191,8 +197,10 @@ public sealed partial class CatalogStore
             """, []))
         using (var rows = command.ExecuteReader())
             while (rows.Read()) rejected.Add((Id((byte[])rows[0]), Id((byte[])rows[1])));
-        return new(epoch, owners, rejected,
-            Long(db, tx, "SELECT count(*) FROM FaceOccurrence o JOIN Photograph p USING(PhotographId) WHERE " + CurrentRecognitionFace));
+        const string count = "SELECT count(*) FROM FaceOccurrence o JOIN Photograph p USING(PhotographId) WHERE " + CurrentRecognitionFace;
+        return new(epoch, owners, rejected, photographs is null ? Long(db, tx, count) :
+            Long(db, tx, count + " AND o.PhotographId IN (SELECT unhex(value,'-') FROM json_each($scope))",
+                ("$scope", JsonSerializer.Serialize(photographs))));
     }
 
     /// <summary>Admits current manual and founder anchors and solid references with current recorded evidence.</summary>

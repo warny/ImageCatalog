@@ -77,9 +77,28 @@ internal static class CatalogRecognitionWorkflow
                 value.Examined, value.Total)));
             var result = store.GroupPeople(policy, ids.ToHashSet(), stats, token);
             token.ThrowIfCancellationRequested();
+            string outcome = ids.Length == 0 ? "Périmètre vide · vérifier le dossier et la racine" :
+                result.CurrentOccurrences == 0 ? "Aucune occurrence courante éligible" :
+                result.UsableRepresentations == 0 ? "Aucune représentation exploitable" :
+                result.Conflicts > 0 || result.Invalidated > 0 ? "Publication interrompue ou invalidée" :
+                result.Deferred > 0 ? "Décisions différées par précaution" :
+                result.Created + result.Associated > 0 ? "Nouveaux rattachements" :
+                result.Ambiguous > 0 ? "Candidatures à examiner" :
+                result.Review + result.Unavailable + result.HumanConflicts > 0 ? "Aucun nouveau rattachement · vérifications nécessaires" :
+                "Périmètre à jour · aucun nouveau visage à regrouper";
+            summary.Insert(0, outcome);
+            summary.Add($"Périmètre · {ids.Length} photographies, {result.CurrentOccurrences} occurrences courantes éligibles, " +
+                $"{result.UsableRepresentations} représentations exploitables, {result.Unavailable} sans représentation, " +
+                $"{result.Protected} liens humains protégés, {result.Unchanged} inchangés, {result.Review} à réexaminer");
+            summary.Add($"Catalogue · {result.AdmissibleReferences} références admissibles au départ, {result.PeopleWithoutReferences} personnes sans référence " +
+                $"({result.PeopleWithoutCurrentOccurrences} sans occurrence courante, {result.PeopleWithoutValidEmbeddings} sans représentation, " +
+                $"{result.PeopleWithoutAdmissibleAnchors} sans ancrage)");
             summary.Add($"Regroupement · {result.Created} personnes, {result.Associated} associations, {result.Fragile} fragiles, " +
                 $"{result.Ambiguous} ambiguïtés, {result.Deferred} reports, {result.HumanConflicts} contradictions humaines, " +
-                $"{result.Conflicts} conflits de publication, {result.Transactions} transactions");
+                $"{result.Conflicts} conflits de publication, {result.Invalidated} invalidations, {result.Transactions} transactions");
+            summary.Add($"Fournisseur · {policy.ProviderIdentity} · admission {policy.AdmissionThreshold}, référence {policy.ReliableReferenceThreshold}, " +
+                $"marge {policy.MinimumCandidateMargin}, création sans référence {policy.AllowNewPeopleWithoutReferences}");
+            return string.Join(Environment.NewLine, summary);
         }
         return string.Join(" | ", summary);
     }

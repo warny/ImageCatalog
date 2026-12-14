@@ -76,6 +76,8 @@ public sealed partial class CatalogWorkspaceViewModel : ViewModel, IDisposable
     private void OnConnectionChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs args)
     {
         if (args.PropertyName != nameof(Connection.Status)) return;
+        LastCampaignReport = null;
+        Notify(nameof(LastCampaignReport));
         indexStatus = null;
         Notify(nameof(Status));
         Refresh();

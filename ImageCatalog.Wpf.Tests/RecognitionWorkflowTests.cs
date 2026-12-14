@@ -132,6 +132,7 @@ internal static partial class Program
                 store.PeopleChanged -= Observe;
                 expected++;
                 Assert(photos.Count == expected && store.ListPeople().Single().OccurrenceCount == expected && notifications == 1 &&
+                    text.Contains($"{expected} occurrences courantes") && text.Contains($"{expected} représentations exploitables") &&
                     text.Contains("1 transactions"), $"Campaign {treatment} updates the directory for {scope}.");
             }
         }

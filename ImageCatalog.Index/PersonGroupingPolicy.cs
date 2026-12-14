@@ -48,7 +48,12 @@ public sealed record PersonGroupingReport(PersonGroupingPolicy Policy, int Creat
     long Transactions, double SnapshotMilliseconds, double DecisionMilliseconds, double PublicationMilliseconds,
     bool Cancelled = false, int HumanConflicts = 0, int PeopleWithoutReferences = 0, int Deferred = 0,
     double ReferenceValidationMilliseconds = 0, int PeopleWithoutCurrentOccurrences = 0,
-    int PeopleWithoutValidEmbeddings = 0, int PeopleWithoutAdmissibleAnchors = 0);
+    int PeopleWithoutValidEmbeddings = 0, int PeopleWithoutAdmissibleAnchors = 0)
+{
+    public long CurrentOccurrences { get; init; }
+    public int UsableRepresentations { get; init; }
+    public int AdmissibleReferences { get; init; }
+}
 
 
 /// <summary>Immutable grouping counters reported at photograph boundaries.</summary>

@@ -11,6 +11,16 @@ namespace ImageCatalog.Wpf.Features.PhotoCatalog;
 public sealed partial class CatalogWorkspaceViewModel
 {
     public bool CanRunRecognition => CanRun && Connection.IsConnected;
+    public string? LastCampaignReport { get; private set; }
+
+    /// <summary>Keeps the full report available independently of transient progress.</summary>
+    private void FinishCampaign(string text, string? scope = null)
+    {
+        LastCampaignReport = scope is null ? text : scope + Environment.NewLine + text;
+        Notify(nameof(LastCampaignReport));
+        SetStatus(text.Split('\n')[0].TrimEnd());
+    }
+
     public CampaignProgress? Progress { get; private set; }
 
     /// <summary>Captures the UI selection and preferences before giving work to the shared operation.</summary>
@@ -21,7 +31,7 @@ public sealed partial class CatalogWorkspaceViewModel
         string? path = scope == RecognitionScope.Catalog ? null : directory.Current?.Path;
         if (scope != RecognitionScope.Catalog && path is null)
         {
-            SetStatus("Sélectionnez un dossier dans la fenêtre principale.");
+            FinishCampaign("Sélectionnez un dossier dans la fenêtre principale.");
             return Task.CompletedTask;
         }
 
@@ -63,12 +73,17 @@ public sealed partial class CatalogWorkspaceViewModel
                             preferences.Naming == "append", progress, token, treatment == CatalogTreatment.Complete);
                     }, progress, token);
             }, token);
+        }, scope switch
+        {
+            RecognitionScope.Catalog => "Catalogue entier",
+            RecognitionScope.RecursiveFolder => "Dossier et sous-dossiers",
+            _ => "Dossier courant"
         });
     }
 
     /// <summary>Runs a single cancellable catalog operation for every window and waits through resource disposal.</summary>
     internal async Task RunCatalogOperationAsync(CatalogStore store,
-        Func<CancellationToken, IProgress<CampaignProgress>, Task<string>> operation)
+        Func<CancellationToken, IProgress<CampaignProgress>, Task<string>> operation, string? scope = null)
     {
         if (!CanRun || Connection.FaceCatalog?.Store != store) return;
         using var request = new CancellationTokenSource();
@@ -94,14 +109,14 @@ public sealed partial class CatalogWorkspaceViewModel
                 catch (Exception ex) when (CatalogConnectionViewModel.IsConnectionError(ex))
                 { throw new CatalogConnectionException(store.Path, ex, store); }
             }, request.Token);
-            SetStatus(await operation(request.Token, new CampaignReporter(dispatcher)));
+            FinishCampaign(await operation(request.Token, new CampaignReporter(dispatcher)), scope);
         }
         catch (OperationCanceledException) when (request.IsCancellationRequested)
         {
-            SetStatus("Traitement annulé · les écritures déjà validées sont conservées.");
+            FinishCampaign("Traitement annulé · les écritures déjà validées sont conservées.");
         }
         catch (CatalogConnectionException error) { Connection.ReportUnavailable(error); }
-        catch (Microsoft.Data.Sqlite.SqliteException)
+        catch (Microsoft.Data.Sqlite.SqliteException sqlite)
         {
             try { await Task.Run(() => CatalogConnectionViewModel.OpenForOperation(store.Path, migrate: false)); }
             catch (CatalogConnectionException error)
@@ -109,12 +124,12 @@ public sealed partial class CatalogWorkspaceViewModel
                 Connection.ReportUnavailable(new(store.Path, error, store));
                 return;
             }
-            SetStatus("Écriture ou lecture SQLite interrompue.");
+            FinishCampaign($"Erreur SQLite {sqlite.SqliteExtendedErrorCode} · {sqlite.Message}", scope);
             throw;
         }
         catch (Exception error)
         {
-            SetStatus(error.Message);
+            FinishCampaign(error.Message, scope);
             throw;
         }
         finally
