@@ -1694,3 +1694,29 @@ de candidature, une dépendance indirecte, la correction d’un veto suivie
 d’une fusion et d’une suppression, les sélections mixtes et les six couples
 traitement/périmètre du regroupement et de la reconnaissance complète.
 La compilation native sous Linux ne valide pas les entrées Windows.
+
+## Stabilisation des menus et du diagnostic R5a bis
+
+Une actualisation de disponibilité conserve le menu si le catalogue,
+la navigation et les identifiants de sa surface restent valides. Une
+nouvelle intention supplante la précédente pendant la lecture de la personne.
+Les commandes recontrôlent le contexte puis les transactions vérifient les
+observations. Les liens de la fiche photo se modifient sans dépendre de la
+page des régions. Seule la consultation visuelle demande le chargement de
+l’occurrence exacte. [Cycle de vie et associations historiques](docs/validation-identites.md#durée-de-validité-dun-menu).
+
+Le dernier compte rendu appartient à une tentative en mémoire. Les sorties
+anticipées, annulations, erreurs et échecs de réouverture conservent le
+contexte initial et les transactions validées sur l’instance. Les notifications
+tardives sont ignorées. La fenêtre principale permet de copier le rapport
+après une déconnexion. Les références du catalogue entier et les occurrences
+du périmètre sont distinguées. Un volet séparé expose les personnes qui ont
+effectivement bloqué au moins une création après application des rejets.
+Il ne change ni les seuils ni le choix des ancrages.
+[Compteurs et protocole Windows](docs/reconnaissance-wpf.md#dernière-tentative-et-décisions-différées).
+
+Les tests couvrent les dépendances des preuves v10, les liens historiques
+absents de la projection, les décisions différées et les états de campagne.
+Les contrôles natifs des ouvertures concurrentes, menus et pertes de connexion
+nécessitent Windows. Le [rejeu historique](docs/catalogue-sqlite.md#rejeu-des-anciennes-comparaisons)
+conserve les scores absents sans enrichissement artificiel.

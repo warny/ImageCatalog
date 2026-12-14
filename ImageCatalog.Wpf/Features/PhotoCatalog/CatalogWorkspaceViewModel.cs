@@ -43,6 +43,7 @@ public sealed partial class CatalogWorkspaceViewModel : ViewModel, IDisposable
     public Command ChooseRoot { get; }
     public Command ResetRoot { get; }
     public Command Cancel { get; }
+    public Command CopyReport { get; }
 
     /// <summary>Connects catalog commands to the current directory and validated path location.</summary>
     public CatalogWorkspaceViewModel(ICatalogLocation location, DirectorySession directory,
@@ -54,6 +55,8 @@ public sealed partial class CatalogWorkspaceViewModel : ViewModel, IDisposable
         Create = new(() => ChooseAsync(create: true), () => CanRun, errors);
         Index = new(() => IndexAsync(), CanIndex, errors);
         IndexPeople = new(() => IndexAsync(forceFaces: true), CanIndex, errors);
+        CopyReport = new(() => System.Windows.Clipboard.SetText(LastCampaignReport!),
+            () => LastCampaignReport is not null, errors);
         Cancel = new(() => active?.Cancel(), () => active is { IsCancellationRequested: false });
         ChooseRoot = new(ChoosePermanentRoot, () => active is null, errors);
         ResetRoot = new(() => SetPermanentRoot(null), () => active is null && PermanentRoot is not null);
@@ -81,6 +84,8 @@ public sealed partial class CatalogWorkspaceViewModel : ViewModel, IDisposable
             Connection.FaceCatalog?.Store != reportStore)
         {
             LastCampaignReport = null;
+            reportStore = null;
+            CopyReport.Refresh();
             SetBlockers([]);
             Notify(nameof(LastCampaignReport));
         }

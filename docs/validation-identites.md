@@ -395,3 +395,52 @@ Tester le menu de candidature après un rejet et une suppression. Pendant
 une campagne, vérifier qu’aucun ancien menu ne permet une modification.
 Comparer le [rapport de campagne](reconnaissance-wpf.md#diagnostiquer-un-regroupement-sans-résultat)
 et les compteurs de l’annuaire.
+
+## Durée de validité d’un menu
+
+La mise à jour des commandes, le focus et les compteurs seuls ne ferment
+plus le menu. À l’ouverture et avant exécution, la fenêtre vérifie la
+génération, le catalogue actif, la navigation, la disponibilité et les
+identifiants sélectionnés sur la surface concernée. Le menu ne conserve
+pas de conteneur recyclé comme cible. Une nouvelle ouverture, une lecture
+qui remplace la projection, une sélection différente, une modification
+notifiée, une campagne incompatible ou la fermeture de la fenêtre
+invalident l’ancien contexte. Une deuxième demande dans l’annuaire peut
+remplacer la première pendant la lecture. Seule la dernière peut aboutir.
+La suppression utilise encore la prévisualisation et la confirmation de
+la personne sélectionnée, puis la revalidation dans la transaction.
+
+### Liens hors de la page des visages
+
+La fiche charge les liens de la photographie et une page de 60 occurrences
+courantes. Elle ne reprend pas les filtres de la galerie. Un ancien visage
+ou un visage au-delà de cette page peut donc être absent de la liste des
+régions alors que son lien existe toujours. Dans **Associations de la photo**,
+le menu agit directement sur les liens sélectionnés, indépendamment des
+régions sélectionnées ailleurs. Consulter une personne ou afficher une
+occurrence exige un seul lien. La réaffectation et le retrait vérifient
+chaque observation dans une transaction sans charger l’original.
+
+**Afficher l’occurrence exacte** place le visage demandé en tête de la page,
+y compris pour une ancienne détection. La commande est absente pour une
+présence sur toute la photo. Une occurrence historique ne redevient pas
+associable. Le menu de la liste des régions ou d’un cadre vérifié reste
+celui des visages. Le visualiseur signale une occurrence disparue sans
+sélectionner un autre visage à sa place.
+
+### Essai interactif complémentaire
+
+Sur une copie, enchaîner rapidement deux clics droits sur des personnes
+distinctes. Contrôler la dernière identité dans le dialogue de suppression
+et annuler. Utiliser Menu puis Maj+F10, parcourir les commandes avec les
+flèches et fermer par Échap. Recommencer en changeant la page, le filtre,
+la sélection ou le catalogue. Tester une sélection multiple de liens,
+une réaffectation et un retrait sur la copie. Vérifier qu’aucune commande
+obsolète ne peut modifier la nouvelle sélection.
+
+Les essais automatisés natifs injectent le clic droit et les raccourcis
+Menu et Maj+F10 uniquement sur un bureau interactif au premier plan.
+Le mode `--background` conserve les contrôles WPF et les vérifications
+programmatiques, sans injection d’entrée système. Il ne valide pas les
+gestes natifs. Pour les deux modes, la compilation seule laisse les essais
+Windows en attente.

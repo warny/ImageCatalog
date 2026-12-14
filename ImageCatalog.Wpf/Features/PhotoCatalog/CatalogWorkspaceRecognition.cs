@@ -36,6 +36,7 @@ public sealed partial class CatalogWorkspaceViewModel
         SetBlockers(run.Grouping?.Blockers ?? []);
         LastCampaignReport = run.Describe(text, running);
         Notify(nameof(LastCampaignReport));
+        CopyReport.Refresh();
         SetStatus(text.Split('\n')[0].TrimEnd());
     }
 

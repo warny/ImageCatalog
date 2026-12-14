@@ -372,3 +372,14 @@ avec les candidats admissibles. L’écart historique conserve son sens initial.
 Si aucun regroupement n’apparaît, dépliez **Dernier compte rendu du catalogue**
 dans **Personnes** et copiez le texte avec Ctrl+A puis Ctrl+C.
 [Interpréter les résultats de campagne](docs/reconnaissance-wpf.md#diagnostiquer-un-regroupement-sans-résultat)
+
+Dans la fiche photo, le menu d’un lien permet de le modifier même si le
+visage est hors de la page. **Afficher l’occurrence exacte** permet de le
+retrouver. Une actualisation des commandes conserve le menu tant que sa
+cible reste valide.
+
+Pour les décisions différées, dépliez **Identités bloquantes** dans le
+dernier compte rendu. Ce volet nominatif est distinct du résumé. Après une
+déconnexion, utilisez **Copier le dernier compte rendu du catalogue** dans
+le menu Catalogue de la fenêtre principale avant de vous reconnecter.
+[Diagnostic pas à pas](docs/reconnaissance-wpf.md#protocole-windows-sur-le-catalogue-existant)

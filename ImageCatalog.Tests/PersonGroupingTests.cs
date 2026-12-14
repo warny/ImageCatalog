@@ -549,6 +549,22 @@ internal static class PersonGroupingTests
         assert(focused.FaceOccurrenceId == target.FaceOccurrenceId && !focused.IsCurrent &&
             focused.ValidationSource is { VerifiedGeometry: false } && source != focused.ValidationSource,
             "The exact historical occurrence can be inspected without offering its old geometry on the current original.");
+        CatalogPeopleProjection Viewer(Guid? focus = null) => store.ReadPeopleProjection(new("", null, 0, null,
+            false, new(FocusedOccurrence: focus), 0, target.PhotographId, 1, false, PeopleProjectionView.Viewer), default);
+        var page = Viewer();
+        var hidden = page.Associations.Single().Association.Expectation!;
+        assert(page.Faces.Count == 0 && hidden.FaceOccurrenceId == target.FaceOccurrenceId &&
+            !Viewer(hidden.FaceOccurrenceId).Faces.Single().CanAssociate,
+            "The real viewer can expose a historical link outside the face page, without making it assignable.");
+        var destination = store.CreatePerson();
+        var identity = new PeopleCatalogIdentity(store.CatalogId, store.CatalogPrefix);
+        store.ChangePeopleAssociations(new(identity, [hidden], destination));
+        Reject<InvalidOperationException>(() => store.ChangePeopleAssociations(new(identity, [hidden], null)));
+        var transferred = Viewer().Associations.Single().Association.Expectation!;
+        assert(transferred.PersonId == destination && transferred.FaceOccurrenceId == hidden.FaceOccurrenceId,
+            "A stale dissociation cannot override a transfer of an off-page link.");
+        store.ChangePeopleAssociations(new(identity, [transferred], null));
+        assert(Viewer().Associations.Count == 0, "A fresh link observation allows explicit dissociation.");
     }
 
     /// <summary>Seeds one ordered synthetic vector per photograph using the normal publication API.</summary>

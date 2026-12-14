@@ -1353,3 +1353,20 @@ candidat. Une correction de veto depuis une candidature vérifie aussi
 la destination effective de la redirection au moment de l’écriture.
 Aucune migration supplémentaire et aucune conversion de la v11
 expérimentale ne sont effectuées.
+
+### Rejeu des anciennes comparaisons
+
+Une ambiguïté v10 reste consultable après migration. L’écriture compare
+la décision complète et sa forme historique exacte dépourvue des champs
+optionnels de présentation. Un rejeu identique conserve la date et les
+paramètres historiques. Il n’enrichit pas les rangs, scores, rôles ou motifs
+absents. Le dialogue indique les scores indisponibles. L’échelle des couleurs
+n’entraîne aucune écriture. Aucun score n’est reconstitué depuis un vecteur
+plus récent.
+
+Le candidat, l’ancrage, la référence, les versions techniques, la génération,
+la marge, la politique et le fournisseur restent discriminants. Les marqueurs
+d’invalidation, de retrait et d’examen manuel empêchent de confondre une
+ancienne preuve avec une nouvelle décision automatique valide. Le test
+CheckLegacyCampaign contrôle ces écarts indépendamment puis vérifie
+l’absence de publication au rejeu suivant.

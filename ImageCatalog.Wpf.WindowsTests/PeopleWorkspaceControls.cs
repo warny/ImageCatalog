@@ -151,6 +151,28 @@ internal static partial class Program
                         window.ActiveMenu!.Items.OfType<MenuItem>().Last() is { Tag: "people.delete", IsEnabled: true },
                         "Right-click changes the actual person before offering permanent deletion.");
                     window.ActiveMenu!.IsOpen = false;
+                    for (int attempt = 0; attempt < 2; attempt++)
+                    {
+                        await WaitAsync(() => window.ActiveMenu is null && window.IsActive);
+                        people.UpdateLayout();
+                        var selectedRow = (ListBoxItem)people.ItemContainerGenerator.ContainerFromIndex(people.SelectedIndex);
+                        selectedRow.Focus();
+                        await WaitAsync(() => selectedRow.IsKeyboardFocused);
+                        if (attempt == 0) NativeInput.Press(window, selectedRow, Key.Apps);
+                        else NativeInput.ShiftF10(window, selectedRow);
+                        await WaitAsync(() => window.ActiveMenu?.IsOpen == true);
+                        var popup = window.ActiveMenu!;
+                        var firstAction = popup.Items.OfType<MenuItem>().First();
+                        await WaitAsync(() => firstAction.IsVisible);
+                        firstAction.Focus();
+                        await WaitAsync(() => firstAction.IsKeyboardFocused);
+                        window.RefreshMenu();
+                        NativeInput.Press(window, firstAction, Key.Down);
+                        await WaitAsync(() => popup.IsKeyboardFocusWithin && !firstAction.IsKeyboardFocused);
+                        Check(popup.IsOpen && ((PersonRow)people.SelectedItem).Summary.PersonId == expectedPerson,
+                            "Keyboard navigation inside the menu preserves the actual identity.");
+                        popup.IsOpen = false;
+                    }
                 }
                 people.UpdateLayout();
                 var firstRow = (ListBoxItem)people.ItemContainerGenerator.ContainerFromIndex(0);
@@ -372,6 +394,24 @@ internal static partial class Program
                 Check(errors.Last is null, "The people window loads a catalog without binding or operation errors.");
             }
             finally { window.Close(); await settings.SavePeopleGalleryAsync(); }
+            var connectionStore = catalog.Connection.FaceCatalog!.Store;
+            await catalog.RunCatalogOperationAsync(connectionStore, (_, _) => Task.FromResult("Succès précédent"));
+            await catalog.RunCatalogOperationAsync(connectionStore, (_, _) =>
+                throw new CatalogConnectionException(connectionStore.Path, new IOException("Perte contrôlée"), connectionStore));
+            Check(!catalog.Connection.IsConnected && catalog.CopyReport.CanExecute(null) &&
+                catalog.LastCampaignReport!.Contains("Perte contrôlée") && !catalog.LastCampaignReport.Contains("Succès précédent"),
+                "Disconnecting leaves a copyable diagnostic for this attempt.");
+            await catalog.Connection.SelectAsync(store.Path, false);
+            var reopened = catalog.Connection.FaceCatalog!.Store;
+            await catalog.RunRecognitionAsync(reopened, CatalogTreatment.Group, RecognitionScope.Catalog, _ => null);
+            Check(catalog.LastCampaignReport!.Contains("Aucun fournisseur"), "Missing providers terminate with an explicit report.");
+            await catalog.RunCatalogOperationAsync(reopened, (_, _) =>
+            {
+                File.Move(reopened.Path, reopened.Path + ".offline");
+                throw new Microsoft.Data.Sqlite.SqliteException("Incident contrôlé", 10);
+            });
+            Check(!catalog.Connection.IsConnected && catalog.LastCampaignReport!.Contains("Échec de réouverture") &&
+                catalog.LastCampaignReport.Contains("Incident contrôlé"), "A failed reopen retains both diagnostics.");
         }
         finally { folder.Delete(recursive: true); }
     }

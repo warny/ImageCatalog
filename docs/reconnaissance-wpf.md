@@ -153,3 +153,79 @@ La comparaison sur le catalogue réel reste nécessaire. Sur des copies
 indépendantes, noter le SHA, le traitement, le périmètre, le fournisseur,
 le rapport et l’évolution des compteurs. Ne pas purger les représentations
 ni modifier les seuils pour faire cet essai.
+
+## Dernière tentative et décisions différées
+
+Le panneau remplace le précédent résultat dès le démarrage effectif.
+Une commande concurrente refusée ne constitue pas une tentative. Le rapport
+est conservé en mémoire dans l’espace catalogue, y compris si Personnes est
+fermée puis rouverte. Une autre connexion validée le réinitialise. En cas de
+déconnexion, utiliser **Copier le dernier compte rendu du catalogue** dans
+le menu Catalogue de la fenêtre principale avant de se reconnecter.
+
+Les heures locales avec décalage, la durée, le type, l’identifiant et le
+chemin du catalogue, le dossier et le périmètre proviennent de la tentative.
+Le fournisseur et la politique sont précisés lorsqu’ils ont été déterminés.
+Une annulation, une interruption, une erreur du modèle, un conflit, une
+erreur SQLite ou une perte de connexion conservent leur diagnostic. Si la
+réouverture échoue, les deux erreurs sont indiquées. Les notifications
+tardives ne remplacent pas le résultat final. Le compteur de transactions
+est la différence de WriteCount sur la même instance pendant le traitement.
+Il inclut les écritures déjà validées avant interruption et ne mesure ni les
+lignes modifiées ni les écritures d’un autre processus. Les transactions de
+regroupement sont indiquées séparément. Le texte peut contenir des chemins
+personnels. Il ne contient aucun vecteur.
+
+### Comprendre les blocages
+
+Le périmètre compte les occurrences courantes non ignorées sur les photos
+disponibles dont la continuité est établie. Les représentations exploitables
+sont celles du fournisseur retenu dans ce périmètre. La différence donne
+les occurrences sans représentation exploitable. Les liens automatiques
+à réexaminer incluent aussi ceux sans vecteur dans les photos sélectionnées.
+
+Les références et les personnes sont évaluées sur le catalogue entier au
+début du regroupement. Les humains et les fondateurs admissibles fournissent
+les ancrages. Une référence solide est utilisable seulement chez une personne
+ayant un ancrage. Les contradictions humaines et les preuves de liens
+marquées invalidées sont globales. Ces dernières sont distinctes des
+décisions interrompues à la publication.
+
+- Un propriétaire sans occurrence courante non ignorée ne bloque aucune
+  création. Les fiches sans aucun lien facial sont hors de ce compteur.
+- Une personne avec des occurrences courantes non ignorées peut manquer
+  de représentation exploitable ou disposer de vecteurs sans ancrage valide.
+  Le classement comme inconnue ne change pas cette règle.
+- Une telle personne bloque effectivement une création si une cible
+  n’atteint pas le seuil d’admission, si la protection R4b est active et
+  si cette personne n’est pas rejetée pour cette cible. Le décompte porte
+  sur les personnes distinctes concernées par au moins une décision différée
+  traitée sans conflit, y compris lors du rejeu. Une décision peut avoir
+  plusieurs causes de blocage. Un veto ne vaut que pour la paire concernée.
+
+### Protocole Windows sur le catalogue existant
+
+1. Ouvrir le catalogue habituel et la fenêtre **Personnes**.
+2. Choisir le périmètre voulu. Vérifier le dossier et la racine.
+3. Lancer **Regrouper les personnes** avec le fournisseur habituel.
+4. Déplier **Dernier compte rendu du catalogue** et vérifier la tentative.
+5. Comparer les créations, les rattachements et les ambiguïtés avec
+   l’annuaire actualisé et ses filtres.
+6. Relever les décisions différées et le nombre d’identités bloquantes.
+7. Copier le compte rendu avec Ctrl+A et Ctrl+C dans sa zone de texte.
+8. En cas de blocage, déplier **Identités bloquantes**. Examiner localement
+   l’identifiant, le nom éventuel, le classement, le nombre d’occurrences,
+   les vecteurs exploitables, les références avant contrôle d’ancrage et
+   le motif. Ce détail nominatif est distinct du résumé copiable. Il réutilise
+   l’instantané, sans nouvelle inférence ni correction des personnes.
+
+Sur deux copies du scénario v10 décrit plus haut, avant et après migration,
+les deux campagnes commencent avec 10 occurrences, 9 vecteurs,
+3 personnes avec ancrage, 2 références humaines, 1 fondatrice et aucune
+solide. Aucun propriétaire sans ancrage, conflit humain, report ni blocage.
+Au rejeu, les deux catalogues ont 4 personnes avec ancrage, 2 références
+humaines, 2 fondatrices et 1 solide. Aucune preuve de lien marquée invalidée
+dans la copie migrée. Le scénario séparé avec une personne inconnue dont
+la seule représentation manque produit bien deux décisions différées pour
+une seule identité bloquante. Ces observations ne suffisent pas à attribuer
+le problème du catalogue Windows à cette protection.
