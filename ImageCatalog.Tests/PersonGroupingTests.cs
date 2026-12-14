@@ -477,6 +477,29 @@ internal static class PersonGroupingTests
         assert(result is { Transactions: 0, Protected: 2, Ambiguous: 1 } &&
             original.Version == migrated.ReadAmbiguity(ids[2]).Version,
             "An unchanged v10 ambiguity must not be republished for missing optional display fields.");
+        assert(original.Candidates.All(c => c.References.All(r => r.Cosine is null)) &&
+            migrated.ReadAmbiguity(ids[2]).EvaluatedUtc == original.EvaluatedUtc,
+            "Replay leaves absent historical scores unavailable and preserves the evaluation time.");
+        using var connection = Connect(migrated.Path);
+        Execute(connection, "CREATE TEMP TABLE legacy AS SELECT Evidence FROM GroupingAmbiguity");
+        string[] differences = [
+            "'$.References[0].Person',json_extract(Evidence,'$.References[1].Person')",
+            "'$.References[0].Anchor',json('false')",
+            "'$.References[0].Occurrence.FaceOccurrenceId',json_extract(Evidence,'$.References[1].Occurrence.FaceOccurrenceId')",
+            "'$.References[0].Occurrence.ProcessingVersionId',json_extract(Evidence,'$.Target.ProcessingVersionId')",
+            "'$.Target.ContentVersion',-1", "'$.Margin',0.01", "'$.Provider',json_extract(Evidence,'$.Catalog')",
+            "'$.Generation',-1", "'$.Invalidated',json('true')", "'$.Retired',1", "'$.ManualReview',1"
+        ];
+        foreach (var difference in differences)
+        {
+            Execute(connection, $"UPDATE GroupingAmbiguity SET Evidence=(SELECT json_set(Evidence,{difference}) FROM legacy)");
+            assert(migrated.GroupPeople(Policy).Transactions == 1 && migrated.GroupPeople(Policy).Transactions == 0,
+                $"A changed dependency triggers precisely one replacement: {difference}");
+        }
+        Execute(connection, "UPDATE GroupingAmbiguity SET Evidence=(SELECT Evidence FROM legacy)");
+        var revised = Policy with { MinimumCandidateMargin = .03 };
+        assert(migrated.GroupPeople(revised).Transactions == 1 && migrated.ReadAmbiguity(ids[2]).Policy == revised,
+            "A real policy change is published even when the candidate tie persists.");
     }
 
     /// <summary>Checks SQL sorting, original provenance and precise focus before pagination.</summary>
