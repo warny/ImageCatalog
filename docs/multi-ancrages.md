@@ -81,7 +81,11 @@ ne subsiste aucune référence solide indépendante. Si les appuis manquent,
 le lien est signalé, sans transfert. Un index inverse construit une fois
 par campagne couvre aussi les concurrents v2 et v3. La fermeture issue
 de chaque cible exclut celle-ci et ses descendants. Les arêtes des preuves
-remplacées sont actualisées. Les promotions ne deviennent pas des références
+remplacées sont actualisées. Les photos comportant un lien solide passent avant les photos de liens
+fragiles seuls, pour éviter de s’appuyer sur un lien retiré plus tard.
+Les décisions d’une même photo restent atomiques. Ce parcours ne recherche
+pas de point fixe global. Une évolution des appuis peut justifier une nouvelle
+campagne, notamment après promotion. Les promotions ne deviennent pas des références
 pendant la même campagne. Les racines humaines interrompent la propagation.
 
 La réévaluation peut employer un nouveau fournisseur si ses représentations

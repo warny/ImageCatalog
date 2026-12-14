@@ -615,6 +615,16 @@ internal static class PersonGroupingTests
                 "Mixed v2/v3 invalidation reaches grandchildren immediately and stops at confirmed roots.");
         }
 
+        var (late, sequence) = Seed(folder, "late-support", [Angle(0), Angle(-1.18), Angle(-.1), Angle(0)]);
+        late.CreatePersonWithFaces(null, [sequence[0]]);
+        var subset = late.ListOccurrences(new()).Where(row => row.FaceOccurrenceId != sequence[3])
+            .Select(row => row.PhotographId).ToHashSet();
+        assert(late.GroupPeople(Policy, subset, null) is { Fragile: 1, Associated: 2 },
+            "A fragile link predates an independent solid reference.");
+        late.CreatePersonWithFaces(null, [sequence[3]]);
+        assert(late.ReevaluatePeople(Policy).Flagged == 2 && late.ReevaluatePeople(Policy).Flagged == 0,
+            "An ambiguous later support cannot mask an earlier fragile tie until the next run.");
+
         var (rank, keys) = Seed(folder, "independent-ranking",
             [Angle(double.Acos(.45)), Angle(double.Acos(.68)), Angle(0), Angle(-double.Acos(.52)), Angle(0)]);
         Guid person = rank.CreatePersonWithFaces(null, [keys[0]]);

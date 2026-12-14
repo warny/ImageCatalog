@@ -1728,6 +1728,8 @@ La stratégie 3 sélectionne par cosinus le meilleur ancrage humain, à défaut
 le meilleur fondateur compatible. Le classement et la marge comparent les
 maxima bruts de personnes distinctes. Les liens fragiles ne propagent pas
 une reconnaissance. Les preuves v2 compatibles restent utilisables.
+Les photos portant des liens solides sont réexaminées avant celles ne portant
+que des liens fragiles pour retirer les appuis devenus ambigus dès ce passage.
 La création dérogatoire reste facultative et signale les comparaisons incomplètes.
 
 Les commandes CLI et WPF de réexamen et de rapprochement sont explicites.

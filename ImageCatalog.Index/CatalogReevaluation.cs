@@ -91,7 +91,10 @@ public sealed partial class CatalogStore
         long epoch = state.Epoch, comparisons = 0;
         int examined = 0, promoted = 0, flagged = 0;
         string canonical = SerializeGroupingPolicy(policy), previous = SerializeGroupingPolicy(policy, 2);
-        foreach (var photo in targets.GroupBy(f => f.PhotographId))
+        // Retire unsafe supports before evaluating photos containing only fragile links.
+        // Keep all decisions for a photograph in a single transaction.
+        foreach (var photo in targets.GroupBy(f => f.PhotographId)
+            .OrderByDescending(group => group.Any(f => state.Owners[f.FaceOccurrenceId].Kind == GroupingKind.Solid)))
         {
             token.ThrowIfCancellationRequested();
             List<GroupPlan> plans = [];
