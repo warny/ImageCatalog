@@ -840,12 +840,13 @@ public partial class PeopleWindow : Window
     }
 
     /// <summary>Obtains a preview before any dialog and revalidates it when the user confirms.</summary>
-    private async Task ReviewMergeAsync(Guid source, Guid destination, long navigation)
+    private async Task ReviewMergeAsync(Guid source, Guid destination, long navigation, PersonAnalysis? analysis = null)
     {
         var token = lifetime.Token;
         while (!token.IsCancellationRequested)
         {
-            var preview = await Task.Run(() => workspace.Store.PreviewPersonMerge(source, destination), token);
+            var preview = await Task.Run(() => analysis == null ? workspace.Store.PreviewPersonMerge(source, destination)
+                : workspace.Store.PreviewConsolidation(analysis, source, destination), token);
             if (!EditNavigationIsCurrent(navigation)) return;
             var dialog = new PersonMergeReview(preview) { Owner = this };
             if (dialog.ShowDialog() == true && EditNavigationIsCurrent(navigation))

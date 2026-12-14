@@ -73,7 +73,7 @@ public partial class PeopleWindow
                     Status.Text = "Suggestion périmée. Relancez la recherche.";
                     return;
                 }
-                if (!pair.Correction) await ReviewMergeAsync(pair.Left.Person, pair.Right.Person, reads.NavigationGeneration);
+                if (!pair.Correction) await ReviewMergeAsync(pair.Left.Person, pair.Right.Person, reads.NavigationGeneration, analysis);
                 else if (MessageBox.Show(this, "Transférer le premier visage et rejeter son ancienne identité pour ce visage ?",
                     "Associer à une personne", MessageBoxButton.OKCancel) == MessageBoxResult.OK)
                 {

@@ -35,6 +35,19 @@ public sealed partial class CatalogStore
         return DescribeMerge(db, tx, source, target);
     }
 
+    /// <summary>Fences a reciprocal proposal in the same read snapshot as its ordinary merge preview.</summary>
+    public PersonMergePreview PreviewConsolidation(PersonAnalysis analysis, Guid source, Guid target)
+    {
+        using var db = Connect(readOnly: true);
+        using var tx = db.BeginTransaction(deferred: true);
+        if (analysis.Catalog != CatalogId || analysis.Interrupted ||
+            !analysis.Suggestions.Any(p => !p.Correction && !p.Conflict &&
+                ((p.Left.Person == source && p.Right.Person == target) || (p.Left.Person == target && p.Right.Person == source))) ||
+            Long(db, tx, "SELECT Epoch FROM GroupingEpoch WHERE Singleton=1") != analysis.Epoch)
+            throw StaleObservation();
+        return DescribeMerge(db, tx, source, target) with { SuggestionEpoch = analysis.Epoch };
+    }
+
     /// <summary>Revalidates the preview and commits an explicit merge with its exact undo snapshot.</summary>
     public Guid MergePeople(PersonMergePreview preview, PersonMergeDecisions decision, CancellationToken token) =>
         MergePeople(preview, decision, token, includeGrouping: true);
@@ -44,6 +57,8 @@ public sealed partial class CatalogStore
     {
         token.ThrowIfCancellationRequested();
         if (preview.CatalogId != CatalogId || preview.CatalogPrefix != CatalogPrefix) throw StaleObservation();
+        if (preview.SuggestionEpoch is long epoch && Long(db, tx, "SELECT Epoch FROM GroupingEpoch WHERE Singleton=1") != epoch)
+            throw StaleObservation();
         var source = preview.Source.PersonId;
         var target = preview.Target.PersonId;
         var checkedPreview = DescribeMerge(db, tx, source, target);

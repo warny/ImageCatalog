@@ -48,6 +48,7 @@ public sealed partial class CatalogStore
             if (state == PersonState.Unknown)
                 Execute(db, tx, "INSERT INTO PersonLifecycle(PersonId,ChangedUtc) VALUES($id,$now)", ("$id", key), ("$now", Now()));
             else Execute(db, tx, "DELETE FROM PersonLifecycle WHERE PersonId=$id", ("$id", key));
+            Execute(db, tx, "UPDATE GroupingEpoch SET Epoch=Epoch+1 WHERE Singleton=1");
             TouchPerson(db, tx, id);
             return new CatalogPeopleChange(CatalogPeopleChangeKind.Identity, [id], AffectedPhotos(snapshot).ToArray(),
                 snapshot.Associations.Where(row => row[3].Blob != null).Select(row => Id(row[3].Blob!)).ToArray());

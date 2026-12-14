@@ -131,6 +131,17 @@ internal static class PersonGroupingTests
             analysis.Suggestions[0].Left.Face != samples[2] && analysis.Suggestions[0].Right.Face != samples[2] &&
             pairs.WriteCount == pairWrites && pairs.ListPeople().Count == 3 && pairs.IsAnalysisCurrent(analysis),
             "Only a direct reciprocal pair is offered and no transitive merge occurs.");
+        var match = analysis.Suggestions.Single();
+        var fenced = pairs.PreviewConsolidation(analysis, match.Left.Person, match.Right.Person);
+        pairs.ChangePersonState(pairs.ReviewPersonState(match.Left.Person), PersonState.Unknown);
+        Reject<IOException>(() => pairs.PreviewConsolidation(analysis, match.Right.Person, match.Left.Person));
+        Reject<IOException>(() => pairs.MergePeople(fenced, new(), default));
+        var renewed = pairs.FindConsolidations(Policy);
+        var reverse = pairs.PreviewConsolidation(renewed, match.Right.Person, match.Left.Person);
+        using (var db = Connect(pairs.Path))
+            Execute(db, $"UPDATE RecognitionProcessing SET RecognitionProcessingVersionId=randomblob(16) WHERE FaceOccurrenceId=X'{samples[2]:N}'");
+        Reject<IOException>(() => pairs.MergePeople(reverse, new(), default));
+        assert(pairs.ListPeople().Count == 2 && pairs.UnknownPeopleCount() == 1, "Status and even out-of-pair representation changes fence a proposal transaction.");
         pairs.Dissociate(pairs.ListOccurrences(new()).First().AssociationId!.Value);
         assert(!pairs.IsAnalysisCurrent(analysis), "Old suggestions expire after a concurrent relationship edit.");
         CheckMarginAndAmbiguity(work, assert);
