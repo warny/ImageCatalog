@@ -118,14 +118,16 @@ public sealed partial class CatalogStore
     }
 
     /// <summary>Lists persistent rejections independently of the most recent evaluation.</summary>
-    public IReadOnlyList<FaceVeto> ListRejections(Guid face)
+    public IReadOnlyList<FaceVeto> ListRejections(Guid face, Guid? active = null)
     {
         using var db = Connect(readOnly: true);
         using var cmd = Command(db, null, """
             SELECT r.PersonId,r.CreatedUtc,n.DisplayName FROM GroupingRejection r
             LEFT JOIN PersonName n ON n.PersonId=r.PersonId AND n.IsPrimary=1
-            WHERE r.FaceOccurrenceId=$face ORDER BY r.CreatedUtc,r.PersonId
-            """, [("$face", Bytes(face))]);
+            LEFT JOIN PersonMerge m ON m.SourcePersonId=r.PersonId
+            WHERE r.FaceOccurrenceId=$face AND ($active IS NULL OR coalesce(m.TargetPersonId,r.PersonId)=$active)
+            ORDER BY r.CreatedUtc,r.PersonId
+            """, [("$face", Bytes(face)), ("$active", active is Guid id ? Bytes(id) : null)]);
         using var row = cmd.ExecuteReader();
         List<FaceVeto> result = [];
         while (row.Read()) result.Add(new(CatalogId, face, Id((byte[])row[0]), row.GetInt64(1), row[2] as string));
@@ -133,9 +135,12 @@ public sealed partial class CatalogStore
     }
 
     /// <summary>Withdraws one observed veto without accepting a candidate or running recognition.</summary>
-    public void WithdrawRejection(FaceVeto veto, CancellationToken token = default) =>
+    public void WithdrawRejection(FaceVeto veto, CancellationToken token = default, Guid? active = null) =>
         WritePeople((db, tx) =>
         {
+            if (active is Guid destination && (Scalar(db, tx, "SELECT TargetPersonId FROM PersonMerge WHERE SourcePersonId=$id",
+                ("$id", Bytes(veto.Person))) is byte[] redirect ? Id(redirect) : veto.Person) != destination)
+                throw StaleObservation();
             if (veto.Catalog != CatalogId || Scalar(db, tx, """
                 DELETE FROM GroupingRejection WHERE FaceOccurrenceId=$face AND PersonId=$person AND CreatedUtc=$created
                 RETURNING PersonId

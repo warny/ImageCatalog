@@ -36,10 +36,10 @@ public partial class PeopleWindow
     }
 
     /// <summary>Offers each durable rejection independently, including those from previous evaluations.</summary>
-    private async Task CorrectVetoAsync(CatalogOccurrenceSummary face, long navigation)
+    private async Task CorrectVetoAsync(CatalogOccurrenceSummary face, long navigation, Guid? active = null)
     {
         var token = lifetime.Token;
-        var entries = await Task.Run(() => workspace.Store.ListRejections(face.FaceOccurrenceId), token);
+        var entries = await Task.Run(() => workspace.Store.ListRejections(face.FaceOccurrenceId, active), token);
         if (!EditNavigationIsCurrent(navigation)) return;
         if (entries.Count == 0) { Status.Text = "Aucun rejet enregistré pour ce visage."; return; }
         foreach (var item in entries)
@@ -49,7 +49,7 @@ public partial class PeopleWindow
                 MessageBoxImage.Question, MessageBoxResult.Cancel);
             if (result == MessageBoxResult.Cancel || !EditNavigationIsCurrent(navigation)) return;
             if (result != MessageBoxResult.Yes) continue;
-            await Task.Run(() => workspace.Store.WithdrawRejection(item, token), token);
+            await Task.Run(() => workspace.Store.WithdrawRejection(item, token, active), token);
             if (EditNavigationIsCurrent(navigation)) await ReloadAsync();
             return;
         }
@@ -67,6 +67,11 @@ public partial class PeopleWindow
         activeComparison = dialog;
         try { if (dialog.ShowDialog() != true || !EditNavigationIsCurrent(navigation)) return; }
         finally { activeComparison = null; }
+        if (dialog.CorrectRejection is Guid candidate)
+        {
+            await CorrectVetoAsync(face, navigation, candidate);
+            return;
+        }
         if (dialog.OpenFace is { } selected)
         {
             await ShowPhotoAsync(selected.PhotographId, selected.FaceOccurrenceId);

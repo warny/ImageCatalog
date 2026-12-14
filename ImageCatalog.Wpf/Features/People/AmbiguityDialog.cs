@@ -9,6 +9,7 @@ namespace ImageCatalog.Wpf.Features.People;
 /// <summary>Shows the recorded comparison portraits without substituting a person's current representative.</summary>
 internal sealed class AmbiguityDialog : Window
 {
+    internal Guid? CorrectRejection { get; private set; }
     internal Guid? Candidate { get; private set; }
     internal bool Other { get; private set; }
     internal bool Create { get; private set; }
@@ -98,12 +99,13 @@ internal sealed class AmbiguityDialog : Window
         }
         previous.Click += (_, _) => Browse(offset - size);
         next.Click += (_, _) => Browse(offset + size);
-        back.Click += (_, _) =>
+        back.Command = new Command(() =>
         {
             generation++;
             pages.Visibility = Visibility.Collapsed;
             gallery.SetPage(evidence);
-        };
+            (Content as ScrollViewer)?.ScrollToHome();
+        });
         Closed += (_, _) => { lifetime.Cancel(); lifetime.Dispose(); };
         if (review.Target.CanAssociate)
         {
@@ -128,7 +130,11 @@ internal sealed class AmbiguityDialog : Window
             if (candidate.Rank is { } rank) label = $"Rang {rank} · " + label;
             if (candidate.ActiveId is { } redirect && redirect != candidate.Person) label += $" → {redirect:N}";
             if (candidate.Rejected) label += " · Rejetée";
-            panel.Children.Add(new TextBlock { Text = label, FontSize = 16, FontWeight = FontWeights.SemiBold });
+            var menu = new ContextMenu();
+            var card = new StackPanel { Focusable = true, ContextMenu = menu, Background = System.Windows.Media.Brushes.Transparent };
+            System.Windows.Automation.AutomationProperties.SetName(card, label);
+            panel.Children.Add(card);
+            card.Children.Add(new TextBlock { Text = label, FontSize = 16, FontWeight = FontWeights.SemiBold });
             var strip = new WrapPanel();
             if (candidate.Portrait is { } representative)
             {
@@ -161,26 +167,37 @@ internal sealed class AmbiguityDialog : Window
             if (candidate.ActiveId is { } active)
             {
                 var browse = new Button { Content = "Voir les visages de cette personne", Margin = new Thickness(5) };
-                browse.Click += (_, _) =>
+                browse.Command = new Command(() =>
                 {
                     person = active;
                     heading = label;
                     Browse(0);
                     (Content as ScrollViewer)?.ScrollToHome();
-                };
+                });
+                menu.Items.Add(new MenuItem { Header = "Consulter la personne", Command = new Command(
+                    () => PeopleWindow.ShowIdentityAsync(this, workspace, active), errors: errors) });
+                menu.Items.Add(new MenuItem { Header = browse.Content, Command = browse.Command });
                 strip.Children.Add(browse);
             }
-            panel.Children.Add(strip);
+            menu.Items.Add(new MenuItem { Header = "Consulter les références exactes", Command = back.Command });
+            if (candidate.Rejected && candidate.ActiveId is Guid owner)
+                menu.Items.Add(new MenuItem { Header = "Corriger un rejet", Command = new Command(() =>
+                {
+                    CorrectRejection = owner;
+                    DialogResult = true;
+                }) });
+            card.Children.Add(strip);
             if (candidate.ActiveId != candidate.Person || candidate.Rejected || !current) continue;
             var actions = new WrapPanel();
             foreach (bool accept in new[] { true, false })
             {
                 var button = new Button { Content = accept ? "Confirmer cette personne" : "Rejeter cette candidature",
                     Margin = new Thickness(4), Padding = new Thickness(8, 4, 8, 4) };
-                button.Click += (_, _) => { Candidate = candidate.Person; Accept = accept; DialogResult = true; };
+                button.Command = new Command(() => { Candidate = candidate.Person; Accept = accept; DialogResult = true; });
+                menu.Items.Add(new MenuItem { Header = button.Content, Command = button.Command });
                 actions.Children.Add(button);
             }
-            panel.Children.Add(actions);
+            card.Children.Add(actions);
         }
         panel.Children.Add(new Button { Content = "Fermer", IsCancel = true, HorizontalAlignment = HorizontalAlignment.Right });
     }

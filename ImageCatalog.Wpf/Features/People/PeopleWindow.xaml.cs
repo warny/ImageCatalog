@@ -71,10 +71,12 @@ public partial class PeopleWindow : Window
         DataContext = workspace;
         CampaignControls.DataContext = catalog;
         ConfigureRibbon();
+        ConfigureMenus();
         foreach (FrameworkElement area in new FrameworkElement[] { People, Faces, ViewerFaces, Photos, PhotoGridRows, PhotoAssociations, AssociationPreview, Names })
         {
             void Activate()
             {
+                if (directoryContext == (area == People)) return;
                 directoryContext = area == People;
                 RefreshEdits();
             }
@@ -305,7 +307,8 @@ public partial class PeopleWindow : Window
         faceOffset = 0;
         photoCursors.Clear();
         photoCursors.Add(0);
-        UiTasks.Start(ReloadAsync, errors);
+        selectionRead = ReloadAsync();
+        UiTasks.Start(() => selectionRead, errors);
     }
 
     /// <summary>Clears the editable person and dependent selections before replacing their directory page.</summary>
