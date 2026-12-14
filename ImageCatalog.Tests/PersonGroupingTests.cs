@@ -388,7 +388,7 @@ internal static class PersonGroupingTests
         string policyPath = Path.Combine(folder, "allow-creation.json");
         File.WriteAllText(policyPath, System.Text.Json.JsonSerializer.Serialize(allowing));
         assert(PersonGroupingPolicy.Load(policyPath) == allowing &&
-            mixed.GroupPeople(allowing) is { Deferred: 0, Created: 2, Unchanged: 1, Review: 1 } &&
+            mixed.GroupPeople(allowing) is { Deferred: 0, Created: 2, IncompleteCreations: 2, Unchanged: 1, Review: 1 } &&
             mixed.GroupPeople(allowing).Transactions == 0 &&
             mixed.ListOccurrences(new()).Single(row => row.FaceOccurrenceId == faces[2]).AssociationId == manual.AssociationId,
             "The JSON opt-in permits creation and leaves prior comparisons and unavailable human identities intact.");

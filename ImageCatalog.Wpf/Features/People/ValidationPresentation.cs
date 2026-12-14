@@ -58,7 +58,7 @@ internal static class ValidationPresentation
             {
                 AutomaticFaceStatus.Fragile => "Auto fragile",
                 AutomaticFaceStatus.Solid => "Lien solide",
-                AutomaticFaceStatus.Founder => "Fondateur",
+                AutomaticFaceStatus.Founder => face.IncompleteCreation ? "Fondateur · comparaison incomplète" : "Fondateur",
                 AutomaticFaceStatus.Ambiguous => "Ambiguïté",
                 AutomaticFaceStatus.HistoricalAmbiguity => "Ambiguïté historique",
                 AutomaticFaceStatus.ReferencesUnavailable => "Références indisponibles",

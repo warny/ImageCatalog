@@ -255,7 +255,8 @@ public sealed partial class CatalogStore : ICatalogPeopleReader
                    json_extract(decision.Evidence,'$.AnchorScore'),a.ModifiedUtc,
                    $candidate IS NOT NULL AND EXISTS(SELECT 1 FROM GroupingRejection veto
                        LEFT JOIN PersonMerge m ON m.SourcePersonId=veto.PersonId
-                       WHERE veto.FaceOccurrenceId=o.FaceOccurrenceId AND coalesce(m.TargetPersonId,veto.PersonId)=$candidate)
+                       WHERE veto.FaceOccurrenceId=o.FaceOccurrenceId AND coalesce(m.TargetPersonId,veto.PersonId)=$candidate),
+                   json_extract(decision.Evidence,'$.Reason') IS 'IncompleteCreation'
             FROM {from} JOIN Detection d ON d.DetectionId=o.DetectionId
             JOIN StorageRoot r ON r.StorageRootId=p.StorageRootId
             LEFT JOIN PersonAssociation a ON a.FaceOccurrenceId=o.FaceOccurrenceId
@@ -311,7 +312,7 @@ public sealed partial class CatalogStore : ICatalogPeopleReader
                 CatalogId = CatalogId, UnknownOwner = rows.GetBoolean(38), HasEvaluation = rows.GetBoolean(39),
                 Admission = rows.IsDBNull(40) ? null : rows.GetDouble(40), Reliable = rows.IsDBNull(41) ? null : rows.GetDouble(41),
                 AnchorSimilarity = rows.IsDBNull(42) ? null : rows.GetDouble(42), LinkModifiedUtc = rows.IsDBNull(43) ? null : rows.GetInt64(43),
-                CandidateRejected = rows.GetBoolean(44), CandidateResolved = query.CandidatePerson.HasValue && !rows.IsDBNull(14) });
+                IncompleteCreation = rows.GetBoolean(45), CandidateRejected = rows.GetBoolean(44), CandidateResolved = query.CandidatePerson.HasValue && !rows.IsDBNull(14) });
         }
         return result;
     }

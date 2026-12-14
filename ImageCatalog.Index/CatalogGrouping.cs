@@ -97,6 +97,8 @@ public sealed partial class CatalogStore
             string reason = usable == 0 ? "Aucune représentation exploitable" :
                 person.Any(pair => pair.Value.HumanConflict) ? "Contradiction humaine" :
                 person.Any(pair => pair.Value.Evidence?.Invalidated == true) ? "Preuve invalidée" :
+                person.All(pair => pair.Value.Kind == GroupingKind.Fragile) ? "Associations fragiles uniquement" :
+                person.Any(pair => pair.Value.OriginalPerson is Guid original && original != person.Key) ? "Propriétaire modifié" :
                 "Aucun ancrage humain ou fondateur admissible";
             unavailable.Add(person.Key, new(person.Key, identity.Name, identity.Unknown,
                 person.Count(pair => pair.Value.HasCurrentOccurrence), usable, referenceCounts.GetValueOrDefault(person.Key), reason));
@@ -105,7 +107,7 @@ public sealed partial class CatalogStore
         var epoch = observed.Epoch;
         int created = 0, associated = 0, fragile = 0, ambiguous = 0, unchanged = 0, manual = 0, review = 0, conflicts = 0, invalidated = 0;
         long transactions = 0;
-        int deferred = 0;
+        int deferred = 0, incomplete = 0;
         double decisionMs = 0, publicationMs = 0;
         review = observed.Owners.Count(pair => !pair.Value.Human && (photographs is null || photographs.Contains(pair.Value.Photo)) && snapshot.FindOccurrence(pair.Key) is null);
         var targets = snapshot.Occurrences.Where(face => photographs is null || photographs.Contains(face.PhotographId))
@@ -154,6 +156,7 @@ public sealed partial class CatalogStore
                 epoch = outcome.Epoch;
                 if (outcome.Changed) transactions++;
                 references.AddRange(staged);
+                incomplete += plans.Count(plan => plan.Evidence.Reason == "IncompleteCreation");
                 created += plans.Count(plan => plan.Create);
                 associated += plans.Count(plan => plan.Kind is GroupingKind.Solid or GroupingKind.Fragile);
                 fragile += plans.Count(plan => plan.Kind == GroupingKind.Fragile);
@@ -173,6 +176,7 @@ public sealed partial class CatalogStore
             snapshotMs, decisionMs, publicationMs, cancelled, observed.Owners.Values.Count(owner => owner.HumanConflict),
             unavailablePeople.Count + withoutOccurrence, deferred, referenceMs, withoutOccurrence, withoutEmbedding, withoutAnchor)
         {
+            IncompleteCreations = incomplete,
             CurrentOccurrences = observed.AvailableFaces,
             UsableRepresentations = targets.Length,
             AdmissibleReferences = initialReferences,
@@ -364,9 +368,10 @@ public sealed partial class CatalogStore
             new(snapshot.CatalogId, snapshot.ProviderId, snapshot.PurgeGeneration, face, used, margin) { Format = 1 };
         if (best.Length == 0 || best[0].Score < policy.AdmissionThreshold)
         {
-            if (!policy.AllowNewPeopleWithoutReferences && unavailablePeople.Any(person => !rejected.Contains((face.FaceOccurrenceId, person))))
+            bool incomplete = unavailablePeople.Any(person => !rejected.Contains((face.FaceOccurrenceId, person)));
+            if (!policy.AllowNewPeopleWithoutReferences && incomplete)
                 return new(null, false, null, null, Evidence([], null) with { Reason = "UnavailableReferences" });
-            return new(identifiers.Next(), true, GroupingKind.Founder, null, Evidence([], null));
+            return new(identifiers.Next(), true, GroupingKind.Founder, null, Evidence([], null) with { Reason = incomplete ? "IncompleteCreation" : null });
         }
         var first = best[0];
         double? difference = best.Length == 2 ? first.Score - best[1].Score : null;
