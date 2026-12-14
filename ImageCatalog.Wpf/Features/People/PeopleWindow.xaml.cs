@@ -793,7 +793,8 @@ public partial class PeopleWindow : Window
             "rename" or "identity" or "merge" or "merge-history" or "alias" or "clear-portrait" => personSelected,
             "promote" or "remove-name" or "edit-alias" => VisibleTab == WorkspaceTab.Names && Names.SelectedItem is CatalogPersonName { IsPrimary: false },
             "whole" => VisibleTab == WorkspaceTab.Viewer && photo.HasValue && viewedContentVersion.HasValue && personSelected,
-            "photo-dissociate" or "photo-reassign" => VisibleTab == WorkspaceTab.Viewer && PhotoAssociations.SelectedItems.Count > 0,
+            "photo-dissociate" or "photo-reassign" => VisibleTab == WorkspaceTab.Viewer && PhotoAssociations.SelectedItems.Count > 0 &&
+                PhotoAssociations.SelectedItems.Cast<AssociationRow>().All(row => row.Association.Expectation?.PhotographId == photo && photo.HasValue),
             _ => PeopleActions.Allows(operation, identity?.State, identity?.PersonId, faces.Select(f => f.Summary).ToArray())
         };
     }
@@ -882,6 +883,8 @@ public partial class PeopleWindow : Window
     {
         long navigation = reads.NavigationGeneration;
         var selected = (VisibleTab switch { WorkspaceTab.Faces => Faces.SelectedFaces, WorkspaceTab.Viewer => ViewerFaces.SelectedItems.OfType<FaceRow>(), _ => Enumerable.Empty<FaceRow>() }).Select(row => row.Summary).ToArray();
+        // Link operations observe only the selected associations, even if unrelated viewer faces are selected.
+        if (operation.StartsWith("photo-", StringComparison.Ordinal)) selected = [];
         Guid[] faces = selected.Select(face => face.FaceOccurrenceId).ToArray();
         var links = operation.StartsWith("photo-", StringComparison.Ordinal)
             ? PhotoAssociations.SelectedItems.OfType<AssociationRow>().Select(row => row.Association.Expectation).OfType<PersonAssociationExpectation>().ToArray()

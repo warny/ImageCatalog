@@ -308,6 +308,19 @@ internal static partial class Program
                 viewerFaces.SelectedItem = null;
                 viewerFaces.UnselectAll();
                 viewerFaces.SelectedItem = viewerFaces.Items.OfType<FaceRow>().Single(r => r.Summary.FaceOccurrenceId == second.FaceOccurrenceId);
+                var links = (ListBox)window.FindName("PhotoAssociations");
+                links.UpdateLayout();
+                var linkRow = (ListBoxItem)links.ItemContainerGenerator.ContainerFromIndex(0);
+                var projected = viewerFaces.ItemsSource;
+                viewerFaces.ItemsSource = null;
+                await window.OpenMenuAsync(links, linkRow, true);
+                Check(window.ActiveMenu!.Items.OfType<MenuItem>().Count(item => item.IsEnabled &&
+                    item.Tag is "link.focus" or "link.identity" or "people.photo-reassign" or "people.photo-dissociate") == 4,
+                    "An observed link retains all relational commands and exact navigation outside the face page.");
+                links.SelectAll();
+                Check(window.ActiveMenu is null, "A real change in association selection retires the menu.");
+                viewerFaces.ItemsSource = projected;
+                viewerFaces.SelectedItem = viewerFaces.Items.OfType<FaceRow>().Single(r => r.Summary.FaceOccurrenceId == second.FaceOccurrenceId);
                 var pixels = Controls<Canvas>(viewer).Single(canvas => canvas.Children.OfType<Image>().Any()).Children.OfType<Image>().Single();
                 var preview = pixels.Source;
                 Controls<Slider>(viewer).Single().Value = 3;

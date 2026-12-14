@@ -128,6 +128,18 @@ public partial class PeopleWindow
                         if (photo == id && reads.SelectionIsCurrent) (links ? PhotoAssociations : ViewerFaces).Focus();
                     }, errors);
                 }, () => selectedPhoto is not null);
+        Add("link.focus", "Afficher l’occurrence exacte", RibbonIcon.Portrait, () =>
+        {
+            var link = ((AssociationRow)PhotoAssociations.SelectedItem).Association.Expectation!;
+            UiTasks.Start(async () =>
+            {
+                await ShowPhotoAsync(link.PhotographId, link.FaceOccurrenceId);
+                if (photo == link.PhotographId && reads.SelectionIsCurrent &&
+                    (ViewerFaces.SelectedItem as FaceRow)?.Summary.FaceOccurrenceId != link.FaceOccurrenceId)
+                    Status.Text = "Cette occurrence est devenue indisponible.";
+            }, errors);
+        }, () => PhotoAssociations.SelectedItems.Count == 1 &&
+            PhotoAssociations.SelectedItem is AssociationRow { Association.Expectation.FaceOccurrenceId: not null });
         Add("link.identity", "Consulter la personne", RibbonIcon.Identity, () =>
         {
             var id = ((AssociationRow)PhotoAssociations.SelectedItem).Association.PersonId;
@@ -192,19 +204,21 @@ public partial class PeopleWindow
             Guid? occurrence = null;
             if (host == PhotoAssociations && container?.Content is AssociationRow link)
             {
-                if (link.Association.Expectation is not { } observation) return;
-                occurrence = observation.FaceOccurrenceId;
-                if (occurrence is null)
+                if (link.Association.Expectation is not { } observation || observation.PhotographId != photo)
                 {
-                    if (!PhotoAssociations.SelectedItems.Contains(link) ||
-                        PhotoAssociations.SelectedItems.OfType<AssociationRow>().Any(r => r.Association.FaceOccurrenceId is not null))
-                    {
-                        PhotoAssociations.UnselectAll();
-                        PhotoAssociations.SelectedItem = link;
-                    }
-                    ShowMenu(host, keyboard, "link.identity", "", "people.photo-reassign", "people.photo-dissociate");
+                    Status.Text = "Association indisponible · actualisez la fiche photo.";
                     return;
                 }
+                if (!PhotoAssociations.SelectedItems.Contains(link))
+                {
+                    PhotoAssociations.UnselectAll();
+                    PhotoAssociations.SelectedItem = link;
+                }
+                if (observation.FaceOccurrenceId.HasValue)
+                    ShowMenu(host, keyboard, "link.identity", "link.focus", "", "people.photo-reassign", "people.photo-dissociate");
+                else
+                    ShowMenu(host, keyboard, "link.identity", "", "people.photo-reassign", "people.photo-dissociate");
+                return;
             }
             else if (host == AssociationPreview) occurrence = button?.Tag as Guid?;
             else if (host == ViewerFaces) occurrence = (container?.Content as FaceRow)?.Summary.FaceOccurrenceId;
