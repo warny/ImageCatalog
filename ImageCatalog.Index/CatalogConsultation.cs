@@ -131,7 +131,18 @@ public sealed partial class CatalogStore : ICatalogPeopleReader
     // A deleted upstream reference can invalidate a surviving link even across several hops.
     private const string GroupingReview = """
         (SELECT base.PersonAssociationId,base.PersonId,base.FaceOccurrenceId,
-            CASE WHEN base.ReviewStatus<>0 AND (json_extract(proof.Evidence,'$.Invalidated')=1
+            CASE WHEN base.ReviewStatus<>0 AND proof.Kind IS NOT NULL AND (
+                 proof.OriginalPersonId<>base.PersonId OR NOT ValidDecision(proof.Evidence,proof.Policy,proof.OriginalPersonId,
+                    proof.RecognitionProviderId,base.FaceOccurrenceId,proof.ProcessingVersionId,proof.Kind,proof.Similarity,
+                    (SELECT TechnicalIdentity FROM RecognitionProvider WHERE RecognitionProviderId=proof.RecognitionProviderId))
+                 OR proof.OccurrenceId<>base.FaceOccurrenceId
+                 OR NOT EXISTS(SELECT 1 FROM FaceOccurrence f JOIN Photograph photo USING(PhotographId)
+                     WHERE f.FaceOccurrenceId=base.FaceOccurrenceId
+                       AND f.PhotographId=unhex(json_extract(proof.Evidence,'$.Target.PhotographId'),'-')
+                       AND f.DetectionId=unhex(json_extract(proof.Evidence,'$.Target.DetectionId'),'-')
+                       AND photo.ContentVersion=json_extract(proof.Evidence,'$.Target.ContentVersion')
+                       AND coalesce(photo.Orientation,1)=json_extract(proof.Evidence,'$.Target.EffectiveOrientation'))
+                 OR json_extract(proof.Evidence,'$.Invalidated')=1
                  OR coalesce(json_extract(proof.Policy,'$.Version'),0) NOT IN (2,3)
                  OR (json_extract(proof.Policy,'$.Version')=3 AND (
                      json_extract(proof.Evidence,'$.Format') IS NOT 1 OR (proof.Kind<>0 AND NOT EXISTS (
@@ -142,10 +153,18 @@ public sealed partial class CatalogStore : ICatalogPeopleReader
                            AND unhex(json_extract(ref.value,'$.Person'),'-')=base.PersonId))
                      OR EXISTS (SELECT 1 FROM json_each(proof.Evidence,'$.References') ref
                         WHERE NOT EXISTS (SELECT 1 FROM PersonAssociation link
+                            JOIN FaceOccurrence f USING(FaceOccurrenceId) JOIN Photograph photo ON photo.PhotographId=f.PhotographId
                             LEFT JOIN AutomaticAssociationDecision dep USING(PersonAssociationId)
                             WHERE link.FaceOccurrenceId=unhex(json_extract(ref.value,'$.Occurrence.FaceOccurrenceId'),'-')
+                              AND f.DetectionId=unhex(json_extract(ref.value,'$.Occurrence.DetectionId'),'-')
+                              AND photo.PhotographId=unhex(json_extract(ref.value,'$.Occurrence.PhotographId'),'-')
+                              AND photo.ContentVersion=json_extract(ref.value,'$.Occurrence.ContentVersion')
+                              AND coalesce(photo.Orientation,1)=json_extract(ref.value,'$.Occurrence.EffectiveOrientation')
                               AND (link.ConfirmedUtc IS NOT NULL OR (json_extract(ref.value,'$.HumanAnchor')=0
-                                AND dep.Kind IN (0,1) AND json_extract(dep.Evidence,'$.Invalidated') IS NOT 1)))))))
+                                AND dep.Kind IN (0,1) AND dep.OriginalPersonId=link.PersonId
+                                AND (dep.Kind=0 OR dep.ProcessingVersionId=unhex(json_extract(ref.value,'$.Occurrence.ProcessingVersionId'),'-'))
+                                AND (json_extract(ref.value,'$.Anchor')=0 OR dep.Kind=0)
+                                AND dep.RecognitionProviderId=proof.RecognitionProviderId AND json_extract(dep.Evidence,'$.Invalidated') IS NOT 1)))))))
                  THEN 4 ELSE base.ReviewStatus END AS ReviewStatus
          FROM GroupingAssociationReview base LEFT JOIN AutomaticAssociationDecision proof USING(PersonAssociationId))
         """;
@@ -178,7 +197,9 @@ public sealed partial class CatalogStore : ICatalogPeopleReader
 
     // A founder has no scored dependency to invalidate when the same facial input is recalculated.
     private const string CompatibleFounder = """
-        decision.Kind=0 AND json_extract(decision.Evidence,'$.Invalidated') IS NOT 1 AND decision.OriginalPersonId=g.PersonId AND decision.OccurrenceId=o.FaceOccurrenceId
+        decision.Kind=0 AND ValidDecision(decision.Evidence,decision.Policy,decision.OriginalPersonId,
+            decision.RecognitionProviderId,o.FaceOccurrenceId,decision.ProcessingVersionId,decision.Kind,decision.Similarity,
+            (SELECT TechnicalIdentity FROM RecognitionProvider WHERE RecognitionProviderId=decision.RecognitionProviderId)) AND decision.OriginalPersonId=g.PersonId AND decision.OccurrenceId=o.FaceOccurrenceId
         AND p.CurrentDetectionId=o.DetectionId AND p.ContentVerificationPending=0 AND p.Availability=0 AND o.IsIgnored=0
         AND json_extract(decision.Evidence,'$.Target.ContentVersion')=p.ContentVersion
         AND json_extract(decision.Evidence,'$.Target.EffectiveOrientation')=coalesce(p.Orientation,1)

@@ -228,7 +228,10 @@ public sealed partial class CatalogStore
             SELECT a.FaceOccurrenceId,a.PersonId,a.ConfirmedUtc IS NOT NULL,
                 ({HumanGroupingConflict}),
                 p.CurrentDetectionId IS o.DetectionId AND o.IsIgnored=0,
-                d.OriginalPersonId,d.Policy,d.Kind,d.Evidence,o.PhotographId
+                d.OriginalPersonId,d.Policy,d.Kind,d.Evidence,o.PhotographId,
+                CASE WHEN d.Kind IS NULL THEN 0 ELSE ValidDecision(d.Evidence,d.Policy,d.OriginalPersonId,d.RecognitionProviderId,
+                    a.FaceOccurrenceId,d.ProcessingVersionId,d.Kind,d.Similarity,
+                    (SELECT TechnicalIdentity FROM RecognitionProvider WHERE RecognitionProviderId=d.RecognitionProviderId)) END
             FROM PersonAssociation a JOIN FaceOccurrence o ON o.FaceOccurrenceId=a.FaceOccurrenceId
             JOIN Photograph p ON p.PhotographId=a.PhotographId LEFT JOIN AutomaticAssociationDecision d USING(PersonAssociationId)
             WHERE a.FaceOccurrenceId IS NOT NULL
@@ -237,7 +240,8 @@ public sealed partial class CatalogStore
             while (rows.Read())
                 owners.Add(Id((byte[])rows[0]), new(Id((byte[])rows[1]), rows.GetBoolean(2), rows.GetBoolean(3), rows.GetBoolean(4), OptionalId(rows, 5), Text(rows, 6),
                     rows.IsDBNull(7) ? null : (GroupingKind)rows.GetInt32(7),
-                    rows.IsDBNull(8) ? null : JsonSerializer.Deserialize<GroupEvidence>(rows.GetString(8)), Id((byte[])rows[9])));
+                    rows.IsDBNull(8) ? null : ReadProof(rows.GetString(8)) is { } proof ?
+                        rows.GetBoolean(10) ? proof : proof with { Invalidated = true } : null, Id((byte[])rows[9])));
 
         HashSet<(Guid, Guid)> rejected = [];
         using (var command = Command(db, tx, """
@@ -272,25 +276,66 @@ public sealed partial class CatalogStore
                 { HumanAnchor = owner.Human };
             }).ToList();
 
+    /// <summary>Rejects malformed data before following any proof edges.</summary>
+    private static GroupEvidence? ReadProof(string json)
+    {
+        try
+        {
+            var proof = JsonSerializer.Deserialize<GroupEvidence>(json);
+            return proof is { Target: not null, References: not null } &&
+                proof.References.All(r => r?.Occurrence != null) ? proof : null;
+        }
+        catch (JsonException) { return null; }
+    }
+
+    /// <summary>Checks stored scores and roles without interpreting cosine as confidence.</summary>
+    private static bool HasDecisionRoles(GroupEvidence proof, Guid winner, double? similarity, GroupingKind kind, PersonGroupingPolicy policy)
+    {
+        if (proof.Format != 1 || proof.References.Length is < 1 or > 4 || proof.AnchorScore is not double score ||
+            !double.IsFinite(score) || score < policy.AdmissionThreshold) return false;
+        foreach (var r in proof.References)
+            if (r.Rank is not (1 or 2) || (r.Rank == 1) != (r.Person == winner) ||
+                r.HumanAnchor is null || r.Cosine is not double cosine || !double.IsFinite(cosine) || cosine is < -1 or > 1 ||
+                r.Occurrence.FaceOccurrenceId == proof.Target.FaceOccurrenceId || r.HumanAnchor == true && !r.Anchor ||
+                r.SelectedAnchor == true && !r.Anchor || r.Best != true && r.SelectedAnchor != true)
+                return false;
+        var groups = proof.References.GroupBy(r => r.Person).OrderBy(g => g.First().Rank).ToArray();
+        if (groups.Length != (proof.Margin.HasValue ? 2 : 1) || groups[0].Key != winner ||
+            groups.Any(g => g.Count(r => r.Best == true) != 1 || g.Count(r => r.SelectedAnchor == true) != 1 ||
+                g.Single(r => r.Best == true).Cosine < g.Single(r => r.SelectedAnchor == true).Cosine)) return false;
+        double best = groups[0].Single(r => r.Best == true).Cosine!.Value;
+        if (best != similarity || score != groups[0].Single(r => r.SelectedAnchor == true).Cosine ||
+            (kind == GroupingKind.Solid) != (score >= policy.ReliableReferenceThreshold)) return false;
+        return proof.Margin is null || proof.Margin > 0 && proof.Margin >= policy.MinimumCandidateMargin &&
+            proof.Margin == best - groups[1].Single(r => r.Best == true).Cosine;
+    }
+
+    /// <summary>Shares the persisted decision contract between SQLite projections and the snapshot reader.</summary>
+    private bool ValidDecision(string json, string settings, byte[] person, byte[] provider, byte[] face,
+        byte[] version, long kind, double? similarity, string identity)
+    {
+        if (ReadProof(json) is not { Invalidated: not true } proof || proof.Catalog != CatalogId ||
+            proof.Provider != Id(provider) || proof.Target.FaceOccurrenceId != Id(face) ||
+            proof.Target.ProcessingVersionId != Id(version)) return false;
+        try
+        {
+            using var document = JsonDocument.Parse(settings);
+            var root = document.RootElement;
+            if (!root.TryGetProperty("Version", out var value) || !value.TryGetInt32(out int algorithm)) return false;
+            if (algorithm == 2) return proof.Format == null;
+            if (algorithm != 3 || proof.Format != 1 || !root.TryGetProperty("Policy", out var parameters) ||
+                parameters.Deserialize<PersonGroupingPolicy>() is not { } policy || policy.ProviderIdentity != identity) return false;
+            policy.Validate();
+            return settings == SerializeGroupingPolicy(policy) && (kind == 0 ? proof.References.Length == 0 :
+                HasDecisionRoles(proof, Id(person), similarity, (GroupingKind)kind, policy));
+        }
+        catch (Exception ex) when (ex is JsonException or ArgumentException or InvalidOperationException) { return false; }
+    }
+
     /// <summary>Evaluates positive and competing proof dependencies once per campaign, conservatively rejecting long paths and cycles.</summary>
     private sealed class GroupingValidity(FaceSimilaritySnapshot snapshot, Dictionary<Guid, GroupOwner> owners, Dictionary<string, int> scoringPolicies)
     {
         private readonly Dictionary<Guid, bool> results = [];
-
-        /// <summary>Requires the winning and competing roles recorded by the multi-anchor strategy.</summary>
-        private static bool HasDecisionRoles(GroupEvidence proof, Guid winner)
-        {
-            if (proof.AnchorScore is null || proof.References.Length > 4) return false;
-            foreach (var r in proof.References)
-                if (r.Rank is not (1 or 2) || (r.Rank == 1) != (r.Person == winner) ||
-                    r.HumanAnchor is null || r.Cosine is null or < -1 or > 1 ||
-                    r.SelectedAnchor == true && !r.Anchor || r.Best != true && r.SelectedAnchor != true)
-                    return false;
-            var groups = proof.References.GroupBy(r => r.Person).ToArray();
-            return groups.Length == (proof.Margin.HasValue ? 2 : 1) &&
-                proof.References.Any(r => r.Person == winner && r.SelectedAnchor == true && r.Cosine == proof.AnchorScore) &&
-                groups.All(g => g.Count(r => r.Best == true) == 1 && g.Count(r => r.SelectedAnchor == true) == 1);
-        }
 
         /// <summary>Visits each reachable association once and rejects cycles without recursive stack growth.</summary>
         public bool IsCurrent(Guid face)
@@ -336,8 +381,7 @@ public sealed partial class CatalogStore
                 evidence.References.Length == 0)
                 return null;
 
-            if (evidence.Format != (version == 3 ? 1 : (int?)null) ||
-                version == 3 && !HasDecisionRoles(evidence, owner.Person))
+            if (owner.Person != owner.OriginalPerson || evidence.Format != (version == 3 ? 1 : (int?)null))
                 return null;
             // Both the winning evidence and the competing evidence used for the margin must remain valid.
             foreach (var reference in evidence.References)

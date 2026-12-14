@@ -122,6 +122,7 @@ internal static class PersonGroupingTests
         }
         CheckReview(work, assert);
         CheckReviewGraph(work, assert);
+        CheckBrokenProofs(work, assert);
         CheckReviewMerge(work, assert);
         var (conflicts, samplesWithVeto) = Seed(work, "conflict-lane", [Angle(0), Angle(0), Angle(.1), Angle(-.5)]);
         Guid left = conflicts.CreatePersonWithFaces(null, [samplesWithVeto[0], samplesWithVeto[1]]);
@@ -564,6 +565,31 @@ internal static class PersonGroupingTests
         var policy = new PersonGroupingPolicy(provider.Identity);
         assert(store.ReevaluatePeople(policy).Promoted == 1 && Face(1).AssociationId == link &&
             store.GroupPeople(policy).SolidReferences == 1, "A fresh provider can reestablish support without transferring a face.");
+    }
+
+    /// <summary>Ensures malformed decisions are excluded both from the gallery and future comparisons.</summary>
+    private static void CheckBrokenProofs(string folder, Action<bool, string> assert)
+    {
+        var (store, ids) = Seed(folder, "broken-roles", [Angle(0), Angle(2), Angle(.1)]);
+        store.CreatePersonWithFaces(null, [ids[0]]);
+        store.CreatePersonWithFaces(null, [ids[1]]);
+        store.GroupPeople(Policy);
+        using var db = Connect(store.Path);
+        Execute(db, "CREATE TEMP TABLE saved AS SELECT Evidence,Policy FROM AutomaticAssociationDecision");
+        foreach (string mutation in (string[])[
+            "'$.References[0].Rank',2", "'$.References[0].Cosine',0.15", "'$.Margin',0.03",
+            "'$.References[0].Best',json('false')", "'$.References[0].SelectedAnchor',json('false')",
+            "'$.References[0].HumanAnchor',NULL", "'$.AnchorScore',1e999", "'$.Format',7",
+            "'$.Target.ContentVersion',-1", "'$.Provider',json_extract(Evidence,'$.Catalog')"])
+        {
+            Execute(db, $"UPDATE AutomaticAssociationDecision SET Evidence=json_set((SELECT Evidence FROM saved),{mutation})");
+            assert(store.GroupPeople(Policy) is { Review: 1, SolidReferences: 0 } &&
+                store.ListOccurrences(new()).Single(f => f.FaceOccurrenceId == ids[2]).AutomaticStatus == AutomaticFaceStatus.NeedsReview,
+                $"Invalid decision rejected in both paths: {mutation}");
+        }
+        Execute(db, "UPDATE AutomaticAssociationDecision SET Evidence=(SELECT Evidence FROM saved),Policy=json_set(Policy,'$.Version',42)");
+        assert(store.GroupPeople(Policy).Review == 1 && store.ListPeople().Sum(p => p.AssociationsToReview) == 1,
+            "An unknown algorithm never supplies a reference.");
     }
 
     /// <summary>Checks mixed proof chains, independent ranking and a direct replacement.</summary>
