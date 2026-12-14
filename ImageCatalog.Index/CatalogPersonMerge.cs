@@ -149,7 +149,23 @@ public sealed partial class CatalogStore
         RequirePerson(db, tx, target);
         var before = JsonSerializer.Deserialize<RelationshipSnapshot>(json) ?? throw new InvalidDataException("Journal de fusion invalide.");
         if (before.Grouping is { Version: not 1 }) throw new InvalidDataException("Version de journal de regroupement inconnue.");
-        if (!expected.AsSpan().SequenceEqual(Fingerprint(CaptureRelationship(db, tx, source, target, before.Grouping is not null))))
+        var current = CaptureRelationship(db, tx, source, target, before.Grouping is not null);
+        // Merge does not edit technical proofs. Normalize only the proof rows for the
+        // fingerprint, keeping all relationship, veto and applicability observations.
+        HashSet<Guid> refreshed = [];
+        if (before.Grouping is { } original && current.Grouping is { } active &&
+            active.AutomaticProofs.Length == original.AutomaticProofs.Length)
+        {
+            foreach (var (oldRow, newRow) in original.AutomaticProofs.Zip(active.AutomaticProofs))
+            {
+                if (!oldRow[0].Blob!.AsSpan().SequenceEqual(newRow[0].Blob) ||
+                    !oldRow[2].Blob!.AsSpan().SequenceEqual(newRow[2].Blob)) throw StaleObservation();
+                if (oldRow[9].Text != newRow[9].Text || oldRow[10].Integer != newRow[10].Integer)
+                    refreshed.Add(Id(newRow[2].Blob!));
+            }
+            current = current with { Grouping = active with { AutomaticProofs = original.AutomaticProofs } };
+        }
+        if (!expected.AsSpan().SequenceEqual(Fingerprint(current)))
             throw new InvalidOperationException("La fusion a été suivie de modifications. Corrigez les associations par scission ou réaffectation.");
         var from = Bytes(source);
         var to = Bytes(target);
@@ -160,6 +176,12 @@ public sealed partial class CatalogStore
         RestoreRows(db, tx, "PersonAssociation", before.Associations, token);
         RestoreRows(db, tx, "PersonName", before.Names, token);
         RestoreRows(db, tx, "PersonMerge", before.Redirects, token);
+        if (refreshed.Count > 0)
+        {
+            // Keep the latest scores, but never trust evidence evaluated under the merged ownership.
+            RetireReviewDependencies(db, tx, refreshed, token);
+            RetireDeletedReferences(db, tx, [], refreshed, token);
+        }
         foreach (var person in before.People)
             Execute(db, tx, """
                 UPDATE Person SET BirthDate=$1,RepresentativeFaceOccurrenceId=$2,Notes=$3,CreatedUtc=$4,ModifiedUtc=$5 WHERE PersonId=$0

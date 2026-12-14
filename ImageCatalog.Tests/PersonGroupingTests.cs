@@ -122,6 +122,7 @@ internal static class PersonGroupingTests
         }
         CheckReview(work, assert);
         CheckReviewGraph(work, assert);
+        CheckReviewMerge(work, assert);
         var (pairs, samples) = Seed(work, "reciprocal", [Angle(0), Angle(.2), Angle(1.3)]);
         foreach (var sample in samples) pairs.CreatePersonWithFaces(null, [sample]);
         long pairWrites = pairs.WriteCount;
@@ -506,6 +507,34 @@ internal static class PersonGroupingTests
                 store.ListOccurrences(new()).All(f => f.PersonId == owner && (f.IsHumanConfirmed || f.AnchorSimilarity > .99)) &&
                 store.GroupPeople(Policy).Transactions == 0, "Both human appearances independently support a solid link.");
         }
+    }
+
+    /// <summary>Revalidates moved roots and new provider observations while preserving undo.</summary>
+    private static void CheckReviewMerge(string folder, Action<bool, string> assert)
+    {
+        var (store, ids) = Seed(folder, "review-merge", [Angle(0), Angle(.2), Angle(.1)]);
+        CatalogOccurrenceSummary Face(int index) => store.ListOccurrences(new()).Single(f => f.FaceOccurrenceId == ids[index]);
+        store.GroupPeople(Policy, new HashSet<Guid> { Face(0).PhotographId, Face(1).PhotographId }, null);
+        var source = Face(0).PersonId!.Value;
+        var link = Face(1).AssociationId;
+        var target = store.CreatePersonWithFaces(null, [ids[2]]);
+        var operation = store.MergePeople(store.PreviewPersonMerge(source, target), new(), default);
+        assert(store.ReevaluatePeople(Policy).Promoted == 2 && Face(1).AssociationId == link &&
+            Face(0).AutomaticStatus == AutomaticFaceStatus.Solid && !Face(0).IsHumanConfirmed,
+            "Transferred founder and comparison require fresh independent support after merge.");
+        store.UndoPersonMerge(operation);
+        assert(Face(0).PersonId == source && Face(1).AssociationId == link && Face(2).IsHumanConfirmed &&
+            Face(1).AutomaticStatus == AutomaticFaceStatus.NeedsReview,
+            "Technical refresh allows relational undo but cannot restore stale validity.");
+        store.ConfirmAutomaticFaces([Face(0)]);
+        var provider = new ProviderDescriptor("new", "1", "fixture", new string('d', 64), 100, 1, 16);
+        Guid key = store.RegisterRecognitionProvider(provider).RecognitionProviderId;
+        for (int i = 0; i < ids.Length; i++)
+            store.PublishRecognitionPhoto(store.ReadRecognitionPhoto(key, Face(i).PhotographId),
+                [new(ids[i], Angle(i == 2 ? 2 : 0))]);
+        var policy = new PersonGroupingPolicy(provider.Identity);
+        assert(store.ReevaluatePeople(policy).Promoted == 1 && Face(1).AssociationId == link &&
+            store.GroupPeople(policy).SolidReferences == 1, "A fresh provider can reestablish support without transferring a face.");
     }
 
     /// <summary>Checks mixed proof chains, independent ranking and a direct replacement.</summary>

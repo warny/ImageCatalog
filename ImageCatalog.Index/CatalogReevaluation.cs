@@ -78,8 +78,9 @@ public sealed partial class CatalogStore
         HashSet<Guid> retired = [];
         var counts = state.Owners.Values.GroupBy(o => o.Person).ToDictionary(g => g.Key, g => g.Count());
         var targets = snapshot.Occurrences.Where(f => (photographs is null || photographs.Contains(f.PhotographId)) &&
-            state.Owners.TryGetValue(f.FaceOccurrenceId, out var o) && !o.Human && o.Kind is GroupingKind.Fragile or GroupingKind.Solid &&
-            o.Person == o.OriginalPerson && o.Evidence?.Provider == snapshot.ProviderId)
+            state.Owners.TryGetValue(f.FaceOccurrenceId, out var o) && !o.Human && o.Evidence is not null &&
+            (o.Kind is GroupingKind.Fragile or GroupingKind.Solid ||
+                o.Kind == GroupingKind.Founder && o.Person != o.OriginalPerson))
             .OrderBy(f => f.PhotographId).ThenBy(f => f.FaceOccurrenceId).ToArray();
         List<PersonProposal> suggestions = [];
         long epoch = state.Epoch, comparisons = 0;
@@ -104,7 +105,8 @@ public sealed partial class CatalogStore
                         owner.Evidence!.References.Any(r => !state.Owners.TryGetValue(r.Occurrence.FaceOccurrenceId, out var parent) || !parent.Human);
                     if (direct || retired.Contains(id) || owner.Kind == GroupingKind.Fragile || !validity.IsCurrent(id))
                         plans.Add(candidate with { Review = true, Evidence = candidate.Evidence with
-                            { PreviousKind = owner.Kind, PreviousAnchorScore = owner.Evidence!.AnchorScore } });
+                            { PreviousKind = owner.Kind, PreviousAnchorScore = owner.Evidence!.AnchorScore,
+                              Reason = owner.Evidence.Reason } });
                     continue;
                 }
                 if (candidate.Person is Guid other && other != owner.Person)
@@ -163,14 +165,14 @@ public sealed partial class CatalogStore
         var target = plan.Evidence.Target;
         bool invalidate = plan.Evidence.Invalidated == true;
         string assignment = invalidate ? "Evidence=json_set(Evidence,'$.Invalidated',json('true'))" :
-            "Policy=$policy,Evidence=$evidence,Kind=1,Similarity=$score,ProcessingVersionId=$version,EvaluatedUtc=$now";
+            "RecognitionProviderId=$provider,OriginalPersonId=$person,Policy=$policy,Evidence=$evidence,Kind=1,Similarity=$score,ProcessingVersionId=$version,EvaluatedUtc=$now";
         Execute(db, tx, $"""
             UPDATE AutomaticAssociationDecision SET {assignment}
-            WHERE OccurrenceId=$face AND OriginalPersonId=$person AND Kind IN (1,2)
+            WHERE OccurrenceId=$face AND Kind IN (0,1,2)
               AND PersonAssociationId IN (SELECT PersonAssociationId FROM PersonAssociation
                 WHERE FaceOccurrenceId=$face AND PersonId=$person AND ConfirmedUtc IS NULL)
             """, ("$face", Bytes(target.FaceOccurrenceId)), ("$person", Bytes(plan.Person!.Value)),
-            ("$policy", policy), ("$score", plan.Score), ("$version", Bytes(target.ProcessingVersionId)),
+            ("$provider", Bytes(plan.Evidence.Provider)), ("$policy", policy), ("$score", plan.Score), ("$version", Bytes(target.ProcessingVersionId)),
             ("$now", Now()), ("$evidence", evidence));
         if (Long(db, tx, "SELECT changes()") != 1) throw new InvalidOperationException("Association modifiée pendant le réexamen.");
         return true;
