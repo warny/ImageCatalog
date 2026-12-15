@@ -257,7 +257,7 @@ public sealed partial class XmpFaceCache(bool appendExtension = false)
             int previousOrientation = (int?)previous?.Attribute("orientation") ?? orientation;
             var keptIds = entries.Select(Id).ToHashSet(StringComparer.Ordinal);
             foreach (var item in bag.Elements(Rdf + "li").ToArray())
-                if (OccurrenceId(item) is { } id && !keptIds.Contains(id) && IsReplaceable(item, resources, id) &&
+                if (OccurrenceId(item) is { } id && !keptIds.Contains(id) && IsReplaceable(item) &&
                     oldEntries.TryGetValue(id, out var old) && Matches(Region(ReadFace(old), previousOrientation, id), item))
                     item.Remove();
             foreach (var (face, entry) in photo.Faces.Zip(entries))
@@ -274,18 +274,10 @@ public sealed partial class XmpFaceCache(bool appendExtension = false)
         else property.Value = next.ToString(SaveOptions.DisableFormatting);
     }
 
-    /// <summary>Protects added annotations unless the publication explicitly owns the unchanged name.</summary>
-    private static bool IsReplaceable(XElement item, IReadOnlyList<XElement> resources, string id)
+    /// <summary>Detection alone never authorizes removing a name, even when a ledger is present.</summary>
+    private static bool IsReplaceable(XElement item)
     {
         var node = Resource(item);
-        if (node.Attribute(Mwg + "Name") != null || node.Elements(Mwg + "Name").Any())
-        {
-            if (Previous(resources)?.Regions.GetValueOrDefault(id) is not { } expected ||
-                Literal(node, Mwg + "Name") != expected) return false;
-            node = new XElement(node);
-            node.Attribute(Mwg + "Name")?.Remove();
-            node.Elements(Mwg + "Name").Remove();
-        }
         if (!HasOnly(node, Mwg + "Type", Mwg + "Area", Mwg + "Extensions") ||
             !EquivalentValue(node, new XElement(Mwg + "Type", "Face")) ||
             node.Element(Mwg + "Area") is not { } area || node.Element(Mwg + "Extensions") is not { } extensions)
@@ -366,9 +358,13 @@ public sealed partial class XmpFaceCache(bool appendExtension = false)
 
     /// <summary>Builds reference dimensions in the stored, unrotated coordinate system.</summary>
     private static XElement StoredDimensions(PhotoFaceDetection photo, int orientation) =>
+        StoredDimensions(photo.Width, photo.Height, orientation);
+
+    /// <summary>Builds the MWG dimensions for current or archived oriented image sizes.</summary>
+    private static XElement StoredDimensions(uint width, uint height, int orientation) =>
         new(Mwg + "AppliedToDimensions", new XAttribute(Rdf + "parseType", "Resource"),
-            new XElement(Dimensions + "w", orientation >= 5 ? photo.Height : photo.Width),
-            new XElement(Dimensions + "h", orientation >= 5 ? photo.Width : photo.Height),
+            new XElement(Dimensions + "w", orientation >= 5 ? height : width),
+            new XElement(Dimensions + "h", orientation >= 5 ? width : height),
             new XElement(Dimensions + "unit", "pixel"));
 
     /// <summary>Accepts a single MWG bag and compatible pixel reference dimensions.</summary>

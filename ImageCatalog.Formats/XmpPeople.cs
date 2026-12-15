@@ -16,6 +16,8 @@ public sealed class XmpNameChanges
 {
     public int Added, Removed, Replaced;
     public bool Exists;
+    public long HashBytes;
+    public double HashMilliseconds;
     public List<XmpNameConflict> Conflicts { get; } = [];
 }
 
@@ -25,7 +27,51 @@ public sealed partial class XmpFaceCache
     private static readonly XName Ledger = XNamespace.Get("https://warny.github.io/ImageCatalog/ns/people/1.0/") + "Publication";
 
     /// <summary>Records only values added by this catalog, never borrowed external annotations.</summary>
-    private sealed record Publication(string Owner, string[] Names, Dictionary<string, string> Regions, XmpIdentity[]? Links);
+    private sealed record Publication(string Owner, string[] Names, Dictionary<string, string> Regions, XmpIdentity[]? Links,
+        Dictionary<string, string>? Geometry = null);
+
+    private static readonly JsonSerializerOptions Strict = new()
+    {
+        AllowDuplicateProperties = false,
+        UnmappedMemberHandling = System.Text.Json.Serialization.JsonUnmappedMemberHandling.Disallow,
+        RespectRequiredConstructorParameters = true,
+        MaxDepth = 5
+    };
+
+    /// <summary>Accepts the same persistent identifier alphabet as FaceOccurrence.</summary>
+    private static bool ValidId(string id) => id is { Length: > 0 and <= 128 } &&
+        id.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '+' or '.' or '_');
+
+    /// <summary>Checks canonical SHA-256 text without treating it as authentication.</summary>
+    private static bool Digest(string value) => value is { Length: 64 } && value.All(char.IsAsciiHexDigitUpper);
+
+    /// <summary>Checks optional internal links against all explicitly managed values.</summary>
+    private static bool ValidLinks(Publication data)
+    {
+        if (data.Links is not { } links) return true;
+        HashSet<Guid> associations = [];
+        HashSet<string> faces = [], names = [];
+        Dictionary<Guid, string> persons = [];
+        foreach (var link in links)
+        {
+            if (link == null || string.IsNullOrWhiteSpace(link.Name) || link.Person == Guid.Empty ||
+                link.Association == Guid.Empty || !associations.Add(link.Association) ||
+                persons.TryGetValue(link.Person, out var other) && other != link.Name) return false;
+            persons[link.Person] = link.Name;
+            names.Add(link.Name);
+            if (link.Occurrence is { } id)
+            {
+                if (!ValidId(id) || !faces.Add(id)) return false;
+                if (data.Regions.TryGetValue(id, out var managed))
+                {
+                    if (managed != link.Name) return false;
+                    continue;
+                }
+            }
+            if (!data.Names.Contains(link.Name)) return false;
+        }
+        return data.Names.All(names.Contains) && data.Regions.Keys.All(faces.Contains);
+    }
 
     /// <summary>Uses explicit RDF prefixes for tools that do not recognize default namespaces on structures.</summary>
     private static void PrefixProperties(IReadOnlyList<XElement> resources)
@@ -60,11 +106,30 @@ public sealed partial class XmpFaceCache
     /// <summary>Rejects incomplete or unrecognized ownership records before any change.</summary>
     private static Publication? Previous(IReadOnlyList<XElement> resources)
     {
+        if (resources.SelectMany(r => r.Elements().Select(e => e.Name).Concat(r.Attributes().Select(a => a.Name)))
+            .Any(name => name.LocalName == "Publication" && name != Ledger &&
+                name.NamespaceName.StartsWith("https://warny.github.io/ImageCatalog/ns/people/", StringComparison.Ordinal)))
+            throw new InvalidDataException("Provenance XMP de version inconnue.");
         if (GetProperty(resources, Ledger) is not { } entry) return null;
-        var data = JsonSerializer.Deserialize<Publication>(Literal(entry.Parent!, Ledger)!);
-        if (data is not { Names: not null, Regions: not null, Owner.Length: 64 } ||
+        Publication? data;
+        try
+        {
+            string json = Literal(entry.Parent!, Ledger)!;
+            data = JsonSerializer.Deserialize<Publication>(json, Strict);
+            if (data?.Geometry == null)
+            {
+                using var document = JsonDocument.Parse(json);
+                if (document.RootElement.ValueKind == JsonValueKind.Object && document.RootElement.TryGetProperty("Geometry", out _))
+                    throw new JsonException();
+            }
+        }
+        catch (JsonException ex) { throw new InvalidDataException("Provenance XMP ambiguë ou incompatible.", ex); }
+        if (data is not { Names: not null, Regions: not null } || !Digest(data.Owner) ||
+            data.Names.Length + data.Regions.Count == 0 || data.Regions.Count > MaximumFaces ||
             data.Names.Any(string.IsNullOrWhiteSpace) || data.Names.Distinct().Count() != data.Names.Length ||
-            data.Regions.Values.Any(string.IsNullOrWhiteSpace))
+            data.Regions.Any(pair => !ValidId(pair.Key) || string.IsNullOrWhiteSpace(pair.Value)) ||
+            data.Geometry is { } geometry && (geometry.Count != data.Regions.Count ||
+                geometry.Any(pair => !data.Regions.ContainsKey(pair.Key) || !Digest(pair.Value))) || !ValidLinks(data))
             throw new InvalidDataException("Provenance XMP invalide.");
         return data;
     }
@@ -108,11 +173,16 @@ public sealed partial class XmpFaceCache
             if (ResolveForWrite(image) != path || File.Exists(path)) throw new IOException("Compagnon apparu.");
             return new(false, null);
         }
-        if (contentHash is { Length: > 0 })
+        /// <summary>Reads the source once, only when publication is necessary, after preparation.</summary>
+        async Task VerifyContent()
         {
+            long start = System.Diagnostics.Stopwatch.GetTimestamp();
             using var original = File.OpenRead(image);
             Interlocked.Increment(ref originalOpensForSave);
-            if (Convert.ToHexString(await SHA256.HashDataAsync(original, token)) != contentHash)
+            var hash = await SHA256.HashDataAsync(original, token);
+            changes.HashBytes = original.Position;
+            changes.HashMilliseconds = System.Diagnostics.Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+            if (Convert.ToHexString(hash) != contentHash)
                 throw new IOException("Empreinte de la source modifiée.");
         }
         ExifData? exif = null;
@@ -174,7 +244,49 @@ public sealed partial class XmpFaceCache
             if (SourceStamp.Read(image) != stamp || ResolveForWrite(image) != path || File.Exists(path) != exists)
                 throw new IOException("Source ou compagnon modifié.");
             token.ThrowIfCancellationRequested();
-        }, token, simulate);
+        }, token, simulate, contentHash is { Length: > 0 } ? VerifyContent : null);
+    }
+
+    /// <summary>Fingerprints normalized MWG coordinates and pixel dimensions independently of RDF layout.</summary>
+    private static string GeometryKey(XElement regions, XElement item)
+    {
+        var dimensions = Resource(Resource(regions).Elements(Mwg + "AppliedToDimensions").Single());
+        var node = Resource(item);
+        var area = Resource(node.Elements(Mwg + "Area").Single());
+        if (Literal(node, Mwg + "Type") != "Face" || Literal(area, Area + "unit") != "normalized" ||
+            Literal(dimensions, Dimensions + "unit") != "pixel") throw new InvalidDataException("Type ou unité MWG modifié.");
+        string[] fields = ["w", "h", "x", "y", "w", "h"];
+        var numbers = fields.Select((key, i) => System.Xml.XmlConvert.ToDouble(
+            (i < 2 ? Literal(dimensions, Dimensions + key) : Literal(area, Area + key)) ?? "")).ToArray();
+        if (!numbers.All(double.IsFinite)) throw new InvalidDataException("Coordonnées MWG invalides.");
+        return Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(numbers)));
+    }
+
+    /// <summary>Requires the previous detection or a published geometry digest after cache rotation.</summary>
+    private static bool CheckGeometry(XElement? cache, XElement regions, XElement item, Publication old, string id)
+    {
+        try
+        {
+            if (cache == null || (string?)cache.Attribute("version") != "1" || (string?)cache.Attribute("status") != "success" ||
+                (int?)cache.Attribute("orientation") is not int orientation || orientation is < 1 or > 8 ||
+                (int?)cache.Attribute("count") != cache.Elements().Count() || cache.Elements().Count() > MaximumFaces ||
+                (uint?)cache.Attribute("width") is not > 0 || (uint?)cache.Attribute("height") is not > 0)
+                throw new InvalidDataException("Cache de référence absent ou invalide.");
+            if (string.IsNullOrWhiteSpace((string?)cache.Attribute("detector")) ||
+                (long?)cache.Attribute("length") is not >= 0 || (long?)cache.Attribute("modifiedUtcTicks") is not >= 0 ||
+                cache.Elements().Select(Id).Distinct().Count() != cache.Elements().Count())
+                throw new InvalidDataException("Cache de référence ambigu.");
+            var face = cache.Elements().SingleOrDefault(e => Id(e) == id);
+            if (old.Geometry?.GetValueOrDefault(id) is { } hash && GeometryKey(regions, item) != hash)
+                throw new InvalidDataException("Géométrie MWG modifiée.");
+            if (face == null && old.Geometry != null) return true;
+            _ = RegionBag(regions, StoredDimensions((uint)cache.Attribute("width")!, (uint)cache.Attribute("height")!, orientation));
+            if (face == null || !Matches(Region(ReadFace(face), orientation, id), item))
+                throw new InvalidDataException("Région MWG déplacée ou référence perdue.");
+            return false;
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or FormatException or ArgumentException or OverflowException)
+        { throw new InvalidDataException("Géométrie MWG ambiguë.", ex); }
     }
 
     /// <summary>Reconciles owned literals and leaves external values (even equal ones) unclaimed.</summary>
@@ -225,7 +337,16 @@ public sealed partial class XmpFaceCache
         Dictionary<string, string> owned = [];
         var regions = GetProperty(resources, Mwg + "Regions");
         var items = regions == null ? [] : Resource(regions).Elements(Mwg + "RegionList").Elements(Rdf + "Bag").Elements(Rdf + "li").ToArray();
-        var index = items.Where(i => OccurrenceId(i) != null).ToDictionary(i => OccurrenceId(i)!);
+        Dictionary<string, XElement> index = [];
+        foreach (var region in items)
+            if (OccurrenceId(region) is { } occurrence && !index.TryAdd(occurrence, region))
+                throw new InvalidDataException("Identifiant de région dupliqué.");
+        if (regions != null && old?.Regions.Count > 0 &&
+            (Resource(regions).Elements(Mwg + "RegionList").ToArray() is not [var list] ||
+             list.Elements().ToArray() is not [var container] || container.Name != Rdf + "Bag"))
+            throw new InvalidDataException("Liste de régions ambiguë.");
+        XElement? reference = null;
+        Dictionary<string, string> geometry = [];
         foreach (string id in requested.Keys.Union(old?.Regions.Keys.AsEnumerable() ?? []).Order(StringComparer.Ordinal))
         {
             var previous = old?.Regions.GetValueOrDefault(id);
@@ -244,19 +365,26 @@ public sealed partial class XmpFaceCache
                     changes.Conflicts.Add(new(image, id, next, previous, actual));
                 continue;
             }
-            if (next != null) owned.Add(id, next);
+            bool obsolete = previous != null && CheckGeometry(reference ??= ReadPayload(GetProperty(resources, Ic + "Detection")),
+                regions!, item, old!, id);
+            if (next != null)
+            {
+                owned.Add(id, next);
+                geometry.Add(id, GeometryKey(regions!, item));
+            }
             if (next == actual) continue;
             if (actual == null) changes.Added++;
             else if (next == null) changes.Removed++;
             else changes.Replaced++;
             if (node.Attribute(key) != null) node.SetAttributeValue(key, next);
             else node.SetElementValue(key, next);
+            if (obsolete && next == null && IsReplaceable(item)) item.Remove();
         }
         if (changes.Conflicts.Count != 0) throw new InvalidDataException("Annotation externe modifiée.");
         var entry = GetProperty(resources, Ledger);
         if (managed.Count == 0 && owned.Count == 0) { entry?.Remove(); return; }
         var json = JsonSerializer.Serialize(new Publication(owner, managed.Order(StringComparer.Ordinal).ToArray(), owned,
-            identifiers ? names.Where(n => managed.Contains(n.Name) || n.Occurrence != null && owned.ContainsKey(n.Occurrence)).ToArray() : null));
+            identifiers ? names.Where(n => managed.Contains(n.Name) || n.Occurrence != null && owned.ContainsKey(n.Occurrence)).ToArray() : null, geometry));
         if (entry == null) target.Add(new XElement(Ledger, json));
         else if (entry.Value != json) entry.Value = json;
     }

@@ -61,7 +61,11 @@ internal static class FaceCacheTests
             if (orientation != 1)
             {
                 await cache.SaveAsync(PhotoFaceDetection.FromInference(photo, detection.Stamp, detection.Width, detection.Height, "test-model", [face]), default);
-                assert(!XDocument.Load(sidecar).Descendants(mwg + "Name").Any(), "New inference removes obsolete managed regions");
+                assert(XDocument.Load(sidecar).Descendants(mwg + "Name").Single().Value == "Ada" &&
+                    (await cache.ReadAsync(photo, "test-model", default))?.Occurrences.Single().Id != link.Occurrence,
+                    "Detection preserves managed names without transferring them to the new occurrence");
+                await cache.SyncNamesAsync(catalog, photo, detection.Stamp, orientation, null, [], false, false, new(), () => { }, default);
+                assert(!XDocument.Load(sidecar).Descendants(mwg + "Name").Any(), "Owner reconciliation removes obsolete managed regions");
                 continue;
             }
             await cache.SyncNamesAsync(catalog, photo, detection.Stamp, orientation, detection, [], false, false, new(), () => { }, default);
