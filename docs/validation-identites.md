@@ -479,3 +479,7 @@ de rapprochements indique si des personnes sont encore indisponibles, si la
 comparaison est désormais possible et si une proposition concerne la personne.
 Le dernier indicateur peut recouper les deux premiers. Une confirmation humaine
 du fondateur résout le signalement courant. Aucun classement inconnu implicite.
+
+## Publication des noms
+
+Une confirmation applicable sans contradiction peut être publiée par la [commande XMP](synchronisation-identites-xmp.md). Une personne inconnue, une candidature, un lien fragile ou à réexaminer ne le peuvent pas. Le choix des associations automatiques solides est explicite. Après reclassement, correction, fusion, annulation ou suppression, rejouer la commande sur toutes les photos concernées. Les sauvegardes antérieures peuvent encore contenir les anciens noms.

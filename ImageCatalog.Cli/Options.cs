@@ -214,3 +214,19 @@ internal sealed class GroupingOptions
     public string? GroupAction { get; set; }
     [Option("group-people", Required = true)] public string Policy { get; set; } = "";
 }
+
+/// <summary>Strict standalone grammar prevents invoking inference or unrelated writes during export.</summary>
+internal sealed class PeopleSyncOptions
+{
+    [Option("sync-people-xmp", Required = true)] public bool Sync { get; set; }
+    [Option("catalog", Required = true)] public string Catalog { get; set; } = "";
+    [Option('d', "directory")] public string? Directory { get; set; }
+    [Option("recursive")] public bool Recursive { get; set; }
+    [Option("all-catalog")] public bool All { get; set; }
+    [Option("dry-run")] public bool Simulation { get; set; }
+    [Option("exclude-human")] public bool ExcludeHuman { get; set; }
+    [Option("include-solid", HelpText = "Grouping policy JSON file.")] public string? Policy { get; set; }
+    [Option("include-ids")] public bool Identifiers { get; set; }
+    [Option("sidecar-naming", Default = "stem")] public string Naming { get; set; } = "stem";
+    [Option("private-conflicts")] public bool Private { get; set; }
+}

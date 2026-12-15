@@ -330,7 +330,11 @@ public sealed record CachedPhoto(SourceStamp Stamp, PhotoText Initial, PhotoText
 public sealed record SidecarCheckpoint(string Path, string RevisionHash, string ContentHash);
 
 /// <summary>Reports whether the sidecar changed and identifies the verified bytes.</summary>
-public sealed record SidecarWriteResult(bool Changed, string? ContentHash);
+public sealed record SidecarWriteResult(bool Changed, string? ContentHash)
+{
+    public string? PublishedPath { get; init; }
+    public long PublishedBytes { get; init; }
+}
 
 /// <summary>Distinguishes resumable work from a successful run awaiting cleanup.</summary>
 public enum RunLifecycle { Incomplete = 0, Interrupted = 1, Finalized = 2, Superseded = 3 }

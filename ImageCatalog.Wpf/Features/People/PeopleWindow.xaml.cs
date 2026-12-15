@@ -667,6 +667,7 @@ public partial class PeopleWindow : Window
         ])]));
         Actions.Tabs.Add(new("Traitements", [new("Catalogue", [
             Treatment("catalog.index-people", "Détecter et indexer les visages", "Actualise les détections et les portraits du périmètre.", RibbonIcon.Index, CatalogTreatment.Detect),
+            Treatment("people.sync-xmp", "Synchroniser les personnes dans les XMP", "Applique les options XMP du périmètre sélectionné.", RibbonIcon.Refresh, CatalogTreatment.SyncPeople),
             Treatment("people.embeddings", "Calculer les embeddings", "Calcule les représentations manquantes ou obsolètes avec SFace.", RibbonIcon.Portrait, CatalogTreatment.Represent),
             Treatment("people.group", "Regrouper les personnes", "Utilise les représentations enregistrées et la politique des paramètres.", RibbonIcon.Merge, CatalogTreatment.Group),
             Treatment("people.review-links", "Réexaminer les liens", "Réévalue les liens automatiques sans transfert.", RibbonIcon.Check, CatalogTreatment.Review),
@@ -726,9 +727,22 @@ public partial class PeopleWindow : Window
     /// <summary>Runs a treatment against the selection captured by the shared catalog workspace.</summary>
     private async Task RunTreatmentAsync(CatalogTreatment treatment)
     {
+        HashSet<Guid>? selected = null;
+        if (treatment == CatalogTreatment.SyncPeople && ExportSelection.IsChecked == true)
+        {
+            selected = !reads.SelectionIsCurrent ? [] : VisibleTab switch
+            {
+                WorkspaceTab.Faces => Faces.SelectedFaces.Select(f => f.Summary.PhotographId).ToHashSet(),
+                WorkspaceTab.Photos when selectedPhoto != null => [selectedPhoto.Location.PhotographId],
+                WorkspaceTab.Viewer when photo.HasValue => [photo.Value],
+                _ => []
+            };
+        }
         var previous = catalog.LastAnalysis;
         await catalog.RunRecognitionAsync(workspace.Store, treatment,
-            (RecognitionScope)ScopePicker.SelectedIndex, PickProvider);
+            (RecognitionScope)ScopePicker.SelectedIndex, PickProvider, ExportHuman.IsChecked == true,
+            treatment == CatalogTreatment.SyncPeople && ExportSolid.IsChecked == true, ExportIds.IsChecked == true,
+            SimulateExport.IsChecked == true, selected);
         if (!lifetime.IsCancellationRequested && catalog.LastAnalysis is { Suggestions.Count: > 0 } result &&
             !ReferenceEquals(result, previous) && result.Catalog == workspace.Store.CatalogId)
             await ShowProposalsAsync(result);

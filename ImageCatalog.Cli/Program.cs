@@ -10,6 +10,34 @@ using ImageCatalog.FaceRecognition;
 using ImageCatalog.FaceRecognition.SFace;
 using ImageCatalog.RecognitionPipeline;
 
+if (args.Contains("--sync-people-xmp"))
+    return await Parser.Default.ParseArguments<PeopleSyncOptions>(args).MapResult(Synchronize, ParseFailure);
+
+/// <summary>Runs a model-free catalog export with explicit scope and optional private diagnostics.</summary>
+static async Task<int> Synchronize(PeopleSyncOptions o)
+{
+    using var stop = new CancellationTokenSource();
+    ConsoleCancelEventHandler cancel = (_, e) => { e.Cancel = true; stop.Cancel(); };
+    Console.CancelKeyPress += cancel;
+    try
+    {
+        if (!o.Sync || o.Naming is not ("stem" or "append") || o.All == (o.Directory != null) ||
+            o.All && o.Recursive || o.Directory != null && string.IsNullOrWhiteSpace(o.Directory))
+            throw new ArgumentException("Choisir --all-catalog ou --directory DOSSIER [--recursive] et stem ou append.");
+        var catalog = CatalogStore.Open(o.Catalog, migrate: false);
+        var scope = catalog.CaptureRecognitionScope(o.Directory, o.Recursive, token: stop.Token);
+        var policy = new PeopleExport(!o.ExcludeHuman, o.Policy == null ? null : PersonGroupingPolicy.Load(o.Policy),
+            o.Identifiers, o.Simulation, o.Naming == "append");
+        var report = await catalog.SyncPeopleAsync(scope, policy, token: stop.Token);
+        Console.WriteLine(JsonSerializer.Serialize(report, new JsonSerializerOptions { IncludeFields = true }));
+        if (o.Private) Console.Error.WriteLine(JsonSerializer.Serialize(report.Details));
+        return report.ExitCode;
+    }
+    catch (OperationCanceledException) when (stop.IsCancellationRequested) { return 130; }
+    catch (Exception ex) { Console.Error.WriteLine(ex.Message); return 1; }
+    finally { Console.CancelKeyPress -= cancel; }
+}
+
 return await Parser.Default.ParseArguments<Options>(args).MapResult(
     options => options.GroupPeoplePolicy is not null
         ? Parser.Default.ParseArguments<GroupingOptions>(args).MapResult(_ => Run(options), ParseFailure)

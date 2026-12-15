@@ -7,7 +7,7 @@ using ImageCatalog.Formats.Metadata;
 namespace ImageCatalog.Formats;
 
 /// <summary>Reads and merges anonymous face detections into an image's XMP companion.</summary>
-public sealed class XmpFaceCache(bool appendExtension = false)
+public sealed partial class XmpFaceCache(bool appendExtension = false)
 {
     private static readonly XNamespace Ic = "https://warny.github.io/ImageCatalog/ns/faces/1.0/";
     private static readonly XNamespace Rdf = "http://www.w3.org/1999/02/22-rdf-syntax-ns#";
@@ -257,7 +257,7 @@ public sealed class XmpFaceCache(bool appendExtension = false)
             int previousOrientation = (int?)previous?.Attribute("orientation") ?? orientation;
             var keptIds = entries.Select(Id).ToHashSet(StringComparer.Ordinal);
             foreach (var item in bag.Elements(Rdf + "li").ToArray())
-                if (IsReplaceable(item) && OccurrenceId(item) is { } id && !keptIds.Contains(id) &&
+                if (OccurrenceId(item) is { } id && !keptIds.Contains(id) && IsReplaceable(item) &&
                     oldEntries.TryGetValue(id, out var old) && Matches(Region(ReadFace(old), previousOrientation, id), item))
                     item.Remove();
             foreach (var (face, entry) in photo.Faces.Zip(entries))
@@ -274,7 +274,7 @@ public sealed class XmpFaceCache(bool appendExtension = false)
         else property.Value = next.ToString(SaveOptions.DisableFormatting);
     }
 
-    /// <summary>Replaces only generated anonymous resources with no added annotations.</summary>
+    /// <summary>Detection alone never authorizes removing a name, even when a ledger is present.</summary>
     private static bool IsReplaceable(XElement item)
     {
         var node = Resource(item);
@@ -358,9 +358,13 @@ public sealed class XmpFaceCache(bool appendExtension = false)
 
     /// <summary>Builds reference dimensions in the stored, unrotated coordinate system.</summary>
     private static XElement StoredDimensions(PhotoFaceDetection photo, int orientation) =>
+        StoredDimensions(photo.Width, photo.Height, orientation);
+
+    /// <summary>Builds the MWG dimensions for current or archived oriented image sizes.</summary>
+    private static XElement StoredDimensions(uint width, uint height, int orientation) =>
         new(Mwg + "AppliedToDimensions", new XAttribute(Rdf + "parseType", "Resource"),
-            new XElement(Dimensions + "w", orientation >= 5 ? photo.Height : photo.Width),
-            new XElement(Dimensions + "h", orientation >= 5 ? photo.Width : photo.Height),
+            new XElement(Dimensions + "w", orientation >= 5 ? height : width),
+            new XElement(Dimensions + "h", orientation >= 5 ? width : height),
             new XElement(Dimensions + "unit", "pixel"));
 
     /// <summary>Accepts a single MWG bag and compatible pixel reference dimensions.</summary>

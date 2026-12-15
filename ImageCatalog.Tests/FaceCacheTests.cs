@@ -51,7 +51,24 @@ internal static class FaceCacheTests
             using var lazy = new CachedFaceDetector<NeverDetector>(cache, "test-model", () => throw new InvalidOperationException());
             assert((await lazy.DetectAsync(photo, default)).Faces.Single() == face && lazy.Reused == 1 && lazy.Inferred == 0,
                 "An XMP hit avoids creating the detector");
-            if (orientation != 1) continue;
+            var catalog = Guid.NewGuid();
+            var link = new XmpIdentity("Ada", detection.Occurrences.Single().Id, Guid.NewGuid(), Guid.NewGuid());
+            await cache.SyncNamesAsync(catalog, photo, detection.Stamp, orientation, detection, [link], false, false, new(), () => { }, default);
+            var namedRegion = XDocument.Load(sidecar);
+            assert(namedRegion.Descendants(mwg + "Name").Single().Value == "Ada" &&
+                (await cache.ReadAsync(photo, "test-model", default))?.Occurrences.Single().Id == link.Occurrence,
+                $"Named region matches persistent identity and geometry for orientation {orientation}");
+            if (orientation != 1)
+            {
+                await cache.SaveAsync(PhotoFaceDetection.FromInference(photo, detection.Stamp, detection.Width, detection.Height, "test-model", [face]), default);
+                assert(XDocument.Load(sidecar).Descendants(mwg + "Name").Single().Value == "Ada" &&
+                    (await cache.ReadAsync(photo, "test-model", default))?.Occurrences.Single().Id != link.Occurrence,
+                    "Detection preserves managed names without transferring them to the new occurrence");
+                await cache.SyncNamesAsync(catalog, photo, detection.Stamp, orientation, null, [], false, false, new(), () => { }, default);
+                assert(!XDocument.Load(sidecar).Descendants(mwg + "Name").Any(), "Owner reconciliation removes obsolete managed regions");
+                continue;
+            }
+            await cache.SyncNamesAsync(catalog, photo, detection.Stamp, orientation, detection, [], false, false, new(), () => { }, default);
 
             XNamespace tiff = "http://ns.adobe.com/tiff/1.0/";
             await writer.EnsureAsync(photo, new("Titre", "Description", ["chat", "rue", "portrait"]), null, default);

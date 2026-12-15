@@ -194,6 +194,12 @@ internal static partial class Program
                 Check(treatments.Length == 6 && scope.Items.Count == 3 && scope.SelectedIndex == 0 &&
                     commands.Any(item => item.CommandId == "people.recognition-settings"),
                     "The native workspace exposes all treatments, scopes and recognition settings.");
+                Check(commands.Any(item => item.CommandId == "people.sync-xmp") &&
+                    window.FindName("SimulateExport") is CheckBox { IsChecked: true } &&
+                    window.FindName("ExportHuman") is CheckBox { IsChecked: true } &&
+                    window.FindName("ExportSolid") is CheckBox { IsChecked: false } &&
+                    window.FindName("ExportIds") is CheckBox { IsChecked: false },
+                    "Identity synchronization starts in simulation mode without automatic links or identifiers.");
                 var settingsWindow = new SettingsWindow(new SettingsEditor(settings.Current,
                     new PreferencesStore(Path.Combine(folder.FullName, "recognition-settings.json"))));
                 Check(settingsWindow.FindName("SFaceModelBox") is TextBox && settingsWindow.FindName("AdmissionBox") is TextBox &&

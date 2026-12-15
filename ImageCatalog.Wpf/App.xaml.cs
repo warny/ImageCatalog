@@ -94,6 +94,7 @@ public partial class App : Application
             if (args.PropertyName == nameof(CatalogWorkspaceViewModel.IsIndexing)) analysis.RefreshCommands();
         };
         analysis.CatalogUnavailable += catalog.Connection.ReportUnavailable;
+        catalog.CompanionWritten += metadata.CompanionWritten;
         analysis.CompanionWritten += metadata.CompanionWritten;
         PeopleWindow? people = null;
         var openPeople = new Command(() => OpenPeople(null), () => catalog.Connection.IsConnected, errors);

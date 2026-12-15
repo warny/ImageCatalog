@@ -1766,3 +1766,23 @@ onze champs des preuves et refuse les changements techniques non classables.
 Les tests couvrent notamment les décisions simultanées, le rejeu, la
 propagation et les altérations isolées du journal de preuves.
 Voir [les garanties de lot](docs/multi-ancrages.md#cohérence-du-lot-de-réexamen).
+
+## R6a — Projection explicite des identités
+
+`CatalogStore.SyncPeopleAsync` pilote le CLI et le traitement de la fenêtre Personnes. Il capture les associations applicables dans SQLite v11 puis libère la lecture avant tout accès au compagnon. Les confirmations humaines sans conflit sont retenues par défaut. L’option des liens solides valide récursivement les références. Les personnes inconnues ou anonymes sont exclues. Une présence globale alimente IPTC sans région artificielle. Les noms MWG sont liés aux occurrences persistantes et contrôlés géométriquement. La détection reste anonyme.
+
+La commande explicite peut initialiser des régions absentes à partir d’une détection autonome vérifiée. La simple consultation ou la restauration passive ne les écrit toujours pas. Le writer partagé vérifie la provenance et la fraîcheur, puis publie uniquement les différences. La simulation ne crée ni fichier ni sauvegarde. La commande relit même les photos sans lien pour nettoyer les noms gérés après suppression. Une annotation externe incompatible bloque la photo. Les notifications WPF d’écriture sont réservées aux publications réelles.
+
+Voir le [contrat R6a](docs/synchronisation-identites-xmp.md) pour les options, exemples XML, garanties de concurrence, limites, mesures et vérifications ExifTool. Les tests PeopleXmpTests et FaceCacheTests couvrent le cycle de vie, les conflits, l’idempotence, les orientations et les protections du writer. Les tests WPF vérifient les libellés de consultation et les réglages initiaux.
+
+### Stabilisation R6a — autorité nominative et coût de vérification
+
+Une sauvegarde de détection, avec ou sans catalogue, laisse en place les régions nommées et leur registre. La prochaine synchronisation explicite du propriétaire traite ensemble les anciens noms MWG, les valeurs IPTC et Publication. Le contrôle strict du JSON et l’empreinte Geometry protègent aussi un retrait après suppression physique. Une région déjà absente peut être oubliée. La consultation signale un registre invalide sans masquer le texte éditorial.
+
+Un rejeu conforme vérifie les observations et le compagnon sans relire intégralement l’original. Si le document change, le SHA-256 disponible est contrôlé après préparation, y compris en simulation. Le rapport reprend la taille renvoyée par le writer et distingue absence, attente de vérification, modification concurrente et conflit documentaire. PublicationTests couvre ces transitions, la conservation de la date après substitution et le cas RDF sans cible. Les [mesures de lectures locales](docs/synchronisation-identites-xmp.md) complètent les essais de volume du catalogue.
+
+### R6a — contrôles communs de simulation et de publication
+
+Pour un changement préparé, le writer vérifie la projection et la source avant et après l’unique calcul SHA-256 éventuel. Il contrôle à nouveau le compagnon existant et l’annulation avant d’accepter la simulation ou de publier. Le rejeu conforme reste sans lecture du contenu de l’original. La simulation travaille en mémoire et ne teste pas les droits de remplacement du NAS.
+
+Les descriptions RDF portant un autre sujet ne servent pas de cible. Le contrôle de Publication, Detection, Regions et PersonInImage y examine éléments et attributs, y compris les versions inconnues de Publication. La consultation compare la géométrie MWG à l’empreinte déclarée dans le compagnon. Les tests PublicationTests couvrent ces contrôles, les anciennes publications et les changements concurrents à la fin du calcul de l’empreinte.
