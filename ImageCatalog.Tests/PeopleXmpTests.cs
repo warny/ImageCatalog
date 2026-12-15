@@ -104,6 +104,37 @@ internal static class PeopleXmpTests
         catch (IOException) { assert(XDocument.Load(file).Descendants(mwg + "Name").Any(), "Changed source defers removal"); }
     }
 
+    /// <summary>Measures isolated publication and replay with a known digest and padded JPEG sources.</summary>
+    internal static async Task MeasureContentAsync(string root)
+    {
+        foreach (int size in (int[])[5, 15, 40])
+        {
+            string folder = Directory.CreateDirectory(Path.Combine(root, size.ToString())).FullName;
+            string image = Path.Combine(folder, "content.jpg");
+            using (var jpeg = new MagickImage(MagickColors.White, 4000, 3000)) jpeg.Write(image, MagickFormat.Jpeg);
+            using (var output = File.OpenWrite(image)) output.SetLength(size * 1048576L);
+            var store = CatalogStore.Create(Path.Combine(folder, "hash.imc"));
+            var index = new CatalogIndexer(store, store.GetOrAddRoot(folder));
+            var id = await index.SynchronizeAsync(image, default);
+            var hash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(image)));
+            using (var db = RecognitionCatalogTests.Connect(store.Path))
+                RecognitionCatalogTests.Execute(db, $"UPDATE Photograph SET ContentHash=X'{hash}'");
+            var face = store.ImportDetection(id, PhotoFaceDetection.FromInference(image, SourceStamp.Read(image), 4000, 3000,
+                "fixture", [new(new(.1f, .1f, .2f, .2f), .9f)])).Single();
+            var person = store.CreatePersonWithFaces("Test", [face.FaceOccurrenceId]);
+            var scope = store.CaptureRecognitionScope();
+            foreach (var stage in (string[])["publish", "replay", "rename"])
+            {
+                if (stage == "rename") store.AddPersonName(person, "Modified", primary: true);
+                var timer = Stopwatch.StartNew();
+                var result = await store.SyncPeopleAsync(scope, new());
+                if (result.ExitCode != 0) throw new InvalidDataException(string.Join(", ", result.Diagnostics));
+                Console.WriteLine($"{size} {stage} {timer.Elapsed.TotalMilliseconds:F2} {result.ProjectionMs:F2} {result.Originals} {result.HashBytes} {result.HashMilliseconds:F2} {result.Reads} {result.Published}");
+            }
+            File.Delete(image);
+        }
+    }
+
     /// <summary>Creates synthetic observations without calling a detector or an embedding provider.</summary>
     internal static async Task RunAsync(string root, Action<bool, string> assert, int count = 1)
     {
@@ -162,12 +193,17 @@ internal static class PeopleXmpTests
             store.AddPersonName(person, "Kim", primary: true);
             await Measure("stop", true);
             await Measure("resume");
+            var fresh = PhotoFaceDetection.FromInference(first.Path, SourceStamp.Read(first.Path), 80, 40, "fixture", []);
+            await new XmpFaceCache().SaveAsync(fresh, default);
+            store.ImportDetection(first.PhotographId, fresh);
+            assert((await Measure("redetect")).Modified == 1, "Only the refreshed photograph needs reconciliation");
             store.DeletePerson(store.ReviewPersonState(person));
             await Measure("delete");
             return;
         }
         await CheckAutomaticAsync(folder, jpeg, assert);
         await CheckGuardsAsync(folder, jpeg, assert);
+        await PublicationTests.RunAsync(folder, first.Path, assert);
         var cache = new XmpFaceCache();
         var stamp = SourceStamp.Read(first.Path);
         var restored = await cache.ReadAsync(first.Path, "fixture", default);

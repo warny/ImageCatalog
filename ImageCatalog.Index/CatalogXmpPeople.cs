@@ -1,4 +1,3 @@
-using ImageCatalog.Formats.Metadata;
 using ImageCatalog.Core;
 using ImageCatalog.Formats;
 using System.Diagnostics;
@@ -27,7 +26,8 @@ public sealed class PeopleSyncReport
     public int Done, Created, Modified, Unchanged, Conflicts, Unavailable, Failed, Deferred, Excluded, Added, Removed, Replaced;
     public bool Cancelled;
     public int Transactions, Scans, Reads, Originals;
-    public long Bytes;
+    public long Bytes, HashBytes;
+    public double HashMilliseconds;
     public double ProjectionMs;
     public List<string> Diagnostics { get; } = [];
     [JsonIgnore] public List<XmpNameConflict> Details { get; } = [];
@@ -52,6 +52,9 @@ public sealed partial class CatalogStore
             .Where(r => !r.Anchor).Select(r => r.Occurrence.FaceOccurrenceId).ToHashSet());
     }
 
+    /// <summary>Distinguishes an indexed absence from a companion that disappeared during I/O.</summary>
+    private sealed class IndexedAbsence() : IOException("Original indisponible dans le catalogue.");
+
     /// <summary>Reads one immutable observation without accessing a file server.</summary>
     private PeopleProjection? ProjectPeople(RecognitionScopePhoto photo, (long Epoch, HashSet<Guid> Faces)? solid)
     {
@@ -60,15 +63,18 @@ public sealed partial class CatalogStore
         if (solid is { } s && Long(db, tx, "SELECT Epoch FROM GroupingEpoch WHERE Singleton=1") != s.Epoch) return null;
         using var command = Command(db, tx, """
             SELECT p.FileLength,p.LastWriteUtc,p.ContentVersion,hex(p.ContentHash),coalesce(p.Orientation,1),
-                p.Width,p.Height,p.CurrentDetectionId,d.DetectorIdentity,r.RootPath,p.RelativePath
+                p.Width,p.Height,p.CurrentDetectionId,d.DetectorIdentity,r.RootPath,p.RelativePath,p.Availability,p.ContentVerificationPending
             FROM Photograph p JOIN StorageRoot r USING(StorageRootId) LEFT JOIN Detection d ON p.CurrentDetectionId=d.DetectionId
-            WHERE p.PhotographId=$id AND r.StorageRootId=$root AND p.Availability=0 AND p.ContentVerificationPending=0
-                AND (SELECT CatalogId FROM CatalogInfo WHERE Singleton=1)=$catalog
-            """, [("$id", Bytes(photo.PhotographId)), ("$root", Bytes(photo.Root.StorageRootId)), ("$catalog", Bytes(CatalogId))]);
+            WHERE p.PhotographId=$id AND r.StorageRootId=$root
+            """, [("$id", Bytes(photo.PhotographId)), ("$root", Bytes(photo.Root.StorageRootId))]);
+        if (Scalar(db, tx, "SELECT CatalogId FROM CatalogInfo WHERE Singleton=1") is not byte[] catalogKey || Id(catalogKey) != CatalogId)
+            throw new IOException("Catalogue modifié.");
         using var row = command.ExecuteReader();
         if (!row.Read() || row.GetString(9) != photo.Root.RootPath ||
             System.IO.Path.Combine(row.GetString(9), row.GetString(10)) != photo.Path || !ContainsPath(photo.Root.RootPath, photo.Path))
-            throw new IOException("Photographie déplacée ou non vérifiée.");
+            throw new IOException("Photographie déplacée ou périmètre modifié.");
+        if (row.GetBoolean(12)) throw new IOException("Contenu en attente de vérification.");
+        if (row.GetInt32(11) != 0) throw new IndexedAbsence();
         var stamp = new SourceStamp(row.GetInt64(0), row.GetInt64(1));
         long version = row.GetInt64(2);
         var hash = row.GetString(3);
@@ -163,8 +169,8 @@ public sealed partial class CatalogStore
                     report.Removed += changes.Removed;
                     if (!policy.Simulate)
                     {
+                        report.Bytes += result.PublishedBytes;
                         written?.Report(photo.Path);
-                        report.Bytes += new FileInfo(XmpSidecarResolver.PathFor(photo.Path, policy.Append)).Length;
                         Verify();
                     }
                 }
@@ -179,10 +185,29 @@ public sealed partial class CatalogStore
                     report.Conflicts++;
                     report.Details.AddRange(changes.Conflicts);
                 }
-                else if (ex is FileNotFoundException or DirectoryNotFoundException or UnauthorizedAccessException) report.Unavailable++;
+                else if (ex is IndexedAbsence or FileNotFoundException or DirectoryNotFoundException or UnauthorizedAccessException) report.Unavailable++;
                 else if (ex is IOException) report.Deferred++;
                 else report.Failed++;
-                report.Diagnostics.Add($"{photo.PhotographId} · {ex.GetType().Name} · {(ex is InvalidDataException or IOException ? ex.Message : "Document incompatible")}");
+                string reason = ex switch
+                {
+                    IndexedAbsence => "Absence déjà indexée",
+                    FileNotFoundException or DirectoryNotFoundException or UnauthorizedAccessException when !Directory.Exists(photo.Root.RootPath)
+                        => "Racine indisponible",
+                    FileNotFoundException or DirectoryNotFoundException or UnauthorizedAccessException when !File.Exists(photo.Path)
+                        => "Original indisponible",
+                    FileNotFoundException or DirectoryNotFoundException or UnauthorizedAccessException => "Compagnon inaccessible",
+                    InvalidDataException when changes.Conflicts.Count > 0 || ex.Message.Contains("Provenance") ||
+                        ex.Message.Contains("autre catalogue") => "Conflit de provenance",
+                    InvalidDataException or System.Xml.XmlException => "Structure XMP ou géométrie incompatible",
+                    IOException => "Observation modifiée ou écriture différée",
+                    _ => "Document incompatible"
+                };
+                report.Diagnostics.Add($"{photo.PhotographId} · {reason} · {(ex is IOException or InvalidDataException ? ex.Message : ex.GetType().Name)}");
+            }
+            finally
+            {
+                report.HashBytes += changes.HashBytes;
+                report.HashMilliseconds += changes.HashMilliseconds;
             }
             report.Done++;
             progress?.Invoke(report);

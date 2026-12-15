@@ -13,6 +13,12 @@ using ImageCatalog.Formats;
 using ImageCatalog.Ollama;
 using ImageMagick;
 
+if (args is ["--benchmark-xmp-hashes", var hashFolder])
+{
+    await ImageCatalog.Tests.PeopleXmpTests.MeasureContentAsync(hashFolder);
+    return;
+}
+
 if (args is ["--benchmark-people-xmp", var destination])
 {
     foreach (int count in (int[])[100, 500, 1000])
