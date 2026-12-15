@@ -13,6 +13,13 @@ using ImageCatalog.Formats;
 using ImageCatalog.Ollama;
 using ImageMagick;
 
+if (args is ["--benchmark-people-xmp", var destination])
+{
+    foreach (int count in (int[])[100, 500, 1000])
+        await ImageCatalog.Tests.PeopleXmpTests.RunAsync(destination, (ok, message) => { if (!ok) throw new InvalidOperationException(message); }, count);
+    return;
+}
+
 if (args is ["--verify-local-sface", _] or ["--verify-local-sface", _, "--warnings"])
 {
     Environment.ExitCode = await ImageCatalog.Tests.SFaceDiagnostic.RunAsync(args[1], warnings: args.Length == 3);
@@ -417,6 +424,7 @@ try
     await ImageCatalog.Tests.RecoveryTests.CheckPrimaryExceptionAsync(root, exifPath, Assert);
     await ImageCatalog.Tests.StateStoreRetryTests.RunAsync(root, Assert);
     await ImageCatalog.Tests.FaceTests.RunAsync(root, Assert);
+    await ImageCatalog.Tests.PeopleXmpTests.RunAsync(root, Assert);
     await ImageCatalog.Tests.FaceCacheTests.RunAsync(root, Assert);
     await ImageCatalog.Tests.PhotoCatalogTests.RunAsync(root, Assert);
     await ImageCatalog.Tests.PeopleWorkspaceTests.RunAsync(root, Assert);

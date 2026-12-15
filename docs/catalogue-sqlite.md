@@ -1449,3 +1449,7 @@ réévaluations ne permettent plus de relier la preuve au journal. Une preuve
 modifiée conservée est invalidée après retour aux propriétaires antérieurs,
 avec propagation. Il n’y a ni restauration silencieuse d’un score ancien
 ni modification du format des journaux v9 à v11.
+
+## Projection vers les compagnons
+
+La [synchronisation R6a](synchronisation-identites-xmp.md) conserve le schéma v11. Chaque photographie est relue avec ApplicablePersonAssociation, le nom principal, PersonLifecycle, les redirections et le contrôle de conflit humain. La validation des liens solides réutilise le graphe de reconnaissance à époque constante. Les notifications locales après transaction ne donnent aucune garantie de livraison. Le rejeu du périmètre inclut les photographies sans propriétaire et nettoie les noms gérés même après suppression physique. Aucun import de personne depuis les XMP.
