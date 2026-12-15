@@ -35,6 +35,17 @@
     </ComboBox>
     <TextBlock Text="{Binding SelectedDirectory}" Margin="8,4,0,0" TextTrimming="CharacterEllipsis"/>
    </WrapPanel>
+   <WrapPanel IsEnabled="{Binding CanRunRecognition}">
+    <TextBlock Text="Export XMP" Margin="4"/>
+    <CheckBox x:Name="SimulateExport" Content="Simulation sans écriture" IsChecked="True" Margin="6"/>
+    <CheckBox x:Name="ExportHuman" Content="Liens confirmés" IsChecked="True" Margin="6"/>
+    <CheckBox x:Name="ExportSolid" Content="Liens automatiques solides" Margin="6"/>
+    <CheckBox x:Name="ExportSelection" Content="Limiter aux photos sélectionnées dans ce périmètre" Margin="6"/>
+    <CheckBox x:Name="ExportIds" Content="Identifiants internes" Margin="6"/>
+   </WrapPanel>
+   <Expander Header="Conflits XMP · données nominatives privées">
+    <TextBox IsReadOnly="True" Text="{Binding PrivateConflicts, Mode=OneWay}" TextWrapping="Wrap" MaxHeight="110" VerticalScrollBarVisibility="Auto"/>
+   </Expander>
    <Expander Header="Dernier compte rendu du catalogue · sélectionner et copier avec Ctrl+A puis Ctrl+C">
     <StackPanel>
      <TextBox IsReadOnly="True" Text="{Binding LastCampaignReport, Mode=OneWay}" TextWrapping="Wrap" MaxHeight="128"

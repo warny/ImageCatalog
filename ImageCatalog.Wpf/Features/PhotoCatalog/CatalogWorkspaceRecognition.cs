@@ -10,6 +10,8 @@ namespace ImageCatalog.Wpf.Features.PhotoCatalog;
 
 public sealed partial class CatalogWorkspaceViewModel
 {
+    public event Action<string>? CompanionWritten;
+    public string? PrivateConflicts { get; private set; }
     public bool CanRunRecognition => CanRun && Connection.IsConnected;
     private IReadOnlyList<GroupingBlocker> blockers = [];
     public bool HasBlockers => blockers.Count != 0;
@@ -46,12 +48,14 @@ public sealed partial class CatalogWorkspaceViewModel
 
     /// <summary>Captures the UI selection and preferences before giving work to the shared operation.</summary>
     internal Task RunRecognitionAsync(CatalogStore store, CatalogTreatment treatment, RecognitionScope scope,
-        Func<IReadOnlyList<string>, string?> chooseProvider)
+        Func<IReadOnlyList<string>, string?> chooseProvider, bool human = true, bool solid = false,
+        bool identifiers = false, bool simulate = true, IReadOnlySet<Guid>? selected = null)
     {
         if (!CanRun) return Task.CompletedTask;
         string? path = scope == RecognitionScope.Catalog ? null : directory.Current?.Path;
         var run = new CampaignRun(store, treatment switch
         {
+            CatalogTreatment.SyncPeople => "Synchronisation XMP des personnes",
             CatalogTreatment.Review => "Réexamen", CatalogTreatment.Consolidate => "Rapprochements",
             CatalogTreatment.Detect => "Détection", CatalogTreatment.Group => "Regroupement",
             CatalogTreatment.Represent => "Calcul des embeddings", _ => "Reconnaissance complète"
@@ -60,7 +64,7 @@ public sealed partial class CatalogWorkspaceViewModel
             RecognitionScope.Catalog => "Catalogue entier",
             RecognitionScope.RecursiveFolder => "Dossier et sous-dossiers",
             _ => "Dossier courant"
-        }, path);
+        }, selected == null ? path : $"{path} · sélection de {selected.Count} photo(s)");
         if (Connection.FaceCatalog?.Store != store || !CanRunRecognition)
         {
             if (Connection.FaceCatalog is null) ReportCampaign(run, run.End("Échec", "Catalogue indisponible."));
@@ -72,18 +76,40 @@ public sealed partial class CatalogWorkspaceViewModel
             return Task.CompletedTask;
         }
 
+        var written = new Progress<string>(image => CompanionWritten?.Invoke(image));
+        PrivateConflicts = null;
+        Notify(nameof(PrivateConflicts));
         var preferences = Connection.Settings.Current;
         var root = PermanentRoot;
         var files = path is null ? [] : directory.Current!.Files.ToArray();
         return RunCatalogOperationAsync(store, async (token, progress) =>
         {
-            string identity = SFaceProvider.ModelDescriptor.Identity;
-            if (treatment is CatalogTreatment.Group or CatalogTreatment.Review or CatalogTreatment.Consolidate)
+            string identity = treatment == CatalogTreatment.SyncPeople ? "" : SFaceProvider.ModelDescriptor.Identity;
+            if (treatment is CatalogTreatment.Group or CatalogTreatment.Review or CatalogTreatment.Consolidate || solid)
             {
                 var providers = await Task.Run(store.GroupingProviderIdentities, token);
                 if (providers.Count == 0) return run.End("Interrompu", "Aucun fournisseur de représentations inscrit dans ce catalogue.");
                 identity = providers.Count == 1 ? providers[0] : chooseProvider(providers) ?? "";
                 if (identity.Length == 0) return run.End("Annulé", "Choix du fournisseur annulé.");
+            }
+            if (treatment == CatalogTreatment.SyncPeople)
+            {
+                var export = new PeopleExport(human, solid ? preferences.Recognition.Policy(identity) : null,
+                    identifiers, simulate, preferences.Naming == "append");
+                var result = await Task.Run(async () =>
+                {
+                    var location = path != null && root != null ? store.ResolveRoot(path, false, root) : null;
+                    if (path != null && root != null && location == null) throw new IOException("Racine non indexée.");
+                    var photos = store.CaptureRecognitionScope(path, scope == RecognitionScope.RecursiveFolder, location, token);
+                    if (selected != null) photos = photos.Where(p => selected.Contains(p.PhotographId)).ToArray();
+                    return await store.SyncPeopleAsync(photos, export, r => progress.Report(new(r.Summary, r.Done, r.Total)), written, token);
+                }, token);
+                PrivateConflicts = string.Join(Environment.NewLine, result.Details.Select(c =>
+                    $"{c.Photo} · {c.Occurrence ?? "IPTC"} · souhaité {c.Requested} · précédent {c.Previous} · actuel {c.Actual}"));
+                Notify(nameof(PrivateConflicts));
+                if (result.Total == 0) return run.End("Périmètre vide", "Aucune photo indexée dans la sélection et le périmètre.");
+                return run.End(result.Cancelled ? "Annulé" : result.ExitCode != 0 ? "Incomplet" : simulate ? "Simulation" : "Terminé",
+                    string.Join(Environment.NewLine, result.Diagnostics.Prepend(result.Summary)));
             }
             if (treatment != CatalogTreatment.Detect) run.Provider = identity;
             return await Task.Run(async () =>

@@ -10,7 +10,7 @@ namespace ImageCatalog.Wpf.Features.PhotoCatalog;
 public enum RecognitionScope { Folder, RecursiveFolder, Catalog }
 
 /// <summary>Names the stages requested by the user.</summary>
-internal enum CatalogTreatment { Detect, Represent, Group, Complete, Review, Consolidate }
+internal enum CatalogTreatment { Detect, Represent, Group, Complete, Review, Consolidate, SyncPeople }
 
 /// <summary>Reports a stage and optionally a measured completed/total ratio.</summary>
 public sealed record CampaignProgress(string Text, int Done = 0, int? Total = null)

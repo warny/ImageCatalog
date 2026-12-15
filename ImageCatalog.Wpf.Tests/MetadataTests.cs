@@ -19,6 +19,11 @@ internal static partial class Program
     /// <summary>Exercises writer interoperability, third-party RDF, hostile XML and companion collisions.</summary>
     private static async Task CheckMetadataAsync(string root)
     {
+        var people = FrenchMetadataFormatter.Format(new([
+            new("People", "Ada", MetadataSource.SidecarXmp), new("NamedRegions", "Ada (ImageCatalog)", MetadataSource.SidecarXmp)
+        ], [])).SelectMany(g => g.Lines).ToArray();
+        Assert(people.Any(l => l.Label == "Personnes dans l’image") && people.Any(l => l.Label == "Régions faciales nommées"),
+            "The consultation view distinguishes IPTC membership from named MWG regions");
         string photo = Path.Combine(root, "lecture.jpg");
         using (var image = new MagickImage(MagickColors.White, 60, 40))
         {
