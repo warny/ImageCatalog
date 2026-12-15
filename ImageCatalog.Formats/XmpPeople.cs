@@ -103,12 +103,18 @@ public sealed partial class XmpFaceCache
         return element?.Value;
     }
 
+    /// <summary>Enumerates both simple compact properties and expanded RDF properties.</summary>
+    private static IEnumerable<XName> PropertyNames(XElement resource) =>
+        resource.Elements().Select(e => e.Name).Concat(resource.Attributes().Where(a => !a.IsNamespaceDeclaration).Select(a => a.Name));
+
+    /// <summary>Recognizes publication ownership even for an unsupported namespace version.</summary>
+    private static bool IsPublication(XName name) => name.LocalName == "Publication" &&
+        name.NamespaceName.StartsWith("https://warny.github.io/ImageCatalog/ns/people/", StringComparison.Ordinal);
+
     /// <summary>Rejects incomplete or unrecognized ownership records before any change.</summary>
     private static Publication? Previous(IReadOnlyList<XElement> resources)
     {
-        if (resources.SelectMany(r => r.Elements().Select(e => e.Name).Concat(r.Attributes().Select(a => a.Name)))
-            .Any(name => name.LocalName == "Publication" && name != Ledger &&
-                name.NamespaceName.StartsWith("https://warny.github.io/ImageCatalog/ns/people/", StringComparison.Ordinal)))
+        if (resources.SelectMany(PropertyNames).Any(name => name != Ledger && IsPublication(name)))
             throw new InvalidDataException("Provenance XMP de version inconnue.");
         if (GetProperty(resources, Ledger) is not { } entry) return null;
         Publication? data;
@@ -139,7 +145,14 @@ public sealed partial class XmpFaceCache
     {
         try
         {
-            var old = Previous(resources);
+            Publication? old = null;
+            bool invalid = false;
+            try { old = Previous(resources); }
+            catch (InvalidDataException)
+            {
+                warnings.Add("Provenance XMP invalide.");
+                invalid = true;
+            }
             var regions = GetProperty(resources, Mwg + "Regions");
             if (regions == null) return;
             List<string> labels = [];
@@ -147,8 +160,22 @@ public sealed partial class XmpFaceCache
             {
                 var node = Resource(item);
                 if (Literal(node, Mwg + "Type") != "Face" || Literal(node, Mwg + "Name") is not { } name) continue;
-                bool managed = OccurrenceId(item) is { } id && old?.Regions.GetValueOrDefault(id) == name;
-                labels.Add(name + (managed ? " (ImageCatalog)" : " (externe ou non attribué)"));
+                string origin = invalid ? "provenance invalide" : "externe ou non attribué";
+                if (OccurrenceId(item) is { } id && old?.Regions.GetValueOrDefault(id) == name)
+                {
+                    origin = "ImageCatalog, ancienne publication sans empreinte";
+                    if (old.Geometry != null)
+                    {
+                        try
+                        {
+                            origin = old.Geometry[id] == GeometryKey(regions, item)
+                                ? "ImageCatalog" : "géométrie modifiée";
+                        }
+                        catch (Exception ex) when (ex is InvalidDataException or InvalidOperationException or FormatException or OverflowException)
+                        { origin = "géométrie non vérifiable"; }
+                    }
+                }
+                labels.Add($"{name} ({origin})");
             }
             if (labels.Count > 0) fields["NamedRegions"] = string.Join(", ", labels);
         }
@@ -196,8 +223,8 @@ public sealed partial class XmpFaceCache
         string owner = Convert.ToHexString(SHA256.HashData(catalog.ToByteArray()));
         return await XmpSidecarWriter.UpdateAsync(path, (resources, target, found) =>
         {
-            if (target.Parent!.Elements(Rdf + "Description").Except(resources).Any(d =>
-                d.Elements().Any(e => e.Name == People || e.Name == Ledger || e.Name == Mwg + "Regions" || e.Name == Ic + "Detection")))
+            if (target.Parent!.Elements(Rdf + "Description").Except(resources).SelectMany(PropertyNames)
+                .Any(name => name == People || IsPublication(name) || name == Mwg + "Regions" || name == Ic + "Detection"))
                 throw new InvalidDataException("Plusieurs sujets RDF possibles pour la projection.");
             if (found != exists) throw new IOException("Compagnon modifié.");
             changes.Exists = found;

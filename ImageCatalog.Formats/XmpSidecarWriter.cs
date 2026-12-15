@@ -73,7 +73,9 @@ public sealed class XmpSidecarWriter(bool appendExtension = false)
 
         var original = before is null ? null : new XDocument(doc);
         var rdf = doc.Descendants(Rdf + "RDF").Single();
-        var descriptions = rdf.Elements(Rdf + "Description").Where(d => (string?)d.Attribute(Rdf + "about") is null or "").ToList();
+        var descriptions = rdf.Elements(Rdf + "Description").Where(d =>
+            d.Attribute(Rdf + "ID") == null && d.Attribute(Rdf + "nodeID") == null &&
+            (string?)d.Attribute(Rdf + "about") is null or "").ToList();
         bool synthesized = descriptions.Count == 0;
         if (synthesized) { var d = new XElement(Rdf + "Description", new XAttribute(Rdf + "about", "")); rdf.Add(d); descriptions.Add(d); }
         // Get the target Description element to modify.
@@ -90,14 +92,30 @@ public sealed class XmpSidecarWriter(bool appendExtension = false)
             return new(false, Convert.ToHexString(SHA256.HashData(before)));
         }
 
+        /// <summary>Applies identical publication fences to both prepared paths, with at most one source digest.</summary>
+        async Task VerifyPreparedAsync()
+        {
+            ct.ThrowIfCancellationRequested();
+            verifySource?.Invoke();
+            if (verifyContent != null)
+            {
+                await verifyContent();
+                verifySource?.Invoke();
+            }
+            if (before != null)
+            {
+                await VerifyUnchangedAsync(path, before, ct);
+                verifySource?.Invoke();
+            }
+            ct.ThrowIfCancellationRequested();
+        }
+
         if (simulate)
         {
             using var buffer = new MemoryStream();
             await doc.SaveAsync(buffer, before == null ? SaveOptions.None : SaveOptions.DisableFormatting, ct);
             _ = Parse(buffer.ToArray(), path);
-            verifySource?.Invoke();
-            if (verifyContent != null) await verifyContent();
-            if (before != null) await VerifyUnchangedAsync(path, before, ct);
+            await VerifyPreparedAsync();
             return new(true, null);
         }
 
@@ -118,19 +136,9 @@ public sealed class XmpSidecarWriter(bool appendExtension = false)
             _ = Parse(preparedBytes, path);
             // Hash the prepared bytes before publishing them and close the stream before replacement.
             string hash = Convert.ToHexString(SHA256.HashData(preparedBytes));
-            ct.ThrowIfCancellationRequested();
-            verifySource?.Invoke();
-            if (verifyContent != null)
-            {
-                await verifyContent();
-                verifySource?.Invoke();
-            }
-            // Validate that the file content hasn't been modified externally.
+            await VerifyPreparedAsync();
             if (before is not null)
             {
-                await VerifyUnchangedAsync(path, before, ct);
-                verifySource?.Invoke();
-
                 // Keep every previous revision by copying to a backup file. Move/replace are in the same NAS directory.
                 var backup = path + "." + DateTime.UtcNow.ToString("yyyyMMddTHHmmssfff") + "." + Guid.NewGuid().ToString("N") + ".bak";
                 File.Replace(temp, path, backup);
