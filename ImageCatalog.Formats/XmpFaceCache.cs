@@ -7,7 +7,7 @@ using ImageCatalog.Formats.Metadata;
 namespace ImageCatalog.Formats;
 
 /// <summary>Reads and merges anonymous face detections into an image's XMP companion.</summary>
-public sealed class XmpFaceCache(bool appendExtension = false)
+public sealed partial class XmpFaceCache(bool appendExtension = false)
 {
     private static readonly XNamespace Ic = "https://warny.github.io/ImageCatalog/ns/faces/1.0/";
     private static readonly XNamespace Rdf = "http://www.w3.org/1999/02/22-rdf-syntax-ns#";
@@ -257,7 +257,7 @@ public sealed class XmpFaceCache(bool appendExtension = false)
             int previousOrientation = (int?)previous?.Attribute("orientation") ?? orientation;
             var keptIds = entries.Select(Id).ToHashSet(StringComparer.Ordinal);
             foreach (var item in bag.Elements(Rdf + "li").ToArray())
-                if (IsReplaceable(item) && OccurrenceId(item) is { } id && !keptIds.Contains(id) &&
+                if (OccurrenceId(item) is { } id && !keptIds.Contains(id) && IsReplaceable(item, resources, id) &&
                     oldEntries.TryGetValue(id, out var old) && Matches(Region(ReadFace(old), previousOrientation, id), item))
                     item.Remove();
             foreach (var (face, entry) in photo.Faces.Zip(entries))
@@ -274,10 +274,18 @@ public sealed class XmpFaceCache(bool appendExtension = false)
         else property.Value = next.ToString(SaveOptions.DisableFormatting);
     }
 
-    /// <summary>Replaces only generated anonymous resources with no added annotations.</summary>
-    private static bool IsReplaceable(XElement item)
+    /// <summary>Protects added annotations unless the publication explicitly owns the unchanged name.</summary>
+    private static bool IsReplaceable(XElement item, IReadOnlyList<XElement> resources, string id)
     {
         var node = Resource(item);
+        if (node.Attribute(Mwg + "Name") != null || node.Elements(Mwg + "Name").Any())
+        {
+            if (Previous(resources)?.Regions.GetValueOrDefault(id) is not { } expected ||
+                Literal(node, Mwg + "Name") != expected) return false;
+            node = new XElement(node);
+            node.Attribute(Mwg + "Name")?.Remove();
+            node.Elements(Mwg + "Name").Remove();
+        }
         if (!HasOnly(node, Mwg + "Type", Mwg + "Area", Mwg + "Extensions") ||
             !EquivalentValue(node, new XElement(Mwg + "Type", "Face")) ||
             node.Element(Mwg + "Area") is not { } area || node.Element(Mwg + "Extensions") is not { } extensions)

@@ -46,11 +46,11 @@ public sealed class XmpSidecarWriter(bool appendExtension = false)
 
     /// <summary>Serializes in-process updates with a fixed set of path-based locks.</summary>
     internal static async Task<SidecarWriteResult> UpdateAsync(string path,
-        Action<IReadOnlyList<XElement>, XElement, bool> merge, Action? verifySource, CancellationToken ct)
+        Action<IReadOnlyList<XElement>, XElement, bool> merge, Action? verifySource, CancellationToken ct, bool simulate = false)
     {
         var gate = Gates[(uint)StringComparer.OrdinalIgnoreCase.GetHashCode(Path.GetFullPath(path)) % (uint)Gates.Length];
         await gate.WaitAsync(ct);
-        try { return await UpdateDocumentAsync(path, merge, verifySource, ct); }
+        try { return await UpdateDocumentAsync(path, merge, verifySource, ct, simulate); }
         finally { gate.Release(); }
     }
 
@@ -58,7 +58,7 @@ public sealed class XmpSidecarWriter(bool appendExtension = false)
 
     /// <summary>Reads, merges and atomically publishes one sidecar under its in-process lock.</summary>
     private static async Task<SidecarWriteResult> UpdateDocumentAsync(string path,
-        Action<IReadOnlyList<XElement>, XElement, bool> merge, Action? verifySource, CancellationToken ct)
+        Action<IReadOnlyList<XElement>, XElement, bool> merge, Action? verifySource, CancellationToken ct, bool simulate = false)
     {
         var before = File.Exists(path) ? await ReadBytesAsync(path, ct) : null;
         XDocument doc;
@@ -85,6 +85,16 @@ public sealed class XmpSidecarWriter(bool appendExtension = false)
             verifySource?.Invoke();
             await VerifyUnchangedAsync(path, before, ct);
             return new(false, Convert.ToHexString(SHA256.HashData(before)));
+        }
+
+        if (simulate)
+        {
+            using var buffer = new MemoryStream();
+            await doc.SaveAsync(buffer, before == null ? SaveOptions.None : SaveOptions.DisableFormatting, ct);
+            _ = Parse(buffer.ToArray(), path);
+            verifySource?.Invoke();
+            if (before != null) await VerifyUnchangedAsync(path, before, ct);
+            return new(true, null);
         }
 
         // Write the XMP file to disk atomically using a temporary file.
