@@ -402,3 +402,13 @@ ImageCatalog.Cli --catalog photos.imc --group-people politique.json --group-acti
 La CLI porte sur tout le catalogue. Le paramètre facultatif `--group-action`
 vaut `group` par défaut. Utiliser la [politique existante](docs/catalogue-sqlite.md#regroupement-incrémental-r4b).
 [Choix de la stratégie, mesures et limites](docs/multi-ancrages.md).
+
+## Exporter les personnes dans les XMP
+
+Dans **Personnes → Traitements**, choisir le périmètre puis **Synchroniser les personnes dans les XMP**. La simulation est cochée à l’ouverture. Seules les confirmations humaines applicables sans conflit sont proposées par défaut. Vérifier le rapport avant de publier des noms dans les compagnons.
+
+```powershell
+dotnet run --project ImageCatalog.Cli -c Release -- --sync-people-xmp --catalog D:\Photos.imc --directory D:\Photos\2026 --recursive --dry-run
+```
+
+Retirer `--dry-run` pour écrire. Le [guide R6a](docs/synchronisation-identites-xmp.md) décrit les options, la confidentialité, les conflits de provenance et la reprise sans nouvelle reconnaissance.

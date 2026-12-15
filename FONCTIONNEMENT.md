@@ -1766,3 +1766,11 @@ onze champs des preuves et refuse les changements techniques non classables.
 Les tests couvrent notamment les décisions simultanées, le rejeu, la
 propagation et les altérations isolées du journal de preuves.
 Voir [les garanties de lot](docs/multi-ancrages.md#cohérence-du-lot-de-réexamen).
+
+## R6a — Projection explicite des identités
+
+`CatalogStore.SyncPeopleAsync` pilote le CLI et le traitement de la fenêtre Personnes. Il capture les associations applicables dans SQLite v11 puis libère la lecture avant tout accès au compagnon. Les confirmations humaines sans conflit sont retenues par défaut. L’option des liens solides valide récursivement les références. Les personnes inconnues ou anonymes sont exclues. Une présence globale alimente IPTC sans région artificielle. Les noms MWG sont liés aux occurrences persistantes et contrôlés géométriquement. La détection reste anonyme.
+
+La commande explicite peut initialiser des régions absentes à partir d’une détection autonome vérifiée. La simple consultation ou la restauration passive ne les écrit toujours pas. Le writer partagé vérifie la provenance et la fraîcheur, puis publie uniquement les différences. La simulation ne crée ni fichier ni sauvegarde. La commande relit même les photos sans lien pour nettoyer les noms gérés après suppression. Une annotation externe incompatible bloque la photo. Les notifications WPF d’écriture sont réservées aux publications réelles.
+
+Voir le [contrat R6a](docs/synchronisation-identites-xmp.md) pour les options, exemples XML, garanties de concurrence, limites, mesures et vérifications ExifTool. Les tests PeopleXmpTests et FaceCacheTests couvrent le cycle de vie, les conflits, l’idempotence, les orientations et les protections du writer. Les tests WPF vérifient les libellés de consultation et les réglages initiaux.

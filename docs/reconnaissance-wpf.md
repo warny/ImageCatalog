@@ -283,3 +283,7 @@ hors dossier et les couleurs après actualisation. Une suggestion retirée
 après recalcul final ne doit ouvrir aucun dialogue. Si le bilan conseille
 un autre réexamen, le lancer explicitement et contrôler l’absence d’écriture
 une fois les relations stabilisées.
+
+## Synchroniser les personnes dans les XMP
+
+Le ruban **Personnes → Traitements** propose la [synchronisation explicite](synchronisation-identites-xmp.md) dans le périmètre choisi. Pour limiter le traitement à des photos, sélectionner leurs visages ou ouvrir une photo et cocher la limitation à la sélection. La simulation est activée à l’ouverture. Le traitement utilise la progression, l’arrêt et le rapport copiable du catalogue. Le volet privé des conflits expose séparément les valeurs à comparer. Les noms lus dans les métadonnées n’entraînent aucun changement des décisions humaines.
