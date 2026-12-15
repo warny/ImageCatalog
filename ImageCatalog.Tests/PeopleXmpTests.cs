@@ -223,7 +223,8 @@ internal static class PeopleXmpTests
         var delayed = await store.SyncPeopleAsync(selection, new());
         assert(delayed.Unavailable == 1 && File.ReadAllText(file).Contains("Marie"), "Missing source preserves the sidecar after deletion");
         File.Move(first.Path + ".offline", first.Path);
-        assert((await Measure("online")).Removed == 1 && !File.ReadAllText(file).Contains("Marie"),
+        assert((await Measure("online")).Removed == 1 && !File.ReadAllText(file).Contains("Marie") &&
+            !XDocument.Load(file).Descendants().Any(n => n.Name.LocalName == "PersonInImage"),
             "The remaining global name is removed when the source returns");
     }
 }

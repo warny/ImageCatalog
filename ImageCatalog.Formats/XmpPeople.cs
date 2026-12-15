@@ -215,6 +215,12 @@ public sealed partial class XmpFaceCache
             managed.Add(name);
             changes.Added++;
         }
+        // Some readers expose indentation as a person when the last item leaves an empty bag.
+        if (old?.Names.Length > 0 && property != null && bag is { HasElements: false } &&
+            property.DescendantsAndSelf().Attributes().All(a => a.IsNamespaceDeclaration) &&
+            property.DescendantNodes().All(n => n == bag || n is XText text && string.IsNullOrWhiteSpace(text.Value)))
+            property.Remove();
+
         var requested = names.Where(n => n.Occurrence != null).ToDictionary(n => n.Occurrence!, n => n.Name);
         Dictionary<string, string> owned = [];
         var regions = GetProperty(resources, Mwg + "Regions");
