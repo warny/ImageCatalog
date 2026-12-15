@@ -287,3 +287,5 @@ une fois les relations stabilisées.
 ## Synchroniser les personnes dans les XMP
 
 Le ruban **Personnes → Traitements** propose la [synchronisation explicite](synchronisation-identites-xmp.md) dans le périmètre choisi. Pour limiter le traitement à des photos, sélectionner leurs visages ou ouvrir une photo et cocher la limitation à la sélection. La simulation est activée à l’ouverture. Le traitement utilise la progression, l’arrêt et le rapport copiable du catalogue. Le volet privé des conflits expose séparément les valeurs à comparer. Les noms lus dans les métadonnées n’entraînent aucun changement des décisions humaines.
+
+Une nouvelle détection laisse les anciens noms visibles jusqu’à la synchronisation par le propriétaire. Un conflit de géométrie empêche également le retrait d’un nom. Le rapport distingue les absences, les écritures différées et les conflits de provenance. « Conforme » décrit le compagnon par rapport au catalogue et ne certifie pas une nouvelle lecture SHA-256 de l’original.

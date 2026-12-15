@@ -38,7 +38,7 @@ Après publication, dans cette même région et dans la description de l’image
 ```xml
 <mwg-rs:Name>Ada</mwg-rs:Name>
 <Iptc4xmpExt:PersonInImage><rdf:Bag><rdf:li>Ada</rdf:li></rdf:Bag></Iptc4xmpExt:PersonInImage>
-<icp:Publication>{"Owner":"…","Names":["Ada"],"Regions":{"f1":"Ada"},"Links":null}</icp:Publication>
+<icp:Publication>{"Owner":"…","Names":["Ada"],"Regions":{"f1":"Ada"},"Links":null,"Geometry":{"f1":"…"}}</icp:Publication>
 ```
 
 - MWG Regions emploie `http://www.metadataworkinggroup.com/schemas/regions/`. Le nom est un texte de la région de type Face. Le cache `ic:Detection` et les identifiants `ic:Occurrence` restent dans `https://warny.github.io/ImageCatalog/ns/faces/1.0/`.
@@ -47,13 +47,27 @@ Après publication, dans cette même région et dans la description de l’image
 
 Un nom externe identique suffit à l’affichage et ne donne aucun droit de retrait. Le retrait du dernier lien admissible supprime uniquement les valeurs toujours conformes à la publication précédente. Les autres liens justifiant le même nom le maintiennent. Une divergence externe, un doublon géré ambigu, une autre origine de catalogue ou une structure incompatible bloquent la publication de la photo entière. Pour résoudre le conflit, comparer les valeurs privées, protéger le fichier, puis restaurer la valeur précédente si le catalogue doit la remplacer. Une valeur IPTC supprimée ou remplacée est comparée à l’ensemble du sac, sans supposer de correspondance par position. Deux textes identiques échangés sans changement de provenance restent indiscernables.
 
-Une nouvelle inférence peut retirer une ancienne région seulement si sa géométrie correspond à la précédente détection et si toutes ses propriétés sont reconnues, y compris son éventuel nom géré inchangé. Les extensions tierces et les annotations externes empêchent ce retrait. Une nouvelle occurrence ne reçoit jamais le nom de l’ancienne par proximité. Relancer la synchronisation pour réconcilier aussi la liste globale et la provenance.
+### Détection et synchronisation différée
+
+La stratégie A sépare les responsabilités. Dans les chemins CLI, WPF ou autonomes, `SaveAsync` reçoit une détection sans autorité nominative. Son appel à `Merge` ne retire que les régions anonymes exclusivement gérées et géométriquement cohérentes. Une région nommée est toujours conservée, y compris si le même catalogue est à l’origine du traitement. Le cache actif ne lit que les identifiants de sa propre détection. Une nouvelle occurrence, même au même endroit, ne reçoit aucun ancien nom.
+
+Pendant cet intervalle, une détection vide ou renouvelée peut coexister avec les anciennes régions nommées, le sac IPTC et leur registre inchangé. Cet état survit à une interruption. Un logiciel tiers peut donc encore afficher ces noms jusqu’au prochain passage explicite. Une suppression immédiate par le cache seul ne permettrait pas de décider si un homonyme ou une présence globale justifie encore le texte. Seul le catalogue propriétaire réconcilie ces champs ensemble dans `SyncNamesAsync`. Il contrôle aussi l’ancien nom et sa géométrie quand la projection souhaitée est vide.
+
+Le champ privé facultatif Geometry associe à chaque occurrence gérée le SHA-256 du tableau JSON des six nombres MWG normalisés par le lecteur numérique .NET (largeur et hauteur en pixels, x, y, largeur et hauteur de l’aire). Le type Face et les unités sont vérifiés séparément. Cette observation permet de contrôler une région après renouvellement du cache. Si l’occurrence existe encore dans Detection, sa projection orientée et les dimensions de référence doivent également correspondre. La synchronisation retire un nom devenu injustifié. Elle retire toute la région seulement si elle a quitté la détection et ne porte aucune autre annotation. Une extension tierce maintient donc la région. Une région déjà absente permet de purger son entrée de registre. Un déplacement, un doublon, un changement de type ou un cache absent ou invalide pour une région à retirer bloquent le fichier.
+
+Le namespace privé 1.0 reste le contrat. Les publications initiales sans Geometry utilisent la détection d’origine et peuvent être enrichies lors du premier passage. Si cette détection a déjà été remplacée sans empreinte géométrique, la suppression d’une région encore présente est refusée faute de preuve. Vérifier alors manuellement le compagnon avant de relancer. Aucun identifiant de personne supprimée n’est requis dans SQLite.
+
+Le lecteur refuse les versions inconnues, les membres JSON répétés ou inconnus, les champs obligatoires absents, les types incorrects, les empreintes non canoniques (64 chiffres hexadécimaux majuscules), les noms vides ou répétés dans Names, les clés d’occurrence invalides et les liens incohérents. Links est nul ou décrit les valeurs gérées avec UUID non vides et associations uniques. Deux occurrences peuvent partager le même nom. Limites du document XMP de 512 K caractères, profondeur JSON de cinq niveaux et 512 régions gérées. Un registre rejeté ne donne aucun droit de retrait. La consultation restitue les propriétés éditoriales avec un avertissement.
 
 ## Publication et limites
 
-La lecture SQLite se termine avant les accès au système de fichiers. La racine, le chemin, la disponibilité, les liens symboliques, les répertoires réservés, les collisions et la convention de nommage sont contrôlés. L’original est vérifié par taille et date, avec vérification SHA-256 si une empreinte existe. Une modification conservant taille et date peut échapper aux observations sans empreinte. Les chemins UNC dépendent des garanties du serveur.
+La lecture SQLite se termine avant les accès au système de fichiers. La racine, le chemin, la disponibilité, les liens symboliques, les répertoires réservés, les collisions et la convention de nommage sont contrôlés. La conformité au catalogue repose sur la taille et la date de l’original, la projection relue et les octets du compagnon. Un rejeu conforme ne lit pas le contenu de l’original et ne certifie donc pas son empreinte. Pour un document à modifier ou créer, y compris en simulation, le SHA-256 disponible est contrôlé une seule fois après préparation et contrôle de l’observation SQLite. Une modification de même taille et date pendant la préparation est alors détectée. Avant publication réelle, le writer revérifie ensuite la projection, les chemins et les observations de fichier. Sans empreinte, ou si le contenu change pendant la lecture du flux ou après son passage, une substitution conservant taille et date peut échapper aux contrôles. Les chemins UNC dépendent des garanties du serveur.
 
 Le verrou par chemin est partagé dans le processus avec les écritures sémantiques et les détections. Analyse XML bornée, DTD interdites, contrôle de la projection et des octets, temporaire dans le même dossier puis remplacement avec sauvegarde pour un fichier existant. La simulation prépare le document en mémoire. Un fichier conforme garde sa date. La dernière vérification ne verrouille pas les applications tierces ni les autres processus. Il reste une fenêtre de concurrence avant remplacement. Après publication, la projection est relue. Une divergence est signalée comme différée même si le compteur de publications a progressé. Il n’existe pas de transaction distribuée SQLite/NAS. L’absence d’original ou de NAS ne revient jamais sur une suppression SQLite.
+
+Le writer renvoie chemin, taille et empreinte des octets publiés. Le rapport comptabilise cette publication avant la notification et la vérification finale, sans rouvrir le compagnon pour en mesurer la taille. La convention de résolution reste inchangée. Une description RDF créée pour préparer une fusion sans effet est abandonnée.
+
+Le rapport commun CLI/WPF indique par photographie l’absence déjà indexée ou constatée à la lecture, une racine indisponible ou un compagnon inaccessible. Un contenu en attente, un déplacement, un changement de catalogue ou une modification concurrente appellent un rejeu. Les conflits de provenance et de géométrie demandent une vérification du document. La distinction entre accès refusé et disparition reste tributaire des informations fournies par le système de fichiers. Les codes CLI restent inchangés.
 
 ## Références et interopérabilité
 
@@ -65,32 +79,55 @@ Sur une image synthétique, ExifTool 13.25 a reconnu RegionName (Éva deux fois 
 
 ## Mesures reproductibles
 
-`dotnet run -c Release --project ImageCatalog.Tests -- --benchmark-people-xmp DOSSIER_NEUF` génère des JPEG synthétiques locaux de 80 × 40 pixels, deux occurrences de la même personne par photo, une présence globale supplémentaire sur la première, identifiants activés. Utiliser un dossier vide dédié. Les fichiers interop-N.xmp sont des copies du premier compagnon pour les essais externes. Le chronométrage exclut la préparation SQLite et les modifications métier. Une passe Linux par scénario, processeur partagé avec des compilations pendant la série de 1 000. Les valeurs sont indicatives, particulièrement le renommage pendant la compilation.
+`dotnet run -c Release --project ImageCatalog.Tests -- --benchmark-people-xmp DOSSIER_NEUF` génère des JPEG synthétiques locaux de 80 × 40 pixels, deux occurrences de la même personne par photo, une présence globale supplémentaire sur la première, identifiants activés. Utiliser un dossier vide dédié. Les fichiers interop-N.xmp sont des copies du premier compagnon pour les essais externes. Le chronométrage exclut la préparation SQLite et les modifications métier. Une passe Linux par scénario. Le processeur était partagé avec les compilations et les tests, surtout sur 1 000 fichiers. Ces temps indicatifs ne constituent pas une mesure isolée de régression. La passe de nouvelle détection mesure la réconciliation après remplacement par une détection vide sur une photo. La suppression suivante touche donc N−1 compagnons.
 
 La projection inclut les contrôles de fraîcheur. Tx compte les lectures SQLite après capture du périmètre. Scans compte les énumérations ciblées par nom de base, y compris les contrôles avant publication. XMP compte les documents lus, chacun relu pour vérifier les octets. Source compte les ouvertures pour l’en-tête et les EXIF. Aucun décodage de pixels ni inférence. Chaque modification produit une sauvegarde, chaque création ou modification une écriture. Les octets mesurent les nouveaux compagnons, hors sauvegardes. Les allocations cumulées du processus ne mesurent pas la mémoire résidente.
 
 | Photos | Passe | Total ms | Projection ms | Tx | Scans | XMP | Source | Créés | Modifiés / sauvegardes | Octets | Mio alloués |
 |---:|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| 100 | Initiale | 918 | 596 | 300 | 200 | 0 | 200 | 100 | 0 | 355971 | 27.8 |
-| 100 | Rejeu | 520 | 373 | 200 | 200 | 100 | 0 | 0 | 0 | 0 | 19.0 |
-| 100 | Renommage | 1032 | 732 | 400 | 300 | 100 | 0 | 0 | 100 | 353971 | 37.9 |
-| 100 | Un lien | 581 | 389 | 202 | 201 | 100 | 0 | 0 | 1 | 3549 | 19.2 |
-| 100 | Arrêt à mi-parcours | 572 | 401 | 200 | 150 | 50 | 0 | 0 | 50 | 176511 | 19.0 |
-| 100 | Reprise | 784 | 553 | 300 | 250 | 100 | 0 | 0 | 50 | 176500 | 28.5 |
-| 100 | Suppression | 1042 | 728 | 400 | 300 | 100 | 0 | 0 | 100 | 289111 | 32.5 |
-| 500 | Initiale | 3712 | 2788 | 1500 | 1000 | 0 | 1000 | 500 | 0 | 1779171 | 134.9 |
-| 500 | Rejeu | 2374 | 1780 | 1000 | 1000 | 500 | 0 | 0 | 0 | 0 | 94.1 |
-| 500 | Renommage | 4893 | 3571 | 2000 | 1500 | 500 | 0 | 0 | 500 | 1769171 | 188.2 |
-| 500 | Un lien | 2639 | 1796 | 1002 | 1001 | 500 | 0 | 0 | 1 | 3549 | 94.5 |
-| 500 | Arrêt à mi-parcours | 2544 | 1759 | 1000 | 750 | 250 | 0 | 0 | 250 | 882511 | 94.3 |
-| 500 | Reprise | 3988 | 2646 | 1500 | 1250 | 500 | 0 | 0 | 250 | 882500 | 141.6 |
-| 500 | Suppression | 5558 | 3549 | 2000 | 1500 | 500 | 0 | 0 | 500 | 1445511 | 160.8 |
-| 1000 | Initiale | 8576 | 6165 | 3000 | 2000 | 0 | 2000 | 1000 | 0 | 3558171 | 269.9 |
-| 1000 | Rejeu | 8068 | 5546 | 2000 | 2000 | 1000 | 0 | 0 | 0 | 0 | 188.4 |
-| 1000 | Renommage | 34238 | 22325 | 4000 | 3000 | 1000 | 0 | 0 | 1000 | 3538171 | 376.7 |
-| 1000 | Un lien | 7628 | 4443 | 2002 | 2001 | 1000 | 0 | 0 | 1 | 3549 | 188.9 |
-| 1000 | Arrêt à mi-parcours | 6160 | 3797 | 2000 | 1500 | 500 | 0 | 0 | 500 | 1765011 | 188.7 |
-| 1000 | Reprise | 9222 | 5241 | 3000 | 2500 | 1000 | 0 | 0 | 500 | 1765000 | 283.3 |
-| 1000 | Suppression | 13136 | 7063 | 4000 | 3000 | 1000 | 0 | 0 | 1000 | 2891011 | 321.7 |
+| 100 | Initiale | 813 | 546 | 300 | 200 | 0 | 200 | 100 | 0 | 377671 | 29.0 |
+| 100 | Rejeu | 548 | 362 | 200 | 200 | 100 | 0 | 0 | 0 | 0 | 25.5 |
+| 100 | Renommage | 1088 | 732 | 400 | 300 | 100 | 0 | 0 | 100 | 375671 | 44.4 |
+| 100 | Un lien | 712 | 427 | 202 | 201 | 100 | 0 | 0 | 1 | 3766 | 25.6 |
+| 100 | Arrêt à mi-parcours | 468 | 340 | 200 | 150 | 50 | 0 | 0 | 50 | 187361 | 22.2 |
+| 100 | Reprise | 716 | 517 | 300 | 250 | 100 | 0 | 0 | 50 | 187350 | 35.0 |
+| 100 | Après détection | 492 | 351 | 202 | 201 | 100 | 0 | 0 | 1 | 1266 | 25.6 |
+| 100 | Suppression | 874 | 667 | 398 | 299 | 100 | 0 | 0 | 99 | 275319 | 37.1 |
+| 500 | Initiale | 3247 | 2584 | 1500 | 1000 | 0 | 1000 | 500 | 0 | 1887671 | 140.4 |
+| 500 | Rejeu | 2323 | 1699 | 1000 | 1000 | 500 | 0 | 0 | 0 | 0 | 124.6 |
+| 500 | Renommage | 4657 | 3444 | 2000 | 1500 | 500 | 0 | 0 | 500 | 1877671 | 219.4 |
+| 500 | Un lien | 2485 | 1691 | 1002 | 1001 | 500 | 0 | 0 | 1 | 3766 | 124.9 |
+| 500 | Arrêt à mi-parcours | 2386 | 1699 | 1000 | 750 | 250 | 0 | 0 | 250 | 936761 | 109.9 |
+| 500 | Reprise | 3738 | 2501 | 1500 | 1250 | 500 | 0 | 0 | 250 | 936750 | 172.4 |
+| 500 | Après détection | 2681 | 1662 | 1002 | 1001 | 500 | 0 | 0 | 1 | 1266 | 125.1 |
+| 500 | Suppression | 5216 | 3401 | 1998 | 1499 | 500 | 0 | 0 | 499 | 1387719 | 185.0 |
+| 1000 | Initiale | 10827 | 7815 | 3000 | 2000 | 0 | 2000 | 1000 | 0 | 3775171 | 281.0 |
+| 1000 | Rejeu | 6262 | 4291 | 2000 | 2000 | 1000 | 0 | 0 | 0 | 0 | 249.3 |
+| 1000 | Renommage | 12610 | 8412 | 4000 | 3000 | 1000 | 0 | 0 | 1000 | 3755171 | 438.9 |
+| 1000 | Un lien | 6938 | 3986 | 2002 | 2001 | 1000 | 0 | 0 | 1 | 3766 | 249.7 |
+| 1000 | Arrêt à mi-parcours | 5908 | 3584 | 2000 | 1500 | 500 | 0 | 0 | 500 | 1873511 | 219.8 |
+| 1000 | Reprise | 23446 | 12626 | 3000 | 2500 | 1000 | 0 | 0 | 500 | 1873500 | 344.8 |
+| 1000 | Après détection | 33097 | 17134 | 2002 | 2001 | 1000 | 0 | 0 | 1 | 1266 | 250.2 |
+| 1000 | Suppression | 49816 | 25009 | 3998 | 2999 | 1000 | 0 | 0 | 999 | 2778219 | 370.5 |
 
-Les mesures précèdent le dernier nettoyage du sac IPTC vide. Après suppression, les documents finaux sans annotation tierce sont donc légèrement plus petits. `PRAGMA integrity_check` a renvoyé `ok` sur les trois catalogues v11 et `PRAGMA foreign_key_check` n’a renvoyé aucune ligne. La suite moteur couvre aussi un renommage par une seconde instance immédiatement après publication, le signalement de la divergence et le rejeu après retour de la source.
+Sur ces fichiers de 173 octets sans empreinte, une trace Linux sur la préparation du même format montre 173 octets lus pour les EXIF et 346 pour l’en-tête avec retour au début du flux. Soit 519 octets par fichier à la création, 51 900, 259 500 et 519 000 octets pour les trois lots. Les autres passes n’ouvrent aucun original pour ces lots. Les mesures de la colonne XMP excluent la relecture de contrôle et la validation du temporaire.
+
+### Coût d’une empreinte connue
+
+`dotnet run -c Release --project ImageCatalog.Tests -- --benchmark-xmp-hashes DOSSIER_NEUF` produit des JPEG synthétiques de 4 000 × 3 000 complétés après la fin des données JPEG pour atteindre les tailles indiquées. Le catalogue contient le SHA-256 de chaque fichier. Le remplissage reproduit le volume logique à hacher, sans reproduire la compression, les EXIF ou les accès réseau d’un reportage. Le test supprime ses originaux synthétiques après chaque série.
+
+La trace séparée des appels de lecture Linux (`strace -f -yy -e trace=openat,pread64,read,close`) donne 4 096 octets pour les EXIF et 20 480 pour le contrôle de l’en-tête à chaque création, zéro pour ces deux postes pendant les rejeux et renommages. Les volumes incluent les relectures des tampons par les bibliothèques. Ils ne mesurent pas le trafic SMB ni les lectures physiques du disque. Durées locales hors traçage, avec démarrage à froid sur 5 Mio et charge partagée. La durée SHA inclut la lecture du flux. La colonne XMP compte les documents existants lus, hors contrôle final des octets.
+
+| Mio | Passe | Total ms | Projection ms | Ouvertures original | Octets SHA | SHA ms | XMP | Publications |
+|---:|---|---:|---:|---:|---:|---:|---:|---:|
+| 5 | Création | 616.96 | 51.67 | 3 | 5242880 | 88.27 | 0 | 1 |
+| 5 | Rejeu | 147.83 | 51.29 | 0 | 0 | 0.00 | 1 | 0 |
+| 5 | Renommage | 71.22 | 20.63 | 1 | 5242880 | 35.52 | 1 | 1 |
+| 15 | Création | 116.85 | 67.04 | 3 | 15728640 | 43.35 | 0 | 1 |
+| 15 | Rejeu | 36.68 | 35.50 | 0 | 0 | 0.00 | 1 | 0 |
+| 15 | Renommage | 89.19 | 15.43 | 1 | 15728640 | 25.26 | 1 | 1 |
+| 40 | Création | 171.75 | 9.12 | 3 | 41943040 | 125.00 | 0 | 1 |
+| 40 | Rejeu | 23.82 | 15.40 | 0 | 0 | 0.00 | 1 | 0 |
+| 40 | Renommage | 134.69 | 16.10 | 1 | 41943040 | 110.95 | 1 | 1 |
+
+Ces mesures isolent le coût évité au rejeu. Sur un NAS, chaque publication avec empreinte nécessite toujours la lecture du volume complet. La latence des contrôles de chemin et des relectures de compagnons subsiste même sans publication. Sur les six catalogues, le schéma est resté en v11, `PRAGMA integrity_check` a renvoyé `ok` et `PRAGMA foreign_key_check` aucune ligne. L’aller-retour ExifTool 13.25 décrit ci-dessus a été répété avec Geometry et a conservé le littéral Publication complet.

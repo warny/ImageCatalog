@@ -412,3 +412,5 @@ dotnet run --project ImageCatalog.Cli -c Release -- --sync-people-xmp --catalog 
 ```
 
 Retirer `--dry-run` pour écrire. Le [guide R6a](docs/synchronisation-identites-xmp.md) décrit les options, la confidentialité, les conflits de provenance et la reprise sans nouvelle reconnaissance.
+
+Après une nouvelle détection, relancer la synchronisation avec le catalogue propriétaire pour réconcilier les anciennes régions nommées. Un XMP conforme au catalogue ne garantit pas une nouvelle vérification intégrale du contenu de la photo. Une écriture prévue déclenche le contrôle SHA-256 si le catalogue possède cette empreinte.
