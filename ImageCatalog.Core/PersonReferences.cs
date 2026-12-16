@@ -19,14 +19,15 @@ public sealed class PersonReferences
     public string Json { get; }
 
     /// <summary>Builds a deterministic, name-free prompt payload. No partial list is allowed.</summary>
-    public PersonReferences(int width, int height, IReadOnlyList<SemanticPerson> people, IReadOnlyList<SemanticFace> faces)
+    public PersonReferences(int width, int height, IReadOnlyList<SemanticPerson> people, IReadOnlyList<SemanticFace> faces,
+        IReadOnlyDictionary<string, string>? collective = null, string photograph = "")
     {
         if (width <= 0 || height <= 0 || people.Count > 128 || faces.Count > 256)
             throw new InvalidDataException("Dimensions ou taille du contexte hors limites.");
         var aliases = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var person in people.OrderBy(p => p.Uri, StringComparer.Ordinal))
         {
-            string id = FormattableString.Invariant($"P{aliases.Count + 1}");
+            string id = collective?[person.Uri] ?? FormattableString.Invariant($"P{aliases.Count + 1}");
             Register(person.Uri, id, "person", person.Name);
             aliases.Add(person.Uri, id);
         }
@@ -34,7 +35,7 @@ public sealed class PersonReferences
         {
             if (!aliases.TryGetValue(face.PersonUri, out var person) || face.Region is not { } r)
                 throw new InvalidDataException("Occurrence sans personne ou sans région.");
-            string id = FormattableString.Invariant($"F{index + 1}");
+            string id = photograph + FormattableString.Invariant($"F{index + 1}");
             Register(face.Uri, id, "face", bindings[face.PersonUri].Name);
             return new { id, person, region = new { x = r.X, y = r.Y, w = r.Width, h = r.Height } };
         }).ToArray();
@@ -57,6 +58,39 @@ public sealed class PersonReferences
         targets.Add("#" + alias, uri);
     }
 
+    /// <summary>Rejects bare model aliases, escaped markup and persistent identity targets outside pointers.</summary>
+    public static void ValidatePlain(string value)
+    {
+        if (System.Text.RegularExpressions.Regex.IsMatch(value,
+            @"(?i)(?:\b(?:I\d+[-:]?)?[PF]\d+\b|\bI\d+\b|(?:urn:|https?://|file:|mailto:)|<\s*ptr\b|\b[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\b)",
+            System.Text.RegularExpressions.RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1)))
+            throw new InvalidDataException("Identifiant en texte libre interdit.");
+    }
+
+    /// <summary>Accepts only plain editorial keywords.</summary>
+    public static void ValidateKeywords(string[] keywords)
+    {
+        if (keywords is not { Length: >= 3 and <= 8 }) throw new InvalidDataException("Mots-clés invalides.");
+        foreach (var keyword in keywords)
+        {
+            if (string.IsNullOrWhiteSpace(keyword) || keyword.Contains('<') || keyword.Contains('#'))
+                throw new InvalidDataException("Référence interdite dans les mots-clés.");
+            ValidatePlain(keyword);
+            XmlConvert.VerifyXmlChars(keyword);
+        }
+    }
+
+    /// <summary>Re-encodes persistent targets as scoped aliases without including EXIF or names.</summary>
+    internal PhotoText Aliased(PhotoText text)
+    {
+        ValidateKeywords(text.Keywords);
+        return new(Fragment(text.Title), Fragment(text.Description), text.Keywords);
+    }
+
+    /// <summary>Serializes the validated inner fragment without its persistent namespace wrapper.</summary>
+    private string Fragment(string value) => string.Concat(Parse(value, false, true).Nodes()
+        .Select(n => n.ToString(SaveOptions.DisableFormatting)));
+
     /// <summary>Converts model output into a self-contained TEI fragment with persistent targets.</summary>
     public string Persist(string fragment) => Parse(fragment, true).ToString(SaveOptions.DisableFormatting);
 
@@ -64,7 +98,7 @@ public sealed class PersonReferences
     public string Resolve(string template) => Parse(template, false).Value;
 
     /// <summary>Accepts only text and empty typed pointers. Reads sequentially to reject nesting immediately.</summary>
-    private XElement Parse(string input, bool local)
+    private XElement Parse(string input, bool local, bool alias = false)
     {
         if (string.IsNullOrWhiteSpace(input) || input.Length > (local ? 32768 : 600000))
             throw new InvalidDataException("Fragment vide ou trop long.");
@@ -82,6 +116,7 @@ public sealed class PersonReferences
                 reader.AttributeCount == 1 && reader["xmlns"] == Tei.NamespaceName)) continue;
             if (reader.Depth == 1 && reader.NodeType is XmlNodeType.Text or XmlNodeType.Whitespace)
             {
+                ValidatePlain(reader.Value);
                 result.Add(reader.Value);
                 continue;
             }
@@ -94,6 +129,8 @@ public sealed class PersonReferences
             if (!bindings.TryGetValue(target, out var binding) || binding.Type != type)
                 throw new InvalidDataException("Référence indisponible ou type incompatible.");
             if (local) result.Add(new XElement(Tei + "ptr", new XAttribute("type", type), new XAttribute("target", target)));
+            else if (alias) result.Add(new XElement("ptr", new XAttribute("type", type),
+                new XAttribute("target", targets.Single(p => p.Value == target).Key)));
             else result.Add(binding.Name);
         }
         if (count == 0 && string.IsNullOrWhiteSpace(result.Value)) throw new InvalidDataException("Texte vide.");

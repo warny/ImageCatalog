@@ -13,6 +13,12 @@ using ImageCatalog.Formats;
 using ImageCatalog.Ollama;
 using ImageMagick;
 
+if (args is ["--benchmark-references", var referenceCount])
+{
+    await ImageCatalog.Tests.ReferenceSeriesTests.MeasureAsync(int.Parse(referenceCount));
+    return;
+}
+
 if (args is ["--reference-fixture", var outputFolder])
 {
     string directory = Path.GetFullPath(outputFolder);
@@ -150,6 +156,7 @@ int checks = 0;
 void Assert(bool ok, string message) { if (!ok) throw new Exception(message); checks++; }
 try
 {
+    await ImageCatalog.Tests.ReferenceSeriesTests.RunAsync(root, Assert);
     /// <summary>
     /// XmpSidecarWriter handles the creation and modification of XMP sidecar files for metadata storage.
     /// </summary>

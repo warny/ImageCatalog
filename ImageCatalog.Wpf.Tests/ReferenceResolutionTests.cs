@@ -49,5 +49,19 @@ internal static partial class Program
             await runner.RunAsync(request, progress, _ => throw new Exception("Unexpected classic checkpoint"), _ => { }, default);
         Assert(progress.Updates.Count(p => p.FileChanged) == 1 && store.Search(new(Text: "Marianne")).Count == 1,
             "Offline resolution updates the catalog once");
+        string changed = (await File.ReadAllTextAsync(xmp)).Replace(">Marianne</rdf:li></rdf:Alt></p:PersonName>",
+            ">Mathilde</rdf:li></rdf:Alt></p:PersonName>");
+        await File.WriteAllTextAsync(xmp, changed);
+        var pending = new ReferenceReport();
+        await runner.RunAsync(request with { Preferences = preferences with { ActiveCatalog = null }, Report = pending },
+            progress, _ => throw new Exception("Unexpected classic checkpoint"), _ => { }, default);
+        Assert(pending.CatalogErrors == 1 && pending.Modified == 1 && store.Search(new(Text: "Mathilde")).Count == 0,
+            "A missing active catalog cannot undo the offline publication");
+        var retry = new ReferenceReport();
+        byte[] before = await File.ReadAllBytesAsync(xmp);
+        await runner.RunAsync(request with { Report = retry }, progress, _ => throw new Exception("Unexpected checkpoint"), _ => { }, default);
+        var after = await File.ReadAllBytesAsync(xmp);
+        Assert(retry.Unchanged == 1 && retry.Indexed == 1 && store.Search(new(Text: "Mathilde")).Count == 1 &&
+            before.SequenceEqual(after), "Repair the index after restart without rewriting XMP");
     }
 }

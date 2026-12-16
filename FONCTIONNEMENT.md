@@ -1787,6 +1787,6 @@ Pour un changement préparé, le writer vérifie la projection et la source avan
 
 Les descriptions RDF portant un autre sujet ne servent pas de cible. Le contrôle de Publication, Detection, Regions et PersonInImage y examine éléments et attributs, y compris les versions inconnues de Publication. La consultation compare la géométrie MWG à l’empreinte déclarée dans le compagnon. Les tests PublicationTests couvrent ces contrôles, les anciennes publications et les changements concurrents à la fin du calcul de l’empreinte.
 
-## Analyse référencée expérimentale R6b
+## Analyse référencée R6b
 
-La synchronisation peut publier les identifiants IPTC persistants avec `--public-person-ids`. Ils permettent de relier plusieurs photos. Le ruban Analyse et les commandes `--analyze-references` et `--resolve-people-references` utilisent le même traitement par photo sans SQLite. Le schéma v11 reste inchangé. Voir le [contrat, les protections et les limites](docs/analyse-semantique-referencee.md).
+ReferenceRunner ouvre la session et confie la stratégie référencée à CatalogPipeline. Les observations locales validées, les lots de synthèse et les révisions sont sauvegardés dans le JSON atomique. Le compagnon Analysis v2 permet le rejeu après finalisation. La portée de la série est contrôlée avant publication puis à la fin. L’atomicité concerne chaque fichier séparément. Les noms sont résolus à la publication. Le mode classique refuse de remplacer un texte référencé. Voir le [guide et les mesures](docs/analyse-semantique-referencee.md).

@@ -324,7 +324,9 @@ public sealed record RunSettings(int Readers = AnalysisDefaults.Readers, int AiW
 /// Used to store previous analysis results and detect when source files have changed.
 /// </summary>
 public sealed record CachedPhoto(SourceStamp Stamp, PhotoText Initial, PhotoText? Revised = null,
-    string? ContextKey = null, SidecarCheckpoint? Sidecar = null, string? ConfirmedContextKey = null);
+    string? ContextKey = null, SidecarCheckpoint? Sidecar = null, string? ConfirmedContextKey = null,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    ReferenceCheckpoint? References = null);
 
 /// <summary>Identifies the sidecar content and revision verified for a cached source.</summary>
 public sealed record SidecarCheckpoint(string Path, string RevisionHash, string ContentHash);
@@ -347,6 +349,10 @@ public sealed class RunState
 {
     /// <summary>Tracks the last persisted lifecycle transition.</summary>
     public RunLifecycle Lifecycle { get; set; }
+
+    /// <summary>Prevents an interrupted forced campaign from importing superseded XMP results.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool ForceReferenceInference { get; set; }
 
     /// <summary>Indicates that a reserved forced generation must finish superseding older checkpoints.</summary>
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]

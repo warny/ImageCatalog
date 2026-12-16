@@ -14,7 +14,7 @@ namespace ImageCatalog.Wpf.Features.Analysis;
 
 /// <summary>Captures a run's inputs before control is returned to the user.</summary>
 public sealed record AnalysisRequest(string Directory, IReadOnlyList<string> Files, string Instruction,
-    CatalogPreferences Preferences, bool Force, bool FacesOnly = false, bool References = false, bool ResolveOnly = false);
+    CatalogPreferences Preferences, bool Force, bool FacesOnly = false, bool References = false, bool ResolveOnly = false, ReferenceReport? Report = null);
 
 /// <summary>Executes an independent run with its own cancellation and reporting.</summary>
 public interface IAnalysisRunner
@@ -57,10 +57,50 @@ public sealed class AnalysisRunner(
                 BaseAddress = preferences.Validate(), Timeout = TimeSpan.FromSeconds(preferences.TimeoutSeconds)
             };
             var client = transport == null ? null : new OllamaClient(transport, preferences.Model, preferences.ContextWindow);
+            var report = request.Report ?? new ReferenceReport();
+            report.Selected = request.Files.Count;
             CatalogIndexer? refresh = null;
-            if (!preferences.DryRun && preferences.ActiveCatalogPath != null && preferences.ActiveCatalog is { } connected &&
-                connected.ResolveRoot(request.Directory, false, preferences.ActiveStorageRoot) is { } location)
-                refresh = new CatalogIndexer(connected, location, preferences.Naming == "append");
+            bool configured = !preferences.DryRun && preferences.ActiveCatalogPath != null;
+            if (configured && preferences.ActiveCatalog is { } connected)
+            {
+                try
+                {
+                    if (connected.ResolveRoot(request.Directory, false, preferences.ActiveStorageRoot) is { } location)
+                        refresh = new CatalogIndexer(connected, location, preferences.Naming == "append");
+                }
+                catch (Exception ex) when (CatalogConnectionViewModel.IsConnectionError(ex)) { diagnostic(ex.Message); }
+            }
+
+            /// <summary>Retries missed indexing after restart using the content digest already verified by the writer.</summary>
+            async Task Reconcile(string path, SidecarWriteResult result, CancellationToken ct)
+            {
+                if (!configured || result.ContentHash == null) return;
+                try
+                {
+                    if (refresh == null) throw new IOException("Catalogue ou racine indisponible.");
+                    if (result.Changed || refresh.RequiresSynchronization(path, result.ContentHash))
+                    {
+                        await refresh.SynchronizeAsync(path, ct);
+                        report.Indexed++;
+                    }
+                }
+                catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or SqliteException
+                    or InvalidOperationException or ImageMagick.MagickException)
+                {
+                    report.CatalogErrors++;
+                    diagnostic($"Compagnon validé, actualisation du catalogue en attente. {ex.Message}");
+                }
+            }
+            if (client != null)
+            {
+                var completion = await ReferenceRunner.RunAsync(request.Directory, request.Files, client, preferences.Model,
+                    transport!.BaseAddress!, preferences.ContextWindow, preferences.Naming, preferences.StatePath,
+                    preferences.PipelineSettings(request.Instruction), request.Force, preferences.DryRun, token,
+                    stateOpened, progress, diagnostic, report: report, reconcile: Reconcile);
+                progress.Report(new(AnalysisPhase.Complete, request.Files.Count, request.Files.Count, request.Files.Count,
+                    null, 100, Outcome: completion));
+                return;
+            }
             int done = 0, errors = 0;
             string? first = null;
             foreach (var path in request.Files)
@@ -71,7 +111,8 @@ public sealed class AnalysisRunner(
                 {
                     var result = await cache.ProcessReferencesAsync(path, client, preferences.Model, request.Instruction, token, preferences.DryRun);
                     changed = result.Changed && !preferences.DryRun;
-                    if (changed && refresh != null) await refresh.SynchronizeAsync(path, token);
+                    if (result.Changed) report.Modified++; else report.Unchanged++;
+                    await Reconcile(path, result, token);
                 }
                 catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or
                     System.Xml.XmlException or System.Text.Json.JsonException or ImageMagick.MagickException or SqliteException)

@@ -10,32 +10,87 @@ using ImageCatalog.FaceRecognition;
 using ImageCatalog.FaceRecognition.SFace;
 using ImageCatalog.RecognitionPipeline;
 
-if (args.Any(a => a.Split('=')[0] is "--analyze-references" or "--resolve-people-references"))
+var switches = args.Select(a => a.Split('=')[0]).ToHashSet(StringComparer.Ordinal);
+if (switches.Overlaps(["--analyze-references", "--resolve-people-references", "--check-analysis-freshness"]))
+{
+    if (!switches.Contains("--analyze-references") && switches.Overlaps(["--instruction", "--model", "--ollama-url",
+        "--force", "--state", "--readers", "--ai-workers", "--queue-capacity", "--context-window", "--context-batch-chars", "--timeout"]) ||
+        switches.Contains("--filter") && !switches.Contains("--check-analysis-freshness")) return 2;
     return await Parser.Default.ParseArguments<ReferenceOptions>(args).MapResult(References, _ => Task.FromResult(2));
+}
 
-/// <summary>Runs a single referenced operation, keeping local resolution independent of model availability.</summary>
+/// <summary>Shares the campaign engine with WPF and keeps inspection and resolution offline.</summary>
 static async Task<int> References(ReferenceOptions options)
 {
-    if ((options.Analyze == null) == (options.Resolve == null) || options.Naming is not ("append" or "stem")) return 2;
+    if (new[] { options.Analyze, options.Resolve, options.Check }.Count(x => x != null) != 1 ||
+        options.Naming is not ("append" or "stem") || options.Check != null && options.Simulation) return 2;
     using var stop = new CancellationTokenSource();
     ConsoleCancelEventHandler cancel = (_, e) => { e.Cancel = true; stop.Cancel(); };
     Console.CancelKeyPress += cancel;
+    var report = new ReferenceReport();
     try
     {
-        using var http = options.Analyze == null ? null : new HttpClient
+        string selected = Path.GetFullPath(options.Analyze ?? options.Resolve ?? options.Check!);
+        bool folder = Directory.Exists(selected);
+        if (!folder && (options.Recursive || options.Include != "*" || options.Exclude != "" ||
+            options.Extensions != ImageSelection.SupportedExtensions || options.ExcludeExtensions != "")) return 2;
+        string directory = folder ? selected : Path.GetDirectoryName(selected)!;
+        string[] files = folder ? ImageSelection.Enumerate(directory, stop.Token, options.Recursive, options.Extensions,
+            options.ExcludeExtensions, options.Include, options.Exclude) : [selected];
+        report.Selected = files.Length;
+        if (options.Analyze != null)
         {
-            BaseAddress = AnalysisDefaults.ValidateEndpoint(options.Url, options.Naming, AnalysisDefaults.TimeoutSeconds, AnalysisDefaults.ContextWindow),
-            Timeout = TimeSpan.FromSeconds(AnalysisDefaults.TimeoutSeconds)
-        };
-        var cache = new XmpFaceCache(options.Naming == "append");
-        var result = await cache.ProcessReferencesAsync(options.Analyze ?? options.Resolve!,
-            http == null ? null : new OllamaClient(http, options.Model), options.Model, options.Instruction, stop.Token, options.Simulation);
-        Console.WriteLine(JsonSerializer.Serialize(new { options.Simulation, result.Changed }));
-        return 0;
+            using var http = new HttpClient
+            {
+                BaseAddress = AnalysisDefaults.ValidateEndpoint(options.Url, options.Naming, options.Timeout, options.Window),
+                Timeout = TimeSpan.FromSeconds(options.Timeout)
+            };
+            await ReferenceRunner.RunAsync(directory, files, new OllamaClient(http, options.Model, options.Window),
+                options.Model, http.BaseAddress, options.Window, options.Naming, options.State,
+                new(options.Readers, options.Workers, options.Capacity, options.Batch, options.Instruction),
+                options.Force, options.Simulation, stop.Token, report: report);
+        }
+        else
+        {
+            var cache = new XmpFaceCache(options.Naming == "append");
+            if (options.Check != null)
+            {
+                if (options.Filter != null && !Enum.GetNames<ReferenceStatus>().Append("CollectiveStale")
+                    .Append("RevisionStale").Contains(options.Filter, StringComparer.OrdinalIgnoreCase)) return 2;
+                foreach (var row in await cache.InspectSeriesAsync(files, stop.Token))
+                {
+                    if (options.Filter == null || row.Status.ToString().Equals(options.Filter, StringComparison.OrdinalIgnoreCase) ||
+                        row.CollectiveStale && options.Filter.Equals("CollectiveStale", StringComparison.OrdinalIgnoreCase) ||
+                        row.RevisionStale && options.Filter.Equals("RevisionStale", StringComparison.OrdinalIgnoreCase))
+                        Console.WriteLine(JsonSerializer.Serialize(new { row.Path, status = row.Status.ToString(), row.CollectiveStale, row.RevisionStale }));
+                    else report.Excluded++;
+                }
+                return 0;
+            }
+            foreach (var path in files)
+            {
+                stop.Token.ThrowIfCancellationRequested();
+                try
+                {
+                    var result = await cache.ProcessReferencesAsync(path, null, "", "", stop.Token, options.Simulation);
+                    if (result.Changed) report.Modified++; else report.Unchanged++;
+                }
+                catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or System.Xml.XmlException)
+                {
+                    report.Errors++;
+                    Console.Error.WriteLine($"{path} — {ex.Message}");
+                }
+            }
+        }
+        return report.Errors == 0 ? 0 : 1;
     }
-    catch (OperationCanceledException) when (stop.IsCancellationRequested) { return 130; }
-    catch (Exception ex) { Console.Error.WriteLine(ex.Message); return 1; }
-    finally { Console.CancelKeyPress -= cancel; }
+    catch (OperationCanceledException) when (stop.IsCancellationRequested) { report.Cancelled = true; return 130; }
+    catch (Exception ex) { report.Errors++; Console.Error.WriteLine(ex.Message); return 1; }
+    finally
+    {
+        Console.CancelKeyPress -= cancel;
+        Console.WriteLine(JsonSerializer.Serialize(new { options.Simulation, report }, new JsonSerializerOptions { IncludeFields = true }));
+    }
 }
 
 if (args.Contains("--sync-people-xmp"))

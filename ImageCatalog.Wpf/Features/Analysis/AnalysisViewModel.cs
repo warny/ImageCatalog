@@ -34,6 +34,7 @@ public sealed class AnalysisViewModel : ViewModel, IDisposable
         this.faceCache = faceCache;
         Analyze = new(() => Start(false), CanStart, errors);
         Reanalyze = new(() => Start(true), CanStart, errors);
+        ForceReferences = new(() => Start(true, references: true), CanStart, errors);
         References = new(() => Start(false, references: true), CanStart, errors);
         Resolve = new(() => Start(false, references: true, resolve: true), CanStart, errors);
         DetectFaces = new(() => Start(false, facesOnly: true), CanStart, errors);
@@ -43,6 +44,7 @@ public sealed class AnalysisViewModel : ViewModel, IDisposable
 
     public Command Analyze { get; }
     public Command Reanalyze { get; }
+    public Command ForceReferences { get; }
     public Command References { get; }
     public Command Resolve { get; }
     public Command DetectFaces { get; }
@@ -78,7 +80,7 @@ public sealed class AnalysisViewModel : ViewModel, IDisposable
     private Task Start(bool force, bool facesOnly = false, bool references = false, bool resolve = false)
     {
         var current = directory.Current!;
-        var request = new AnalysisRequest(current.Path, Array.AsReadOnly(current.Files.ToArray()), instruction(), preferences(), force, facesOnly, references, resolve);
+        var request = new AnalysisRequest(current.Path, Array.AsReadOnly(current.Files.ToArray()), instruction(), preferences(), force, facesOnly, references, resolve, references ? new ReferenceReport() : null);
         return running = RunAsync(request);
     }
 
@@ -136,7 +138,7 @@ public sealed class AnalysisViewModel : ViewModel, IDisposable
             if (!request.Preferences.DryRun && !request.FacesOnly)
                 await directory.RefreshAfterAnalysisAsync(request.Directory, source.Token);
             Progress = new(AnalysisPhase.Complete, request.Files.Count, request.Files.Count, request.Files.Count, null, 100);
-            Message = request.References ? (request.Preferences.DryRun ? "Simulation des références terminée." : "Traitement des références terminé.") : outcome?.CleanupWarning ??
+            Message = outcome?.CleanupWarning ?? (request.References ? (request.Preferences.DryRun ? "Simulation · " : "Terminé · ") + (request.Report?.ToString() ?? "Résolution des noms") : null) ??
                 (request.Preferences.DryRun ? "Simulation terminée. État de reprise conservé." :
                     outcome?.StateDeleted == true ? "Analyse terminée. État de reprise supprimé." : "Analyse terminée");
         }
@@ -221,6 +223,7 @@ public sealed class AnalysisViewModel : ViewModel, IDisposable
     {
         Analyze.Refresh();
         Reanalyze.Refresh();
+        ForceReferences.Refresh();
         References.Refresh();
         Resolve.Refresh();
         DetectFaces.Refresh();

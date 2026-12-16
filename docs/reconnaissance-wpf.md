@@ -290,6 +290,6 @@ Le ruban **Personnes → Traitements** propose la [synchronisation explicite](sy
 
 Une nouvelle détection laisse les anciens noms visibles jusqu’à la synchronisation par le propriétaire. Un conflit de géométrie empêche également le retrait d’un nom. Le rapport distingue les absences, les écritures différées et les conflits de provenance. « Conforme » décrit le compagnon par rapport au catalogue et ne certifie pas une nouvelle lecture SHA-256 de l’original.
 
-## Analyse référencée expérimentale R6b
+## Analyse référencée R6b
 
-La synchronisation peut publier les identifiants IPTC persistants avec `--public-person-ids`. Ils permettent de relier plusieurs photos. Le ruban Analyse et les commandes `--analyze-references` et `--resolve-people-references` utilisent le même traitement par photo sans SQLite. Le schéma v11 reste inchangé. Voir le [contrat, les protections et les limites](analyse-semantique-referencee.md).
+Le ruban Analyse propose le traitement incrémental, le recalcul forcé, la résolution locale et le contrôle filtrable du dossier. Les commandes reprennent les réglages existants du traitement. Le forçage est ponctuel. La simulation peut solliciter le modèle. Aucun regroupement facial ne découle de ces commandes. Voir le [guide et les mesures](analyse-semantique-referencee.md).

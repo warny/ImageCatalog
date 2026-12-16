@@ -9,6 +9,8 @@ public sealed class StateStore : IDisposable
 {
     private static readonly JsonSerializerOptions WriteOptions = new() { WriteIndented = true };
     private readonly SemaphoreSlim gate = new(1);
+    internal int Saves { get; private set; }
+    internal double SaveMilliseconds { get; private set; }
     private readonly string path;
     private readonly Action<string, string, bool> move;
     private readonly Func<TimeSpan, CancellationToken, Task> delay;
@@ -75,6 +77,7 @@ public sealed class StateStore : IDisposable
     public async Task SaveAsync(RunState state, CancellationToken ct)
     {
         await gate.WaitAsync(ct);
+        long started = System.Diagnostics.Stopwatch.GetTimestamp();
         var temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
         {
@@ -84,6 +87,8 @@ public sealed class StateStore : IDisposable
                 await JsonSerializer.SerializeAsync(output, state, WriteOptions, ct);
 
             await MoveWithRetryAsync(temp, ct);
+            Saves++;
+            SaveMilliseconds += System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds;
         }
         finally
         {

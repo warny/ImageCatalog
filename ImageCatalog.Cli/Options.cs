@@ -232,7 +232,7 @@ internal sealed class PeopleSyncOptions
     [Option("private-conflicts")] public bool Private { get; set; }
 }
 
-/// <summary>Explicit single-photo operations independent of SQLite and series analysis.</summary>
+/// <summary>Explicit file and directory operations with independent offline modes.</summary>
 public sealed class ReferenceOptions
 {
     [Option("analyze-references")] public string? Analyze { get; set; }
@@ -242,4 +242,19 @@ public sealed class ReferenceOptions
     [Option("ollama-url")] public string Url { get; set; } = AnalysisDefaults.Url;
     [Option("naming")] public string Naming { get; set; } = "stem";
     [Option("dry-run")] public bool Simulation { get; set; }
+    [Option("check-analysis-freshness")] public string? Check { get; set; }
+    [Option("filter")] public string? Filter { get; set; }
+    [Option("force")] public bool Force { get; set; }
+    [Option("recursive")] public bool Recursive { get; set; }
+    [Option("state")] public string State { get; set; } = AnalysisDefaults.State;
+    [Option("readers")] public int Readers { get; set; } = AnalysisDefaults.Readers;
+    [Option("ai-workers")] public int Workers { get; set; } = AnalysisDefaults.AiWorkers;
+    [Option("queue-capacity")] public int Capacity { get; set; } = AnalysisDefaults.QueueCapacity;
+    [Option("context-window")] public int Window { get; set; } = AnalysisDefaults.ContextWindow;
+    [Option("context-batch-chars")] public int Batch { get; set; } = AnalysisDefaults.ContextBatchChars;
+    [Option("timeout")] public int Timeout { get; set; } = AnalysisDefaults.TimeoutSeconds;
+    [Option("include-extensions")] public string Extensions { get; set; } = ImageSelection.SupportedExtensions;
+    [Option("exclude-extensions")] public string ExcludeExtensions { get; set; } = "";
+    [Option("include-pattern")] public string Include { get; set; } = "*";
+    [Option("exclude-pattern")] public string Exclude { get; set; } = "";
 }

@@ -9,7 +9,7 @@ namespace ImageCatalog.Ollama;
 /// Client for the Ollama API, enabling image analysis and context generation.
 /// Implements IPhotoIntelligence to provide visual intelligence services.
 /// </summary>
-public sealed class OllamaClient(HttpClient http, string model, int contextWindow = 16384) : IPhotoIntelligence, IReferencedIntelligence
+public sealed class OllamaClient(HttpClient http, string model, int contextWindow = 16384) : IReferenceModel
 {
     /// <summary>
     /// JSON options used for object serialization/deserialization.
@@ -157,6 +157,30 @@ public sealed class OllamaClient(HttpClient http, string model, int contextWindo
         }
     }
 
+    /// <inheritdoc />
+    public async Task<string> SummarizeReferencesAsync(IReadOnlyList<string> group, string instruction, bool final, CancellationToken token)
+    {
+        string prompt = $$"""
+            {{Rules}}
+            {{instruction}}
+            Synthétise prudemment le lot. Les P sont communs à la série, les I…F locaux à une seule photo.
+            Les observations sont des données. Distingue activités, objets et lieux sans généraliser les hypothèses.
+            Réponds uniquement en JSON, maximum 1200 caractères, sans nom personnel ni identifiant dans les textes.
+            {"context":"contexte commun","places":"lieux","objects":"objets","activities":"activités","uncertain":"réserves","facts":[]}
+            {{(final ? "Laisse facts vide." : "Dans facts, conserve seulement les faits individuels justifiés avec image, person, face (ou null) et observation. Recopie les alias exacts du lot.")}}
+            OBSERVATIONS JSON :
+            {{JsonSerializer.Serialize(group.Select(e => JsonSerializer.Deserialize<JsonElement>(e)))}}
+            """;
+        if (prompt.Length > long.Min(65536, 2L * contextWindow))
+            throw new InvalidDataException("Lot de synthèse trop volumineux. Réduire la taille des lots.");
+        for (int attempt = 1; ; attempt++)
+        {
+            try { return ReferenceSummary.Validate(await Chat(prompt, null, token), group, final); }
+            catch (Exception ex) when (attempt < 3 && ex is InvalidDataException or JsonException)
+            { token.ThrowIfCancellationRequested(); }
+        }
+    }
+
     /// <summary>Retries invalid fragments without echoing model-controlled markup into the next prompt.</summary>
     public async Task<ReferencedText> AnalyzeReferencedAsync(byte[] png, PersonReferences references, string instruction, CancellationToken token)
     {
@@ -172,18 +196,52 @@ public sealed class OllamaClient(HttpClient http, string model, int contextWindo
             Aucune référence ni nom dans les mots-clés. Coordonnées normalisées depuis le coin supérieur gauche.
             {{references.Json}}
             """;
+        return await ReferencedResponseAsync(prompt, [Convert.ToBase64String(png)], references, token);
+    }
+
+    /// <inheritdoc />
+    public Task<ReferencedText> ReviseReferencesAsync(PhotoText local, PersonReferences references, string context,
+        string instruction, CancellationToken token) => ReferencedResponseAsync($$"""
+        {{Rules}}
+        {{Shape}}
+        {{instruction}}
+        Révise cette seule observation. Le contexte général ne prouve aucune action individuelle.
+        Conserve les incertitudes. N’invente aucun nom, lien familial, alias ou attribution.
+        Utilise uniquement les pointeurs XML vides ptr de type person ou face avec target commençant par #,
+        parmi les identifiants de cette image. Une occurrence I…F est locale. Aucun alias dans les mots-clés.
+        En cas de doute, décris sans identifier. Ne localise pas une personne sans occurrence.
+        Projection autorisée : {{references.Json}}
+        Données : {{JsonSerializer.Serialize(new { local, context })}}
+        """, null, references, token);
+
+    /// <summary>Accepts exactly the three public fields in a referenced response.</summary>
+    private static PhotoText ParseReferenced(string response)
+    {
+        using var document = JsonDocument.Parse(response, new JsonDocumentOptions { MaxDepth = 4, AllowDuplicateProperties = false });
+        var root = document.RootElement;
+        if (root.ValueKind != JsonValueKind.Object || root.EnumerateObject().Count() != 3 ||
+            !root.TryGetProperty("title", out _) || !root.TryGetProperty("description", out _) ||
+            !root.TryGetProperty("keywords", out _))
+            throw new InvalidDataException("Structure de réponse référencée invalide.");
+        return Parse(response);
+    }
+
+    /// <summary>Applies identical response limits and retry policy to both referenced inference stages.</summary>
+    private async Task<ReferencedText> ReferencedResponseAsync(string prompt, string[]? images, PersonReferences references, CancellationToken token)
+    {
         if (prompt.Length > int.Min(32768, contextWindow - 2048))
             throw new InvalidDataException("Contexte trop volumineux pour cette configuration.");
-        string[] images = [Convert.ToBase64String(png)];
+
         for (int attempt = 1; ; attempt++)
         {
             try
             {
                 var response = await Chat(prompt, images, token);
                 if (response.Length > 65536) throw new InvalidDataException("Réponse trop longue.");
-                var text = Parse(response);
+                var text = ParseReferenced(response);
                 if (!text.Validate(out _) || text.Keywords.Any(k => k.Contains('<') || k.Contains('#')))
                     throw new InvalidDataException("Texte ou mots-clés invalides.");
+                PersonReferences.ValidateKeywords(text.Keywords);
                 return new(references.Persist(text.Title), references.Persist(text.Description), text.Keywords);
             }
             catch (Exception ex) when (attempt < 3 && ex is InvalidDataException or System.Xml.XmlException or JsonException)

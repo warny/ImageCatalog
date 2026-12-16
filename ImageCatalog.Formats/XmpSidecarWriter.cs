@@ -42,7 +42,13 @@ public sealed class XmpSidecarWriter(bool appendExtension = false)
 
     /// <summary>Applies the normal metadata merge and leaves an already compliant document untouched.</summary>
     public Task<SidecarWriteResult> EnsureAsync(string imagePath, PhotoText text, ExifData? exif, CancellationToken ct) =>
-        UpdateAsync(GetPath(imagePath), (descriptions, target, exists) => MergeText(descriptions, target, exists, text, exif), null, ct);
+        UpdateAsync(GetPath(imagePath), (descriptions, target, exists) =>
+        {
+            if (descriptions.SelectMany(d => d.Elements().Select(e => e.Name).Concat(d.Attributes().Select(a => a.Name)))
+                .Any(n => n.LocalName == "Analysis" && n.NamespaceName.StartsWith("https://warny.github.io/ImageCatalog/ns/analysis/", StringComparison.Ordinal)))
+                throw new InvalidDataException("Texte référencé protégé. Utiliser le mode référencé.");
+            MergeText(descriptions, target, exists, text, exif);
+        }, null, ct);
 
     /// <summary>Serializes in-process updates with a fixed set of path-based locks.</summary>
     internal static async Task<SidecarWriteResult> UpdateAsync(string path,
@@ -183,7 +189,7 @@ public sealed class XmpSidecarWriter(bool appendExtension = false)
 
     /// <summary>Merges only the semantic properties and initializes EXIF for a new companion.</summary>
     internal static void MergeText(IReadOnlyList<XElement> descriptions, XElement target, bool exists,
-        PhotoText text, ExifData? exif)
+        PhotoText text, ExifData? exif, bool preserveDuplicates = false)
     {
         if (!text.Validate(out string error, requireKeywords: !exists || text.Keywords is { Length: > 0 }))
             throw new InvalidDataException(error);
@@ -214,7 +220,7 @@ public sealed class XmpSidecarWriter(bool appendExtension = false)
             else alt.AddFirst(new XElement(Rdf + "li", new XAttribute(XNamespace.Xml + "lang", "x-default"), value));
         }
 
-        if (text.Keywords is { Length: > 0 }) MergeKeywords(descriptions, target, text.Keywords);
+        if (text.Keywords is { Length: > 0 }) MergeKeywords(descriptions, target, text.Keywords, preserveDuplicates);
         if (!exists) AddInitialMetadata(target, exif);
 
     }
@@ -232,7 +238,7 @@ public sealed class XmpSidecarWriter(bool appendExtension = false)
     /// Preserves existing entries, their spelling and order, and rejects ambiguous
     /// representations instead of silently discarding metadata.
     /// </summary>
-    private static void MergeKeywords(IReadOnlyList<XElement> descriptions, XElement target, string[] keywords)
+    private static void MergeKeywords(IReadOnlyList<XElement> descriptions, XElement target, string[] keywords, bool preserveDuplicates)
     {
         var properties = descriptions.SelectMany(d => d.Elements(Dc + "subject")).ToList();
         if (properties.Count > 1 || descriptions.Any(d => d.Attribute(Dc + "subject") is not null))
@@ -261,7 +267,7 @@ public sealed class XmpSidecarWriter(bool appendExtension = false)
         var known = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var item in bag.Elements(Rdf + "li").ToList())
         {
-            if (!known.Add(item.Value))
+            if (!known.Add(item.Value) && !preserveDuplicates)
                 item.Remove();
         }
         foreach (var keyword in keywords)

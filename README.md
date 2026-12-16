@@ -415,6 +415,6 @@ Retirer `--dry-run` pour écrire. Le [guide R6a](docs/synchronisation-identites-
 
 Après une nouvelle détection, relancer la synchronisation avec le catalogue propriétaire pour réconcilier les anciennes régions nommées. Un XMP conforme au catalogue ne garantit pas une nouvelle vérification intégrale du contenu de la photo. Une écriture prévue déclenche le contrôle SHA-256 si le catalogue possède cette empreinte.
 
-## Analyse référencée expérimentale R6b
+## Analyse référencée R6b
 
-La synchronisation peut publier les identifiants IPTC persistants avec `--public-person-ids`. Ils permettent de relier plusieurs photos. Le ruban Analyse et les commandes `--analyze-references` et `--resolve-people-references` utilisent le même traitement par photo sans SQLite. Le schéma v11 reste inchangé. Voir le [contrat, les protections et les limites](docs/analyse-semantique-referencee.md).
+Pour une photo ou un dossier, utiliser `--analyze-references` pour produire puis réviser les textes, `--check-analysis-freshness` pour contrôler la sélection et `--resolve-people-references` pour actualiser les noms sans Ollama. Commencer sur une copie avec `--dry-run` pour les écritures. L’export IPTC explicite permet de relier plusieurs photographies. Voir le [guide et les mesures](docs/analyse-semantique-referencee.md).

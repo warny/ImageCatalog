@@ -32,9 +32,11 @@ public partial class ToolbarView : UserControl
             new("faces.detect", "Détecter les visages", "Détecte les régions faciales des images sélectionnées dans le dossier courant.", RibbonIcon.Detect, model.DetectFaces),
             new("analysis.stop", "Arrêter l’analyse", "Demande l’arrêt du traitement en cours et conserve l’état déjà validé.", RibbonIcon.Stop, model.Cancel)
         ]);
-        Actions.Tabs.Add(new("Analyse", model.References is { } analyze && model.Resolve is { } resolve
+        Actions.Tabs.Add(new("Analyse", model.References is { } analyze && model.Resolve is { } resolve && model.ForceReferences is { } force && model.InspectReferences is { } inspect
             ? [treatment, new("Identités XMP", [
-                new("references.analyze", "Analyser avec références", "Traite le dossier photo par photo avec les identifiants IPTC publiés. Les noms restent locaux.", RibbonIcon.People, analyze),
+                new("references.analyze", "Analyser avec références", "Analyse ou reprend la série avec les références XMP. Les noms IPTC restent locaux.", RibbonIcon.People, analyze),
+                new("references.force", "Forcer avec références", "Relance les inférences et la révision de la série sans écraser les textes externes.", RibbonIcon.Restart, force),
+                new("references.inspect", "État des analyses", "Filtrer les analyses et les mises à jour en attente sans Ollama.", RibbonIcon.Regions, inspect),
                 new("references.resolve", "Actualiser les noms", "Résout les références enregistrées sans appeler Ollama.", RibbonIcon.Refresh, resolve)])]
             : [treatment]));
         Actions.Tabs.Add(new("Affichage", [new("Régions", [

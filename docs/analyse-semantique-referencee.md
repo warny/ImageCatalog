@@ -1,18 +1,20 @@
-# Analyse référencée expérimentale par photographie
+# Analyse sémantique référencée R6b
 
 ## Utilisation
 
-Le traitement porte sur les compagnons existants. Travailler sur une copie pour les essais. L’option de synchronisation publie un identifiant stable qui permet de relier des photographies entre elles. Le registre de provenance est privé au sens du format, sans chiffrement. Les sauvegardes peuvent conserver des noms retirés par la suite.
+Travailler sur une copie autorisée. Dans Personnes, choisir **Identifiants IPTC persistants** lors de la synchronisation pour exporter les identités. Ces identifiants publics permettent de relier plusieurs photographies entre elles. Le registre privé et les sauvegardes peuvent contenir des noms en clair. Les alias réduisent l’exposition nominative sans anonymiser l’image, qui peut montrer des personnes identifiables ou du texte nominatif.
 
 ```sh
 ImageCatalog.Cli --sync-people-xmp --catalog photos.imc --all-catalog --public-person-ids --dry-run
-ImageCatalog.Cli --analyze-references photo.jpg --model qwen3.5:4b --dry-run
-ImageCatalog.Cli --resolve-people-references photo.jpg --dry-run
+ImageCatalog.Cli --analyze-references photos --recursive --model qwen3.5:4b --dry-run
+ImageCatalog.Cli --analyze-references photos --recursive --model qwen3.5:4b
+ImageCatalog.Cli --check-analysis-freshness photos --recursive --filter CollectiveStale
+ImageCatalog.Cli --resolve-people-references photos --recursive --dry-run
 ```
 
-Retirer chaque fois `--dry-run` pour enregistrer. L’analyse simulée peut appeler Ollama. Choisir `--naming append` pour un compagnon tel que photo.jpg.xmp. La résolution fonctionne hors ligne. Les deux commandes acceptent une seule photographie, sans ouvrir de catalogue.
+Retirer le drapeau de simulation pour appliquer chaque écriture. Les trois commandes référencées acceptent aussi un fichier et fonctionnent sans catalogue. Garder la même sélection et la même convention de nommage (`--naming append` pour photo.jpg.xmp). Pour repartir de zéro, ajouter `--force` à l’analyse. La simulation peut appeler Ollama et conserver un checkpoint. Pour reprendre après interruption, relancer sans forçage avec les mêmes paramètres et le même `--state`. Une génération forcée interrompue garde son interdiction d’importer les anciens résultats. Utiliser des chemins d’état distincts pour des campagnes indépendantes.
 
-Dans Personnes, activer **Identifiants IPTC persistants** avant la synchronisation XMP. Les publications déjà enrichies continuent d’être entretenues lors des synchronisations suivantes. Le ruban **Analyse** propose **Analyser avec références** et **Actualiser les noms** pour le dossier courant. Le réglage de simulation s’applique aux deux commandes. Chaque photo dispose de sa propre table d’alias. Les photos sans données exploitables sont signalées. L’analyse classique et ses checkpoints restent disponibles séparément.
+Dans WPF, le ruban Analyse distingue analyse, forçage, actualisation des noms et diagnostic filtrable. Il réutilise les préférences existantes de modèle, consigne, simulation et traitement du dossier. Le forçage ne change pas les préférences persistantes. Après publication, la comparaison au catalogue actif permet de réessayer une indexation manquée même si les octets sont déjà conformes. Une erreur de catalogue est comptée séparément. Une réindexation reste possible.
 
 ## Contrats vérifiés et choix
 
@@ -53,25 +55,75 @@ Les alias suivent l’ordre ordinal des URI. Limites de 128 personnes, 256 occur
 
 Le profil limité TEI P5 accepte du texte et des balises vides telles que `<ptr type="face" target="#F1"/>`. Le parseur séquentiel refuse les autres éléments, les attributs supplémentaires, les alias inconnus ou incompatibles, les DTD et les instructions de traitement. La forme durable est un seg dans http://www.tei-c.org/ns/1.0 avec cibles URI. Il ne s’agit pas d’un document TEI complet. Une référence syntaxiquement valide peut désigner la mauvaise personne. En cas de doute, la consigne demande une formulation impersonnelle. Aucun gain de qualité visuelle n’est établi.
 
-## Publication et reprise
+## Série, reprise et fraîcheur
 
-Analysis v1 contient les fragments persistants, les mots-clés et trois SHA-256. Visual couvre le timbre de source, les dimensions et l’orientation de détection disponibles, les URI triées et les rectangles avec leurs liens. Configuration couvre modèle, instruction et profil. Published couvre les textes publics et le template. La résolution insère les noms comme texte brut sans inférer le genre ni réécrire les accords. Le writer partagé vérifie les octets observés avant inférence puis ses contrôles habituels avant remplacement. Les changements externes de titre ou description x-default et les provenances incompatibles bloquent la publication. La protection par empreinte ne constitue pas une signature. Un remplacement de même taille et date peut échapper au timbre.
+ReferenceRunner ordonne les chemins complets et ouvre la session exclusive. CatalogPipeline mutualise lectures bornées, travailleurs, annulation, réduction hiérarchique, révision, sauvegardes et finalisation. ReferenceCampaign, IReferenceModel et IReferenceStore isolent la projection, les prompts et la publication référencés. Un compagnon absent ou sans personnes donne deux listes vides. Une projection malformée bloque le travail dépendant. Corriger la cause et reprendre.
 
-Un renommage géré actualise les champs dans la transaction de fichier de synchronisation. Une modification de l’ensemble des personnes ou des liens, y compris fusion, réaffectation ou suppression, retire les deux traductions gérées et le template et demande une réanalyse. Aucun rapprochement par nom. Les autres langues et les mots-clés restent présents. Si une dépendance ne peut plus être vérifiée, une intervention peut être nécessaire. Une analyse obsolète est refusée en résolution seule. Le rejeu de la commande d’analyse exploite les compagnons publiés et peut recalculer une analyse obsolète. Aucun checkpoint intermédiaire du nouveau mode avant publication. Le pipeline collectif, la synthèse, la révision et les checkpoints JSON classiques ne traitent pas encore ces fragments. Éviter d’alterner les deux modes sur les mêmes photos.
+Les P1 et F1 de deux observations initiales sont locaux. Les URI persistantes permettent de réattribuer P1 à la même identité dans toute la sélection, indépendamment du nom. Une occurrence comme I3F1 reste propre à I3. Les réductions JSON séparent contexte, lieux, activités, objets, incertitudes et observations individuelles. Chaque triplet image, personne et visage facultatif doit provenir du lot courant ou de ses observations intermédiaires. Le contexte commun final écarte les observations individuelles. La révision reçoit ce contexte et la seule projection de l’image concernée. Le texte libre reste susceptible d’erreurs sémantiques.
 
-## Reproduction
+Le checkpoint JSON atomique ajoute une extension facultative versionnée aux photos. Il conserve dimensions, dépendances, observation initiale, lots, synthèse et révision validés. Les anciens états classiques restent lisibles. Après finalisation, Analysis v2 conserve dans le XMP les fragments initiaux et révisés, la synthèse, les dimensions et les clés nécessaires au rejeu. La résolution des anciens modèles v1 reste possible. Les empreintes SHA-256 contrôlent la cohérence sans authentifier le producteur.
+
+| Changement | Conséquence |
+|---|---|
+| Libellé seul | Résoudre localement les URI, sans réécriture grammaticale ni inférence |
+| Source, orientation ou géométrie gérée, personne ou lien | Revoir la projection, recalculer les observations dépendantes et contrôler la série |
+| Sélection ou découpage des lots | Réutiliser les observations compatibles, revoir synthèse et révisions |
+| Modèle, URL, fenêtre, consigne ou profil d’aperçu | Nouvelle configuration. Forcer si un modèle a changé derrière le même tag |
+| Titre ou description x-default modifié hors application | Conflit à examiner manuellement, y compris en mode forcé |
+
+Le contrôle hors ligne distingue Current, Rename, Stale, Missing, ClassicOrExternal, Conflict, InvalidProjection et Error. Les filtres CollectiveStale et RevisionStale contrôlent notamment le périmètre et les discordances de série. Ils ne comparent pas une future consigne ou un modèle distant. Le timbre taille/date limite les lectures NAS. Une substitution à taille et date identiques peut passer inaperçue.
+
+Le pipeline réobserve les dépendances avant publication et en fin de parcours. Un renommage compatible peut être résolu sur les données relues. Le writer partagé contrôle les octets avant remplacement atomique. Une course externe après le contrôle collectif peut laisser une série partiellement écrite. Reprendre après stabilisation des fichiers. La synchronisation d’une fusion, dissociation ou suppression qui modifie les liens retire les textes x-default gérés et le modèle devenu inapplicable. Vérifier la série puis relancer l’analyse.
+
+Le mode classique refuse un compagnon portant Analysis. Le mode référencé refuse de s’approprier des textes x-default externes. Préserver une copie avant toute transition éditoriale manuelle. Les autres langues sont conservées. Les mots-clés sont ajoutés sans revendiquer ni retirer les termes existants. Un ancien terme généré peut subsister et un terme enlevé manuellement peut revenir lors d’un changement de liste générée.
+
+## Audit du SHA 8d45a1f
+
+Les essais de série utilisent ReferenceSeriesTests sauf mention contraire.
+
+| Point | Constat et traitement | Vérification et limite |
+|---|---|---|
+| H1 | Boucle WPF distincte confirmée, remplacée par la stratégie du pipeline commun | Reprise après simulation et publication partielle. Adaptateur individuel conservé pour les anciens essais |
+| H2 | Absence de projection bloquante confirmée, contexte vide accepté | Compagnon absent, série mixte. Les données invalides restent bloquantes |
+| H3 | Force ignoré confirmé, nouvelle génération persistée | Quatre observations recalculées, rejeu conforme sans HTTP. Ne contourne pas les conflits |
+| H4 | Absence de synthèse confirmée, alias collectifs et révision locale | Homonymes, lot et révision invalides, réduction sur 500 photos. Pertinence réelle à mesurer |
+| H5 | Clés individuelles insuffisantes pour une série, ajout de portée et configuration | Changement de sélection et renommage. Limites du timbre et du tag mutable |
+| H6 | Protection locale déjà présente, absence de barrière collective confirmée | Mutation pendant la synthèse et reprise. Aucune transaction multi-fichiers |
+| H7 | Risque de remplacement classique confirmé à la lecture, refus explicite | Écriture classique bloquée. Pas de conversion automatique |
+| H8 | Profil XML déjà restreint, contrôle du texte libre et des lots incomplet | ReferenceTests et rejets simulés. L’attribution visuelle reste invérifiable par syntaxe |
+| H9 | Propriété des mots-clés non prouvée, ajout conservateur | Terme manuel conservé après forçage. Pas de nettoyage automatique |
+| H10 | Rattrapage absent si publication déjà conforme, comparaison au catalogue | ReferenceResolutionTests, déconnexion et reprise. SQLite et XMP restent distincts |
+| H11 | Commandes individuelles insuffisantes, sélection et filtres partagés | CLI réelle avec serveur simulé, WPF portable. Rapports agrégés et interface native à vérifier |
+| H12 | Couverture collective absente, tests de série et huit orientations dans FaceCacheTests | Ni campagne NAS ni validation multimodale réelle |
+
+## Protocole reproductible
 
 ```sh
-dotnet run --project ImageCatalog.Tests -- --reference-fixture nouveau-dossier
+dotnet run --project ImageCatalog.Tests -c Release -- --reference-fixture nouveau-dossier
 exiftool -struct -PersonInImageWDetails -RegionInfo nouveau-dossier/fixture.xmp
+for n in 1 10 100 500
+do
+  dotnet run --no-build --project ImageCatalog.Tests -c Release -- --benchmark-references "$n"
+done
 ```
 
-La commande crée une image synthétique sans personne réelle et utilise un transport simulé. Pour l’évaluation multimodale, utiliser un corpus autorisé annoté, vérifier les huit orientations, les bords, les homonymes, les scènes sans personne et les actions ambiguës. Compter séparément erreurs syntaxiques, mauvaises localisations et attributions visuelles incorrectes. Comparer les résolutions et le coût avant toute généralisation.
+ExifTool 13.25 a relu deux homonymes Élodie aux URI distinctes, PersonRef, le titre « Élodie joue », la description et les mots-clés sur un compagnon synthétique après passage CLI. La vérification et la résolution fonctionnent serveur arrêté.
 
-## Contrôles effectués sous Linux
+## Mesures locales
 
-ExifTool 13.25 a relu sur le compagnon synthétique les deux entrées Élodie, leurs deux URI distinctes, le lien PersonRef de la région et le titre « Élodie joue ». Sur cette exécution de développement, le compagnon occupait 4 994 octets. Cent résolutions consécutives du même fichier local ont pris 725,8 ms au total sans réécriture, avec un seul appel HTTP simulé pour l’analyse initiale. Ces chiffres ne mesurent ni un NAS ni un modèle réel. Le scénario de renommage dans ReferenceTests ne déclenche aucun appel supplémentaire. Les trois tentatives simulées visant un visage inexistant sont refusées avant publication.
+Linux, .NET 10 Release, un processus par taille, JPEG blancs 800 × 400 sans identité, transport HTTP simulé, fichiers et checkpoints réels, sans SQLite. Un passage par taille. Durées en millisecondes arrondies. Les compteurs de phase peuvent se recouvrir, notamment les sauvegardes. Les colonnes de capture à HTTP concernent le premier passage.
 
-Dans WPF, lorsqu’un catalogue actif couvre déjà le dossier, une écriture déclenche la synchronisation de la photo concernée. Les lectures conformes et simulations n’émettent aucune notification d’écriture. La publication sur disque précède la mise à jour SQLite. Une erreur de cette dernière peut donc nécessiter une réindexation. La CLI de résolution ne se connecte pas au catalogue.
+| Photos | Total | Capture | Contextes | Synthèse | Publication | Sauvegardes | Nombre de sauvegardes | HTTP | Rejeu | Résolution |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 369 | 38 | 6 | 19 | 32 | 45 | 5 | 3 | 9 | 6 |
+| 10 | 533 | 43 | 7 | 15 | 53 | 79 | 32 | 21 | 48 | 18 |
+| 100 | 2587 | 33 | 14 | 25 | 488 | 720 | 305 | 204 | 478 | 249 |
+| 500 | 12161 | 114 | 45 | 64 | 2523 | 4575 | 1513 | 1012 | 1117 | 780 |
 
-Pour les séries, la généralisation des références en formulations impersonnelles limiterait la propagation entre photos mais perdrait la distinction entre plusieurs rôles. Des alias globaux imposeraient un contrôle supplémentaire du périmètre de chaque photo. Une synthèse structurée réservant les identités aux observations locales séparerait ces responsabilités. Ce choix et son intégration aux checkpoints restent à valider. Les essais sur Windows, les variantes annotées, les mesures à 768 et 1 024 pixels et l’évaluation multimodale ne sont pas couverts par ce contrôle.
+Un compagnon créé par photo, aucun appel HTTP ni remplacement de compagnon au rejeu. Les lectures physiques des originaux et compagnons ne sont pas instrumentées séparément. Ces résultats ne prédisent ni le débit NAS ni le coût d’un modèle réel.
+
+## Validations restantes
+
+Sous Windows interactif, lancer `dotnet run --project ImageCatalog.Wpf.WindowsTests -c Release` puis répéter en Debug. Vérifier manuellement les filtres, le changement de dossier, l’annulation, un compagnon verrouillé et le rattrapage après déconnexion du catalogue.
+
+Ollama indisponible sur l’hôte Linux. Sur une machine équipée, relever le digest de qwen3.5:4b via /api/tags et vérifier la capacité vision via /api/show. Employer trois copies identiques d’une série annotée autorisée, avec homonymes, orientations, visages en bordure, actions ambiguës et scènes vides. Comparer les résultats initiaux classiques, les fragments initiaux de Series et les révisions finales référencées. Garder la même consigne et le même ordre. Enregistrer localement durées, octets échangés, tentatives et rejets JSON/XML par phase. Faire relever indépendamment les erreurs de personne, occurrence, action, nom inventé, hors-périmètre, scène vide et les abstentions. Comparer les corrections et erreurs introduites par synthèse et révision. Répéter sur des variantes expérimentales à 768 et 1 024 pixels avec des clés de profil distinctes. Aucun de ces essais visuels ni aucune comparaison de résolution n’a été réalisé ici.

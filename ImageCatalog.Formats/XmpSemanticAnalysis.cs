@@ -6,13 +6,29 @@ using System.Xml.Linq;
 
 namespace ImageCatalog.Formats;
 
-public sealed partial class XmpFaceCache
+/// <summary>Offline local status, independent of the model and series selection.</summary>
+public enum ReferenceStatus { Missing, ClassicOrExternal, Current, Rename, Stale, InvalidProjection, Conflict, Error }
+
+/// <summary>Describes local and collective freshness independently of catalog availability.</summary>
+public sealed record ReferenceAssessment(string Path, ReferenceStatus Status, string Visual = "", string? Scope = null,
+    string? Revision = null, string? CompanionHash = null, bool CollectiveStale = false, bool RevisionStale = false);
+
+public sealed partial class XmpFaceCache : IReferenceStore
 {
     private static readonly XName Analysis = XNamespace.Get("https://warny.github.io/ImageCatalog/ns/analysis/1.0/") + "Analysis";
     private static readonly XNamespace Dublin = "http://purl.org/dc/elements/1.1/";
 
     /// <summary>Separates visual dependencies from the last published editorial values.</summary>
-    private sealed record AnalysisRecord(int Version, string Visual, string Configuration, ReferencedText Text, string Published);
+    private sealed record AnalysisRecord(int Version, string Visual, string Configuration, ReferencedText Text, string Published,
+        ReferenceHistory? Series = null);
+
+    /// <summary>Retains the exact observation only while comparing or publishing one companion.</summary>
+    private sealed record Observation(ReferenceInput Input, AnalysisRecord? Old, byte[]? Bytes, string Path);
+
+    /// <summary>Preserves the original v1 digest and binds every v2 field to its editorial output.</summary>
+    private static string PublicationKey(AnalysisRecord record, string title, string description) =>
+        record.Version == 1 ? Fingerprint(new { title, description, record.Text }) :
+        Fingerprint(new { title, description, record.Version, record.Visual, record.Configuration, record.Text, record.Series });
 
     /// <summary>Hashes canonical local records, never model-provided serialized JSON.</summary>
     private static string Fingerprint<T>(T value) => Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(value)));
@@ -22,8 +38,14 @@ public sealed partial class XmpFaceCache
     {
         if (GetProperty(resources, Dublin + field) is not { } property) return null;
         if (property.Elements().ToArray() is not [var alt] || alt.Name != Rdf + "Alt" ||
-            alt.Elements(Rdf + "li").Where(e => (string?)e.Attribute(XNamespace.Xml + "lang") == "x-default").ToArray()
-                is not [var value] || value.HasElements)
+            alt.Elements().Any(e => e.Name != Rdf + "li" || e.HasElements ||
+                string.IsNullOrWhiteSpace((string?)e.Attribute(XNamespace.Xml + "lang"))))
+            throw new InvalidDataException("Champ éditorial externe ambigu.");
+        var defaults = alt.Elements().Where(e => string.Equals((string?)e.Attribute(XNamespace.Xml + "lang"),
+            "x-default", StringComparison.OrdinalIgnoreCase)).ToArray();
+        if (defaults.Length == 0) return null;
+        if (defaults is not [var value] || (string?)value.Attribute(XNamespace.Xml + "lang") != "x-default" ||
+            value.Attributes().Any(a => !a.IsNamespaceDeclaration && a.Name != XNamespace.Xml + "lang"))
             throw new InvalidDataException("Champ éditorial externe ambigu.");
         return value.Value;
     }
@@ -72,7 +94,7 @@ public sealed partial class XmpFaceCache
         var context = Context(after);
         title = context.Resolve(record.Text.Title);
         description = context.Resolve(record.Text.Description);
-        string published = Fingerprint(new { title, description, record.Text });
+        string published = PublicationKey(record, title, description);
         if (published == record.Published) return;
         XmpSidecarWriter.MergeText(resources, target, true, new(title, description, []), null);
         entry.Value = JsonSerializer.Serialize(record with { Published = published });
@@ -84,17 +106,29 @@ public sealed partial class XmpFaceCache
         try
         {
             var record = JsonSerializer.Deserialize<AnalysisRecord>(Literal(entry.Parent!, Analysis)!, Strict);
-            if (record is not { Version: 1, Text.Keywords.Length: >= 3 and <= 8 } || !Digest(record.Configuration) ||
+            if (record is not { Version: 1 or 2, Text.Keywords.Length: >= 3 and <= 8 } || !Digest(record.Configuration) ||
                 !Digest(record.Visual) || title == null || description == null ||
-                record.Published != Fingerprint(new { title, description, record.Text }))
+                (record.Version == 2) != (record.Series != null) || record.Published != PublicationKey(record, title, description))
                 throw new InvalidDataException("Analyse invalide ou texte modifié extérieurement.");
+            if (record.Series is { } history && (!Digest(history.Scope) || history.Initial == null ||
+                history.Width is < 1 or > 512 || history.Height is < 1 or > 512 || history.InputKey is not { Length: 128 } ||
+                history.RevisionKey is not { Length: 192 } || string.IsNullOrWhiteSpace(history.Summary)))
+                throw new InvalidDataException("Analyse invalide, dépendances de série incomplètes.");
+            if (record.Series != null)
+            {
+                var series = record.Series;
+                string hash = Convert.ToHexString(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(series.Summary)));
+                if (series.RevisionKey != series.InputKey + hash || !series.InputKey.All(char.IsAsciiHexDigitUpper) ||
+                    ReferenceSummary.Validate(series.Summary, [], true) != series.Summary)
+                    throw new InvalidDataException("Analyse invalide, synthèse incohérente.");
+            }
             return record;
         }
         catch (JsonException ex) { throw new InvalidDataException("Provenance d’analyse invalide.", ex); }
     }
 
     /// <summary>Decodes the first frame and keeps all oriented pixels in a rectangular PNG without EXIF.</summary>
-    private static async Task<byte[]> FullFrameAsync(Stream source, PhotoFaceDetection? detection, int orientation, CancellationToken token)
+    private static async Task<ReferencePreview> FullFrameAsync(Stream source, PhotoFaceDetection? detection, int orientation, CancellationToken token)
     {
         using var frame = new MagickImage();
         await frame.ReadAsync(source, new MagickReadSettings { FrameIndex = 0, FrameCount = 1 }, token);
@@ -104,7 +138,7 @@ public sealed partial class XmpFaceCache
             throw new InvalidDataException("Dimensions incompatibles avec la détection.");
         frame.Resize(new MagickGeometry(512, 512));
         frame.Strip();
-        return frame.ToByteArray(MagickFormat.Png);
+        return new(frame.ToByteArray(MagickFormat.Png), (int)frame.Width, (int)frame.Height);
     }
 
     /// <summary>Reads unlocalized third-party details without adopting them or guessing from MWG names.</summary>
@@ -134,24 +168,81 @@ public sealed partial class XmpFaceCache
         return result;
     }
 
-    /// <summary>Analyzes or resolves one explicitly projected photograph without a catalog or recognition engine.</summary>
-    public async Task<SidecarWriteResult> ProcessReferencesAsync(string image, IReferencedIntelligence? ai,
-        string model, string instruction, CancellationToken token, bool simulate = false)
+    /// <summary>Classifies local freshness without opening the image or requesting a model.</summary>
+    public async Task<ReferenceStatus> InspectReferencesAsync(string image, CancellationToken token) =>
+        (await InspectAsync(image, token)).Status;
+
+    /// <summary>Collects independent local, collective and revision indicators for a selected scope.</summary>
+    public async Task<IReadOnlyList<ReferenceAssessment>> InspectSeriesAsync(IReadOnlyList<string> files, CancellationToken token)
+    {
+        List<ReferenceAssessment> rows = [];
+        foreach (var file in files.Order(StringComparer.Ordinal))
+        {
+            token.ThrowIfCancellationRequested();
+            rows.Add(await InspectAsync(file, token));
+        }
+        var scope = ReferenceCampaign.ScopeKey(rows.Select(row => (row.Path, row.Visual)));
+        var inconsistent = rows.Select(row => row.Revision).Distinct().Count() > 1;
+        return rows.Select(row => row with
+        {
+            CollectiveStale = row.Scope != null && (row.Scope != scope || inconsistent),
+            RevisionStale = row.RevisionStale || row.Scope != null && (row.Scope != scope || inconsistent)
+        }).ToArray();
+    }
+
+    /// <summary>Retains hashes only, so the status list cannot keep large documents or resolved names alive.</summary>
+    private async Task<ReferenceAssessment> InspectAsync(string image, CancellationToken token)
+    {
+        try
+        {
+            var (input, old, _, _) = await ObserveAsync(image, "", token, inspect: true);
+            var status = input.EditorialKey == null ? ReferenceStatus.Missing : ReferenceStatus.ClassicOrExternal;
+            if (old != null)
+            {
+                status = ReferenceStatus.Stale;
+                if (old.Visual == input.Visual)
+                {
+                    var context = new PersonReferences(1, 1, input.People, input.Faces);
+                    status = PublicationKey(old, context.Resolve(old.Text.Title), context.Resolve(old.Text.Description)) == old.Published
+                        ? ReferenceStatus.Current : ReferenceStatus.Rename;
+                }
+            }
+            return new(image, status, input.Visual, old?.Series?.Scope, old?.Series?.RevisionKey, input.CompanionHash,
+                RevisionStale: old != null && (old.Series == null || status == ReferenceStatus.Stale));
+        }
+        catch (InvalidDataException ex) when (ex.Message.StartsWith("Analyse invalide", StringComparison.Ordinal) ||
+            ex.Message.StartsWith("Provenance d’analyse", StringComparison.Ordinal)) { return new(image, ReferenceStatus.Conflict); }
+        catch (Exception ex) when (ex is InvalidDataException or System.Xml.XmlException or FormatException or ArgumentException or
+            InvalidOperationException or OverflowException) { return new(image, ReferenceStatus.InvalidProjection); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return new(image, ReferenceStatus.Error); }
+    }
+
+    /// <summary>Distinguishes an empty projection from an invalid one, without opening the original.</summary>
+    private async Task<Observation> ObserveAsync(string image, string configuration, CancellationToken token, bool inspect = false)
     {
         image = Path.GetFullPath(image);
         if (!IsOriginal(image) || ThumbnailProvidersConfiguration.Current.ContainsDirectory(Path.GetDirectoryName(image)!)) throw new InvalidDataException("Format non pris en charge.");
         var stamp = SourceStamp.Read(image);
         string path = ResolveForWrite(image);
-        var bytes = await XmpSidecarWriter.ReadBytesAsync(path, token);
-        var doc = XmpSidecarWriter.Parse(bytes, path);
+        var bytes = File.Exists(path) ? await XmpSidecarWriter.ReadBytesAsync(path, token) : null;
+        var doc = bytes == null ? new XDocument(new XElement(Rdf + "RDF")) : XmpSidecarWriter.Parse(bytes, path);
         var resources = doc.Descendants(Rdf + "RDF").Single().Elements(Rdf + "Description").ToArray();
         if (resources.Any(d => d.Attribute(Rdf + "ID") != null || d.Attribute(Rdf + "nodeID") != null ||
             (string?)d.Attribute(Rdf + "about") is not (null or "")))
             throw new InvalidDataException("Sujet RDF ambigu.");
+        if (resources.SelectMany(PropertyNames).Any(n => n.LocalName == "Analysis" && n != Analysis &&
+            n.NamespaceName.StartsWith("https://warny.github.io/ImageCatalog/ns/analysis/", StringComparison.Ordinal)))
+            throw new InvalidDataException("Provenance d’analyse inconnue.");
         var ledger = Previous(resources);
+        if (ledger != null)
+        {
+            var names = GetProperty(resources, People)?.Elements(Rdf + "Bag").Elements(Rdf + "li").ToArray() ?? [];
+            if (ledger.Names.Any(name => names.Count(e => !e.HasElements && e.Value == name) != 1))
+                throw new InvalidDataException("PersonInImage modifié extérieurement.");
+        }
         var details = GetProperty(resources, Details);
-        var projection = ledger?.PublicV2 ?? ExternalPeople(details);
-        var detection = projection.Faces.Count == 0 ? null : ReadSnapshot(image, path, stamp, null, bytes)
+        var projection = ledger?.PublicV2 ?? (details == null ? new PublicProjection([], []) : ExternalPeople(details));
+        var detection = projection.Faces.Count == 0 ? null : ReadSnapshot(image, path, stamp, null, bytes!)
             ?? throw new InvalidDataException("Détection périmée.");
         var cache = detection == null ? null : ReadPayload(GetProperty(resources, Ic + "Detection"))!;
         int orientation = (int?)cache?.Attribute("orientation") ?? 0;
@@ -159,6 +250,8 @@ public sealed partial class XmpFaceCache
         var index = regions == null ? [] : Resource(regions).Elements(Mwg + "RegionList").Elements(Rdf + "Bag")
             .Elements(Rdf + "li").Where(e => OccurrenceId(e) != null).ToDictionary(e => OccurrenceId(e)!);
         if (ledger != null) CheckDetails(ledger, details, index);
+        if (projection.Persons.Count > 128 || projection.Faces.Count > 256)
+            throw new InvalidDataException("Contexte humain trop volumineux.");
         var people = projection.Persons.OrderBy(p => p.Key, StringComparer.Ordinal).Select(p => new SemanticPerson(p.Key, p.Value)).ToArray();
         var faces = projection.Faces.OrderBy(p => p.Key, StringComparer.Ordinal).Select(pair =>
         {
@@ -170,43 +263,76 @@ public sealed partial class XmpFaceCache
                 detection.Occurrences.Single(o => o.Id == pair.Key).Face.Rectangle);
         }).ToArray();
         string visual = Fingerprint(new { stamp, width = detection?.Width, height = detection?.Height, orientation, ids = people.Select(p => p.Uri), faces });
-        string configuration = Fingerprint(new { model, instruction, profile = 1 });
+
         string? title = Editorial(resources, "title"), description = Editorial(resources, "description");
         AnalysisRecord? old = null;
-        if (GetProperty(resources, Analysis) is { } entry)
+        if (GetProperty(resources, Analysis) is { } entry) old = ReadAnalysis(entry, title, description);
+        else if (!inspect && (title != null || description != null)) throw new InvalidDataException("Texte éditorial externe protégé.");
+        bool compatible = old != null && old.Visual == visual && old.Configuration == configuration;
+        var input = new ReferenceInput(image, stamp, visual, configuration, people, faces, detection, orientation,
+            compatible ? old!.Series : null, compatible ? old!.Text : null,
+            old == null ? title ?? description : Fingerprint(old with { Published = "" }),
+            bytes == null ? null : Convert.ToHexString(SHA256.HashData(bytes)));
+        return new(input, old, bytes, path);
+    }
+
+    /// <inheritdoc />
+    public async Task<ReferenceInput> CaptureAsync(string path, string configuration, CancellationToken token) =>
+        (await ObserveAsync(path, configuration, token)).Input;
+
+    /// <inheritdoc />
+    public async Task<ReferencePreview> PreviewAsync(ReferenceInput input, CancellationToken token)
+    {
+        await using var source = File.OpenRead(input.Path);
+        return await FullFrameAsync(source, input.Detection, input.Orientation, token);
+    }
+
+    /// <inheritdoc />
+    public Task<SidecarWriteResult> PublishAsync(ReferenceInput input, ReferencedText revised, ReferenceHistory history,
+        bool simulate, CancellationToken token) => CommitAsync(input, revised, history, true, simulate, token);
+
+    /// <summary>Rebases a name-only change and fences the freshly observed bytes through the atomic write.</summary>
+    private async Task<SidecarWriteResult> CommitAsync(ReferenceInput input, ReferencedText text, ReferenceHistory? history,
+        bool inference, bool simulate, CancellationToken token)
+    {
+        var (current, old, bytes, path) = await ObserveAsync(input.Path, input.Configuration, token);
+        if (current.Stamp != input.Stamp || current.Visual != input.Visual || current.EditorialKey != input.EditorialKey)
+            throw new IOException("Projection ou provenance modifiée depuis la capture.");
+        var context = new PersonReferences(1, 1, current.People, current.Faces);
+        PersonReferences.ValidateKeywords(text.Keywords);
+        string title = context.Resolve(text.Title), description = context.Resolve(text.Description);
+        var record = new AnalysisRecord(history == null ? 1 : 2, input.Visual, input.Configuration, text, "", history);
+        record = record with { Published = PublicationKey(record, title, description) };
+        return await XmpSidecarWriter.UpdateAsync(path, (all, target, exists) =>
         {
-            old = ReadAnalysis(entry, title, description);
-            if (ai == null && old.Visual != visual) throw new InvalidDataException("Analyse obsolète.");
-        }
-        else if (title != null || description != null) throw new InvalidDataException("Texte éditorial externe protégé.");
-        bool infer = old == null || ai != null && (old.Visual != visual || old.Configuration != configuration);
-        if (infer && ai == null) throw new InvalidDataException("Aucune analyse à résoudre.");
-        byte[]? png = null;
-        int width = checked((int)(detection?.Width ?? 1)), height = checked((int)(detection?.Height ?? 1));
-        if (infer)
-        {
-            await using var source = File.OpenRead(image);
-            png = await FullFrameAsync(source, detection, orientation, token);
-            var info = new MagickImageInfo(png);
-            width = (int)info.Width;
-            height = (int)info.Height;
-        }
-        var context = new PersonReferences(width, height, people, faces);
-        var text = infer ? await ai!.AnalyzeReferencedAsync(png!, context, instruction, token) : old!.Text;
-        title = context.Resolve(text.Title);
-        description = context.Resolve(text.Description);
-        var record = new AnalysisRecord(1, visual, infer ? configuration : old!.Configuration, text,
-            Fingerprint(new { title, description, Text = text }));
-        return await XmpSidecarWriter.UpdateAsync(path, (all, target, _) =>
-        {
+            if (exists != (bytes != null)) throw new IOException("Compagnon apparu ou disparu.");
             if (old?.Published == record.Published && old.Configuration == record.Configuration && old.Visual == record.Visual) return;
-            XmpSidecarWriter.MergeText(all, target, true, new(title, description, infer ? text.Keywords : []), null);
+            bool newKeywords = inference && (old == null || !old.Text.Keywords.SequenceEqual(text.Keywords));
+            XmpSidecarWriter.MergeText(all, target, exists, new(title, description, newKeywords ? text.Keywords : []), null, preserveDuplicates: true);
             var json = JsonSerializer.Serialize(record);
             if (GetProperty(all, Analysis) is { } existing) existing.Value = json;
             else target.Add(new XElement(Analysis, json));
         }, () =>
         {
-            if (SourceStamp.Read(image) != stamp || ResolveForWrite(image) != path) throw new IOException("Photographie modifiée.");
+            if (SourceStamp.Read(input.Path) != input.Stamp || ResolveForWrite(input.Path) != path)
+                throw new IOException("Photographie modifiée.");
         }, token, simulate, expected: bytes);
+    }
+
+    /// <summary>Resolves published templates offline or runs the legacy single-image adapter for independent clients.</summary>
+    public async Task<SidecarWriteResult> ProcessReferencesAsync(string image, IReferencedIntelligence? ai,
+        string model, string instruction, CancellationToken token, bool simulate = false)
+    {
+        string key = Fingerprint(new { model, instruction, profile = 1 });
+        var (input, old, _, _) = await ObserveAsync(image, key, token);
+        if (ai == null || input.Revised != null)
+        {
+            if (old == null || old.Visual != input.Visual) throw new InvalidDataException("Analyse absente ou obsolète.");
+            return await CommitAsync(input with { Configuration = old.Configuration }, old.Text, old.Series, false, simulate, token);
+        }
+        var preview = await PreviewAsync(input, token);
+        var context = new PersonReferences(preview.Width, preview.Height, input.People, input.Faces);
+        var text = await ai.AnalyzeReferencedAsync(preview.Bytes, context, instruction, token);
+        return await CommitAsync(input, text, null, true, simulate, token);
     }
 }

@@ -1456,6 +1456,6 @@ La [synchronisation R6a](synchronisation-identites-xmp.md) conserve le schéma v
 
 La stabilisation R6a ne crée aucune table. L’absence connue dans Photograph est distinguée de la disparition après capture. Une racine déplacée, un contenu en attente de vérification ou un changement du catalogue interrompent la publication concernée. Le SHA-256 disponible reste vérifié hors transaction pour une écriture préparée. La provenance et l’empreinte de géométrie résident dans le compagnon.
 
-## Analyse référencée expérimentale R6b
+## Analyse référencée R6b
 
-La synchronisation peut publier les identifiants IPTC persistants avec `--public-person-ids`. Ils permettent de relier plusieurs photos. Le ruban Analyse et les commandes `--analyze-references` et `--resolve-people-references` utilisent le même traitement par photo sans SQLite. Le schéma v11 reste inchangé. Voir le [contrat, les protections et les limites](analyse-semantique-referencee.md).
+Le schéma v11 reste inchangé. La CLI référencée travaille directement avec les compagnons. WPF compare le timbre et l’empreinte au catalogue actif pour rattraper une indexation manquée même sur un rejeu sans écriture. Une erreur SQLite après publication laisse le compagnon sur disque. Relancer la résolution ou réindexer le dossier. Voir le [guide et les mesures](analyse-semantique-referencee.md).

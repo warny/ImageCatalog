@@ -1,0 +1,46 @@
+using ImageCatalog.Core;
+using System.Security.Cryptography;
+using System.Text.Json;
+
+namespace ImageCatalog.Formats;
+
+/// <summary>Shares selection leases, pipeline scheduling and checkpoint finalization across both clients.</summary>
+public static class ReferenceRunner
+{
+    /// <summary>Runs a versioned campaign with deterministic photo numbering and bounded pipeline workers.</summary>
+    public static async Task<RunCompletion> RunAsync(string directory, IReadOnlyList<string> selection,
+        IReferenceModel model, string tag, Uri endpoint, int window, string naming, string statePath,
+        RunSettings settings, bool force, bool simulate, CancellationToken token,
+        Action<string>? opened = null, IProgress<AnalysisProgress>? progress = null, Action<string>? diagnostic = null,
+        Func<string, CancellationToken, Task>? published = null, ReferenceReport? report = null,
+        Func<string, SidecarWriteResult, CancellationToken, Task>? reconcile = null)
+    {
+        var files = selection.Select(Path.GetFullPath).Order(StringComparer.Ordinal).ToArray();
+        if (files.Length == 0) throw new InvalidDataException("Aucune photographie sélectionnée.");
+        var factory = new ImageFileFactory(new XmpSidecarWriter(naming == "append"));
+        string configuration = Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new
+        {
+            mode = "references/2", preview = "oriented-fit-512/1", tag, endpoint = endpoint.AbsoluteUri,
+            window, settings.Instruction, temperature = 0, prediction = 2048
+        })));
+        string key = Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new
+        {
+            configuration, files, naming, settings.ContextBatchChars
+        })));
+        var extensions = ImageSelection.ExtensionsForStateValidation;
+        var path = StateSession.Resolve(statePath, directory, extensions);
+        using var session = await StateSession.OpenActiveAsync(path, key, force, factory, files, extensions, token);
+        opened?.Invoke(session.Path);
+        report ??= new();
+        report.Selected = files.Length;
+        if (force)
+        {
+            session.State.ForceReferenceInference = true;
+            await session.Store.SaveAsync(session.State, token);
+        }
+        var campaign = new ReferenceCampaign(new XmpFaceCache(naming == "append"), model, configuration,
+            session.State.ForceReferenceInference, report, reconcile);
+        var pipeline = new CatalogPipeline(factory, model, diagnostic, sidecarPublished: published, references: campaign);
+        return await session.ExecuteAsync(pipeline, files, settings, simulate, token, progress);
+    }
+}

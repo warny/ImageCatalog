@@ -88,6 +88,14 @@ public sealed class CatalogIndexer(CatalogStore store, StorageRoot root, bool ap
         return new(created, updated, reused, errors, xmpReads, directoryScans, inferences, portraits, portraitBytes, headerOpens);
     }
 
+    /// <summary>Compares the verified companion digest with the last indexed bytes without reopening the original.</summary>
+    public bool RequiresSynchronization(string path, string contentHash)
+    {
+        var (_, previous) = FindSource(path);
+        return previous?.XmpHash == null || Convert.ToHexString(previous.XmpHash) != contentHash ||
+            previous.Stamp != SourceStamp.Read(path);
+    }
+
     /// <summary>Imports the actual sidecar after publication, discarding the earlier filename snapshot.</summary>
     public async Task<Guid> SynchronizeAsync(string path, CancellationToken token)
     {
