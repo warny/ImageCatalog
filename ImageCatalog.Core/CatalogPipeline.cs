@@ -240,6 +240,7 @@ public sealed class CatalogPipeline(IImageFileFactory factory, IPhotoIntelligenc
         await Task.WhenAll(consumers.Append(producer));
         // Barrier: every image has been read and analyzed before context/revision/writes.
         var timing = System.Diagnostics.Stopwatch.StartNew();
+        if (references != null && references.Report.Analyzed != 0) await references.BarrierAsync(ct);
         var observations = files.Select(f => references != null ? references.Observation(f, state.Photos[f]) : annotations.TryGetValue(f, out var names)
             ? JsonSerializer.Serialize(new { observation = state.Photos[f].Initial, confirmed_names = JsonSerializer.Deserialize<string[]>(names) })
             : JsonSerializer.Serialize(state.Photos[f].Initial)).ToList();
@@ -252,14 +253,18 @@ public sealed class CatalogPipeline(IImageFileFactory factory, IPhotoIntelligenc
         {
             contextKey += Hash(JsonSerializer.Serialize(new
             {
-                settings.ContextBatchChars, scope = files.Select(f => new { Path = f, state.Photos[f].References })
+                profile = "IC-aliases/2-leaf-facts/1", settings.ContextBatchChars, scope = files.Select(f => new { Path = f, state.Photos[f].References })
             }));
-            if (state.ContextInputKey != contextKey && references.RestoreSummary(contextKey) is { } restored)
+            if (state.ContextInputKey != contextKey && references.RestoreSummary(contextKey, state) is { } restored)
             {
                 state.Context = restored;
                 state.ContextInputKey = contextKey;
             }
-            if (state.ContextInputKey == contextKey && state.Context != null) state.Context = ReferenceSummary.Validate(state.Context, [], true);
+            if (state.ContextInputKey == contextKey && state.Context != null)
+            {
+                state.Context = ReferenceSummary.Validate(state.Context, [], true);
+                references.CheckLinks(state.Context);
+            }
         }
         log?.Invoke("Synthèse du contexte de la série");
         completed = 0;
@@ -272,8 +277,10 @@ public sealed class CatalogPipeline(IImageFileFactory factory, IPhotoIntelligenc
             state.SummaryInputKey = contextKey;
             state.SummaryBatches.Clear();
         }
+        if (!cachedContext && references != null) state.LocalFacts = new();
         var context = cachedContext
             ? state.Context! : await SummarizeTree(observations, settings, state, store, ct);
+        if (references != null && !cachedContext) await references.BarrierAsync(ct);
         if (!cachedContext)
         {
             state.ContextInputKey = contextKey;
@@ -284,13 +291,19 @@ public sealed class CatalogPipeline(IImageFileFactory factory, IPhotoIntelligenc
         if (references != null) references.Report.SummaryMs = timing.Elapsed.TotalMilliseconds;
         // Include actual synthesis output so cached revisions are reused only for the same context.
         contextKey += Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(context)));
+        // The global summary key fences the reduction. Each revision consumes only its own inputs.
+        var localContexts = references == null ? null : files.Select((path, i) =>
+            (path, text: references.Local(path, state, observations[i]),
+             key: Hash(observations[i]) + Hash(JsonSerializer.Serialize(state.Photos[path].References))))
+            .ToDictionary(x => x.path);
         Report(AnalysisPhase.Revise, 2, files.Count);
         await Parallel.ForEachAsync(files, new ParallelOptions { MaxDegreeOfParallelism = settings.AiWorkers, CancellationToken = ct }, async (path, token) =>
         {
             CachedPhoto item;
             await stateGate.WaitAsync(token);
             try { item = state.Photos[path]; } finally { stateGate.Release(); }
-            if (item.ContextKey == contextKey && IsUsable(item.Revised))
+            var revisionKey = localContexts == null ? contextKey : localContexts[path].key + Hash(localContexts[path].text);
+            if (item.ContextKey == revisionKey && IsUsable(item.Revised))
             {
                 if (references != null) Interlocked.Increment(ref references.Report.ReusedRevisions);
                 Report(AnalysisPhase.Revise, 2, files.Count, path, advance: true);
@@ -300,8 +313,8 @@ public sealed class CatalogPipeline(IImageFileFactory factory, IPhotoIntelligenc
             log?.Invoke($"Révision : {path}");
             if (references != null)
             {
-                var result = await references.ReviseAsync(path, item, context, settings.Instruction, token);
-                await Checkpoint(path, item with { Revised = result, ContextKey = contextKey, Sidecar = null });
+                var result = await references.ReviseAsync(path, item, localContexts![path].text, settings.Instruction, token);
+                await Checkpoint(path, item with { Revised = result, ContextKey = revisionKey, Sidecar = null });
                 Report(AnalysisPhase.Revise, 2, files.Count, path, advance: true);
                 return;
             }
@@ -341,10 +354,16 @@ public sealed class CatalogPipeline(IImageFileFactory factory, IPhotoIntelligenc
         {
             completed = 0;
             timing.Restart();
+            int publicationIndex = 0;
             Report(AnalysisPhase.Write, 4, files.Count);
             foreach (var path in files)
             {
                 ct.ThrowIfCancellationRequested();
+                if (references != null && publicationIndex > 0 && publicationIndex % ((files.Count + 3) / 4) == 0 &&
+                    (references.Report.Analyzed + references.Report.Summaries + references.Report.Revised +
+                     references.Report.Created + references.Report.Modified > 0))
+                    await references.BarrierAsync(ct);
+                publicationIndex++;
                 var photo = state.Photos[path];
                 var sidecar = Path.GetFullPath(factory.SidecarPath(path));
                 var revisionHash = Hash(JsonSerializer.Serialize(photo.Revised));
@@ -378,6 +397,7 @@ public sealed class CatalogPipeline(IImageFileFactory factory, IPhotoIntelligenc
                 }
                 if (sidecarPublished is not null && (references == null || result.Changed))
                     await sidecarPublished(path, ct);
+                if (references != null && result.Changed) await references.VerifyAsync(path, ct);
             }
 
             if (references != null) references.Report.PublicationMs = timing.Elapsed.TotalMilliseconds;
@@ -396,6 +416,11 @@ public sealed class CatalogPipeline(IImageFileFactory factory, IPhotoIntelligenc
         ct.ThrowIfCancellationRequested();
         if (references != null)
         {
+            references.Report.SerializedBytes = references.Report.WrittenBytes = store.Bytes;
+            references.Report.MaxBytes = store.MaxBytes;
+            references.Report.SerializationMs = store.SerializationMs;
+            references.Report.WriteMs = store.WriteMs;
+            references.Report.LockMs = store.LockMs;
             references.Report.Checkpoints = store.Saves;
             references.Report.CheckpointMs = store.SaveMilliseconds;
         }
@@ -439,6 +464,7 @@ public sealed class CatalogPipeline(IImageFileFactory factory, IPhotoIntelligenc
     /// <exception cref="InvalidDataException">When observations exceed context limits or summaries don't shrink</exception>
     private async Task<string> SummarizeTree(List<string> items, RunSettings settings, RunState state, StateStore store, CancellationToken ct)
     {
+        var filesByObservation = references?.ObservationPaths;
         // Each generation must shrink both count and text. Bound each individual observation.
         for (var depth = 0; depth < 16; depth++)
         {
@@ -462,7 +488,15 @@ public sealed class CatalogPipeline(IImageFileFactory factory, IPhotoIntelligenc
                 {
                     if (references != null) references.Report.Summaries++;
                     summary = references == null ? await ai.SummarizeAsync(group, settings.Instruction, ct)
-                        : await references.Model.SummarizeReferencesAsync(group, settings.Instruction, batches.Count == 1, ct);
+                        : await references.Model.SummarizeReferencesAsync(group, settings.Instruction, false, ct);
+                    if (references != null)
+                    {
+                        summary = ReferenceSummary.Validate(summary, group, false);
+                        references.CheckLinks(summary);
+                        if (depth == 0)
+                            foreach (var item in group)
+                                await references.VerifyAsync(filesByObservation![item], ct);
+                    }
                     if (batches.Count > 1 && summary.Length <= settings.ContextBatchChars &&
                         state.SummaryBatches.Count < 1024)
                     {
@@ -471,7 +505,13 @@ public sealed class CatalogPipeline(IImageFileFactory factory, IPhotoIntelligenc
                     }
                 }
                 else if (references != null) references.Report.ReusedSummaries++;
-                if (references != null) summary = ReferenceSummary.Validate(summary, group, batches.Count == 1);
+                if (references != null)
+                {
+                    summary = ReferenceSummary.Validate(summary, group, false);
+                    references.CheckLinks(summary);
+                    if (depth == 0) ReferenceSummary.Collect(summary, state.LocalFacts!);
+                    if (batches.Count == 1) summary = ReferenceSummary.Validate(summary, group, true);
+                }
                 summaries.Add(summary);
             }
             if (summaries.Count == 1) return summaries[0];

@@ -27,7 +27,7 @@ static async Task<int> References(ReferenceOptions options)
     using var stop = new CancellationTokenSource();
     ConsoleCancelEventHandler cancel = (_, e) => { e.Cancel = true; stop.Cancel(); };
     Console.CancelKeyPress += cancel;
-    var report = new ReferenceReport();
+    var report = new ReferenceReport { Simulated = options.Simulation };
     try
     {
         string selected = Path.GetFullPath(options.Analyze ?? options.Resolve ?? options.Check!);
@@ -56,15 +56,18 @@ static async Task<int> References(ReferenceOptions options)
             if (options.Check != null)
             {
                 if (options.Filter != null && !Enum.GetNames<ReferenceStatus>().Append("CollectiveStale")
-                    .Append("RevisionStale").Contains(options.Filter, StringComparer.OrdinalIgnoreCase)) return 2;
+                    .Concat(["RevisionStale", "SelectionChanged", "Incomplete", "Unknown"]).Contains(options.Filter, StringComparer.OrdinalIgnoreCase)) return 2;
                 foreach (var row in await cache.InspectSeriesAsync(files, stop.Token))
                 {
                     if (options.Filter == null || row.Status.ToString().Equals(options.Filter, StringComparison.OrdinalIgnoreCase) ||
+                        row.History != "Current" && options.Filter.Equals(row.History, StringComparison.OrdinalIgnoreCase) ||
+                        row.SelectionChanged && options.Filter.Equals("SelectionChanged", StringComparison.OrdinalIgnoreCase) ||
                         row.CollectiveStale && options.Filter.Equals("CollectiveStale", StringComparison.OrdinalIgnoreCase) ||
                         row.RevisionStale && options.Filter.Equals("RevisionStale", StringComparison.OrdinalIgnoreCase))
-                        Console.WriteLine(JsonSerializer.Serialize(new { row.Path, status = row.Status.ToString(), row.CollectiveStale, row.RevisionStale }));
+                        Console.WriteLine(JsonSerializer.Serialize(new { row.Path, status = row.Status.ToString(), row.History, row.ScopeCompatible, row.SelectionChanged, row.CollectiveStale, row.RevisionStale }));
                     else report.Excluded++;
                 }
+                report.Completed = true;
                 return 0;
             }
             foreach (var path in files)
@@ -82,6 +85,7 @@ static async Task<int> References(ReferenceOptions options)
                 }
             }
         }
+        report.Completed = report.Errors == 0;
         return report.Errors == 0 ? 0 : 1;
     }
     catch (OperationCanceledException) when (stop.IsCancellationRequested) { report.Cancelled = true; return 130; }

@@ -30,7 +30,7 @@ public partial class ReferenceStatusWindow : Window
                 var result = await Task.Run(() => CaptureAsync(selection, preferences, token), token);
                 if (token.IsCancellationRequested) return;
                 rows = result;
-                Filter.ItemsSource = new[] { "Toutes", "Série obsolète", "Révision à refaire", "Catalogue en attente" }
+                Filter.ItemsSource = new[] { "Toutes", "Série obsolète", "Révision à refaire", "Catalogue en attente", "Nouvelle sélection", "Incomplète", "Indéterminée" }
                     .Concat(rows.Select(r => r.Local).Distinct().Order()).ToArray();
                 Filter.SelectedIndex = 0;
             }
@@ -73,8 +73,9 @@ public partial class ReferenceStatusWindow : Window
                 ReferenceStatus.Conflict => "Conflit éditorial",
                 _ => "Erreur de lecture"
             };
-            return new Row(Path.GetFileName(item.Path), local, item.CollectiveStale ? "Obsolète" : item.Scope == null ? "—" : "À jour",
-                item.RevisionStale ? "À refaire" : item.Revision == null ? "—" : "À jour", status);
+            return new Row(Path.GetFileName(item.Path), local, item.SelectionChanged ? "Nouvelle sélection" :
+                item.History switch { "Incomplete" => "Incomplète", "Stale" => "Obsolète", "Current" => "À jour", _ => "Indéterminée" },
+                item.RevisionStale ? "À refaire" : item.History == "Current" ? "À jour" : "À vérifier", status);
         }).ToArray();
     }
 
@@ -84,6 +85,7 @@ public partial class ReferenceStatusWindow : Window
         var visible = rows.Where(row => Filter.SelectedIndex switch
         {
             0 => true, 1 => row.Series == "Obsolète", 2 => row.Revision == "À refaire", 3 => row.Catalog == "En attente",
+            4 or 5 or 6 => row.Series == Filter.SelectedItem as string,
             _ => row.Local == Filter.SelectedItem as string
         }).ToArray();
         Rows.ItemsSource = visible;

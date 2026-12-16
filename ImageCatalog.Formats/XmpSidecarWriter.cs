@@ -10,6 +10,9 @@ namespace ImageCatalog.Formats;
 /// </summary>
 public sealed class XmpSidecarWriter(bool appendExtension = false)
 {
+    /// <summary>Tracks application reads in the current asynchronous campaign only.</summary>
+    internal static readonly AsyncLocal<ReferenceReport?> Metrics = new();
+
     /// <summary>
     /// Returns the path to the XMP sidecar file for the given image.
     /// </summary>
@@ -162,6 +165,8 @@ public sealed class XmpSidecarWriter(bool appendExtension = false)
     /// <summary>Reads at most the maximum encoded size that the XMP reader accepts.</summary>
     internal static async Task<byte[]> ReadBytesAsync(string path, CancellationToken ct)
     {
+        if (Metrics.Value is { } report && path.EndsWith(".xmp", StringComparison.OrdinalIgnoreCase))
+            Interlocked.Increment(ref report.CompanionReads);
         await using var stream = File.OpenRead(path);
         if (stream.Length > 4L * Metadata.XmpSidecarReader.MaximumCharacters)
             throw new InvalidDataException($"XMP trop volumineux : {path}");

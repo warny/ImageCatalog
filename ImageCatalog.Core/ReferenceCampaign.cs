@@ -4,7 +4,11 @@ namespace ImageCatalog.Core;
 
 /// <summary>Durable inputs and results of one referenced revision. No resolved names are retained.</summary>
 public sealed record ReferenceHistory(ReferencedText Initial, string InputKey, string Summary, string RevisionKey,
-    int Width, int Height, string Scope);
+    int Width, int Height, string Scope,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    string? Facts = null,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    string? Membership = null);
 
 /// <summary>Immutable observation for an individual file, excluding the potentially large sidecar bytes.</summary>
 public sealed record ReferenceInput(string Path, SourceStamp Stamp, string Visual, string Configuration,
@@ -46,6 +50,8 @@ public sealed class ReferenceCampaign(IReferenceStore store, IReferenceModel mod
 {
     internal ReferenceReport Report => report;
     internal IReferenceModel Model => model;
+    internal Dictionary<string, string> ObservationPaths { get; } = new();
+    private string membership = "";
     private string scopeKey = "";
 
     /// <summary>Hashes ordered paths and visual inputs locally, without publishing paths.</summary>
@@ -53,6 +59,7 @@ public sealed class ReferenceCampaign(IReferenceStore store, IReferenceModel mod
         Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(
             entries.Select(e => new { e.Path, e.Visual }))));
 
+    private readonly HashSet<string> published = new(StringComparer.Ordinal);
     private readonly Dictionary<string, ReferenceInput> inputs = new(StringComparer.Ordinal);
     private readonly Dictionary<string, string> aliases = new(StringComparer.Ordinal);
     private readonly Dictionary<string, string> photographs = new(StringComparer.Ordinal);
@@ -64,7 +71,7 @@ public sealed class ReferenceCampaign(IReferenceStore store, IReferenceModel mod
         {
             var input = await store.CaptureAsync(path, configuration, token);
             inputs.Add(path, input);
-            photographs.Add(path, FormattableString.Invariant($"I{photographs.Count + 1}"));
+            photographs.Add(path, FormattableString.Invariant($"IC_I{photographs.Count + 1}"));
             if (state.Photos.TryGetValue(path, out var item) && item.Stamp == input.Stamp &&
                 item.References is { Version: 1 } cached && cached.Visual == input.Visual && cached.Configuration == configuration)
             {
@@ -84,9 +91,10 @@ public sealed class ReferenceCampaign(IReferenceStore store, IReferenceModel mod
                     References: new(1, input.Visual, configuration, history.Width, history.Height));
             }
         }
+        membership = ScopeKey(inputs.Keys.Select(path => (path, "")));
         scopeKey = ScopeKey(inputs.Select(p => (p.Key, p.Value.Visual)));
         foreach (var uri in inputs.Values.SelectMany(i => i.People).Select(p => p.Uri).Distinct().Order(StringComparer.Ordinal))
-            aliases.Add(uri, FormattableString.Invariant($"P{aliases.Count + 1}"));
+            aliases.Add(uri, FormattableString.Invariant($"IC_P{aliases.Count + 1}"));
     }
 
     /// <summary>Rejects corrupt checkpoint templates before they can influence a summary.</summary>
@@ -96,7 +104,7 @@ public sealed class ReferenceCampaign(IReferenceStore store, IReferenceModel mod
         var refs = new PersonReferences(1, 1, input.People, input.Faces);
         _ = refs.Resolve(text.Title);
         _ = refs.Resolve(text.Description);
-        PersonReferences.ValidateKeywords(text.Keywords);
+        refs.ValidateLocalKeywords(text.Keywords);
     }
 
     /// <summary>Uses the shared checkpoint envelope with explicit template versioning.</summary>
@@ -111,6 +119,7 @@ public sealed class ReferenceCampaign(IReferenceStore store, IReferenceModel mod
         var input = inputs[path];
         var refs = new PersonReferences(preview.Width, preview.Height, input.People, input.Faces);
         var text = ToPhoto(await model.AnalyzeReferencedAsync(preview.Bytes, refs, instruction, token));
+        await VerifyAsync(path, token);
         Validate(input, text);
         Interlocked.Increment(ref report.Analyzed);
         return new(input.Stamp, text, References: new(1, input.Visual, configuration, preview.Width, preview.Height));
@@ -127,19 +136,51 @@ public sealed class ReferenceCampaign(IReferenceStore store, IReferenceModel mod
     internal string Observation(string path, CachedPhoto photo)
     {
         var scope = Scope(path, photo);
-        return JsonSerializer.Serialize(new { image = photographs[path], projection = JsonSerializer.Deserialize<JsonElement>(scope.Json),
+        var json = JsonSerializer.Serialize(new { image = photographs[path], projection = JsonSerializer.Deserialize<JsonElement>(scope.Json),
             observation = scope.Aliased(photo.Initial) });
+        ObservationPaths.Add(json, path);
+        return json;
+    }
+
+    /// <summary>Checks URLs in reduced text against known human identities before redistribution.</summary>
+    internal void CheckLinks(string json)
+    {
+        if (!json.Contains("://", StringComparison.Ordinal)) return;
+        foreach (System.Text.RegularExpressions.Match link in System.Text.RegularExpressions.Regex.Matches(
+            json, @"[a-zA-Z][a-zA-Z0-9+.-]*://[^""\\\s]+", System.Text.RegularExpressions.RegexOptions.None,
+            TimeSpan.FromSeconds(1)))
+            if (aliases.ContainsKey(link.Value.TrimEnd('.', ',', ')', '!', '?')))
+                throw new InvalidDataException("Identifiant humain dans la synthèse.");
     }
 
     /// <summary>Restores only a validated common summary for exactly the same scope and inputs.</summary>
-    internal string? RestoreSummary(string key) => force ? null :
-        inputs.Values.Select(i => i.History).FirstOrDefault(h => h?.InputKey == key)?.Summary;
+    internal string? RestoreSummary(string key, RunState state)
+    {
+        if (force || inputs.Values.Any(i => i.History?.InputKey != key)) return null;
+        var common = inputs.Values.First().History!.Summary;
+        if (inputs.Values.Any(i => i.History!.Summary != common)) return null;
+        state.LocalFacts = inputs.Values.Where(i => i.History!.Facts != null)
+            .ToDictionary(i => photographs[i.Path], i => i.History!.Facts!);
+        return common;
+    }
+
+    /// <summary>Projects only evidence for this exact photograph.</summary>
+    internal string Local(string path, RunState state, string observation) =>
+        ReferenceSummary.Local(state.Context!, state.LocalFacts?.GetValueOrDefault(photographs[path]), observation);
+
+    /// <summary>Checks collective dependencies at a bounded number of barriers.</summary>
+    internal async Task BarrierAsync(CancellationToken token)
+    {
+        report.Barriers++;
+        foreach (var path in inputs.Keys) await VerifyAsync(path, token);
+    }
 
     /// <summary>Revision receives the common setting and only its own qualified pointers.</summary>
     internal async Task<PhotoText> ReviseAsync(string path, CachedPhoto photo, string context, string instruction, CancellationToken token)
     {
         var scope = Scope(path, photo);
         var text = ToPhoto(await model.ReviseReferencesAsync(scope.Aliased(photo.Initial), scope, context, instruction, token));
+        await VerifyAsync(path, token);
         Validate(inputs[path], text);
         Interlocked.Increment(ref report.Revised);
         return text;
@@ -148,9 +189,16 @@ public sealed class ReferenceCampaign(IReferenceStore store, IReferenceModel mod
     /// <summary>Rechecks the collective barrier while allowing name-only changes.</summary>
     internal async Task VerifyAsync(string path, CancellationToken token)
     {
+        Interlocked.Increment(ref report.Verifications);
+        long start = System.Diagnostics.Stopwatch.GetTimestamp();
         var current = await store.CaptureAsync(path, configuration, token);
-        if (current.Visual != inputs[path].Visual || current.Stamp != inputs[path].Stamp)
+        Interlocked.Add(ref report.VerificationTicks, System.Diagnostics.Stopwatch.GetTimestamp() - start);
+        if (current.Visual != inputs[path].Visual || current.Stamp != inputs[path].Stamp ||
+            (!published.Contains(path) && current.EditorialKey != inputs[path].EditorialKey))
+        {
+            report.Obsolete = true;
             throw new IOException("Dépendance de série modifiée. Reprendre l’analyse.");
+        }
     }
 
     /// <summary>Writes both phases together for reuse after temporary state cleanup.</summary>
@@ -160,7 +208,8 @@ public sealed class ReferenceCampaign(IReferenceStore store, IReferenceModel mod
         var initial = photo.Initial;
         var result = await store.PublishAsync(inputs[path], new(revised.Title, revised.Description, revised.Keywords),
             new(new(initial.Title, initial.Description, initial.Keywords), state.ContextInputKey!, state.Context!,
-                photo.ContextKey!, photo.References!.Width, photo.References.Height, scopeKey), simulate, token);
+                photo.ContextKey!, photo.References!.Width, photo.References.Height, scopeKey, state.LocalFacts?.GetValueOrDefault(photographs[path]), membership), simulate, token);
+        if (!simulate) published.Add(path);
         if (!result.Changed) report.Unchanged++;
         else if (inputs[path].CompanionHash == null) report.Created++;
         else report.Modified++;
@@ -174,8 +223,15 @@ public sealed class ReferenceReport
 {
     public int Selected, Excluded, Analyzed, ReusedInitial, Summaries, ReusedSummaries, Revised, ReusedRevisions;
     public int Created, Modified, Unchanged, Errors, CatalogErrors, Indexed;
-    public bool Cancelled;
-    public int Checkpoints;
+    public bool Cancelled, Obsolete, Completed, Simulated;
+    public bool Partial => !Simulated && !Completed && Created + Modified > 0;
+    public bool IndexPending => CatalogErrors > 0;
+    public int Checkpoints, Verifications, Barriers, Decodes, CompanionReads;
+    internal long VerificationTicks;
+    public double VerificationMs => VerificationTicks * 1000d / System.Diagnostics.Stopwatch.Frequency;
+    public long SerializedBytes, WrittenBytes, MaxBytes;
+    public double SerializationMs, WriteMs, LockMs;
+    public double AverageBytes => Checkpoints == 0 ? 0 : (double)SerializedBytes / Checkpoints;
     public double CaptureMs, ObservationsMs, SummaryMs, PublicationMs, CheckpointMs;
 
     /// <summary>Formats the counters shared by desktop and diagnostic consumers.</summary>

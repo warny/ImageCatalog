@@ -33,7 +33,7 @@ if (args is ["--reference-fixture", var outputFolder])
     await cache.SyncNamesAsync(Guid.NewGuid(), image, stamp, 1, detection,
         [new("Élodie", detection.Occurrences.Single().Id, Guid.NewGuid(), Guid.NewGuid()),
          new("Élodie", null, Guid.NewGuid(), Guid.NewGuid())], false, false, new(), () => { }, default, publicIds: true);
-    var transport = new FakeHandler("<ptr type=\"face\" target=\"#F1\"/> joue");
+    var transport = new FakeHandler("<ptr type=\"face\" target=\"#IC_F1\"/> joue");
     using var http = new HttpClient(transport) { BaseAddress = new Uri("http://localhost/") };
     await cache.ProcessReferencesAsync(image, new OllamaClient(http, "test"), "test", "", default);
     var timer = System.Diagnostics.Stopwatch.StartNew();

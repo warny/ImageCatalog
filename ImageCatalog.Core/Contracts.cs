@@ -358,6 +358,10 @@ public sealed class RunState
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
     public bool SupersessionPending { get; set; }
 
+    /// <summary>Stores qualified leaf observations separately from the shared setting.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public Dictionary<string, string>? LocalFacts { get; set; }
+
     /// <summary>Stores ordered input hashes and responses for the current synthesis tree.</summary>
     public Dictionary<string, string> SummaryBatches { get; set; } = new(StringComparer.Ordinal);
 

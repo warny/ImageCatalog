@@ -27,7 +27,7 @@ public sealed class PersonReferences
         var aliases = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var person in people.OrderBy(p => p.Uri, StringComparer.Ordinal))
         {
-            string id = collective?[person.Uri] ?? FormattableString.Invariant($"P{aliases.Count + 1}");
+            string id = collective?[person.Uri] ?? FormattableString.Invariant($"IC_P{aliases.Count + 1}");
             Register(person.Uri, id, "person", person.Name);
             aliases.Add(person.Uri, id);
         }
@@ -35,13 +35,13 @@ public sealed class PersonReferences
         {
             if (!aliases.TryGetValue(face.PersonUri, out var person) || face.Region is not { } r)
                 throw new InvalidDataException("Occurrence sans personne ou sans région.");
-            string id = photograph + FormattableString.Invariant($"F{index + 1}");
+            string id = photograph + FormattableString.Invariant($"IC_F{index + 1}");
             Register(face.Uri, id, "face", bindings[face.PersonUri].Name);
             return new { id, person, region = new { x = r.X, y = r.Y, w = r.Width, h = r.Height } };
         }).ToArray();
         Json = JsonSerializer.Serialize(new
         {
-            schemaVersion = 1,
+            schemaVersion = 2,
             image = new { width, height, coordinates = "normalized-top-left" },
             persons = aliases.Values.Select(id => new { id, faces = entries.Where(f => f.person == id).Select(f => f.id) }),
             faces = entries
@@ -62,7 +62,7 @@ public sealed class PersonReferences
     public static void ValidatePlain(string value)
     {
         if (System.Text.RegularExpressions.Regex.IsMatch(value,
-            @"(?i)(?:\b(?:I\d+[-:]?)?[PF]\d+\b|\bI\d+\b|(?:urn:|https?://|file:|mailto:)|<\s*ptr\b|\b[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\b)",
+            @"(?i)(?:IC_[IPF]\d+|(?:urn:|file:|mailto:)|<\s*ptr\b|\b[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\b)",
             System.Text.RegularExpressions.RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1)))
             throw new InvalidDataException("Identifiant en texte libre interdit.");
     }
@@ -80,10 +80,18 @@ public sealed class PersonReferences
         }
     }
 
+    /// <summary>Rejects known opaque identifiers even when they use ordinary web schemes.</summary>
+    public void ValidateLocalKeywords(string[] keywords)
+    {
+        ValidateKeywords(keywords);
+        if (keywords.Any(word => bindings.Keys.Any(uri => word.Contains(uri, StringComparison.OrdinalIgnoreCase))))
+            throw new InvalidDataException("Identifiant humain dans un mot-clé.");
+    }
+
     /// <summary>Re-encodes persistent targets as scoped aliases without including EXIF or names.</summary>
     internal PhotoText Aliased(PhotoText text)
     {
-        ValidateKeywords(text.Keywords);
+        ValidateLocalKeywords(text.Keywords);
         return new(Fragment(text.Title), Fragment(text.Description), text.Keywords);
     }
 
@@ -117,6 +125,8 @@ public sealed class PersonReferences
             if (reader.Depth == 1 && reader.NodeType is XmlNodeType.Text or XmlNodeType.Whitespace)
             {
                 ValidatePlain(reader.Value);
+                if (bindings.Keys.Any(uri => reader.Value.Contains(uri, StringComparison.OrdinalIgnoreCase)))
+                    throw new InvalidDataException("Identifiant humain en texte libre.");
                 result.Add(reader.Value);
                 continue;
             }

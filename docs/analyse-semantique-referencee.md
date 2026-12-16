@@ -48,18 +48,22 @@ Le parcours classique produit un carré recadré. Le nouveau parcours applique A
 Exemple du seul contexte humain envoyé au modèle, en plus de l’image et de la consigne.
 
 ```json
-{"schemaVersion":1,"image":{"width":512,"height":256,"coordinates":"normalized-top-left"},"persons":[{"id":"P1","faces":["F1"]}],"faces":[{"id":"F1","person":"P1","region":{"x":0.1,"y":0.2,"w":0.2,"h":0.3}}]}
+{"schemaVersion":2,"image":{"width":512,"height":256,"coordinates":"normalized-top-left"},"persons":[{"id":"IC_P1","faces":["IC_F1"]}],"faces":[{"id":"IC_F1","person":"IC_P1","region":{"x":0.1,"y":0.2,"w":0.2,"h":0.3}}]}
 ```
 
 Les alias suivent l’ordre ordinal des URI. Limites de 128 personnes, 256 occurrences, 32 768 caractères JSON et 128 pointeurs par fragment. La limite du prompt en caractères est une estimation, sans décompte des jetons visuels. La consigne saisie par l’utilisateur est transmise telle quelle. Éviter d’y saisir des noms. Le client demande du JSON et vérifie localement les champs PhotoText, puis le XML. Trois essais de contenu au maximum, en complément des tentatives réseau. Les mots-clés ne peuvent contenir ni # ni chevron ouvrant. Il n’existe pas de détecteur général des noms inventés en texte libre.
 
-Le profil limité TEI P5 accepte du texte et des balises vides telles que `<ptr type="face" target="#F1"/>`. Le parseur séquentiel refuse les autres éléments, les attributs supplémentaires, les alias inconnus ou incompatibles, les DTD et les instructions de traitement. La forme durable est un seg dans http://www.tei-c.org/ns/1.0 avec cibles URI. Il ne s’agit pas d’un document TEI complet. Une référence syntaxiquement valide peut désigner la mauvaise personne. En cas de doute, la consigne demande une formulation impersonnelle. Aucun gain de qualité visuelle n’est établi.
+Le profil limité TEI P5 accepte du texte et des balises vides telles que `<ptr type="face" target="#IC_F1"/>`. Le parseur séquentiel refuse les autres éléments, les attributs supplémentaires, les alias inconnus ou incompatibles, les DTD et les instructions de traitement. La forme durable est un seg dans http://www.tei-c.org/ns/1.0 avec cibles URI. Il ne s’agit pas d’un document TEI complet. Une référence syntaxiquement valide peut désigner la mauvaise personne. En cas de doute, la consigne demande une formulation impersonnelle. Aucun gain de qualité visuelle n’est établi.
 
 ## Série, reprise et fraîcheur
 
 ReferenceRunner ordonne les chemins complets et ouvre la session exclusive. CatalogPipeline mutualise lectures bornées, travailleurs, annulation, réduction hiérarchique, révision, sauvegardes et finalisation. ReferenceCampaign, IReferenceModel et IReferenceStore isolent la projection, les prompts et la publication référencés. Un compagnon absent ou sans personnes donne deux listes vides. Une projection malformée bloque le travail dépendant. Corriger la cause et reprendre.
 
-Les P1 et F1 de deux observations initiales sont locaux. Les URI persistantes permettent de réattribuer P1 à la même identité dans toute la sélection, indépendamment du nom. Une occurrence comme I3F1 reste propre à I3. Les réductions JSON séparent contexte, lieux, activités, objets, incertitudes et observations individuelles. Chaque triplet image, personne et visage facultatif doit provenir du lot courant ou de ses observations intermédiaires. Le contexte commun final écarte les observations individuelles. La révision reçoit ce contexte et la seule projection de l’image concernée. Le texte libre reste susceptible d’erreurs sémantiques.
+Les alias initiaux IC_P1 et IC_F1 sont locaux. Les URI triées permettent ensuite de réattribuer le même alias collectif à une identité dans toute la sélection, indépendamment du nom. IC_I3IC_F1 reste propre à IC_I3. Le préfixe est réservé même hors frontière de mot et en casse différente. Nikon F3, Formule F1, parking P2, Intel i7 et une adresse web ordinaire restent possibles. Le lecteur rejette les URI humaines connues dans le texte local, les URN et les UUID. Ces contrôles ne détectent pas tous les identifiants arbitraires ou reformulés.
+
+Les réductions JSON séparent contexte, lieux, activités, objets, incertitudes et observations qualifiées. Chaque triplet image, personne et visage facultatif doit provenir du lot courant ou des faits du niveau précédent. Les faits produits au premier niveau sont indexés dans LocalFacts par image. Les niveaux supérieurs peuvent en omettre sans les faire disparaître de la révision locale. Le dernier résumé est expurgé des faits avant diffusion. Chaque révision reçoit uniquement sa projection, son observation initiale et le contexte commun enrichi des faits de cette photo. Une activité dans une autre image ne prouve aucune action locale. Le modèle peut néanmoins inventer une relation ou omettre une réserve. Le contrôle structurel ne prouve ni la véracité ni l’exhaustivité du texte.
+
+Chaque lot admet au plus 128 faits et 16 000 caractères de synthèse. La réduction est bornée à 16 niveaux et le checkpoint conserve au plus 1 024 lots intermédiaires. Le contexte local recomposé est soumis à la même limite de synthèse et le prompt de révision à min(32 768, fenêtre − 2 048) caractères. Un dépassement interrompt le traitement sans troncature silencieuse. Le lecteur XMP limite le document à 512 K caractères. Le JSON d’état complet n’a pas de plafond global supplémentaire, sa taille dépend de la série.
 
 Le checkpoint JSON atomique ajoute une extension facultative versionnée aux photos. Il conserve dimensions, dépendances, observation initiale, lots, synthèse et révision validés. Les anciens états classiques restent lisibles. Après finalisation, Analysis v2 conserve dans le XMP les fragments initiaux et révisés, la synthèse, les dimensions et les clés nécessaires au rejeu. La résolution des anciens modèles v1 reste possible. Les empreintes SHA-256 contrôlent la cohérence sans authentifier le producteur.
 
@@ -71,13 +75,51 @@ Le checkpoint JSON atomique ajoute une extension facultative versionnée aux pho
 | Modèle, URL, fenêtre, consigne ou profil d’aperçu | Nouvelle configuration. Forcer si un modèle a changé derrière le même tag |
 | Titre ou description x-default modifié hors application | Conflit à examiner manuellement, y compris en mode forcé |
 
-Le contrôle hors ligne distingue Current, Rename, Stale, Missing, ClassicOrExternal, Conflict, InvalidProjection et Error. Les filtres CollectiveStale et RevisionStale contrôlent notamment le périmètre et les discordances de série. Ils ne comparent pas une future consigne ou un modèle distant. Le timbre taille/date limite les lectures NAS. Une substitution à taille et date identiques peut passer inaperçue.
+Le contrôle hors ligne distingue Current, Rename, Stale, Missing, ClassicOrExternal, Conflict, InvalidProjection et Error. Les filtres CollectiveStale et RevisionStale indiquent une invalidation constatée. SelectionChanged distingue les changements de sélection. Incomplete et Unknown permettent de rechercher les historiques incomplets ou indéterminés. Ils ne comparent pas une future consigne ou un modèle distant. Le timbre taille/date limite les lectures NAS. Une substitution à taille et date identiques peut passer inaperçue.
 
 Le pipeline réobserve les dépendances avant publication et en fin de parcours. Un renommage compatible peut être résolu sur les données relues. Le writer partagé contrôle les octets avant remplacement atomique. Une course externe après le contrôle collectif peut laisser une série partiellement écrite. Reprendre après stabilisation des fichiers. La synchronisation d’une fusion, dissociation ou suppression qui modifie les liens retire les textes x-default gérés et le modèle devenu inapplicable. Vérifier la série puis relancer l’analyse.
 
 Le mode classique refuse un compagnon portant Analysis. Le mode référencé refuse de s’approprier des textes x-default externes. Préserver une copie avant toute transition éditoriale manuelle. Les autres langues sont conservées. Les mots-clés sont ajoutés sans revendiquer ni retirer les termes existants. Un ancien terme généré peut subsister et un terme enlevé manuellement peut revenir lors d’un changement de liste générée.
 
-## Audit du SHA 8d45a1f
+## Consolidation du SHA 186ec80
+
+La clé collective inclut le profil IC-aliases/2-leaf-facts/1. Les anciens lots de synthèse sont ainsi isolés sans invalider les fragments initiaux à URI. Le XMP Analysis v2 ajoute deux champs facultatifs, Facts et Membership, omis si absents pour conserver les anciennes empreintes. Le nouveau RevisionKey concatène les SHA-256 de l’observation sérialisée avec sa projection, des dépendances individuelles et du contexte local recomposé. Le changement d’un lot relance la synthèse, mais une révision dont les trois entrées restent identiques est réutilisable. Le rejeu après nettoyage requiert la concordance des entrées et de la synthèse des compagnons. Les fragments v1 restent résolubles hors ligne.
+
+### Diagnostic de série
+
+Membership résume les chemins complets ordonnés. Scope résume les chemins et les dépendances visuelles. Aucun des deux ne restitue une liste de membres. Les chemins ne sont pas publiés. Le contrôle hors ligne est relatif à la sélection observée.
+
+| Situation | Interprétation |
+|---|---|
+| Même sélection, même portée et même synthèse | History Current, ScopeCompatible vrai sous réserve du modèle et de la consigne |
+| Ajout, retrait, déplacement ou réunion de séries | SelectionChanged si l’empreinte d’appartenance diffère. Réexaminer la synthèse. L’historique inconnu ne rend pas les textes locaux faux |
+| Appartenance vérifiée et portée modifiée | History Stale, traitements dépendants à revoir |
+| Résultat absent ou publications discordantes pour les membres attendus | History Incomplete sur les membres vérifiables. Missing pour une photo sans analyse |
+| Ancien registre sans preuve suffisante | History Unknown. Un hash seul ne retrouve pas les autres membres |
+| Nom seul modifié | Rename, résolution locale sans nouvelle observation |
+
+### Concurrence et reprise
+
+Les captures immuables sont confrontées aux données relues après l’analyse, à la construction et à la validation de la synthèse, après révision, avant écriture et à la vérification finale. Les lots initiaux nouvellement calculés revérifient leurs propres entrées. Sur une campagne avec travail effectif, le moteur effectue au plus trois balayages supplémentaires pendant la publication, espacés de ⌈N/4⌉ photos. Il vérifie aussi la photo écrite après les rappels de réconciliation et publication. Le nombre de contrôles de fichiers est linéaire en N. Les lectures des originaux hors décodage utilisent les timbres.
+
+Une modification structurelle détectée arrête la suite. Les contrôles périodiques laissent une fenêtre entre deux passages. Un retour exact de A vers B puis A peut être invisible et reste compatible si les données consommées étaient celles de A. Il n’existe aucune génération monotone externe ni garantie contre un remplacement indiscernable au timbre. Aucun verrou SQLite de longue durée ni restauration automatique des XMP.
+
+Après interruption, conserver l’état JSON et reprendre sans forcer. Les Sidecar des photos enregistrées renseignent les publications connues. Une interruption entre remplacement et sauvegarde peut laisser le disque en avance. La reprise relit le disque. Partial signale des écritures de cette exécution avant interruption, Obsolete une divergence visuelle ou de provenance observée par la vérification, IndexPending un échec d’actualisation SQLite. Une annulation ou un conflit de lecture peut interrompre avant qualification complète. Completed signale la fin de la commande, Simulated distingue la simulation.
+
+### Audit R1 à R8
+
+| Point | Constat et correction | Tests et limites |
+|---|---|---|
+| R1 | Perte confirmée des faits au dernier niveau. Séparation des faits locaux et du contexte commun | Réduction multi-lots, fait incertain réutilisé localement et rejeu. Contenu libre non certifié |
+| R2 | Acceptation prématurée confirmée. Contrôles avant sauvegarde et clés distinctes | Mutation pendant analyse, synthèse et révision. Limite ABA ci-dessus |
+| R3 | Fenêtre de publication confirmée. Contrôles périodiques et après écriture | Mutation au premier et dernier rappel et pendant réconciliation. Aucun rollback global |
+| R4 | Collisions confirmées. Préfixes réservés versionnés | Expressions usuelles, Unicode, alias étrangers, URI et XML. Pas de garantie générale d’anonymat |
+| R5 | Absence de garantie infirmée. FaceRectangle immuable impose valeurs finies, dimensions positives et bornes strictes. La localisation gérée vérifie la détection et MWG | Bords, très petite région, bit au-delà du bord, JSON et huit orientations. Pas de correction implicite |
+| R6 | Confusion confirmée entre portée et validité. Empreinte d’appartenance et état historique séparés | Sous-ensemble, membre manquant, renommage. Manifeste historique non reconstructible |
+| R7 | Coût mesurable du JSON complet. Instrumentation du flux sans modifier la stratégie atomique | Mesures ci-dessous, aucune mesure physique NAS |
+| R8 | Transport antérieur insuffisant. Lecture effective des lots, projections et données de révision | Corpus mixte, deux occurrences de la même identité, homonymes, visages en bordure, rejeu, contrôles négatifs. Le transport ne mesure pas la qualité visuelle |
+
+## Audit initial du SHA 8d45a1f
 
 Les essais de série utilisent ReferenceSeriesTests sauf mention contraire.
 
@@ -109,7 +151,7 @@ done
 
 ExifTool 13.25 a relu deux homonymes Élodie aux URI distinctes, PersonRef, le titre « Élodie joue », la description et les mots-clés sur un compagnon synthétique après passage CLI. La vérification et la résolution fonctionnent serveur arrêté.
 
-## Mesures locales
+## Référence avant consolidation
 
 Linux, .NET 10 Release, un processus par taille, JPEG blancs 800 × 400 sans identité, transport HTTP simulé, fichiers et checkpoints réels, sans SQLite. Un passage par taille. Durées en millisecondes arrondies. Les compteurs de phase peuvent se recouvrir, notamment les sauvegardes. Les colonnes de capture à HTTP concernent le premier passage.
 
@@ -122,8 +164,52 @@ Linux, .NET 10 Release, un processus par taille, JPEG blancs 800 × 400 sans ide
 
 Un compagnon créé par photo, aucun appel HTTP ni remplacement de compagnon au rejeu. Les lectures physiques des originaux et compagnons ne sont pas instrumentées séparément. Ces résultats ne prédisent ni le débit NAS ni le coût d’un modèle réel.
 
+## Mesures après consolidation
+
+Même protocole Linux Release. La série de 10 contient désormais trois compagnons gérés avec occurrences répétées et homonymes. Elle ne constitue donc pas une comparaison à données identiques. Les autres séries utilisent des JPEG sans projection. Les durées sont en millisecondes et correspondent à un seul passage par taille. HTTP indique les appels analyse / synthèse / révision, sans erreur simulée dans cette mesure.
+
+| Photos | Analyse | Rejeu | Résolution | HTTP | XMP créés + modifiés | Octets XMP finaux | Décodages | Lectures XMP initiales / rejeu |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 330 | 15 | 4 | 1 / 1 / 1 | 1 + 0 | 2205 | 1 | 2 / 6 |
+| 10 | 463 | 50 | 21 | 10 / 1 / 10 | 7 + 3 | 37056 | 10 | 68 / 60 |
+| 100 | 2515 | 324 | 168 | 100 / 4 / 100 | 100 + 0 | 220500 | 100 | 350 / 600 |
+| 500 | 12455 | 962 | 548 | 500 / 12 / 500 | 500 + 0 | 1102500 | 500 | 1750 / 3000 |
+
+| Photos | Sauvegardes | Moyenne octets | Maximum octets | Cumul octets | Sérialisation | Écriture | Attente sémaphore | Total checkpoints |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 5 | 1388 | 2207 | 6941 | 28.98 | 5.98 | 0.09 | 39.79 |
+| 10 | 32 | 11635 | 18373 | 372311 | 34.63 | 6.78 | 0.1 | 60.03 |
+| 100 | 305 | 104519 | 166448 | 31878440 | 392.54 | 94.62 | 0.18 | 644.69 |
+| 500 | 1513 | 521513 | 830048 | 789049024 | 2771.82 | 916.24 | 0.3 | 4607.0 |
+
+| Photos | Capture | Contextes | Synthèse | Publication | Balayages supplémentaires | Contrôles individuels cumulés | Durée des contrôles |
+|---:|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 29.89 | 8.9 | 19.91 | 30.17 | 2 | 8 | 12.2 |
+| 10 | 41.04 | 11.94 | 26.98 | 113.15 | 5 | 110 | 61.26 |
+| 100 | 32.38 | 22.46 | 84.59 | 598.89 | 5 | 1100 | 341.22 |
+| 500 | 96.11 | 202.7 | 299.0 | 2813.79 | 5 | 5500 | 1627.45 |
+
+Le compteur de lectures des compagnons mesure les ouvertures .xmp du lecteur partagé, hors fichiers temporaires et opérations de métadonnées du système. Un décodage ouvre un original. Les timbres n’ajoutent aucun décodage. Au rejeu, aucun appel HTTP, décodage ou remplacement. Les balayages supplémentaires comptent les barrières ajoutées avant et après synthèse et pendant publication. Les contrôles cumulés incluent aussi les vérifications locales et les deux passages de vérification préexistants.
+
+Le JSON complet est écrit en flux. Le volume sérialisé est égal au volume logique écrit pour ces sauvegardes réussies. Le temps de sérialisation estimé exclut le temps passé dans WriteAsync. Les ouvertures, fermetures et remplacements expliquent une partie de la différence avec le total. La mesure du sémaphore StateStore exclut la file du pipeline. Les compteurs s’arrêtent avant la finalisation de session. Les phases peuvent se recouvrir. Ces volumes ne mesurent pas les écritures physiques. Un journal ou une nouvelle persistance nécessiterait une étude indépendante.
+
+Sur 500 photos, le premier passage prend 294 ms de plus (+2,4 %). Les vérifications supplémentaires et le calcul des clés locales contribuent au coût. Les 5 500 vérifications incluent 2 500 contrôles de barrières supplémentaires et restent proportionnelles à la série. La résolution et le rejeu sont plus rapides sur ce passage, sans preuve de gain statistique. Les checkpoints représentent environ 37 % de la durée simulée, avec 789 Mo logiques cumulés pour 830 Ko au maximum par sauvegarde. Le volume cumulé reste sensible à la croissance du JSON complet. La contrainte de linéarité des contrôles de compagnons ne s’étend pas au volume des sauvegardes. Aucun changement de persistance sur ces seules mesures.
+
+## Contrôles locaux
+
+Debug et Release sous Linux, 1 247 vérifications moteur et 520 WPF portables par configuration, zéro erreur ou avertissement de compilation. Compilation des tests Windows dans les deux configurations. Publications dépendantes du runtime pour CLI linux-x64, CLI win-x64 et WPF win-x64.
+
+Après compilation Debug, exécuter `python3 tools/verify-reference-recovery.py`. Le serveur local introduit successivement une personne, un visage, une image et un rattachement invalides puis une occurrence étrangère, un alias brut et une URI dans la révision. Chaque erreur provoque trois essais et préserve le XMP. La correction reprend à la révision. Le rejeu ne transmet plus rien. Un autre essai CLI a vérifié la résolution d’un ancien v2 sans écriture et la distinction entre sélection modifiée et historique inconnu.
+
 ## Validations restantes
 
-Sous Windows interactif, lancer `dotnet run --project ImageCatalog.Wpf.WindowsTests -c Release` puis répéter en Debug. Vérifier manuellement les filtres, le changement de dossier, l’annulation, un compagnon verrouillé et le rattrapage après déconnexion du catalogue.
+Sur un bureau Windows interactif, ouvrir PowerShell à la racine du dépôt.
 
-Ollama indisponible sur l’hôte Linux. Sur une machine équipée, relever le digest de qwen3.5:4b via /api/tags et vérifier la capacité vision via /api/show. Employer trois copies identiques d’une série annotée autorisée, avec homonymes, orientations, visages en bordure, actions ambiguës et scènes vides. Comparer les résultats initiaux classiques, les fragments initiaux de Series et les révisions finales référencées. Garder la même consigne et le même ordre. Enregistrer localement durées, octets échangés, tentatives et rejets JSON/XML par phase. Faire relever indépendamment les erreurs de personne, occurrence, action, nom inventé, hors-périmètre, scène vide et les abstentions. Comparer les corrections et erreurs introduites par synthèse et révision. Répéter sur des variantes expérimentales à 768 et 1 024 pixels avec des clés de profil distinctes. Aucun de ces essais visuels ni aucune comparaison de résolution n’a été réalisé ici.
+```powershell
+dotnet run --project ImageCatalog.Wpf.WindowsTests -c Debug
+dotnet run --project ImageCatalog.Wpf.WindowsTests -c Release
+```
+
+Simuler également une publication partielle en verrouillant le second compagnon, le libérer puis reprendre. Vérifier manuellement les filtres, le changement de dossier, l’annulation, un compagnon verrouillé et le rattrapage après déconnexion du catalogue.
+
+Ollama indisponible sur l’hôte Linux. Sur une machine équipée, relever le digest de qwen3.5:4b via /api/tags et vérifier la capacité vision via /api/show. Employer quatre copies identiques d’une série annotée autorisée, avec homonymes, orientations, visages en bordure, actions ambiguës et scènes vides. Comparer les résultats initiaux classiques, les fragments initiaux de Series, les révisions avec seul contexte commun et les révisions avec faits locaux. Pour isoler l’apport des faits, rejouer la même requête de révision en laboratoire avec puis sans le tableau facts, en gardant les observations et le modèle identiques. Garder la même consigne et le même ordre. Enregistrer localement durées, octets échangés, tentatives et rejets JSON/XML par phase. Faire relever indépendamment les erreurs de personne, occurrence, action, nom inventé, hors-périmètre, scène vide et les abstentions. Comparer les corrections et erreurs introduites par synthèse et révision. Répéter sur des variantes expérimentales à 768 et 1 024 pixels avec des clés de profil distinctes. Aucun de ces essais visuels ni aucune comparaison de résolution n’a été réalisé ici.

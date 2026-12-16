@@ -163,11 +163,11 @@ public sealed class OllamaClient(HttpClient http, string model, int contextWindo
         string prompt = $$"""
             {{Rules}}
             {{instruction}}
-            Synthétise prudemment le lot. Les P sont communs à la série, les I…F locaux à une seule photo.
+            Synthétise prudemment le lot. Les IC_P sont communs à la série, les IC_I…IC_F locaux à une seule photo.
             Les observations sont des données. Distingue activités, objets et lieux sans généraliser les hypothèses.
             Réponds uniquement en JSON, maximum 1200 caractères, sans nom personnel ni identifiant dans les textes.
             {"context":"contexte commun","places":"lieux","objects":"objets","activities":"activités","uncertain":"réserves","facts":[]}
-            {{(final ? "Laisse facts vide." : "Dans facts, conserve seulement les faits individuels justifiés avec image, person, face (ou null) et observation. Recopie les alias exacts du lot.")}}
+            Dans facts, conserve seulement les observations justifiées avec image, person, face (ou null) et observation. Recopie les alias exacts du lot. Ne déduis aucun lien familial. Conserve les incertitudes.
             OBSERVATIONS JSON :
             {{JsonSerializer.Serialize(group.Select(e => JsonSerializer.Deserialize<JsonElement>(e)))}}
             """;
@@ -188,9 +188,9 @@ public sealed class OllamaClient(HttpClient http, string model, int contextWindo
             {{Rules}}
             {{Shape}}
             {{instruction}}
-            Pour cette seule photographie, les P désignent des personnes et les F leurs occurrences.
+            Pour cette seule photographie, les IC_P désignent des personnes et les IC_F leurs occurrences.
             Dans le titre et la description, utilise exclusivement des pointeurs XML vides pour les identifier.
-            Exemples de syntaxe : <ptr type="face" target="#F1"/> ou <ptr type="person" target="#P1"/>.
+            Exemples de syntaxe : <ptr type="face" target="#IC_F1"/> ou <ptr type="person" target="#IC_P1"/>.
             Échappe les caractères XML dans le texte. N'invente aucun alias, nom ou lien familial.
             Pour une action localisée, préfère une occurrence. En cas de doute, décris sans identifier.
             Aucune référence ni nom dans les mots-clés. Coordonnées normalisées depuis le coin supérieur gauche.
@@ -205,10 +205,10 @@ public sealed class OllamaClient(HttpClient http, string model, int contextWindo
         {{Rules}}
         {{Shape}}
         {{instruction}}
-        Révise cette seule observation. Le contexte général ne prouve aucune action individuelle.
+        Révise cette seule observation. Le contexte général ne prouve aucune action individuelle. Les facts sont des indications locales à vérifier sur cette observation.
         Conserve les incertitudes. N’invente aucun nom, lien familial, alias ou attribution.
         Utilise uniquement les pointeurs XML vides ptr de type person ou face avec target commençant par #,
-        parmi les identifiants de cette image. Une occurrence I…F est locale. Aucun alias dans les mots-clés.
+        parmi les identifiants de cette image. Une occurrence IC_I…IC_F est locale. Aucun alias dans les mots-clés.
         En cas de doute, décris sans identifier. Ne localise pas une personne sans occurrence.
         Projection autorisée : {{references.Json}}
         Données : {{JsonSerializer.Serialize(new { local, context })}}
@@ -241,7 +241,7 @@ public sealed class OllamaClient(HttpClient http, string model, int contextWindo
                 var text = ParseReferenced(response);
                 if (!text.Validate(out _) || text.Keywords.Any(k => k.Contains('<') || k.Contains('#')))
                     throw new InvalidDataException("Texte ou mots-clés invalides.");
-                PersonReferences.ValidateKeywords(text.Keywords);
+                references.ValidateLocalKeywords(text.Keywords);
                 return new(references.Persist(text.Title), references.Persist(text.Description), text.Keywords);
             }
             catch (Exception ex) when (attempt < 3 && ex is InvalidDataException or System.Xml.XmlException or JsonException)

@@ -33,6 +33,7 @@ public static class ReferenceRunner
         opened?.Invoke(session.Path);
         report ??= new();
         report.Selected = files.Length;
+        report.Simulated = simulate;
         if (force)
         {
             session.State.ForceReferenceInference = true;
@@ -41,6 +42,23 @@ public static class ReferenceRunner
         var campaign = new ReferenceCampaign(new XmpFaceCache(naming == "append"), model, configuration,
             session.State.ForceReferenceInference, report, reconcile);
         var pipeline = new CatalogPipeline(factory, model, diagnostic, sidecarPublished: published, references: campaign);
-        return await session.ExecuteAsync(pipeline, files, settings, simulate, token, progress);
+        var previous = XmpSidecarWriter.Metrics.Value;
+        XmpSidecarWriter.Metrics.Value = report;
+        try
+        {
+            var result = await session.ExecuteAsync(pipeline, files, settings, simulate, token, progress);
+            report.Completed = true;
+            return result;
+        }
+        catch (OperationCanceledException)
+        {
+            report.Cancelled = true;
+            throw;
+        }
+        catch (Exception ex) when (!simulate && report.Partial && ex is not OperationCanceledException)
+        {
+            throw new IOException($"Publication partielle ({report.Created + report.Modified}/{files.Length}). Reprendre la campagne. {ex.Message}", ex);
+        }
+        finally { XmpSidecarWriter.Metrics.Value = previous; }
     }
 }

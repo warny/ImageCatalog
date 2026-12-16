@@ -11,6 +11,23 @@ public sealed class StateStore : IDisposable
     private readonly SemaphoreSlim gate = new(1);
     internal int Saves { get; private set; }
     internal double SaveMilliseconds { get; private set; }
+    internal long Bytes, MaxBytes;
+    internal double SerializationMs, WriteMs, LockMs;
+
+    /// <summary>Times logical JSON writes without copying or retaining the complete document.</summary>
+    private sealed class MeteredFile(string name) : FileStream(name, FileMode.CreateNew, FileAccess.Write, FileShare.None)
+    {
+        internal double Milliseconds;
+
+        /// <inheritdoc />
+        public override async ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            var start = System.Diagnostics.Stopwatch.GetTimestamp();
+            await base.WriteAsync(buffer, cancellationToken);
+            Milliseconds += System.Diagnostics.Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+        }
+    }
+
     private readonly string path;
     private readonly Action<string, string, bool> move;
     private readonly Func<TimeSpan, CancellationToken, Task> delay;
@@ -76,15 +93,24 @@ public sealed class StateStore : IDisposable
     /// <param name="ct">CancellationToken to cancel the operation</param>
     public async Task SaveAsync(RunState state, CancellationToken ct)
     {
+        long waiting = System.Diagnostics.Stopwatch.GetTimestamp();
         await gate.WaitAsync(ct);
+        LockMs += System.Diagnostics.Stopwatch.GetElapsedTime(waiting).TotalMilliseconds;
         long started = System.Diagnostics.Stopwatch.GetTimestamp();
         var temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
         {
             Directory.CreateDirectory(System.IO.Path.GetDirectoryName(System.IO.Path.GetFullPath(path))!);
             // Serialize and flush the complete document before replacing the previous checkpoint.
-            await using (var output = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            await using (var output = new MeteredFile(temp))
+            {
+                var start = System.Diagnostics.Stopwatch.GetTimestamp();
                 await JsonSerializer.SerializeAsync(output, state, WriteOptions, ct);
+                SerializationMs += System.Diagnostics.Stopwatch.GetElapsedTime(start).TotalMilliseconds - output.Milliseconds;
+                WriteMs += output.Milliseconds;
+                Bytes += output.Position;
+                MaxBytes = Math.Max(MaxBytes, output.Position);
+            }
 
             await MoveWithRetryAsync(temp, ct);
             Saves++;

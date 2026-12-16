@@ -11,7 +11,12 @@ public enum ReferenceStatus { Missing, ClassicOrExternal, Current, Rename, Stale
 
 /// <summary>Describes local and collective freshness independently of catalog availability.</summary>
 public sealed record ReferenceAssessment(string Path, ReferenceStatus Status, string Visual = "", string? Scope = null,
-    string? Revision = null, string? CompanionHash = null, bool CollectiveStale = false, bool RevisionStale = false);
+    string? Revision = null, string? CompanionHash = null, bool CollectiveStale = false, bool RevisionStale = false,
+    string? Membership = null, string History = "Unknown", bool SelectionChanged = false)
+{
+    /// <summary>Indicates scope compatibility only, independently of model configuration.</summary>
+    public bool ScopeCompatible => History == "Current" && !SelectionChanged;
+}
 
 public sealed partial class XmpFaceCache : IReferenceStore
 {
@@ -117,8 +122,10 @@ public sealed partial class XmpFaceCache : IReferenceStore
             if (record.Series != null)
             {
                 var series = record.Series;
-                string hash = Convert.ToHexString(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(series.Summary)));
-                if (series.RevisionKey != series.InputKey + hash || !series.InputKey.All(char.IsAsciiHexDigitUpper) ||
+                string hash = Convert.ToHexString(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(ReferenceSummary.Combine(series.Summary, series.Facts))));
+                if (!series.RevisionKey.EndsWith(hash, StringComparison.Ordinal) ||
+                    !series.RevisionKey.All(char.IsAsciiHexDigitUpper) ||
+                    (series.Membership == null ? series.RevisionKey != series.InputKey + hash : !Digest(series.Membership)) || !series.InputKey.All(char.IsAsciiHexDigitUpper) ||
                     ReferenceSummary.Validate(series.Summary, [], true) != series.Summary)
                     throw new InvalidDataException("Analyse invalide, synthèse incohérente.");
             }
@@ -182,11 +189,24 @@ public sealed partial class XmpFaceCache : IReferenceStore
             rows.Add(await InspectAsync(file, token));
         }
         var scope = ReferenceCampaign.ScopeKey(rows.Select(row => (row.Path, row.Visual)));
-        var inconsistent = rows.Select(row => row.Revision).Distinct().Count() > 1;
-        return rows.Select(row => row with
+        var membership = ReferenceCampaign.ScopeKey(rows.Select(row => (row.Path, "")));
+        bool incomplete = rows.Any(row => row.Scope == null);
+        bool inconsistent = rows.Select(row => row.Revision).Distinct().Count() > 1;
+        return rows.Select(row =>
         {
-            CollectiveStale = row.Scope != null && (row.Scope != scope || inconsistent),
-            RevisionStale = row.RevisionStale || row.Scope != null && (row.Scope != scope || inconsistent)
+            bool known = row.Membership == membership;
+            bool changed = row.Membership != null && !known;
+            string history = row.Scope == null ? "Unknown" :
+                known && incomplete ? "Incomplete" :
+                known && row.Scope != scope ? "Stale" :
+                row.Scope == scope && !inconsistent ? "Current" :
+                known ? "Incomplete" : "Unknown";
+            return row with
+            {
+                History = history, SelectionChanged = changed,
+                CollectiveStale = history == "Stale",
+                RevisionStale = row.RevisionStale || history == "Stale"
+            };
         }).ToArray();
     }
 
@@ -207,8 +227,8 @@ public sealed partial class XmpFaceCache : IReferenceStore
                         ? ReferenceStatus.Current : ReferenceStatus.Rename;
                 }
             }
-            return new(image, status, input.Visual, old?.Series?.Scope, old?.Series?.RevisionKey, input.CompanionHash,
-                RevisionStale: old != null && (old.Series == null || status == ReferenceStatus.Stale));
+            return new(image, status, input.Visual, old?.Series?.Scope, old?.Series is { } series ? series.InputKey + Fingerprint(series.Summary) : null, input.CompanionHash,
+                Membership: old?.Series?.Membership, RevisionStale: old != null && (old.Series == null || status == ReferenceStatus.Stale));
         }
         catch (InvalidDataException ex) when (ex.Message.StartsWith("Analyse invalide", StringComparison.Ordinal) ||
             ex.Message.StartsWith("Provenance d’analyse", StringComparison.Ordinal)) { return new(image, ReferenceStatus.Conflict); }
@@ -283,6 +303,7 @@ public sealed partial class XmpFaceCache : IReferenceStore
     /// <inheritdoc />
     public async Task<ReferencePreview> PreviewAsync(ReferenceInput input, CancellationToken token)
     {
+        if (XmpSidecarWriter.Metrics.Value is { } report) Interlocked.Increment(ref report.Decodes);
         await using var source = File.OpenRead(input.Path);
         return await FullFrameAsync(source, input.Detection, input.Orientation, token);
     }

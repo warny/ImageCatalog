@@ -14,7 +14,9 @@ internal static class ReferenceSeriesTests
     /// <summary>Responds according to phase and rejects disclosure in every request.</summary>
     private sealed class Transport : HttpMessageHandler
     {
-        public int Initial, Summaries, Revisions;
+        public int Initial, Summaries, Revisions, Intermediate, Localized;
+        public HashSet<string> RepeatedPeople { get; } = [];
+        public Action? DuringInitial, DuringRevision;
         public bool Reject, BadSummary;
         public Action? DuringSummary;
         public int Calls => Initial + Summaries + Revisions;
@@ -34,18 +36,76 @@ internal static class ReferenceSeriesTests
                 Summaries++;
                 Observations.Add(prompt);
                 DuringSummary?.Invoke();
-                content = JsonSerializer.Serialize(new { context = BadSummary ? "P999" : "En extérieur." });
+                using var batch = JsonDocument.Parse(prompt.Split("OBSERVATIONS JSON :")[1].Trim());
+                var facts = new List<object>();
+                foreach (var item in batch.RootElement.EnumerateArray())
+                {
+                    if (!item.TryGetProperty("image", out var image))
+                    {
+                        Intermediate++;
+                        if (item.TryGetProperty("facts", out var prior) && prior.GetArrayLength() > 0 && facts.Count == 0)
+                            facts.Add(prior[0]);
+                        continue;
+                    }
+                    var people = item.GetProperty("projection").GetProperty("persons");
+                    if (people.GetArrayLength() == 0) continue;
+                    var person = people.EnumerateArray().OrderByDescending(p => p.GetProperty("faces").GetArrayLength()).First();
+                    var faces = person.GetProperty("faces");
+                    if (faces.GetArrayLength() > 0) RepeatedPeople.Add(person.GetProperty("id").GetString()!);
+                    facts.Add(new { image, person = person.GetProperty("id"),
+                        face = faces.GetArrayLength() == 0 ? null : faces[0].GetString(),
+                        observation = "indice-" + image.GetString()![4..] + " incertain" });
+                }
+                content = JsonSerializer.Serialize(new { context = BadSummary ? "IC_P999" : "En extérieur.", facts });
             }
             else
             {
                 bool revision = message.GetProperty("images").ValueKind != JsonValueKind.Array;
-                if (revision) Revisions++; else Initial++;
-                string alias = revision && Reject ? "P999" : prompt.Contains("\"id\":\"P1\"") ? "P1" :
-                    prompt.Contains("\"id\":\"P2\"") ? "P2" : "";
+                string description = "Un parc";
+                if (revision)
+                {
+                    Revisions++;
+                    DuringRevision?.Invoke();
+                    using var data = JsonDocument.Parse(prompt.Split("Données : ")[1]);
+                    using var context = JsonDocument.Parse(data.RootElement.GetProperty("context").GetString()!);
+                    if (context.RootElement.TryGetProperty("facts", out var facts))
+                    {
+                        if (facts.GetArrayLength() != 1) throw new Exception("Foreign fact");
+                        var fact = facts[0];
+                        var projection = prompt.Split("Projection autorisée : ")[1].Split("Données : ")[0];
+                        if (!projection.Contains(fact.GetProperty("person").GetString()!)) throw new Exception("Foreign person");
+                        if (fact.GetProperty("face").GetString() is string face)
+                        {
+                            if (!projection.Contains(face) || !face.StartsWith(fact.GetProperty("image").GetString()!))
+                                throw new Exception("Foreign occurrence");
+                            Localized++;
+                        }
+                        description = fact.GetProperty("observation").GetString()!;
+                    }
+                }
+                else { Initial++; DuringInitial?.Invoke(); }
+                string alias = revision && Reject ? "IC_P999" : prompt.Contains("\"id\":\"IC_P1\"") ? "IC_P1" :
+                    prompt.Contains("\"id\":\"IC_P2\"") ? "IC_P2" : "";
                 string title = alias == "" ? "Paysage" : $"<ptr type=\"person\" target=\"#{alias}\"/> marche";
-                content = JsonSerializer.Serialize(new { title, description = "Un parc", keywords = (string[])["parc", "jour", "arbre"] });
+                content = JsonSerializer.Serialize(new { title, description, keywords = (string[])["parc", "jour", "arbre"] });
             }
             return new(HttpStatusCode.OK) { Content = new StringContent(JsonSerializer.Serialize(new { message = new { content } })) };
+        }
+    }
+
+    /// <summary>Builds repeated localized identities and homonyms without personal photos.</summary>
+    private static async Task PopulateAsync(string[] files)
+    {
+        Guid shared = Guid.NewGuid(), owner = Guid.NewGuid();
+        foreach (var image in files.Take(3))
+        {
+            var stamp = SourceStamp.Read(image);
+            var detection = PhotoFaceDetection.FromInference(image, stamp, 800, 400, "synthetic",
+                [new(new(0, 0, .1f, .2f), .9f), new(new(.75f, .75f, .25f, .25f), .95f)]);
+            var identities = detection.Occurrences.Select(o => new XmpIdentity("PrivateName", o.Id, shared, Guid.NewGuid())).ToList();
+            identities.Add(new("PrivateName", null, Guid.NewGuid(), Guid.NewGuid()));
+            await new XmpFaceCache().SyncNamesAsync(owner, image, stamp, 1, detection, identities.ToArray(),
+                false, false, new(), () => { }, default, publicIds: true);
         }
     }
 
@@ -59,6 +119,7 @@ internal static class ReferenceSeriesTests
             using var frame = new MagickImage(MagickColors.White, 800, 400);
             var files = Enumerable.Range(1, count).Select(i => Path.Combine(root, $"{i:D4}.jpg")).ToArray();
             foreach (var file in files) frame.Write(file);
+            if (count == 10) await PopulateAsync(files);
             var handler = new Transport();
             using var http = new HttpClient(handler) { BaseAddress = new Uri("http://localhost/") };
             var model = new OllamaClient(http, "synthetic");
@@ -70,7 +131,7 @@ internal static class ReferenceSeriesTests
                 await ReferenceRunner.RunAsync(root, files, model, "synthetic", http.BaseAddress, 16384, "stem",
                     "state.json", new(1, 1, 2), false, false, default, report: report);
                 Console.WriteLine(JsonSerializer.Serialize(new { count, phase, ms = clock.ElapsedMilliseconds,
-                    calls = handler.Calls - before, report }, new JsonSerializerOptions { IncludeFields = true }));
+                    calls = handler.Calls - before, xmpBytes = files.Sum(f => new FileInfo(Path.ChangeExtension(f, "xmp")).Length), report }, new JsonSerializerOptions { IncludeFields = true }));
             }
             var cache = new XmpFaceCache();
             var timer = System.Diagnostics.Stopwatch.StartNew();
@@ -88,21 +149,41 @@ internal static class ReferenceSeriesTests
         string uri = "https://example.org/a";
         var refs = new PersonReferences(512, 256, [new(uri, "D’Angelo « Zoé » & <莉>")],
             [new("urn:example:1", uri, new(0, 0, .001f, .001f)), new("urn:example:2", uri, new(.75f, .75f, .25f, .25f))],
-            new Dictionary<string, string> { [uri] = "P2" }, "I3");
-        const string ptr = "<ptr type=\"face\" target=\"#I3F1\"/>";
-        assert(refs.Resolve(refs.Persist($"  {ptr} et {ptr.Replace("F1", "F2")}  ")) ==
+            new Dictionary<string, string> { [uri] = "IC_P2" }, "IC_I3");
+        const string ptr = "<ptr type=\"face\" target=\"#IC_I3IC_F1\"/>";
+        assert(refs.Resolve(refs.Persist($"  {ptr} et {ptr.Replace("IC_F1", "IC_F2")}  ")) ==
             "  D’Angelo « Zoé » & <莉> et D’Angelo « Zoé » & <莉>  ", "Typed pointers preserve spaces, homonyms and Unicode");
-        foreach (var bad in new[] { ptr.Replace("I3", "I2"), ptr.Replace("face", "person"), ptr.Replace("#I3F1", "urn:example:1"),
-            "<ptr type=\"person\" target=\"#P1\"/>", "Voir P2", "I3F1", uri, "\u0001", "  ", "<!DOCTYPE a>", "&lt;ptr/&gt;" })
+        foreach (var bad in new[] { ptr.Replace("IC_I3", "IC_I2"), ptr.Replace("face", "person"), ptr.Replace("#IC_I3IC_F1", "urn:example:1"),
+            "<ptr type=\"person\" target=\"#IC_P1\"/>", "Voir IC_P2", "IC_I3IC_F1", uri, "\u0001", "  ", "<!DOCTYPE a>", "&lt;ptr/&gt;" })
         {
             try { refs.Persist(bad); throw new Exception("Reference escaped scope"); }
             catch (Exception ex) when (ex is InvalidDataException or System.Xml.XmlException) { assert(true, "Rejected foreign or malformed reference"); }
         }
-        var batch = JsonSerializer.Serialize(new { image = "I3", projection = JsonSerializer.Deserialize<JsonElement>(refs.Json) });
-        string summary = """{"context":"Parc","facts":[{"image":"I3","person":"P2","face":"I3F1","observation":"Près du lac"}]}""";
+        foreach (var ordinary in new[] { "Nikon F3", "Formule F1", "Appartement F4", "Parking P2", "Intel i7", "https://example.net/site" })
+            assert(refs.Resolve(refs.Persist(ordinary)) == ordinary, "Ordinary text " + ordinary);
+        foreach (var bad in new[] { "Été ic_p42", "名IC_I7IC_F1", "IC_f3!" })
+        {
+            try { refs.Persist(bad); throw new Exception("Bare reserved alias"); }
+            catch (InvalidDataException) { assert(true, "Reserved alias rejected"); }
+        }
+        foreach (float invalid in new[] { float.NaN, float.NegativeInfinity, float.PositiveInfinity, -.01f, 0, .251f })
+        {
+            try { _ = new FaceRectangle(.75f, 0, invalid, 1); throw new Exception("Invalid region"); }
+            catch (ArgumentOutOfRangeException) { assert(true, "Rectangle invariant"); }
+        }
+        var full = new FaceRectangle(0, 0, 1, 1);
+        assert(JsonSerializer.Deserialize<FaceRectangle>(JsonSerializer.Serialize(full)) == full, "Full-frame rectangle roundtrip");
+        foreach (var rect in new (float X, float Y, float H)[] { (-1, 0, 1), (0, -1, 1), (0, 0, 0),
+            (0, 0, -1), (0, .5f, MathF.BitIncrement(.5f)), (float.NaN, 0, 1), (0, float.PositiveInfinity, 1) })
+        {
+            try { _ = new FaceRectangle(rect.X, rect.Y, .1f, rect.H); throw new Exception("Invalid border"); }
+            catch (ArgumentOutOfRangeException) { assert(true, "Invalid coordinates or height rejected"); }
+        }
+        var batch = JsonSerializer.Serialize(new { image = "IC_I3", projection = JsonSerializer.Deserialize<JsonElement>(refs.Json) });
+        string summary = """{"context":"Parc","facts":[{"image":"IC_I3","person":"IC_P2","face":"IC_I3IC_F1","observation":"Près du lac"}]}""";
         var reduced = ReferenceSummary.Validate(summary, [batch], false);
-        assert(!ReferenceSummary.Validate(summary, [reduced], true).Contains("I3F1"), "Scoped facts do not escape into common context");
-        foreach (var invalid in new[] { summary.Replace("I3F1", "I3F2"), summary.Replace("P2", "P1"), summary.Replace("I3", "I4") })
+        assert(!ReferenceSummary.Validate(summary, [reduced], true).Contains("IC_I3IC_F1"), "Scoped facts do not escape into common context");
+        foreach (var invalid in new[] { summary.Replace("IC_I3IC_F1", "IC_I3IC_F2"), summary.Replace("IC_P2", "IC_P1"), summary.Replace("IC_I3", "IC_I4") })
         {
             try { ReferenceSummary.Validate(invalid, [reduced], false); throw new Exception("Invalid fact accepted"); }
             catch (InvalidDataException) { assert(true, "Hierarchy cannot expand the previous batch's authority"); }
@@ -136,7 +217,7 @@ internal static class ReferenceSeriesTests
         handler.BadSummary = true;
         try { await Run(); throw new Exception("Bad summary accepted"); }
         catch (InvalidDataException) { }
-        assert(handler.Initial == 4 && !File.Exists(sidecars[3]) && !File.ReadAllText(path).Contains("P999"), "Invalid summary not persisted");
+        assert(handler.Initial == 4 && !File.Exists(sidecars[3]) && !File.ReadAllText(path).Contains("IC_P999"), "Invalid summary not persisted");
         handler.BadSummary = false;
         handler.Reject = true;
         try { await Run(); throw new Exception("Invalid revision accepted"); }
@@ -148,7 +229,7 @@ internal static class ReferenceSeriesTests
         assert(File.Exists(path) && !File.Exists(sidecars[3]), "Simulation retains only checkpoint");
         await Run();
         assert(handler.Calls == calls && File.Exists(sidecars[3]) && !File.Exists(path), "Resume simulation and finalize");
-        assert(handler.Observations.Any(o => o.Contains("P2")), "Distinct homonyms in series");
+        assert(handler.Observations.Any(o => o.Contains("IC_P2")), "Distinct homonyms in series");
         var before = File.ReadAllBytes(sidecars[0]);
         await Run(scope: files.Reverse().ToArray());
         assert(handler.Calls == calls && before.SequenceEqual(File.ReadAllBytes(sidecars[0])), "Durable series replay");
@@ -165,7 +246,7 @@ internal static class ReferenceSeriesTests
         int initial = handler.Initial;
         await Run(scope: files[..2]);
         var freshness = await cache.InspectSeriesAsync(files, default);
-        assert(freshness.Any(r => r.CollectiveStale && r.RevisionStale), "Offline scope change invalidates revision");
+        assert(freshness.Any(r => r.SelectionChanged && !r.CollectiveStale && !r.RevisionStale), "New scope does not invalidate historical revisions");
         assert(handler.Initial == initial && handler.Calls > calls, "Scope changes only collective work");
         await Run(force: true);
         assert(handler.Initial == initial + 4 && File.ReadAllText(sidecars[0]).Contains("manuel"), "Forced inference preserves external keywords");
@@ -183,5 +264,69 @@ internal static class ReferenceSeriesTests
         calls = handler.Calls;
         await Run(instruction: "change");
         assert(handler.Calls == calls, "Resume partial publication");
+        var mixed = Enumerable.Range(1, 8).Select(i => Path.Combine(folder, $"mixed{i}.jpg")).ToArray();
+        using var large = new MagickImage(MagickColors.White, 800, 400);
+        foreach (var file in mixed) large.Write(file);
+        await PopulateAsync(mixed);
+        int reductions = handler.Intermediate;
+        await Run(scope: mixed);
+        assert(handler.Intermediate > reductions && handler.Localized == 3 && handler.RepeatedPeople.Count == 1, "Hierarchical localized facts survive reduction");
+        assert(XDocument.Load(Path.ChangeExtension(mixed[1], "xmp")).Descendants(dc + "description").Single().Value == "indice-2 incertain",
+            "Local fact used by revision");
+        calls = handler.Calls;
+        await Run(scope: mixed);
+        assert(handler.Calls == calls, "Local evidence replay from XMP");
+        var incomplete = Path.ChangeExtension(mixed[^1], "xmp");
+        var oldBytes = File.ReadAllBytes(incomplete);
+        File.Delete(incomplete);
+        var partial = await cache.InspectSeriesAsync(mixed, default);
+        assert(partial[0].History == "Incomplete" && partial[^1].Status == ReferenceStatus.Missing, "Missing historical result");
+        File.WriteAllBytes(incomplete, oldBytes);
+        foreach (var stage in new[] { "initial", "revision", "publication", "last" })
+        {
+            int target = stage == "publication" ? 0 : 1;
+            int writes = 0;
+            /// <summary>Replaces a projection at a controlled boundary.</summary>
+            void Mutate() => File.WriteAllText(sidecars[target], Detail("different", "PrivateName"));
+            var saved = File.ReadAllBytes(sidecars[target]);
+            handler.DuringInitial = stage == "initial" ? Mutate : null;
+            handler.DuringRevision = stage == "revision" ? Mutate : null;
+            try
+            {
+                await Run(instruction: stage, published: (_, _) =>
+                {
+                    writes++;
+                    if (stage == "publication" && writes == 1 || stage == "last" && writes == 4) Mutate();
+                    return Task.CompletedTask;
+                });
+                throw new Exception("Concurrent modification missed");
+            }
+            catch (IOException)
+            {
+                assert(File.Exists(path) && writes == (stage == "publication" ? 1 : stage == "last" ? 4 : 0), "Stopped at " + stage);
+            }
+            handler.DuringInitial = handler.DuringRevision = null;
+            File.WriteAllBytes(sidecars[target], saved);
+            await Run(instruction: stage);
+        }
+        var interrupted = new ReferenceReport();
+        var previous = File.ReadAllBytes(sidecars[0]);
+        try
+        {
+            await ReferenceRunner.RunAsync(folder, files, client, "test", http.BaseAddress, 16384, "stem", path,
+                new(1, 1, 1, 2000, "reconcile"), false, false, default, report: interrupted,
+                reconcile: (file, _, _) =>
+                {
+                    if (file == files[0]) File.WriteAllText(sidecars[0], Detail("different", "PrivateName"));
+                    return Task.CompletedTask;
+                });
+            throw new Exception("Stale reconciliation went unnoticed");
+        }
+        catch (IOException)
+        {
+            assert(interrupted.Partial && interrupted.Obsolete && interrupted.Modified == 1, "Reconciliation race stops publication");
+        }
+        File.WriteAllBytes(sidecars[0], previous);
+        await Run(instruction: "reconcile");
     }
 }

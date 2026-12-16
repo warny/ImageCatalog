@@ -17,7 +17,7 @@ internal static partial class Program
         {
             var info = new MagickImageInfo(png);
             Assert(info.Width == 512 && info.Height == 256, "Preserve complete rectangular field");
-            return Task.FromResult(new ReferencedText(references.Persist("<ptr type=\"person\" target=\"#P1\"/>"),
+            return Task.FromResult(new ReferencedText(references.Persist("<ptr type=\"person\" target=\"#IC_P1\"/>"),
                 references.Persist("En promenade"), ["été", "lac", "arbre"]));
         }
     }

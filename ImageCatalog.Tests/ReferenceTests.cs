@@ -14,9 +14,9 @@ internal static class ReferenceTests
     {
         var context = new PersonReferences(512, 256, [new("urn:example:a", "Alice & <Bob>")], []);
         assert(!context.Json.Contains("Alice") && !context.Json.Contains("urn:"), "Private names and URIs excluded");
-        const string ptr = "<ptr type=\"person\" target=\"#P1\"/>";
+        const string ptr = "<ptr type=\"person\" target=\"#IC_P1\"/>";
         assert(context.Resolve(context.Persist(ptr)) == "Alice & <Bob>", "Name remains plain text");
-        foreach (var bad in new[] { ptr.Replace("P1", "P2"), ptr.Replace("person", "face"), "<script/>",
+        foreach (var bad in new[] { ptr.Replace("IC_P1", "IC_P2"), ptr.Replace("person", "face"), "<script/>",
             "<?bad instruction?>", "<!--x-->", "<!DOCTYPE a>", ptr.Replace("/>", " other='x'/>"), "<a><b/></a>" })
         {
             try { context.Persist(bad); throw new Exception("Invalid fragment accepted"); }
@@ -32,7 +32,7 @@ internal static class ReferenceTests
         assert(xml.Descendants().Count(e => e.Name.LocalName == "PersonId") == 2 &&
             !File.ReadAllText(file).Contains(face.Association.ToString()), "Two homonyms without internal IDs");
         assert(!(await Sync(face.Name)).Changed, "Details replay");
-        var handler = new FakeHandler("<ptr type=\"face\" target=\"#F1\"/> joue");
+        var handler = new FakeHandler("<ptr type=\"face\" target=\"#IC_F1\"/> joue");
         using var http = new HttpClient(handler) { BaseAddress = new Uri("http://localhost/") };
         var client = new OllamaClient(http, "test");
         await cache.ProcessReferencesAsync(photo, client, "test", "", default);
@@ -61,7 +61,7 @@ internal static class ReferenceTests
               </rdf:li></rdf:Bag></p:PersonInImageWDetails></rdf:Description>
             </rdf:RDF>
             """);
-        var badHandler = new FakeHandler("<ptr type=\"face\" target=\"#F1\"/>");
+        var badHandler = new FakeHandler("<ptr type=\"face\" target=\"#IC_F1\"/>");
         using var rejected = new HttpClient(badHandler) { BaseAddress = http.BaseAddress };
         var snapshot = File.ReadAllBytes(file);
         try { await cache.ProcessReferencesAsync(photo, new OllamaClient(rejected, "test"), "test", "", default); }

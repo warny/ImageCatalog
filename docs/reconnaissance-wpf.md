@@ -293,3 +293,5 @@ Une nouvelle détection laisse les anciens noms visibles jusqu’à la synchroni
 ## Analyse référencée R6b
 
 Le ruban Analyse propose le traitement incrémental, le recalcul forcé, la résolution locale et le contrôle filtrable du dossier. Les commandes reprennent les réglages existants du traitement. Le forçage est ponctuel. La simulation peut solliciter le modèle. Aucun regroupement facial ne découle de ces commandes. Voir le [guide et les mesures](analyse-semantique-referencee.md).
+
+La fenêtre de diagnostic distingue une sélection différente, une série incomplète, une cohérence historique indéterminée et une obsolescence constatée. La colonne locale reste indépendante. Après une publication partielle, stabiliser le dossier, rétablir la sélection et reprendre sans forcer. Un catalogue en attente peut être rattrapé indépendamment.
