@@ -49,7 +49,7 @@ public sealed partial class CatalogWorkspaceViewModel
     /// <summary>Captures the UI selection and preferences before giving work to the shared operation.</summary>
     internal Task RunRecognitionAsync(CatalogStore store, CatalogTreatment treatment, RecognitionScope scope,
         Func<IReadOnlyList<string>, string?> chooseProvider, bool human = true, bool solid = false,
-        bool identifiers = false, bool simulate = true, IReadOnlySet<Guid>? selected = null)
+        bool identifiers = false, bool simulate = true, IReadOnlySet<Guid>? selected = null, bool publicIds = false)
     {
         if (!CanRun) return Task.CompletedTask;
         string? path = scope == RecognitionScope.Catalog ? null : directory.Current?.Path;
@@ -95,7 +95,7 @@ public sealed partial class CatalogWorkspaceViewModel
             if (treatment == CatalogTreatment.SyncPeople)
             {
                 var export = new PeopleExport(human, solid ? preferences.Recognition.Policy(identity) : null,
-                    identifiers, simulate, preferences.Naming == "append");
+                    identifiers, simulate, preferences.Naming == "append", PublicIds: publicIds);
                 var result = await Task.Run(async () =>
                 {
                     var location = path != null && root != null ? store.ResolveRoot(path, false, root) : null;

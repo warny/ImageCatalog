@@ -1455,3 +1455,7 @@ ni modification du format des journaux v9 à v11.
 La [synchronisation R6a](synchronisation-identites-xmp.md) conserve le schéma v11. Chaque photographie est relue avec ApplicablePersonAssociation, le nom principal, PersonLifecycle, les redirections et le contrôle de conflit humain. La validation des liens solides réutilise le graphe de reconnaissance à époque constante. Les notifications locales après transaction ne donnent aucune garantie de livraison. Le rejeu du périmètre inclut les photographies sans propriétaire et nettoie les noms gérés même après suppression physique. Aucun import de personne depuis les XMP.
 
 La stabilisation R6a ne crée aucune table. L’absence connue dans Photograph est distinguée de la disparition après capture. Une racine déplacée, un contenu en attente de vérification ou un changement du catalogue interrompent la publication concernée. Le SHA-256 disponible reste vérifié hors transaction pour une écriture préparée. La provenance et l’empreinte de géométrie résident dans le compagnon.
+
+## Analyse référencée expérimentale R6b
+
+La synchronisation peut publier les identifiants IPTC persistants avec `--public-person-ids`. Ils permettent de relier plusieurs photos. Le ruban Analyse et les commandes `--analyze-references` et `--resolve-people-references` utilisent le même traitement par photo sans SQLite. Le schéma v11 reste inchangé. Voir le [contrat, les protections et les limites](analyse-semantique-referencee.md).

@@ -483,3 +483,7 @@ du fondateur résout le signalement courant. Aucun classement inconnu implicite.
 ## Publication des noms
 
 Une confirmation applicable sans contradiction peut être publiée par la [commande XMP](synchronisation-identites-xmp.md). Une personne inconnue, une candidature, un lien fragile ou à réexaminer ne le peuvent pas. Le choix des associations automatiques solides est explicite. Après reclassement, correction, fusion, annulation ou suppression, rejouer la commande sur toutes les photos concernées. Les sauvegardes antérieures peuvent encore contenir les anciens noms.
+
+## Analyse référencée expérimentale R6b
+
+La synchronisation peut publier les identifiants IPTC persistants avec `--public-person-ids`. Ils permettent de relier plusieurs photos. Le ruban Analyse et les commandes `--analyze-references` et `--resolve-people-references` utilisent le même traitement par photo sans SQLite. Le schéma v11 reste inchangé. Voir le [contrat, les protections et les limites](analyse-semantique-referencee.md).

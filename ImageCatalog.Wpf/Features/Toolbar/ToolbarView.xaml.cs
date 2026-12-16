@@ -26,12 +26,17 @@ public partial class ToolbarView : UserControl
         Actions.Tabs.Add(new("Accueil", model.People is { } people
             ? [browse, new("Catalogue", [new("people.open", "Gérer les personnes", "Ouvre le répertoire et les visages du catalogue connecté.", RibbonIcon.People, people)]), settings]
             : [browse, settings]));
-        Actions.Tabs.Add(new("Analyse", [new("Traitement", [
+        var treatment = new RibbonGroup("Traitement", [
             new("analysis.start", "Analyser ou reprendre", "Lance l’analyse sémantique du dossier courant ou reprend son état enregistré.", RibbonIcon.Play, model.Analyze),
             new("analysis.restart", "Forcer la réanalyse", "Relance l’analyse sémantique depuis le début et écarte les états de reprise compatibles.", RibbonIcon.Restart, model.Reanalyze),
             new("faces.detect", "Détecter les visages", "Détecte les régions faciales des images sélectionnées dans le dossier courant.", RibbonIcon.Detect, model.DetectFaces),
             new("analysis.stop", "Arrêter l’analyse", "Demande l’arrêt du traitement en cours et conserve l’état déjà validé.", RibbonIcon.Stop, model.Cancel)
-        ])]));
+        ]);
+        Actions.Tabs.Add(new("Analyse", model.References is { } analyze && model.Resolve is { } resolve
+            ? [treatment, new("Identités XMP", [
+                new("references.analyze", "Analyser avec références", "Traite le dossier photo par photo avec les identifiants IPTC publiés. Les noms restent locaux.", RibbonIcon.People, analyze),
+                new("references.resolve", "Actualiser les noms", "Résout les références enregistrées sans appeler Ollama.", RibbonIcon.Refresh, resolve)])]
+            : [treatment]));
         Actions.Tabs.Add(new("Affichage", [new("Régions", [
             new("faces.overlay", "Afficher ou masquer les régions", "Bascule l’affichage des cadres de détection dans la galerie.", RibbonIcon.Regions, model.ToggleFaceRegions)
         ])]));

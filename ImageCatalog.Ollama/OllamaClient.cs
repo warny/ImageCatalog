@@ -9,7 +9,7 @@ namespace ImageCatalog.Ollama;
 /// Client for the Ollama API, enabling image analysis and context generation.
 /// Implements IPhotoIntelligence to provide visual intelligence services.
 /// </summary>
-public sealed class OllamaClient(HttpClient http, string model, int contextWindow = 16384) : IPhotoIntelligence
+public sealed class OllamaClient(HttpClient http, string model, int contextWindow = 16384) : IPhotoIntelligence, IReferencedIntelligence
 {
     /// <summary>
     /// JSON options used for object serialization/deserialization.
@@ -154,6 +154,42 @@ public sealed class OllamaClient(HttpClient http, string model, int contextWindo
                 return !string.IsNullOrWhiteSpace(content) ? content : throw new InvalidDataException("Réponse Ollama sans contenu.");
             }
             catch (HttpRequestException ex) when (attempt < 2 && ex.StatusCode is null) { await Task.Delay(TimeSpan.FromSeconds(attempt + 1), ct); }
+        }
+    }
+
+    /// <summary>Retries invalid fragments without echoing model-controlled markup into the next prompt.</summary>
+    public async Task<ReferencedText> AnalyzeReferencedAsync(byte[] png, PersonReferences references, string instruction, CancellationToken token)
+    {
+        string prompt = $$"""
+            {{Rules}}
+            {{Shape}}
+            {{instruction}}
+            Pour cette seule photographie, les P désignent des personnes et les F leurs occurrences.
+            Dans le titre et la description, utilise exclusivement des pointeurs XML vides pour les identifier.
+            Exemples de syntaxe : <ptr type="face" target="#F1"/> ou <ptr type="person" target="#P1"/>.
+            Échappe les caractères XML dans le texte. N'invente aucun alias, nom ou lien familial.
+            Pour une action localisée, préfère une occurrence. En cas de doute, décris sans identifier.
+            Aucune référence ni nom dans les mots-clés. Coordonnées normalisées depuis le coin supérieur gauche.
+            {{references.Json}}
+            """;
+        if (prompt.Length > int.Min(32768, contextWindow - 2048))
+            throw new InvalidDataException("Contexte trop volumineux pour cette configuration.");
+        string[] images = [Convert.ToBase64String(png)];
+        for (int attempt = 1; ; attempt++)
+        {
+            try
+            {
+                var response = await Chat(prompt, images, token);
+                if (response.Length > 65536) throw new InvalidDataException("Réponse trop longue.");
+                var text = Parse(response);
+                if (!text.Validate(out _) || text.Keywords.Any(k => k.Contains('<') || k.Contains('#')))
+                    throw new InvalidDataException("Texte ou mots-clés invalides.");
+                return new(references.Persist(text.Title), references.Persist(text.Description), text.Keywords);
+            }
+            catch (Exception ex) when (attempt < 3 && ex is InvalidDataException or System.Xml.XmlException or JsonException)
+            {
+                token.ThrowIfCancellationRequested();
+            }
         }
     }
 }

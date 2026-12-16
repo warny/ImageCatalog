@@ -34,6 +34,8 @@ public sealed class AnalysisViewModel : ViewModel, IDisposable
         this.faceCache = faceCache;
         Analyze = new(() => Start(false), CanStart, errors);
         Reanalyze = new(() => Start(true), CanStart, errors);
+        References = new(() => Start(false, references: true), CanStart, errors);
+        Resolve = new(() => Start(false, references: true, resolve: true), CanStart, errors);
         DetectFaces = new(() => Start(false, facesOnly: true), CanStart, errors);
         Cancel = new(RequestCancel, () => active is not null && !cancelling, errors);
         directory.Changed += OnDirectoryChanged;
@@ -41,6 +43,8 @@ public sealed class AnalysisViewModel : ViewModel, IDisposable
 
     public Command Analyze { get; }
     public Command Reanalyze { get; }
+    public Command References { get; }
+    public Command Resolve { get; }
     public Command DetectFaces { get; }
     public Command Cancel { get; }
     public bool IsRunning => active is not null;
@@ -71,10 +75,10 @@ public sealed class AnalysisViewModel : ViewModel, IDisposable
     private bool CanStart() => CanStartCatalogOperation?.Invoke() != false && !IsRunning && !directory.IsLoading && directory.Current is { Files.Count: > 0 };
 
     /// <summary>Captures settings, instruction and images before starting an asynchronous run.</summary>
-    private Task Start(bool force, bool facesOnly = false)
+    private Task Start(bool force, bool facesOnly = false, bool references = false, bool resolve = false)
     {
         var current = directory.Current!;
-        var request = new AnalysisRequest(current.Path, Array.AsReadOnly(current.Files.ToArray()), instruction(), preferences(), force, facesOnly);
+        var request = new AnalysisRequest(current.Path, Array.AsReadOnly(current.Files.ToArray()), instruction(), preferences(), force, facesOnly, references, resolve);
         return running = RunAsync(request);
     }
 
@@ -102,7 +106,7 @@ public sealed class AnalysisViewModel : ViewModel, IDisposable
             StatePath = path;
             Notify(nameof(StatePath));
         });
-        long? faceTicket = request.FacesOnly || request.Preferences.DetectFaces ? faceCache?.Begin(request.Directory, request.Preferences.ActiveCatalogPath is not null) : null;
+        long? faceTicket = !request.References && (request.FacesOnly || request.Preferences.DetectFaces) ? faceCache?.Begin(request.Directory, request.Preferences.ActiveCatalogPath is not null) : null;
         bool hasUiContext = SynchronizationContext.Current is not null;
         var faces = new Progress<IReadOnlyList<FaceDetectionOutcome>>(batch =>
         {
@@ -132,7 +136,7 @@ public sealed class AnalysisViewModel : ViewModel, IDisposable
             if (!request.Preferences.DryRun && !request.FacesOnly)
                 await directory.RefreshAfterAnalysisAsync(request.Directory, source.Token);
             Progress = new(AnalysisPhase.Complete, request.Files.Count, request.Files.Count, request.Files.Count, null, 100);
-            Message = outcome?.CleanupWarning ??
+            Message = request.References ? (request.Preferences.DryRun ? "Simulation des références terminée." : "Traitement des références terminé.") : outcome?.CleanupWarning ??
                 (request.Preferences.DryRun ? "Simulation terminée. État de reprise conservé." :
                     outcome?.StateDeleted == true ? "Analyse terminée. État de reprise supprimé." : "Analyse terminée");
         }
@@ -217,6 +221,8 @@ public sealed class AnalysisViewModel : ViewModel, IDisposable
     {
         Analyze.Refresh();
         Reanalyze.Refresh();
+        References.Refresh();
+        Resolve.Refresh();
         DetectFaces.Refresh();
         Cancel.Refresh();
     }

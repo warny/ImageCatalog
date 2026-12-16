@@ -289,3 +289,7 @@ une fois les relations stabilisées.
 Le ruban **Personnes → Traitements** propose la [synchronisation explicite](synchronisation-identites-xmp.md) dans le périmètre choisi. Pour limiter le traitement à des photos, sélectionner leurs visages ou ouvrir une photo et cocher la limitation à la sélection. La simulation est activée à l’ouverture. Le traitement utilise la progression, l’arrêt et le rapport copiable du catalogue. Le volet privé des conflits expose séparément les valeurs à comparer. Les noms lus dans les métadonnées n’entraînent aucun changement des décisions humaines.
 
 Une nouvelle détection laisse les anciens noms visibles jusqu’à la synchronisation par le propriétaire. Un conflit de géométrie empêche également le retrait d’un nom. Le rapport distingue les absences, les écritures différées et les conflits de provenance. « Conforme » décrit le compagnon par rapport au catalogue et ne certifie pas une nouvelle lecture SHA-256 de l’original.
+
+## Analyse référencée expérimentale R6b
+
+La synchronisation peut publier les identifiants IPTC persistants avec `--public-person-ids`. Ils permettent de relier plusieurs photos. Le ruban Analyse et les commandes `--analyze-references` et `--resolve-people-references` utilisent le même traitement par photo sans SQLite. Le schéma v11 reste inchangé. Voir le [contrat, les protections et les limites](analyse-semantique-referencee.md).

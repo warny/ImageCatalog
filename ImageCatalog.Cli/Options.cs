@@ -227,6 +227,19 @@ internal sealed class PeopleSyncOptions
     [Option("exclude-human")] public bool ExcludeHuman { get; set; }
     [Option("include-solid", HelpText = "Grouping policy JSON file.")] public string? Policy { get; set; }
     [Option("include-ids")] public bool Identifiers { get; set; }
+    [Option("public-person-ids")] public bool PublicIds { get; set; }
     [Option("sidecar-naming", Default = "stem")] public string Naming { get; set; } = "stem";
     [Option("private-conflicts")] public bool Private { get; set; }
+}
+
+/// <summary>Explicit single-photo operations independent of SQLite and series analysis.</summary>
+public sealed class ReferenceOptions
+{
+    [Option("analyze-references")] public string? Analyze { get; set; }
+    [Option("resolve-people-references")] public string? Resolve { get; set; }
+    [Option("instruction")] public string Instruction { get; set; } = "";
+    [Option("model")] public string Model { get; set; } = AnalysisDefaults.Model;
+    [Option("ollama-url")] public string Url { get; set; } = AnalysisDefaults.Url;
+    [Option("naming")] public string Naming { get; set; } = "stem";
+    [Option("dry-run")] public bool Simulation { get; set; }
 }

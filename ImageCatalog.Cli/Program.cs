@@ -10,6 +10,34 @@ using ImageCatalog.FaceRecognition;
 using ImageCatalog.FaceRecognition.SFace;
 using ImageCatalog.RecognitionPipeline;
 
+if (args.Any(a => a.Split('=')[0] is "--analyze-references" or "--resolve-people-references"))
+    return await Parser.Default.ParseArguments<ReferenceOptions>(args).MapResult(References, _ => Task.FromResult(2));
+
+/// <summary>Runs a single referenced operation, keeping local resolution independent of model availability.</summary>
+static async Task<int> References(ReferenceOptions options)
+{
+    if ((options.Analyze == null) == (options.Resolve == null) || options.Naming is not ("append" or "stem")) return 2;
+    using var stop = new CancellationTokenSource();
+    ConsoleCancelEventHandler cancel = (_, e) => { e.Cancel = true; stop.Cancel(); };
+    Console.CancelKeyPress += cancel;
+    try
+    {
+        using var http = options.Analyze == null ? null : new HttpClient
+        {
+            BaseAddress = AnalysisDefaults.ValidateEndpoint(options.Url, options.Naming, AnalysisDefaults.TimeoutSeconds, AnalysisDefaults.ContextWindow),
+            Timeout = TimeSpan.FromSeconds(AnalysisDefaults.TimeoutSeconds)
+        };
+        var cache = new XmpFaceCache(options.Naming == "append");
+        var result = await cache.ProcessReferencesAsync(options.Analyze ?? options.Resolve!,
+            http == null ? null : new OllamaClient(http, options.Model), options.Model, options.Instruction, stop.Token, options.Simulation);
+        Console.WriteLine(JsonSerializer.Serialize(new { options.Simulation, result.Changed }));
+        return 0;
+    }
+    catch (OperationCanceledException) when (stop.IsCancellationRequested) { return 130; }
+    catch (Exception ex) { Console.Error.WriteLine(ex.Message); return 1; }
+    finally { Console.CancelKeyPress -= cancel; }
+}
+
 if (args.Contains("--sync-people-xmp"))
     return await Parser.Default.ParseArguments<PeopleSyncOptions>(args).MapResult(Synchronize, ParseFailure);
 
@@ -27,7 +55,7 @@ static async Task<int> Synchronize(PeopleSyncOptions o)
         var catalog = CatalogStore.Open(o.Catalog, migrate: false);
         var scope = catalog.CaptureRecognitionScope(o.Directory, o.Recursive, token: stop.Token);
         var policy = new PeopleExport(!o.ExcludeHuman, o.Policy == null ? null : PersonGroupingPolicy.Load(o.Policy),
-            o.Identifiers, o.Simulation, o.Naming == "append");
+            o.Identifiers, o.Simulation, o.Naming == "append", PublicIds: o.PublicIds);
         var report = await catalog.SyncPeopleAsync(scope, policy, token: stop.Token);
         Console.WriteLine(JsonSerializer.Serialize(report, new JsonSerializerOptions { IncludeFields = true }));
         if (o.Private) Console.Error.WriteLine(JsonSerializer.Serialize(report.Details));

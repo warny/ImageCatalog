@@ -14,7 +14,7 @@ namespace ImageCatalog.Wpf.Features.Analysis;
 
 /// <summary>Captures a run's inputs before control is returned to the user.</summary>
 public sealed record AnalysisRequest(string Directory, IReadOnlyList<string> Files, string Instruction,
-    CatalogPreferences Preferences, bool Force, bool FacesOnly = false);
+    CatalogPreferences Preferences, bool Force, bool FacesOnly = false, bool References = false, bool ResolveOnly = false);
 
 /// <summary>Executes an independent run with its own cancellation and reporting.</summary>
 public interface IAnalysisRunner
@@ -50,6 +50,43 @@ public sealed class AnalysisRunner(
     {
         var preferences = request.Preferences;
         var cache = new XmpFaceCache(preferences.Naming == "append");
+        if (request.References)
+        {
+            using var transport = request.ResolveOnly ? null : new HttpClient
+            {
+                BaseAddress = preferences.Validate(), Timeout = TimeSpan.FromSeconds(preferences.TimeoutSeconds)
+            };
+            var client = transport == null ? null : new OllamaClient(transport, preferences.Model, preferences.ContextWindow);
+            CatalogIndexer? refresh = null;
+            if (!preferences.DryRun && preferences.ActiveCatalogPath != null && preferences.ActiveCatalog is { } connected &&
+                connected.ResolveRoot(request.Directory, false, preferences.ActiveStorageRoot) is { } location)
+                refresh = new CatalogIndexer(connected, location, preferences.Naming == "append");
+            int done = 0, errors = 0;
+            string? first = null;
+            foreach (var path in request.Files)
+            {
+                token.ThrowIfCancellationRequested();
+                bool changed = false;
+                try
+                {
+                    var result = await cache.ProcessReferencesAsync(path, client, preferences.Model, request.Instruction, token, preferences.DryRun);
+                    changed = result.Changed && !preferences.DryRun;
+                    if (changed && refresh != null) await refresh.SynchronizeAsync(path, token);
+                }
+                catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or
+                    System.Xml.XmlException or System.Text.Json.JsonException or ImageMagick.MagickException or SqliteException)
+                {
+                    errors++;
+                    first ??= ex.Message;
+                    diagnostic(ex.Message);
+                }
+                done++;
+                progress.Report(new(AnalysisPhase.Write, request.Files.Count, done, request.Files.Count, path,
+                    100 * done / request.Files.Count, FileChanged: changed));
+            }
+            if (errors > 0) throw new InvalidDataException($"{errors} photographie(s) non traitée(s). {first}");
+            return;
+        }
         using var detector = preferences.DetectFaces || request.FacesOnly
             ? new CachedFaceDetector<YuNetFaceDetector>(cache, YuNetFaceDetector.Identity(), () => new(),
                 preferences.ForceFaceDetection, diagnostic) : null;

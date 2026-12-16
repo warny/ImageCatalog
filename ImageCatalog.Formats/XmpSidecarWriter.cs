@@ -46,11 +46,11 @@ public sealed class XmpSidecarWriter(bool appendExtension = false)
 
     /// <summary>Serializes in-process updates with a fixed set of path-based locks.</summary>
     internal static async Task<SidecarWriteResult> UpdateAsync(string path,
-        Action<IReadOnlyList<XElement>, XElement, bool> merge, Action? verifySource, CancellationToken ct, bool simulate = false, Func<Task>? verifyContent = null)
+        Action<IReadOnlyList<XElement>, XElement, bool> merge, Action? verifySource, CancellationToken ct, bool simulate = false, Func<Task>? verifyContent = null, byte[]? expected = null)
     {
         var gate = Gates[(uint)StringComparer.OrdinalIgnoreCase.GetHashCode(Path.GetFullPath(path)) % (uint)Gates.Length];
         await gate.WaitAsync(ct);
-        try { return await UpdateDocumentAsync(path, merge, verifySource, ct, simulate, verifyContent); }
+        try { return await UpdateDocumentAsync(path, merge, verifySource, ct, simulate, verifyContent, expected); }
         finally { gate.Release(); }
     }
 
@@ -58,9 +58,10 @@ public sealed class XmpSidecarWriter(bool appendExtension = false)
 
     /// <summary>Reads, merges and atomically publishes one sidecar under its in-process lock.</summary>
     private static async Task<SidecarWriteResult> UpdateDocumentAsync(string path,
-        Action<IReadOnlyList<XElement>, XElement, bool> merge, Action? verifySource, CancellationToken ct, bool simulate = false, Func<Task>? verifyContent = null)
+        Action<IReadOnlyList<XElement>, XElement, bool> merge, Action? verifySource, CancellationToken ct, bool simulate = false, Func<Task>? verifyContent = null, byte[]? expected = null)
     {
         var before = File.Exists(path) ? await ReadBytesAsync(path, ct) : null;
+        if (expected != null && (before == null || !expected.AsSpan().SequenceEqual(before))) throw new IOException("XMP modifié depuis l’analyse.");
         XDocument doc;
         // Load existing XMP file if it exists.
         if (before is not null)
@@ -181,7 +182,7 @@ public sealed class XmpSidecarWriter(bool appendExtension = false)
     }
 
     /// <summary>Merges only the semantic properties and initializes EXIF for a new companion.</summary>
-    private static void MergeText(IReadOnlyList<XElement> descriptions, XElement target, bool exists,
+    internal static void MergeText(IReadOnlyList<XElement> descriptions, XElement target, bool exists,
         PhotoText text, ExifData? exif)
     {
         if (!text.Validate(out string error, requireKeywords: !exists || text.Keywords is { Length: > 0 }))

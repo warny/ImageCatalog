@@ -8,7 +8,7 @@ namespace ImageCatalog.Index;
 
 /// <summary>Explicit export settings. A supplied recognition policy enables validated solid links.</summary>
 public sealed record PeopleExport(bool Human = true, PersonGroupingPolicy? Solid = null, bool Identifiers = false,
-    bool Simulate = false, bool Append = false, bool Enabled = true);
+    bool Simulate = false, bool Append = false, bool Enabled = true, bool PublicIds = false);
 
 /// <summary>One applicable relationship, including reasons for withholding its name.</summary>
 public sealed record ProjectedLink(Guid Person, Guid Association, Guid? Face, string? Occurrence, string? Name,
@@ -23,7 +23,7 @@ public sealed class PeopleSyncReport
 {
     public required int Total { get; init; }
     public required bool Simulation { get; init; }
-    public int Done, Created, Modified, Unchanged, Conflicts, Unavailable, Failed, Deferred, Excluded, Added, Removed, Replaced;
+    public int ReanalysisRequired, Done, Created, Modified, Unchanged, Conflicts, Unavailable, Failed, Deferred, Excluded, Added, Removed, Replaced;
     public bool Cancelled;
     public int Transactions, Scans, Reads, Originals;
     public long Bytes, HashBytes;
@@ -34,7 +34,7 @@ public sealed class PeopleSyncReport
     public int Published => Simulation ? 0 : Created + Modified;
     public int Backups => Simulation ? 0 : Modified;
     public int ExitCode => Cancelled ? 130 : Failed + Unavailable + Conflicts + Deferred > 0 ? 2 : 0;
-    public string Summary => $"{(Simulation ? "Simulation" : "Publication")} · {Done}/{Total} · créations {Created}, modifications {Modified}, conformes {Unchanged}, conflits {Conflicts}, échecs {Failed}, indisponibles {Unavailable}, différées {Deferred} · noms +{Added} / remplacés {Replaced} / retirés {Removed}, liens exclus {Excluded}";
+    public string Summary => $"{(Simulation ? "Simulation" : "Publication")} · {Done}/{Total} · créations {Created}, modifications {Modified}, conformes {Unchanged}, conflits {Conflicts}, échecs {Failed}, indisponibles {Unavailable}, différées {Deferred} · noms +{Added} / remplacés {Replaced} / retirés {Removed}, liens exclus {Excluded}, analyses à refaire {ReanalysisRequired}";
 }
 
 public sealed partial class CatalogStore
@@ -160,10 +160,11 @@ public sealed partial class CatalogStore
                     if (JsonSerializer.Serialize(Capture(photo)) != observation) throw new IOException("Projection modifiée.");
                 }
                 var result = await cache.SyncNamesAsync(CatalogId, photo.Path, current.Stamp, current.Orientation,
-                    current.Detection, desired, policy.Identifiers, policy.Simulate, changes, Verify, token, current.Hash);
+                    current.Detection, desired, policy.Identifiers, policy.Simulate, changes, Verify, token, current.Hash, policy.PublicIds);
                 if (result.Changed)
                 {
                     if (changes.Exists) report.Modified++; else report.Created++;
+                    if (changes.ReanalysisRequired) report.ReanalysisRequired++;
                     report.Added += changes.Added;
                     report.Replaced += changes.Replaced;
                     report.Removed += changes.Removed;

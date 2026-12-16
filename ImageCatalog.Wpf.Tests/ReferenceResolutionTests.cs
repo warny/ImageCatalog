@@ -1,0 +1,53 @@
+using ImageCatalog.Core;
+using ImageCatalog.Formats;
+using ImageCatalog.Index;
+using ImageCatalog.Wpf.Features.Analysis;
+using ImageCatalog.Wpf.Features.Settings;
+using ImageMagick;
+
+namespace ImageCatalog.Wpf.Tests;
+
+internal static partial class Program
+{
+    /// <summary>Produces a local pointer without a network dependency.</summary>
+    private sealed class ReferenceFixture : IReferencedIntelligence
+    {
+        /// <inheritdoc />
+        public Task<ReferencedText> AnalyzeReferencedAsync(byte[] png, PersonReferences references, string instruction, CancellationToken token)
+        {
+            var info = new MagickImageInfo(png);
+            Assert(info.Width == 512 && info.Height == 256, "Preserve complete rectangular field");
+            return Task.FromResult(new ReferencedText(references.Persist("<ptr type=\"person\" target=\"#P1\"/>"),
+                references.Persist("En promenade"), ["été", "lac", "arbre"]));
+        }
+    }
+
+    /// <summary>Resolves an external name offline and checks targeted indexing and replay notifications.</summary>
+    private static async Task CheckReferenceResolutionAsync(string root)
+    {
+        var folder = Directory.CreateDirectory(Path.Combine(root, "reference-resolution")).FullName;
+        string image = Path.Combine(folder, "picture.jpg"), xmp = Path.ChangeExtension(image, "xmp");
+        using (var frame = new MagickImage(MagickColors.White, 800, 400)) frame.Write(image);
+        await File.WriteAllTextAsync(xmp, """
+            <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:p="http://iptc.org/std/Iptc4xmpExt/2008-02-29/">
+              <rdf:Description rdf:about=""><p:PersonInImageWDetails><rdf:Bag><rdf:li rdf:parseType="Resource">
+                <p:PersonName><rdf:Alt><rdf:li xml:lang="x-default">Anne</rdf:li></rdf:Alt></p:PersonName>
+                <p:PersonId><rdf:Bag><rdf:li>urn:example:abc</rdf:li></rdf:Bag></p:PersonId>
+              </rdf:li></rdf:Bag></p:PersonInImageWDetails></rdf:Description>
+            </rdf:RDF>
+            """);
+        await new XmpFaceCache().ProcessReferencesAsync(image, new ReferenceFixture(), "fixture", "", default);
+        var store = CatalogStore.Create(Path.Combine(folder, "photos.imc"));
+        await new CatalogIndexer(store, store.GetOrAddRoot(folder)).RunAsync([image], default);
+        string data = await File.ReadAllTextAsync(xmp);
+        await File.WriteAllTextAsync(xmp, data.Replace(">Anne</rdf:li></rdf:Alt></p:PersonName>", ">Marianne</rdf:li></rdf:Alt></p:PersonName>"));
+        var preferences = new CatalogPreferences(Url: "invalid", ActiveCatalogPath: store.Path) { ActiveCatalog = store };
+        var request = new AnalysisRequest(folder, [image], "", preferences, false, References: true, ResolveOnly: true);
+        var progress = new ProgressLog();
+        var runner = new AnalysisRunner();
+        for (int i = 0; i < 2; i++)
+            await runner.RunAsync(request, progress, _ => throw new Exception("Unexpected classic checkpoint"), _ => { }, default);
+        Assert(progress.Updates.Count(p => p.FileChanged) == 1 && store.Search(new(Text: "Marianne")).Count == 1,
+            "Offline resolution updates the catalog once");
+    }
+}

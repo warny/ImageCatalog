@@ -1,0 +1,112 @@
+using System.Text.Json;
+using System.Xml;
+using System.Xml.Linq;
+
+namespace ImageCatalog.Core;
+
+/// <summary>A public identity declared by a single photograph.</summary>
+public sealed record SemanticPerson(string Uri, string Name);
+
+/// <summary>An occurrence qualified by its photograph and localized on the oriented full frame.</summary>
+public sealed record SemanticFace(string Uri, string PersonUri, FaceRectangle Region);
+
+/// <summary>Maps one immutable photograph context to local aliases and validates the limited TEI profile.</summary>
+public sealed class PersonReferences
+{
+    private static readonly XNamespace Tei = "http://www.tei-c.org/ns/1.0";
+    private readonly Dictionary<string, string> targets = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, (string Type, string Name)> bindings = new(StringComparer.Ordinal);
+    public string Json { get; }
+
+    /// <summary>Builds a deterministic, name-free prompt payload. No partial list is allowed.</summary>
+    public PersonReferences(int width, int height, IReadOnlyList<SemanticPerson> people, IReadOnlyList<SemanticFace> faces)
+    {
+        if (width <= 0 || height <= 0 || people.Count > 128 || faces.Count > 256)
+            throw new InvalidDataException("Dimensions ou taille du contexte hors limites.");
+        var aliases = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var person in people.OrderBy(p => p.Uri, StringComparer.Ordinal))
+        {
+            string id = FormattableString.Invariant($"P{aliases.Count + 1}");
+            Register(person.Uri, id, "person", person.Name);
+            aliases.Add(person.Uri, id);
+        }
+        var entries = faces.OrderBy(f => f.Uri, StringComparer.Ordinal).Select((face, index) =>
+        {
+            if (!aliases.TryGetValue(face.PersonUri, out var person) || face.Region is not { } r)
+                throw new InvalidDataException("Occurrence sans personne ou sans région.");
+            string id = FormattableString.Invariant($"F{index + 1}");
+            Register(face.Uri, id, "face", bindings[face.PersonUri].Name);
+            return new { id, person, region = new { x = r.X, y = r.Y, w = r.Width, h = r.Height } };
+        }).ToArray();
+        Json = JsonSerializer.Serialize(new
+        {
+            schemaVersion = 1,
+            image = new { width, height, coordinates = "normalized-top-left" },
+            persons = aliases.Values.Select(id => new { id, faces = entries.Where(f => f.person == id).Select(f => f.id) }),
+            faces = entries
+        });
+        if (Json.Length > 32768) throw new InvalidDataException("Contexte JSON trop volumineux.");
+    }
+
+    /// <summary>Stores opaque identifiers without ever dereferencing a URI.</summary>
+    private void Register(string uri, string alias, string type, string name)
+    {
+        if (string.IsNullOrWhiteSpace(name) || name.Length > 1024 || uri is not { Length: <= 2048 } ||
+            !Uri.IsWellFormedUriString(uri, UriKind.Absolute) || !bindings.TryAdd(uri, (type, name)))
+            throw new InvalidDataException("Identifiant ou nom invalide ou ambigu.");
+        targets.Add("#" + alias, uri);
+    }
+
+    /// <summary>Converts model output into a self-contained TEI fragment with persistent targets.</summary>
+    public string Persist(string fragment) => Parse(fragment, true).ToString(SaveOptions.DisableFormatting);
+
+    /// <summary>Resolves persistent pointers using current names as plain text, never as markup.</summary>
+    public string Resolve(string template) => Parse(template, false).Value;
+
+    /// <summary>Accepts only text and empty typed pointers. Reads sequentially to reject nesting immediately.</summary>
+    private XElement Parse(string input, bool local)
+    {
+        if (string.IsNullOrWhiteSpace(input) || input.Length > (local ? 32768 : 600000))
+            throw new InvalidDataException("Fragment vide ou trop long.");
+        var result = new XElement(Tei + "seg");
+        using var source = new StringReader(local ? $"<seg xmlns=\"{Tei}\">{input}</seg>" : input);
+        using var reader = XmlReader.Create(source, new XmlReaderSettings
+        {
+            DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null, MaxCharactersInDocument = 600000
+        });
+        int count = 0;
+        while (reader.Read())
+        {
+            if (reader.Depth == 0 && reader.Name == "seg" && reader.NamespaceURI == Tei.NamespaceName &&
+                (reader.NodeType == XmlNodeType.EndElement || reader.NodeType == XmlNodeType.Element &&
+                reader.AttributeCount == 1 && reader["xmlns"] == Tei.NamespaceName)) continue;
+            if (reader.Depth == 1 && reader.NodeType is XmlNodeType.Text or XmlNodeType.Whitespace)
+            {
+                result.Add(reader.Value);
+                continue;
+            }
+            if (reader.Depth != 1 || reader.NodeType != XmlNodeType.Element || reader.Name != "ptr" ||
+                reader.NamespaceURI != Tei.NamespaceName || !reader.IsEmptyElement || reader.AttributeCount != 2 ||
+                reader["target"] is not string target || reader["type"] is not string type || ++count > 128)
+                throw new InvalidDataException("Fragment hors profil TEI.");
+            if (local) target = targets.GetValueOrDefault(target) ??
+                throw new InvalidDataException("Alias inconnu.");
+            if (!bindings.TryGetValue(target, out var binding) || binding.Type != type)
+                throw new InvalidDataException("Référence indisponible ou type incompatible.");
+            if (local) result.Add(new XElement(Tei + "ptr", new XAttribute("type", type), new XAttribute("target", target)));
+            else result.Add(binding.Name);
+        }
+        if (count == 0 && string.IsNullOrWhiteSpace(result.Value)) throw new InvalidDataException("Texte vide.");
+        return result;
+    }
+}
+
+/// <summary>Holds only persistent TEI fragments and plain keywords.</summary>
+public sealed record ReferencedText(string Title, string Description, string[] Keywords);
+
+/// <summary>Analyzes a full-frame PNG using only aliases of this photograph.</summary>
+public interface IReferencedIntelligence
+{
+    /// <summary>Validates the model response before returning persistent references.</summary>
+    Task<ReferencedText> AnalyzeReferencedAsync(byte[] png, PersonReferences references, string instruction, CancellationToken token);
+}

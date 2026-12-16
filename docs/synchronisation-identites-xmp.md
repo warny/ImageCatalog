@@ -137,3 +137,7 @@ La trace séparée des appels de lecture Linux (`strace -f -yy -e trace=openat,p
 | 40 | Renommage | 134.69 | 16.10 | 1 | 41943040 | 110.95 | 1 | 1 |
 
 Ces mesures isolent le coût évité au rejeu. Sur un NAS, chaque publication avec empreinte nécessite toujours la lecture du volume complet. La latence des contrôles de chemin et des relectures de compagnons subsiste même sans publication. Sur les six catalogues, le schéma est resté en v11, `PRAGMA integrity_check` a renvoyé `ok` et `PRAGMA foreign_key_check` aucune ligne. L’aller-retour ExifTool 13.25 décrit ci-dessus a été répété avec Geometry et a conservé le littéral Publication complet.
+
+## Analyse référencée expérimentale R6b
+
+La synchronisation peut publier les identifiants IPTC persistants avec `--public-person-ids`. Ils permettent de relier plusieurs photos. Le ruban Analyse et les commandes `--analyze-references` et `--resolve-people-references` utilisent le même traitement par photo sans SQLite. Le schéma v11 reste inchangé. Voir le [contrat, les protections et les limites](analyse-semantique-referencee.md).

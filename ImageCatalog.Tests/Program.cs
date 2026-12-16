@@ -13,6 +13,30 @@ using ImageCatalog.Formats;
 using ImageCatalog.Ollama;
 using ImageMagick;
 
+if (args is ["--reference-fixture", var outputFolder])
+{
+    string directory = Path.GetFullPath(outputFolder);
+    if (Directory.Exists(directory)) throw new IOException("Choisir un nouveau répertoire.");
+    Directory.CreateDirectory(directory);
+    string image = Path.Combine(directory, "fixture.jpg");
+    using (var frame = new MagickImage(MagickColors.White, 800, 400)) frame.Write(image);
+    var stamp = SourceStamp.Read(image);
+    var detection = PhotoFaceDetection.FromInference(image, stamp, 800, 400, "synthetic",
+        [new(new(.01f, .1f, .2f, .4f), .9f)]);
+    var cache = new XmpFaceCache();
+    await cache.SyncNamesAsync(Guid.NewGuid(), image, stamp, 1, detection,
+        [new("Élodie", detection.Occurrences.Single().Id, Guid.NewGuid(), Guid.NewGuid()),
+         new("Élodie", null, Guid.NewGuid(), Guid.NewGuid())], false, false, new(), () => { }, default, publicIds: true);
+    var transport = new FakeHandler("<ptr type=\"face\" target=\"#F1\"/> joue");
+    using var http = new HttpClient(transport) { BaseAddress = new Uri("http://localhost/") };
+    await cache.ProcessReferencesAsync(image, new OllamaClient(http, "test"), "test", "", default);
+    var timer = System.Diagnostics.Stopwatch.StartNew();
+    for (int i = 0; i < 100; i++)
+        if ((await cache.ProcessReferencesAsync(image, null, "", "", default)).Changed) throw new Exception("Unexpected rewrite");
+    Console.WriteLine($"100 resolutions: {timer.Elapsed.TotalMilliseconds:F1} ms, HTTP calls including initial analysis: {transport.Calls}");
+    return;
+}
+
 if (args is ["--benchmark-xmp-hashes", var hashFolder])
 {
     await ImageCatalog.Tests.PeopleXmpTests.MeasureContentAsync(hashFolder);

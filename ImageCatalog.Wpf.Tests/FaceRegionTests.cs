@@ -20,6 +20,7 @@ internal static partial class Program
     private static async Task CheckFaceRegionsAsync(string root)
     {
         await CheckFaceBatchesAsync(root);
+        await CheckReferenceResolutionAsync(root);
         await CheckFacePersistenceProgressAsync(root);
         await CheckFaceNavigationAsync(root);
         await CheckFaceTileAsync(root);

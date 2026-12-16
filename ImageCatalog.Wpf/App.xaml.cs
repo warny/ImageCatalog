@@ -107,7 +107,7 @@ public partial class App : Application
         };
         var toolbar = new ToolbarViewModel(path.Browse, path.Reload, analysis.Analyze, analysis.Reanalyze,
             analysis.DetectFaces, analysis.Cancel, settings.Edit, faces, catalog,
-            new Command(settings.ToggleFaceRegionsAsync, errors: errors), openPeople);
+            new Command(settings.ToggleFaceRegionsAsync, errors: errors), openPeople, analysis.References, analysis.Resolve);
 
         /// <summary>Opens the catalog workspace, optionally scoped to a photograph in the main gallery.</summary>
         async Task OpenPeople(string? photo)
