@@ -69,8 +69,9 @@ public sealed class XmpSidecarWriter(bool appendExtension = false)
     private static async Task<SidecarWriteResult> UpdateDocumentAsync(string path,
         Action<IReadOnlyList<XElement>, XElement, bool> merge, Action? verifySource, CancellationToken ct, bool simulate = false, Func<Task>? verifyContent = null, byte[]? expected = null)
     {
-        var before = File.Exists(path) ? await ReadBytesAsync(path, ct) : null;
-        if (expected != null && (before == null || !expected.AsSpan().SequenceEqual(before))) throw new IOException("XMP modifié depuis l’analyse.");
+        // Reuse the caller's exact snapshot. Both the no-op and replacement paths recheck disk bytes.
+        var before = expected ?? (File.Exists(path) ? await ReadBytesAsync(path, ct) : null);
+
         XDocument doc;
         // Load existing XMP file if it exists.
         if (before is not null)

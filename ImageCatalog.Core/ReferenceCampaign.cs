@@ -149,7 +149,8 @@ public sealed class ReferenceCampaign(IReferenceStore store, IReferenceModel mod
     {
         var scope = Scope(path, photo);
         var json = JsonSerializer.Serialize(new { image = photographs[path], projection = JsonSerializer.Deserialize<JsonElement>(scope.Json),
-            observation = scope.Aliased(photo.Initial) });
+            documentary = string.IsNullOrEmpty(inputs[path].Context) ? (JsonElement?)null :
+                JsonSerializer.Deserialize<JsonElement>(inputs[path].Context), observation = scope.Aliased(photo.Initial) });
         CheckLinks(json);
         ObservationPaths.Add(json, path);
         return json;
@@ -252,7 +253,9 @@ public sealed class ReferenceReport
     public bool Cancelled, Obsolete, Completed, Simulated;
     public bool Partial => !Simulated && !Completed && Created + Modified > 0;
     public bool IndexPending => CatalogErrors > 0;
-    public long ContextBytes, CompanionBytes;
+    public long ContextBytes, CompanionBytes, HeaderBytes, HeaderSeeks, HeaderTicks, SnapshotHits, HeaderCalls;
+    public long PingCalls, PingTicks, NativeExifCalls, ExifTicks, ProfileCalls, ProfileTicks;
+    public double HeaderMilliseconds => HeaderTicks * 1000d / System.Diagnostics.Stopwatch.Frequency;
     public int HeaderReads, Checkpoints, Verifications, Barriers, Decodes, CompanionReads;
     internal long VerificationTicks;
     public double VerificationMs => VerificationTicks * 1000d / System.Diagnostics.Stopwatch.Frequency;

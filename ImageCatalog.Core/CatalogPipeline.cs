@@ -253,7 +253,7 @@ public sealed class CatalogPipeline(IImageFileFactory factory, IPhotoIntelligenc
         {
             contextKey += Hash(JsonSerializer.Serialize(new
             {
-                profile = "IC-aliases/2-leaf-facts/1", references.Collective, settings.ContextBatchChars, scope = files.Select(f => new { Path = f, state.Photos[f].References })
+                profile = "IC-aliases/2-leaf-facts/1-documentary/1", references.Collective, settings.ContextBatchChars, scope = files.Select(f => new { Path = f, state.Photos[f].References })
             }));
             if (state.ContextInputKey != contextKey && references.RestoreSummary(contextKey, state) is { } restored)
             {

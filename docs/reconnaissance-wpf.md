@@ -299,3 +299,5 @@ La fenêtre de diagnostic distingue une sélection différente, une série incom
 ## Métadonnées et analyse référencée
 
 Le ruban Métadonnées permet de reconstituer des compagnons indépendamment de la reconnaissance. Dans les paramètres, régler séparément les sources du contexte et les droits de modification du titre, de la description, des mots-clés et des champs techniques. Le choix de conserver un texte ne désactive pas sa lecture. Pour ne pas transmettre une source, désactiver son inclusion. Les réglages sont conservés pour les traitements suivants. Voir le [guide des métadonnées](fusion-metadonnees-xmp.md).
+
+Dans l'état des analyses référencées, le bouton **Vérifier aussi les métadonnées originales** lance la lecture documentaire en arrière-plan avec les réglages capturés. Utiliser les filtres Contexte modifié, Non vérifiée, À publier et Inférence. L'option d'adoption des corrections est persistante. La désactiver après le lot si elle n'est souhaitée que ponctuellement. Le diagnostic d'un conflit ne vaut pas autorisation d'écriture.

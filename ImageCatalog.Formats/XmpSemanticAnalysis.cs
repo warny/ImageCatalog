@@ -13,9 +13,10 @@ public enum ReferenceStatus { Missing, ClassicOrExternal, Current, Rename, Stale
 /// <summary>Describes local and collective freshness independently of catalog availability.</summary>
 public sealed record ReferenceAssessment(string Path, ReferenceStatus Status, string Visual = "", string? Scope = null,
     string? Revision = null, string? CompanionHash = null, bool CollectiveStale = false, bool RevisionStale = false,
-    string? Membership = null, string History = "Unknown", bool SelectionChanged = false)
+    string? Membership = null, string History = "Unknown", bool SelectionChanged = false, string Documentary = "Unchecked")
 {
     /// <summary>Indicates scope compatibility only, independently of model configuration.</summary>
+    public bool NeedsInference => Status is ReferenceStatus.Missing or ReferenceStatus.Stale || Documentary == "Stale" || RevisionStale;
     public bool ScopeCompatible => History == "Current" && !SelectionChanged;
 }
 
@@ -30,8 +31,11 @@ public sealed partial class XmpFaceCache : IReferenceStore
         [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
         EditorialSource? Source = null);
 
-    /// <summary>Retains the exact observation only while comparing or publishing one companion.</summary>
-    private sealed record Observation(ReferenceInput Input, AnalysisRecord? Old, byte[]? Bytes, string Path, EditorialSource? Source = null);
+    /// <summary>Caches one bounded observation for byte-verified reuse within the campaign.</summary>
+    private sealed record Observation(ReferenceInput Input, AnalysisRecord? Old, byte[]? Bytes, string Path, EditorialSource? Source = null)
+    {
+        public bool PendingRecovery { get; init; }
+    }
 
     /// <summary>Preserves the original v1 digest and binds every v2 field to its editorial output.</summary>
     private static string PublicationKey(AnalysisRecord record, string? title, string? description) =>
@@ -193,16 +197,37 @@ public sealed partial class XmpFaceCache : IReferenceStore
         (await InspectAsync(image, token)).Status;
 
     /// <summary>Collects independent local, collective and revision indicators for a selected scope.</summary>
-    public async Task<IReadOnlyList<ReferenceAssessment>> InspectSeriesAsync(IReadOnlyList<string> files, CancellationToken token)
+    public async Task<IReadOnlyList<ReferenceAssessment>> InspectSeriesAsync(IReadOnlyList<string> files, CancellationToken token, bool documentary = false, EnrichmentOptions? policy = null)
     {
         List<ReferenceAssessment> rows = [];
         foreach (var file in files.Order(StringComparer.Ordinal))
         {
             token.ThrowIfCancellationRequested();
-            rows.Add(await InspectAsync(file, token));
+            var row = await InspectAsync(file, token);
+            if (documentary && row.Status is ReferenceStatus.Current or ReferenceStatus.Rename)
+            {
+                try
+                {
+                    var view = await ObserveAsync(file, "", token, inspect: true);
+                    if (view.Old?.Source is { } baseline)
+                    {
+                        var reader = new XmpFaceCache(ResolveForWrite(file) == file + ".xmp") { Options = policy ?? baseline.Policy };
+                        var checkedView = await reader.ObserveAsync(file, "", token, inspect: true);
+                        row = row with { Documentary = checkedView.Input.CompanionHash != row.CompanionHash ? "Conflict" :
+                            checkedView.Input.ContextKey != baseline.ContextKey || reader.Options.Collective != baseline.Policy.Collective ? "Stale" :
+                            checkedView.PendingRecovery || reader.Options.Title != baseline.Policy.Title ||
+                            reader.Options.Description != baseline.Policy.Description || reader.Options.Keywords != baseline.Policy.Keywords ||
+                            reader.Options.Technical != baseline.Policy.Technical ? "Publish" : "Current" };
+                    }
+                    else row = row with { Documentary = "Unknown" };
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException) { row = row with { Documentary = "Error" }; }
+            }
+            rows.Add(row);
         }
         var scope = ReferenceCampaign.ScopeKey(rows.Select(row => (row.Path, row.Visual)));
         var membership = ReferenceCampaign.ScopeKey(rows.Select(row => (row.Path, "")));
+        bool staleContext = rows.Any(r => r.Documentary == "Stale");
         bool incomplete = rows.Any(row => row.Scope == null);
         bool inconsistent = rows.Select(row => row.Revision).Distinct().Count() > 1;
         return rows.Select(row =>
@@ -217,8 +242,8 @@ public sealed partial class XmpFaceCache : IReferenceStore
             return row with
             {
                 History = history, SelectionChanged = changed,
-                CollectiveStale = history == "Stale",
-                RevisionStale = row.RevisionStale || history == "Stale"
+                CollectiveStale = staleContext || history == "Stale",
+                RevisionStale = staleContext || row.RevisionStale || history == "Stale"
             };
         }).ToArray();
     }
@@ -258,6 +283,13 @@ public sealed partial class XmpFaceCache : IReferenceStore
         var stamp = SourceStamp.Read(image);
         string path = ResolveForWrite(image);
         var bytes = File.Exists(path) ? await XmpSidecarWriter.ReadBytesAsync(path, token) : null;
+        if (Options != null && snapshots.TryGetValue(image, out var saved) && saved.Path == path &&
+            saved.Input.Stamp == stamp && saved.Input.Configuration == configuration &&
+            (bytes == null ? saved.Bytes == null : saved.Bytes != null && bytes.AsSpan().SequenceEqual(saved.Bytes)))
+        {
+            if (XmpSidecarWriter.Metrics.Value is { } report) Interlocked.Increment(ref report.SnapshotHits);
+            return saved;
+        }
         var doc = bytes == null ? new XDocument(new XElement(Rdf + "RDF")) : XmpSidecarWriter.Parse(bytes, path);
         var resources = doc.Descendants(Rdf + "RDF").Single().Elements(Rdf + "Description")
             .Where(d => d.Attribute(Rdf + "ID") == null && d.Attribute(Rdf + "nodeID") == null &&
@@ -265,6 +297,15 @@ public sealed partial class XmpFaceCache : IReferenceStore
         if (resources.SelectMany(PropertyNames).Any(n => n.LocalName == "Analysis" && n != Analysis &&
             n.NamespaceName.StartsWith("https://warny.github.io/ImageCatalog/ns/analysis/", StringComparison.Ordinal)))
             throw new InvalidDataException("Provenance d’analyse inconnue.");
+        var externalTerms = XmpMerge.Values(XmpMerge.Find(resources, Dublin + "subject"));
+        List<string> recovery = [];
+        // Preview the exact same recovery plan used by the final guarded publication.
+        bool pending = false;
+        if (Options != null)
+        {
+            if (resources.Length == 0) resources = [new XElement(Rdf + "Description")];
+            pending = Original(image).Merge(resources, resources[0], Options.Technical, recovery, GetProperty(resources, Analysis) != null);
+        }
         var ledger = Previous(resources);
         if (ledger != null)
         {
@@ -273,7 +314,15 @@ public sealed partial class XmpFaceCache : IReferenceStore
                 throw new InvalidDataException("PersonInImage modifié extérieurement.");
         }
         var details = GetProperty(resources, Details);
-        var projection = ledger?.PublicV2 ?? (details == null ? new PublicProjection([], []) : ExternalPeople(details));
+        PublicProjection projection = ledger?.PublicV2 ?? new([], []);
+        if (ledger == null && details != null)
+        {
+            try { projection = ExternalPeople(details); }
+            catch (InvalidDataException) when (!details.Descendants(People.Namespace + "PersonId").Any())
+            {
+                // A label alone is preserved but cannot create a durable reference.
+            }
+        }
         var detection = projection.Faces.Count == 0 ? null : ReadSnapshot(image, path, stamp, null, bytes!)
             ?? throw new InvalidDataException("Détection périmée.");
         var cache = detection == null ? null : ReadPayload(GetProperty(resources, Ic + "Detection"))!;
@@ -298,21 +347,45 @@ public sealed partial class XmpFaceCache : IReferenceStore
 
         string? title = Editorial(resources, "title"), description = Editorial(resources, "description");
         AnalysisRecord? old = null;
-        if (GetProperty(resources, Analysis) is { } entry) old = ReadAnalysis(entry, title, description);
+        string? corrected = null;
+        if (GetProperty(resources, Analysis) is { } entry)
+        {
+            try { old = ReadAnalysis(entry, title, description); }
+            catch (InvalidDataException) when (Options?.AdoptEdits == true && !inspect)
+            {
+                // Verify the private record against the previous rendering before accepting any new literals.
+                var candidate = JsonSerializer.Deserialize<AnalysisRecord>(entry.Value, Strict);
+                if (candidate?.Source is not { } previous || candidate.Visual != visual) throw;
+                var context = new PersonReferences(1, 1, people, faces);
+                var priorTitle = previous.OwnTitle ? context.Resolve(candidate.Text.Title) : previous.FixedTitle;
+                var priorDescription = previous.OwnDescription ? context.Resolve(candidate.Text.Description) : previous.FixedDescription;
+                var valid = ReadAnalysis(entry, priorTitle, priorDescription);
+                corrected = Fingerprint(new { valid, title, description });
+                old = valid with { Source = previous with {
+                    Title = priorTitle == title ? previous.Title : title,
+                    Description = priorDescription == description ? previous.Description : description } };
+            }
+        }
         else if (!inspect && Options == null && (title != null || description != null)) throw new InvalidDataException("Texte éditorial externe protégé.");
         bool compatible = old != null && old.Visual == visual && old.Configuration == configuration;
         EditorialSource? source = null;
         string contextual = "";
         if (Options != null)
         {
-            (source, contextual) = Consolidate(image, resources, Original(image), Options, old, title, description, people);
+            (source, contextual) = Consolidate(image, resources, Original(image), Options, old, title, description, people, externalTerms);
             compatible &= old?.Source?.ContextKey == source.ContextKey;
         }
         var input = new ReferenceInput(image, stamp, visual, configuration, people, faces, detection, orientation,
             compatible ? old!.Series : null, compatible ? old!.Text : null,
-            old == null ? (title == null && description == null ? null : Fingerprint(new { title, description })) : Fingerprint(old with { Published = "" }),
+            corrected ?? (old == null ? (title == null && description == null ? null : Fingerprint(new { title, description })) : Fingerprint(old with { Published = "" })),
             bytes == null ? null : Convert.ToHexString(SHA256.HashData(bytes)), contextual, source?.ContextKey ?? "");
-        return new(input, old, bytes, path, source);
+        var observation = new Observation(input, old, bytes, path, source)
+        {
+            PendingRecovery = pending
+        };
+        if (Options != null && bytes is not { Length: > 65536 } && (snapshots.Count < 512 || snapshots.ContainsKey(image)))
+            snapshots[image] = observation;
+        return observation;
     }
 
     /// <inheritdoc />
@@ -335,7 +408,8 @@ public sealed partial class XmpFaceCache : IReferenceStore
     private async Task<SidecarWriteResult> CommitAsync(ReferenceInput input, ReferencedText text, ReferenceHistory? history,
         bool inference, bool simulate, CancellationToken token)
     {
-        var (current, old, bytes, path, captured) = await ObserveAsync(input.Path, input.Configuration, token);
+        var observed = await ObserveAsync(input.Path, input.Configuration, token);
+        var (current, old, bytes, path, captured) = observed;
         if (current.Stamp != input.Stamp || current.ContextKey != input.ContextKey || current.Visual != input.Visual || current.EditorialKey != input.EditorialKey)
             throw new IOException("Projection ou provenance modifiée depuis la capture.");
         var context = new PersonReferences(1, 1, current.People, current.Faces);
@@ -347,25 +421,30 @@ public sealed partial class XmpFaceCache : IReferenceStore
         {
             var policy = source.Policy;
             var incoming = OriginalsKeywords(input.Path);
-            bool hasKeywords = source.Keywords.Length + source.Generated.Length > 0;
-            if (policy.Keywords == EditorialMode.Replace) additions = text.Keywords;
-            else if (policy.Keywords == EditorialMode.Merge || policy.Keywords == EditorialMode.Complete && !hasKeywords)
-                additions = incoming.Concat(text.Keywords).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
-            if (old?.Source?.Policy.Keywords == policy.Keywords && old.Text.Keywords.SequenceEqual(text.Keywords) &&
-                policy.Keywords != EditorialMode.Replace)
-                additions = [];
-            var managed = policy.Keywords == EditorialMode.Replace ? additions :
-                source.Generated.Concat(additions).Except(source.Keywords, StringComparer.OrdinalIgnoreCase).ToArray();
+            bool hasKeywords = source.Keywords.Length + source.Generated.Length > 0 ||
+                incoming.Length > 0 && policy.Technical is RestoreMode.Complete or RestoreMode.Reconstruct;
+            bool generate = policy.Keywords is EditorialMode.Replace or EditorialMode.Merge ||
+                policy.Keywords == EditorialMode.Complete && !hasKeywords;
+            var accepted = text.Keywords.Where(term => !Has(source.Suppressed ?? [], term)).ToArray();
+            if (generate) additions = accepted;
+            if (policy.Keywords == EditorialMode.Merge && policy.Technical != RestoreMode.Preserve && old?.Source == null)
+                additions = incoming.Concat(additions).ToArray();
+            var managed = policy.Keywords == EditorialMode.Replace ? accepted :
+                source.Generated.Concat(generate ? accepted : []).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
             source = source with { Generated = managed };
         }
         var record = new AnalysisRecord(history == null ? 1 : 2, input.Visual, input.Configuration, text, "", history, source);
         record = record with { Published = PublicationKey(record, source?.OwnTitle == false ? source.FixedTitle : title,
             source?.OwnDescription == false ? source.FixedDescription : description) };
+        // This capture was just byte-checked. The campaign still performs its final series barrier.
+        if (inference && !observed.PendingRecovery && old?.Published == record.Published &&
+            old.Configuration == record.Configuration && old.Visual == record.Visual && current.CompanionHash != null)
+            return new SidecarWriteResult(false, current.CompanionHash) { EditorialKey = current.EditorialKey };
         var result = await XmpSidecarWriter.UpdateAsync(path, (all, target, exists) =>
         {
             if (exists != (bytes != null)) throw new IOException("Compagnon apparu ou disparu.");
             List<string> changes = [];
-            if (inference && source != null) Original(input.Path).Merge(all, target, source.Policy.Technical, changes, analysis: true);
+            if (inference && source != null) Original(input.Path).Merge(all, target, source.Policy.Technical, changes, analysis: old != null);
             if (old?.Published == record.Published && old.Configuration == record.Configuration && old.Visual == record.Visual) return;
             var merge = new XmpMerge(all, target, changes);
             if (source?.OwnTitle != false) WriteEditorial(merge, "title", title);

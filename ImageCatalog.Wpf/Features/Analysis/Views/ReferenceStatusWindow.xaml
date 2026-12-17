@@ -4,6 +4,7 @@
         Title="État des analyses référencées" Width="870" Height="520"
         MinWidth="630" MinHeight="300" WindowStartupLocation="CenterOwner">
     <DockPanel Margin="16">
+        <Button x:Name="FullCheck" DockPanel.Dock="Top" Content="Vérifier aussi les métadonnées originales" IsEnabled="False" HorizontalAlignment="Left" Margin="0,0,0,8"/>
         <TextBlock DockPanel.Dock="Top" TextWrapping="Wrap" Margin="0,0,0,12"
                    Text="Vérification locale du dossier, sans appel au modèle. La fraîcheur concerne les fichiers et la série, sans comparaison du modèle ou de la consigne."/>
         <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="0,0,0,12">
@@ -16,6 +17,7 @@
                   HeadersVisibility="Column" GridLinesVisibility="Horizontal" RowHeight="28">
             <DataGrid.Columns>
                 <DataGridTextColumn Header="Photographie" Binding="{Binding File}" Width="2*"/>
+                <DataGridTextColumn Header="Documentation" Binding="{Binding Documentary}" Width="2*"/>
                 <DataGridTextColumn Header="Analyse locale" Binding="{Binding Local}" Width="2*"/>
                 <DataGridTextColumn Header="Série" Binding="{Binding Series}" Width="*"/>
                 <DataGridTextColumn Header="Révision" Binding="{Binding Revision}" Width="*"/>

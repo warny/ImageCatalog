@@ -217,6 +217,7 @@ public sealed class SettingsEditor : ViewModel
         Embedded = enrichment.Embedded;
         Location = enrichment.Location;
         Collective = enrichment.Collective;
+        AdoptEdits = enrichment.AdoptEdits;
         SaveFaceCache = preferences.SaveFaceCache;
         ForceFaceDetection = preferences.ForceFaceDetection;
         Save = new(SaveAsync, () => !saving, errors);
@@ -261,6 +262,7 @@ public sealed class SettingsEditor : ViewModel
     public bool Embedded { get; set; }
     public bool Location { get; set; }
     public bool Collective { get; set; }
+    public bool AdoptEdits { get; set; }
     public bool SaveFaceCache { get => saveFaceCache; set => SetFlag(ref saveFaceCache, value); }
     public bool ForceFaceDetection { get => forceFaceDetection; set => SetFlag(ref forceFaceDetection, value); }
     public bool DryRun { get => dryRun; set => SetFlag(ref dryRun, value); }
@@ -290,7 +292,7 @@ public sealed class SettingsEditor : ViewModel
         Enrichment = new((ImageCatalog.Formats.EditorialMode)TitleMode, (ImageCatalog.Formats.EditorialMode)DescriptionMode,
             KeywordsMode == 2 ? ImageCatalog.Formats.EditorialMode.Merge : (ImageCatalog.Formats.EditorialMode)KeywordsMode,
             (ImageCatalog.Formats.Metadata.RestoreMode)TechnicalMode, UseTitle, UseDescription, UseKeywords, FileName,
-            FolderDepth, Exif, Iptc, Embedded, Location, Collective),
+            FolderDepth, Exif, Iptc, Embedded, Location, Collective, AdoptEdits),
         Recognition = new(string.IsNullOrWhiteSpace(SFaceModelPath) ? null : SFaceModelPath.Trim(),
             ParseThreshold(AdmissionThreshold, "Admission"), ParseThreshold(ReliableReferenceThreshold, "Référence fiable"),
             ParseThreshold(MinimumCandidateMargin, "Marge minimale"), AllowNewPeopleWithoutReferences)

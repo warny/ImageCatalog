@@ -1,6 +1,7 @@
 using ImageCatalog.Core;
 using ImageCatalog.Formats.Metadata;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 using System.Xml.Linq;
 using static ImageCatalog.Formats.Metadata.XmpMerge;
@@ -16,7 +17,8 @@ public sealed record EnrichmentOptions(
     EditorialMode Keywords = EditorialMode.Merge, RestoreMode Technical = RestoreMode.Complete,
     bool UseTitle = true, bool UseDescription = true, bool UseKeywords = true, bool FileName = true,
     int FolderDepth = 0, bool Exif = true, bool Iptc = true, bool Embedded = true,
-    bool Location = true, bool Collective = true);
+    bool Location = true, bool Collective = true,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool AdoptEdits = false);
 
 /// <summary>Describes actual or simulated property changes without copying their private values.</summary>
 public sealed record Restoration(string Image, string Outcome, List<string> Details, SidecarWriteResult Result);
@@ -24,11 +26,15 @@ public sealed record Restoration(string Image, string Outcome, List<string> Deta
 public sealed partial class XmpFaceCache
 {
     internal EnrichmentOptions? Options { get; init; }
-    private readonly Dictionary<string, OriginalMetadata> originals = new(StringComparer.Ordinal);
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, OriginalMetadata> originals = new(StringComparer.Ordinal);
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, Observation> snapshots = new(StringComparer.Ordinal);
 
     /// <summary>Keeps the original editorial baseline separate from generated output.</summary>
     private sealed record EditorialSource(string? Title, string? Description, string[] Keywords, string[] Generated,
-        string ContextKey, EnrichmentOptions Policy, bool OwnTitle, bool OwnDescription, Dictionary<string, string> Redactions, string? FixedTitle, string? FixedDescription);
+        string ContextKey, EnrichmentOptions Policy, bool OwnTitle, bool OwnDescription, Dictionary<string, string> Redactions, string? FixedTitle, string? FixedDescription,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string[]? OriginalTerms = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string[]? Suppressed = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string[]? ExternalTerms = null);
 
     /// <summary>Restores only allowed properties from the original in a single guarded update.</summary>
     public async Task<Restoration> RestoreAsync(string image, RestoreMode mode, bool simulate,
@@ -64,19 +70,30 @@ public sealed partial class XmpFaceCache
     private OriginalMetadata Original(string image)
     {
         if (originals.TryGetValue(image, out var cached)) return cached;
-        if (XmpSidecarWriter.Metrics.Value is { } report) report.HeaderReads++;
+        if (Options is { Technical: RestoreMode.Preserve, Embedded: false, Exif: false, Iptc: false }) return new();
+        if (XmpSidecarWriter.Metrics.Value is { } report) Interlocked.Increment(ref report.HeaderReads);
         return originals[image] = OriginalMetadata.Read(image);
     }
 
+    /// <summary>Compares keyword membership with the same normalization as RDF merge.</summary>
+    private static bool Has(IEnumerable<string> terms, string value) =>
+        terms.Any(term => string.Equals(term.Trim().Normalize(), value.Trim().Normalize(), StringComparison.OrdinalIgnoreCase));
+
     /// <summary>Builds untrusted context from explicitly enabled sources, without paths or person identifiers.</summary>
     private static (EditorialSource Source, string Json) Consolidate(string image, XElement[] nodes, OriginalMetadata original,
-        EnrichmentOptions policy, AnalysisRecord? old, string? title, string? description, SemanticPerson[] people)
+        EnrichmentOptions policy, AnalysisRecord? old, string? title, string? description, SemanticPerson[] people, string[] externalTerms)
     {
         var baseline = old?.Source;
         var existing = Values(Find(nodes, Dc + "subject"));
-        var manual = existing.Except(baseline?.Generated ?? old?.Text.Keywords ?? [], StringComparer.OrdinalIgnoreCase).ToArray();
-        if (baseline != null && baseline.Policy.Keywords == EditorialMode.Replace)
+        var incoming = original.Fields.TryGetValue(Dc + "subject", out var bag) ? Values(bag.Value) : [];
+        var previous = baseline?.Generated ?? old?.Text.Keywords ?? [];
+        var external = baseline?.ExternalTerms ?? externalTerms;
+        var manual = existing.Where(term => !Has(previous, term) || Has(baseline?.Keywords ?? [], term))
+            .Where(term => !Has(incoming, term) || Has(external, term) || Has(baseline?.Keywords ?? [], term)).ToArray();
+        if (baseline?.Policy.Keywords == EditorialMode.Replace)
             manual = baseline.Keywords.Concat(manual).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        var suppressed = (baseline?.Suppressed ?? []).Concat(previous).Where(term => !Has(existing, term))
+            .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
         var originalTitle = baseline != null ? baseline.Title : old == null ? title : null;
         var originalDescription = baseline != null ? baseline.Description : old == null ? description : null;
         var hidden = people.Select(p => p.Name).Concat(people.Select(p => p.Uri))
@@ -129,13 +146,13 @@ public sealed partial class XmpFaceCache
             hints.Add(Clean(directory.Name));
         string json = JsonSerializer.Serialize(new { metadata = fields, filingHints = hints });
         if (json.Length > 8192) throw new InvalidDataException("Contexte documentaire trop volumineux.");
-        var generated = (baseline?.Generated ?? old?.Text.Keywords ?? []).Intersect(existing, StringComparer.OrdinalIgnoreCase).ToArray();
+        var generated = previous.Where(term => Has(existing, term)).ToArray();
         bool ownTitle = policy.Title is EditorialMode.Enrich or EditorialMode.Replace ||
-            policy.Title == EditorialMode.Complete && (title == null || baseline?.OwnTitle == true);
+            policy.Title == EditorialMode.Complete && (string.IsNullOrWhiteSpace(title) || baseline is { OwnTitle: true, Policy.Title: EditorialMode.Complete });
         bool ownDescription = policy.Description is EditorialMode.Enrich or EditorialMode.Replace ||
-            policy.Description == EditorialMode.Complete && (description == null || baseline?.OwnDescription == true);
+            policy.Description == EditorialMode.Complete && (string.IsNullOrWhiteSpace(description) || baseline is { OwnDescription: true, Policy.Description: EditorialMode.Complete });
         return (new(originalTitle, originalDescription, manual, generated, Fingerprint(json), policy,
-            ownTitle, ownDescription, redactions, ownTitle ? null : title, ownDescription ? null : description), json);
+            ownTitle, ownDescription, redactions, ownTitle ? null : title, ownDescription ? null : description, incoming, suppressed, external), json);
     }
 
     /// <summary>Applies only authorized default-language values while leaving translations untouched.</summary>

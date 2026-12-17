@@ -8,6 +8,7 @@ public enum MergeAction { Preserve, SetIfMissing, Replace, Merge, Remove }
 /// <summary>Mutates only named properties within the primary descriptions selected by the atomic writer.</summary>
 internal sealed class XmpMerge(IReadOnlyList<XElement> resources, XElement target, List<string> log)
 {
+    internal bool Changed { get; private set; }
     internal static readonly XNamespace Rdf = "http://www.w3.org/1999/02/22-rdf-syntax-ns#",
         Dc = "http://purl.org/dc/elements/1.1/", Exif = "http://ns.adobe.com/exif/1.0/",
         Tiff = "http://ns.adobe.com/tiff/1.0/", Ps = "http://ns.adobe.com/photoshop/1.0/",
@@ -49,6 +50,7 @@ internal sealed class XmpMerge(IReadOnlyList<XElement> resources, XElement targe
         {
             if (old is XElement element) element.Remove();
             if (old is XAttribute attribute) attribute.Remove();
+            Changed |= old != null;
             if (old != null) log.Add($"Retiré {name}");
             return;
         }
@@ -68,6 +70,7 @@ internal sealed class XmpMerge(IReadOnlyList<XElement> resources, XElement targe
                 target.SetAttributeValue(XNamespace.Xmlns + prefix, ns.NamespaceName);
             }
             target.Add(copy);
+            Changed = true;
             log.Add($"Ajouté {name}");
             return;
         }
@@ -93,9 +96,12 @@ internal sealed class XmpMerge(IReadOnlyList<XElement> resources, XElement targe
                 bag.Elements().Any(i => i.HasElements || i.Name != Rdf + "li" || i.Attribute(Rdf + "resource") != null) || source.Element(Rdf + "Bag") == null)
                 throw new InvalidDataException($"Collection non fusionnable : {name}");
             var seen = Values(e).Select(v => v.Trim().Normalize()).ToHashSet(StringComparer.OrdinalIgnoreCase);
-            var added = Values(source).Where(v => seen.Add(v.Trim().Normalize())).ToArray();
+            var items = source.Element(Rdf + "Bag")!.Elements().ToArray();
+            if (items.Any(i => i.Name != Rdf + "li" || i.HasElements || i.Attribute(Rdf + "resource") != null))
+                throw new InvalidDataException($"Source non fusionnable : {name}");
+            var added = items.Where(i => seen.Add(i.Value.Trim().Normalize())).ToArray();
             if (added.Length == 0) return;
-            foreach (var value in added) bag.Add(new XElement(Rdf + "li", value));
+            foreach (var value in added) bag.Add(new XElement(value));
         }
         else if (old is XAttribute a && !source.HasElements)
         {
@@ -115,6 +121,7 @@ internal sealed class XmpMerge(IReadOnlyList<XElement> resources, XElement targe
             list.ReplaceNodes(replacement.Elements().Select(i => new XElement(i)).ToArray());
         }
         else throw new InvalidDataException($"Remplacement complexe refusé : {name}");
+        Changed = true;
         log.Add($"Modifié {name}");
     }
 }

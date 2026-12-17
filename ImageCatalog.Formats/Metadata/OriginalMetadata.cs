@@ -1,4 +1,5 @@
 using ImageMagick;
+using System.Diagnostics;
 using System.Globalization;
 using System.Xml.Linq;
 using static ImageCatalog.Formats.Metadata.XmpMerge;
@@ -20,8 +21,60 @@ internal sealed class OriginalMetadata
     /// <summary>Reads profiles without requesting pixel decoding.</summary>
     internal static OriginalMetadata Read(string path)
     {
-        using var stream = File.OpenRead(path);
+        using var file = File.OpenRead(path);
+        using var stream = new HeaderStream(file);
         return Read(stream, Path.GetExtension(path).ToLowerInvariant());
+    }
+
+    /// <summary>Measures logical header traffic without buffering or owning the original.</summary>
+    private sealed class HeaderStream(Stream inner) : Stream
+    {
+        private readonly long started = System.Diagnostics.Stopwatch.GetTimestamp();
+        private long bytes, calls, seeks;
+        public override bool CanRead => true;
+        public override bool CanWrite => false;
+        public override bool CanSeek => inner.CanSeek;
+        public override long Length => inner.Length;
+        public override long Position { get => inner.Position; set => Seek(value, SeekOrigin.Begin); }
+
+        /// <inheritdoc />
+        public override int Read(byte[] buffer, int offset, int count) => Read(buffer.AsSpan(offset, count));
+
+        /// <inheritdoc />
+        public override int Read(Span<byte> buffer)
+        {
+            int read = inner.Read(buffer);
+            bytes += read;
+            calls++;
+            return read;
+        }
+
+        /// <inheritdoc />
+        public override long Seek(long offset, SeekOrigin origin)
+        {
+            seeks++;
+            return inner.Seek(offset, origin);
+        }
+
+        /// <inheritdoc />
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing && XmpSidecarWriter.Metrics.Value is { } report)
+            {
+                Interlocked.Add(ref report.HeaderTicks, System.Diagnostics.Stopwatch.GetTimestamp() - started);
+                Interlocked.Add(ref report.HeaderBytes, bytes);
+                Interlocked.Add(ref report.HeaderCalls, calls);
+                Interlocked.Add(ref report.HeaderSeeks, seeks);
+            }
+            base.Dispose(disposing);
+        }
+
+        /// <inheritdoc />
+        public override void Flush() { }
+        /// <inheritdoc />
+        public override void SetLength(long value) => throw new NotSupportedException();
+        /// <inheritdoc />
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
     }
 
     /// <summary>Uses the shared TIFF parser, Magick profile readers and hardened XMP parser.</summary>
@@ -29,14 +82,40 @@ internal sealed class OriginalMetadata
     {
         var result = new OriginalMetadata();
         using var image = new MagickImage();
+        var report = XmpSidecarWriter.Metrics.Value;
+        long started = Stopwatch.GetTimestamp();
         image.Ping(stream, new MagickReadSettings { FrameIndex = 0, FrameCount = 1 });
-        stream.Position = 0;
+        if (report != null)
+        {
+            Interlocked.Increment(ref report.PingCalls);
+            Interlocked.Add(ref report.PingTicks, Stopwatch.GetTimestamp() - started);
+        }
+        started = Stopwatch.GetTimestamp();
+        if (extension is ".jpg" or ".jpeg" or ".png")
+        {
+            stream.Position = 0;
+            if (report != null) Interlocked.Increment(ref report.NativeExifCalls);
+        }
         var tags = extension switch
         {
             ".jpg" or ".jpeg" => JpegExifReader.Read(stream),
             ".png" => PhotoOrientation.ReadPng(stream),
             _ => []
         };
+        if (report != null)
+        {
+            Interlocked.Add(ref report.ExifTicks, Stopwatch.GetTimestamp() - started);
+            Interlocked.Add(ref report.ProfileCalls, tags.Count == 0 ? 3 : 2);
+        }
+        started = Stopwatch.GetTimestamp();
+        if (tags.Count == 0 && image.GetExifProfile()?.ToByteArray() is { Length: > 0 } profileBytes)
+        {
+            // Profile readers may include the six-byte JPEG Exif header before the TIFF payload.
+            List<JpegExifTag> parsed = [];
+            JpegExifReader.ParseExif(profileBytes.AsSpan(profileBytes.AsSpan().StartsWith("Exif\0\0"u8) ? 6 : 0), parsed);
+            tags = parsed;
+        }
+        if (tags.Count == 0) result.Warnings.Add("Aucune balise EXIF exploitable dans ce format.");
         result.FromExif(tags, image.Width, image.Height);
         if (image.GetXmpProfile()?.ToByteArray() is { Length: > 0 } packet)
         {
@@ -92,11 +171,24 @@ internal sealed class OriginalMetadata
                 };
                 if (field == null) continue;
                 if (group.Key == IptcTag.Keyword && result.Fields.TryGetValue(field.Name, out var existing))
-                    field = Array(field.Name, "Bag", Values(existing.Value).Concat(values).Distinct(StringComparer.OrdinalIgnoreCase));
+                {
+                    var subject = new XElement(Rdf + "Description", new XElement(existing.Value));
+                    try
+                    {
+                        new XmpMerge([subject], subject, result.Warnings).Apply(field, MergeAction.Merge);
+                        field = subject.Elements().Single();
+                    }
+                    catch (InvalidDataException)
+                    {
+                        result.Warnings.Add("Mots-clés IPTC non fusionnables avec la structure XMP.");
+                        continue;
+                    }
+                }
                 else if (result.Fields.ContainsKey(field.Name)) continue;
                 result.Fields[field.Name] = (field, "IPTC");
             }
         }
+        if (report != null) Interlocked.Add(ref report.ProfileTicks, Stopwatch.GetTimestamp() - started);
         return result;
     }
 
@@ -165,15 +257,50 @@ internal sealed class OriginalMetadata
         }
     }
 
+    /// <summary>Requires agreement on shared components before filling gaps from a single location.</summary>
+    private bool CompatibleGps(IReadOnlyList<XElement> nodes)
+    {
+        string[] keys = ["GPSLatitude", "GPSLongitude", "GPSAltitude", "GPSLatitudeRef", "GPSLongitudeRef", "GPSAltitudeRef"];
+        Dictionary<string, string> current = [], candidate = [];
+        foreach (var key in keys)
+        {
+            if (Find(nodes, Exif + key) is { } field)
+            {
+                if (Values(field) is not [var value]) return false;
+                current[key] = value;
+            }
+            if (Fields.TryGetValue(Exif + key, out var item)) candidate[key] = item.Value.Value;
+        }
+        if (current.Count == 0 || candidate.Count == 0) return true;
+        var left = GpsMetadata.Normalize(current);
+        var right = GpsMetadata.Normalize(candidate);
+        bool shared = false;
+        foreach (var key in keys.Take(3))
+        {
+            if (!current.ContainsKey(key))
+            {
+                if (current.ContainsKey(key + "Ref")) return false;
+                continue;
+            }
+            if (!left.TryGetValue(key, out var a)) return false;
+            if (!right.TryGetValue(key, out var b)) continue;
+            if (!decimal.TryParse(a, CultureInfo.InvariantCulture, out var x) ||
+                !decimal.TryParse(b, CultureInfo.InvariantCulture, out var y) ||
+                Math.Abs(x - y) > (key == "GPSAltitude" ? 0.01m : 0.000001m)) return false;
+            shared = true;
+        }
+        return shared;
+    }
+
     /// <summary>Applies scoped restoration with conservative conflict handling and paired GPS ownership.</summary>
-    internal void Merge(IReadOnlyList<XElement> nodes, XElement target, RestoreMode mode, List<string> log,
+    internal bool Merge(IReadOnlyList<XElement> nodes, XElement target, RestoreMode mode, List<string> log,
         bool analysis = false, IReadOnlySet<string>? selected = null)
     {
-        if (mode == RestoreMode.Preserve) return;
+        if (mode == RestoreMode.Preserve) return false;
         var writer = new XmpMerge(nodes, target, log);
         log.AddRange(Warnings);
-        bool hasGps = nodes.Any(n => n.Elements().Select(e => e.Name).Concat(n.Attributes().Select(a => a.Name))
-            .Any(name => name.Namespace == Exif && name.LocalName.StartsWith("GPS", StringComparison.Ordinal)));
+        bool conflict = !CompatibleGps(nodes);
+        if (conflict) log.Add("Conflit GPS, coordonnées conservées.");
         bool hasHumanProjection = nodes.Any(n => n.Elements().Any(e => e.Name.LocalName is
             "Regions" or "PersonInImage" or "PersonInImageWDetails" or "Publication" or "Detection"));
         foreach (var (name, field) in Fields)
@@ -186,7 +313,7 @@ internal sealed class OriginalMetadata
             if (analysis && (name == Dc + "title" || name == Dc + "description" || name == Dc + "subject" ||
                 name.LocalName is "Regions" or "PersonInImage" or "PersonInImageWDetails")) continue;
             if (name.Namespace == Exif && name.LocalName.StartsWith("GPS", StringComparison.Ordinal) &&
-                (hasGps || selected is { Count: > 0 } && Fields.Keys.Any(k => k.Namespace == Exif &&
+                (conflict || selected is { Count: > 0 } && Fields.Keys.Any(k => k.Namespace == Exif &&
                     k.LocalName.StartsWith("GPS", StringComparison.Ordinal) && !selected.Contains(k.ToString()))))
             { log.Add($"Conservé groupe GPS {name}"); continue; }
             var action = mode == RestoreMode.RepairTechnical && technical ? MergeAction.Replace :
@@ -198,5 +325,6 @@ internal sealed class OriginalMetadata
         if (selected != null)
             foreach (var missing in selected.Where(key => !Fields.Keys.Any(name => name.ToString() == key)))
                 log.Add($"Non récupérable {missing}");
+        return writer.Changed;
     }
 }

@@ -147,3 +147,5 @@ Les références TEI persistantes conservent leurs URI. Les alias temporaires IC
 ## Interaction avec la reconstitution R6b
 
 L'import de métadonnées ne remplace ni les projections privées ni un groupe humain existant. Ne pas déduire une association confirmée d'un nom figurant dans une légende. Une résolution locale peut republier un nouveau nom sans modifier la référence persistante. Lors du retrait structurel d'une projection, les champs éditoriaux gérés peuvent revenir à leur source, qui peut elle-même contenir des noms. Voir les [limites de confidentialité](fusion-metadonnees-xmp.md).
+
+La récupération intégrée complète le groupe humain absent avant la construction des références. Un identifiant IPTC externe valide reste une indication non localisée. Les régions MWG externes ne deviennent pas des détections gérées et les noms seuls ne génèrent pas de références. L'import documentaire ne crée aucune confirmation SQLite. Le registre de publication R6a reste prioritaire.

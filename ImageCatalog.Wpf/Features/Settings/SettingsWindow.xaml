@@ -92,6 +92,7 @@
                         <CheckBox Content="IPTC utiles" IsChecked="{Binding Iptc}" Margin="0,3"/>
                         <CheckBox Content="XMP embarqué" IsChecked="{Binding Embedded}" Margin="0,3"/>
                         <CheckBox Content="Lieux documentés" IsChecked="{Binding Location}" Margin="0,3"/>
+                        <CheckBox Content="Adopter les corrections manuelles vérifiables à l’analyse" IsChecked="{Binding AdoptEdits}" Margin="0,3"/>
                         <CheckBox Content="Synthèse collective" IsChecked="{Binding Collective}" Margin="0,3"/>
                         <TextBlock Text="Dossiers parents utilisés" Margin="0,6,0,2"/>
                         <ComboBox SelectedIndex="{Binding FolderDepth}">

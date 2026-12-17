@@ -201,6 +201,65 @@ internal static class ReferenceSeriesTests
               </rdf:li></rdf:Bag></p:PersonInImageWDetails></rdf:Description>
             </rdf:RDF>
             """;
+        // Exercise embedded-only evidence before any companion exists.
+        {
+            var directory = Directory.CreateDirectory(Path.Combine(root, "embedded-only")).FullName;
+            string image = Path.Combine(directory, "lac.jpg"), companion = Path.ChangeExtension(image, "xmp");
+            var embedded = XDocument.Parse(Detail("lake", "PrivateName"));
+            XNamespace d = "http://purl.org/dc/elements/1.1/", r = "http://www.w3.org/1999/02/22-rdf-syntax-ns#",
+                e = "http://ns.adobe.com/exif/1.0/", q = "urn:fixture";
+            var subject = embedded.Descendants(r + "Description").Single();
+            subject.Add(new XElement(d + "title", new XElement(r + "Alt",
+                new XElement(r + "li", new XAttribute(XNamespace.Xml + "lang", "x-default"), "Tournette"))),
+                new XElement(d + "subject", new XElement(r + "Bag",
+                    new XElement(r + "li", new XAttribute(q + "tag", "keep"), "parc"))),
+                new XElement(e + "GPSLatitude", "45,30N"), new XElement(e + "GPSLongitude", "6,15E"));
+            using var source = new MagickImage(MagickColors.White, 240, 120);
+            source.SetProfile(new XmpProfile(embedded));
+            var iptc = new IptcProfile();
+            iptc.SetValue(IptcTag.Keyword, "Annecy");
+            source.SetProfile(iptc);
+            source.Write(image);
+            var transport = new Transport();
+            using var connection = new HttpClient(transport) { BaseAddress = new Uri("http://localhost/") };
+            var model = new OllamaClient(connection, "test");
+            var keep = new EnrichmentOptions(Title: EditorialMode.Preserve, Keywords: EditorialMode.Preserve);
+            /// <summary>Exercises the shared production publisher without a preliminary restoration.</summary>
+            Task<RunCompletion> Analyze(EnrichmentOptions policy) => ReferenceRunner.RunAsync(directory, [image], model,
+                "test", connection.BaseAddress, 16384, "stem", Path.Combine(directory, "state.json"), new(1, 1, 1),
+                false, false, default, enrichment: policy);
+            await Analyze(keep);
+            var published = XDocument.Load(companion);
+            assert(published.Descendants(d + "title").Single().Value == "Tournette" &&
+                published.Descendants(d + "subject").Single().Descendants(r + "li").Any(i => i.Value == "Annecy") &&
+                published.Descendants().Attributes(q + "tag").Single().Value == "keep", "Recover qualified XMP and IPTC under Preserve");
+            assert(transport.Observations.Any(o => o.Contains("Tournette") && o.Contains("IC_P1")), "Documentary leaf and embedded identity");
+            var first = File.ReadAllBytes(companion);
+            int beforeReplay = transport.Calls;
+            await Analyze(keep);
+            assert(transport.Calls == beforeReplay && first.SequenceEqual(File.ReadAllBytes(companion)), "Embedded-only stable replay");
+            var reader = new XmpFaceCache();
+            published.Descendants(e + "GPSLongitude").Single().Remove();
+            published.Descendants(e + "GPSLatitude").Single().Value = "45.5";
+            published.Save(companion);
+            await reader.RestoreAsync(image, ImageCatalog.Formats.Metadata.RestoreMode.Complete, false, default);
+            assert(XDocument.Load(companion).Descendants(e + "GPSLongitude").Any(), "Equivalent GPS axis fills missing longitude");
+            published.Descendants(e + "GPSLatitude").Single().Value = "46";
+            published.Save(companion);
+            var result = await reader.RestoreAsync(image, ImageCatalog.Formats.Metadata.RestoreMode.Complete, false, default);
+            assert(!XDocument.Load(companion).Descendants(e + "GPSLongitude").Any() &&
+                result.Details.Any(line => line.Contains("Conflit GPS")), "GPS conflict preserves manual position");
+            published.Descendants(d + "subject").Single().Element(r + "Bag")!.Add(new XElement(r + "li", "manuel"));
+            published.Save(companion);
+            assert((await reader.InspectSeriesAsync([image], default)).Single().Documentary == "Unchecked" &&
+                (await reader.InspectSeriesAsync([image], default, true)).Single().Documentary == "Stale", "Documentary freshness is explicit");
+            published.Descendants(d + "title").Single().Descendants(r + "li").Single().Value = "Tournette corrigée";
+            published.Save(companion);
+            assert(await reader.InspectReferencesAsync(image, default) == ReferenceStatus.Conflict, "Manual correction protected offline");
+            await Analyze(keep with { AdoptEdits = true });
+            assert(XDocument.Load(companion).Descendants(d + "title").Single().Value == "Tournette corrigée" &&
+                await reader.InspectReferencesAsync(image, default) == ReferenceStatus.Current, "Explicit adoption retains corrected title");
+        }
         var sidecars = files.Select(p => Path.ChangeExtension(p, "xmp")).ToArray();
         for (int i = 0; i < 3; i++) File.WriteAllText(sidecars[i], Detail(i == 2 ? "b" : "a", "PrivateName"));
         string path = Path.Combine(folder, "state.json");

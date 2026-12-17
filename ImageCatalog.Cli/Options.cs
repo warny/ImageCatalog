@@ -249,6 +249,10 @@ public sealed class ReferenceOptions
     public string KeywordsMode { get; set; } = "merge";
     [Option("folder-depth", Default = 0)] public int FolderDepth { get; set; }
     [Option("no-filename")] public bool NoFile { get; set; }
+    [Option("adopt-edits", HelpText = "Adopter les corrections éditoriales vérifiables avant analyse.")]
+    public bool AdoptEdits { get; set; }
+    [Option("documentary", HelpText = "Vérifier aussi les dépendances documentaires des analyses.")]
+    public bool Documentary { get; set; }
     [Option("no-collective")] public bool NoCollective { get; set; }
     [Option("analyze-references")] public string? Analyze { get; set; }
     [Option("resolve-people-references")] public string? Resolve { get; set; }

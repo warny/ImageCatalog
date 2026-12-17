@@ -40,9 +40,9 @@ OriginalMetadata utilise Ping de Magick.NET pour les dimensions et profils de la
 | IPTC City, Country, ProvinceState, Source, Credit, Headline, SpecialInstructions | photoshop:City, Country, State, Source, Credit, Headline, Instructions |
 | XMP embarqué | Propriétés du sujet principal, y compris structures autonomes et espaces de noms inconnus |
 
-Pour préparer une valeur absente, priorité au relevé technique EXIF pour les champs réparables, les dates de capture, l'orientation et le groupe GPS. Le XMP embarqué fournit notamment les valeurs éditoriales et IPTC complète les lacunes avec réunion des mots-clés. Les fractions et décalages horaires sont repris lorsqu'ils sont lisibles. Un groupe GPS déjà présent dans le compagnon bloque l'import partiel. Pas de copie brute de MakerNotes, numéros de série EXIF, miniatures, profils binaires ou graphe RDF nommé. Les propriétés privées ImageCatalog embarquées et les références nodeID sont écartées. Les tags propriétaires non mappés peuvent manquer sans diagnostic individuel. Le rapport ne constitue pas un inventaire exhaustif du fichier.
+Pour préparer une valeur absente, priorité au relevé technique EXIF pour les champs réparables, les dates de capture, l'orientation et le groupe GPS. Le XMP embarqué fournit notamment les valeurs éditoriales et IPTC complète les lacunes avec réunion des mots-clés. Les fractions et décalages horaires sont repris lorsqu'ils sont lisibles. Les composantes GPS communes doivent être compatibles avant tout complément. Pas de copie brute de MakerNotes, numéros de série EXIF, miniatures, profils binaires ou graphe RDF nommé. Les propriétés privées ImageCatalog embarquées et les références nodeID sont écartées. Les tags propriétaires non mappés peuvent manquer sans diagnostic individuel. Le rapport ne constitue pas un inventaire exhaustif du fichier.
 
-XmpMerge identifie les propriétés par URI et nom local. Il sait compléter, remplacer explicitement, modifier la langue x-default d'un Alt et réunir les termes d'un Bag (comparaison Unicode NFC, espaces de bord et casse). Il conserve les traductions, l'ordre des séquences et les structures étrangères sans promettre une sérialisation identique octet par octet. Il refuse les remplacements ambigus. Les régions et identités restent sous la responsabilité de R6a. Reconstituer séparément avant analyse si les seules régions sont embarquées. Un groupe humain déjà présent est protégé et une analyse enregistrée protège également ses champs éditoriaux contre la reconstitution indépendante.
+XmpMerge identifie les propriétés par URI et nom local. Il sait compléter, remplacer explicitement, modifier la langue x-default d'un Alt et réunir les termes d'un Bag (comparaison Unicode NFC, espaces de bord et casse). Il conserve les traductions, l'ordre des séquences et les structures étrangères sans promettre une sérialisation identique octet par octet. Il refuse les remplacements ambigus. Les régions et identités restent sous la responsabilité de R6a. Une récupération active projette les données embarquées avant analyse. Un groupe humain déjà présent est protégé et une analyse enregistrée protège également ses champs éditoriaux contre la reconstitution indépendante.
 
 ## Analyse et reprise
 
@@ -53,7 +53,7 @@ ImageCatalog.Cli --resolve-people-references Photos
 ImageCatalog.Cli --check-analysis-freshness Photos
 ```
 
-Les réglages WPF sont capturés au démarrage. Par défaut le titre et la description sont enrichis, les mots-clés réunis et la technique complétée. Preserve fige le champ, Complete cible les lacunes, Enrich confie au modèle la reformulation avec contexte, Replace autorise une substitution (y compris de la liste complète pour les mots-clés). Pour les textes, Enrich et Replace autorisent tous deux la réécriture de x-default. La fidélité de la reformulation dépend du modèle. Choisir Preserve pour une légende intangible. Une divergence externe d'un texte déjà publié bloque la réécriture même forcée.
+Les réglages WPF sont capturés au démarrage. Par défaut le titre et la description sont enrichis, les mots-clés réunis et la technique complétée. Preserve fige le champ, Complete cible les lacunes, Enrich confie au modèle la reformulation avec contexte, Replace autorise une substitution (y compris de la liste complète pour les mots-clés). Pour les textes, Enrich et Replace autorisent tous deux la réécriture de x-default. La fidélité de la reformulation dépend du modèle. Choisir Preserve pour une légende intangible. Une divergence externe bloque la réécriture même forcée, sauf adoption explicite et vérifiée.
 
 Le contexte JSON associe textes sources, mots-clés manuels, informations de prise de vue, lieux nommés, titre IPTC et indices de classement. Le nom sans extension est inclus par défaut, zéro à cinq parents sur demande. Ni chemin complet ni coordonnées GPS brutes dans cette sélection. Les noms connus et les identifiants sont masqués avant envoi. Les homonymes ne sont pas devinés. Les références du modèle utilisent des alias locaux et les chaînes JSON collectives sont contrôlées après décodage. Des noms inconnus en texte libre, des indices géographiques et les pixels peuvent identifier des personnes. Désactiver les sources sensibles et protéger les fichiers, journaux et checkpoints locaux. Le masquage ne rend pas les images anonymes.
 
@@ -81,7 +81,7 @@ Pour compléter la validation sur les machines cibles, utiliser des copies autor
 2. Sur NAS, comparer cache froid et chaud, les octets SMB, les temps de relecture et les conflits avec un éditeur concurrent sur les mêmes sélections.
 3. Avec Ollama et qwen3.5:4b, fixer le digest et le corpus annoté. Comparer classique, version précédente, contexte sans collectif, collectif puis enrichissement de légendes existantes. Relever les erreurs d'identité, omissions, lieux inventés, contradictions, style, préservation des faits et coûts. Aucun résultat de qualité multimodale ne découle du serveur simulé.
 
-### Campagne de mesure Release
+### Campagne de mesure Release antérieure à T1–T12
 
 Une passe locale, JPEG synthétiques 800 × 400, transport HTTP simulé, vrais XMP et checkpoints, série de dix avec projections. Les trois temps sont en millisecondes. La référence provient de la campagne précédente. Les conditions de charge ne sont pas contrôlées.
 
@@ -104,3 +104,5 @@ Une passe locale, JPEG synthétiques 800 × 400, transport HTTP simulé, vrais X
 | 500 replay | 500 | 0 | 3000 | 8784000 | 0 | 19000 | 1464000 | 0 | 820 | 1 | 223 | 2 |
 
 Le surcoût observé mérite une nouvelle mesure à charge comparable. Le parcours documentaire ouvre chaque original même au rejeu. La sérialisation JSON complète persiste à chaque checkpoint et le volume cumulé augmente plus vite que le nombre de photos. Aucun journal supplémentaire. Le test de résolution mesure une projection déjà à jour. Séparément, la fixture CLI réalise cent résolutions en 773 ms avec un seul appel HTTP lors de l'analyse initiale.
+
+Les règles actualisées, options et mesures comparatives figurent dans le [rapport T1 à T12](consolidation-r6b.md).

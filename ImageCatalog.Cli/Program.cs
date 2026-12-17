@@ -31,13 +31,18 @@ static async Task<int> References(ReferenceOptions options)
     var report = new ReferenceReport { Simulated = options.Simulation };
     try
     {
-        if (options.FolderDepth is < 0 or > 5 || options.Property != null && options.Restore == null ||
+        if (options.AdoptEdits && options.Analyze == null || options.Documentary && options.Check == null || options.FolderDepth is < 0 or > 5 || options.Property != null && options.Restore == null ||
             options.RestoreMode is not ("complete" or "repair-technical" or "reconstruct" or "preserve") ||
             options.Restore != null && options.RestoreMode == "preserve" ||
             options.KeywordsMode is not ("merge" or "complete" or "replace" or "preserve") ||
             new[] { options.MetadataMode, options.TitleMode, options.DescriptionMode }.Any(v =>
                 v is not (null or "preserve" or "complete" or "replace" or "enrich"))) return 2;
         var mode = Enum.Parse<RestoreMode>(options.RestoreMode.Replace("-", ""), true);
+        var policy = new EnrichmentOptions(
+                    Enum.Parse<EditorialMode>(options.TitleMode ?? options.MetadataMode, true),
+                    Enum.Parse<EditorialMode>(options.DescriptionMode ?? options.MetadataMode, true),
+                    Enum.Parse<EditorialMode>(options.KeywordsMode, true), mode, FileName: !options.NoFile,
+                    FolderDepth: options.FolderDepth, Collective: !options.NoCollective, AdoptEdits: options.AdoptEdits);
         string selected = Path.GetFullPath(options.Analyze ?? options.Resolve ?? options.Restore ?? options.Check!);
         bool folder = Directory.Exists(selected);
         if (!folder && (options.Recursive || options.Include != "*" || options.Exclude != "" ||
@@ -56,11 +61,7 @@ static async Task<int> References(ReferenceOptions options)
             await ReferenceRunner.RunAsync(directory, files, new OllamaClient(http, options.Model, options.Window),
                 options.Model, http.BaseAddress, options.Window, options.Naming, options.State,
                 new(options.Readers, options.Workers, options.Capacity, options.Batch, options.Instruction),
-                options.Force, options.Simulation, stop.Token, report: report, enrichment: new(
-                    Enum.Parse<EditorialMode>(options.TitleMode ?? options.MetadataMode, true),
-                    Enum.Parse<EditorialMode>(options.DescriptionMode ?? options.MetadataMode, true),
-                    Enum.Parse<EditorialMode>(options.KeywordsMode, true), mode, FileName: !options.NoFile,
-                    FolderDepth: options.FolderDepth, Collective: !options.NoCollective));
+                options.Force, options.Simulation, stop.Token, report: report, enrichment: policy);
         }
         else
         {
@@ -68,15 +69,18 @@ static async Task<int> References(ReferenceOptions options)
             if (options.Check != null)
             {
                 if (options.Filter != null && !Enum.GetNames<ReferenceStatus>().Append("CollectiveStale")
-                    .Concat(["RevisionStale", "SelectionChanged", "Incomplete", "Unknown"]).Contains(options.Filter, StringComparer.OrdinalIgnoreCase)) return 2;
-                foreach (var row in await cache.InspectSeriesAsync(files, stop.Token))
+                    .Concat(["RevisionStale", "SelectionChanged", "Incomplete", "Unknown", "DocumentaryStale", "Unchecked", "Publish", "Inference"]).Contains(options.Filter, StringComparer.OrdinalIgnoreCase)) return 2;
+                foreach (var row in await cache.InspectSeriesAsync(files, stop.Token, options.Documentary, policy))
                 {
                     if (options.Filter == null || row.Status.ToString().Equals(options.Filter, StringComparison.OrdinalIgnoreCase) ||
+                        row.Documentary == "Stale" && options.Filter.Equals("DocumentaryStale", StringComparison.OrdinalIgnoreCase) ||
+                        row.Documentary is "Unchecked" or "Publish" && options.Filter.Equals(row.Documentary, StringComparison.OrdinalIgnoreCase) ||
+                        row.NeedsInference && options.Filter.Equals("Inference", StringComparison.OrdinalIgnoreCase) ||
                         row.History != "Current" && options.Filter.Equals(row.History, StringComparison.OrdinalIgnoreCase) ||
                         row.SelectionChanged && options.Filter.Equals("SelectionChanged", StringComparison.OrdinalIgnoreCase) ||
                         row.CollectiveStale && options.Filter.Equals("CollectiveStale", StringComparison.OrdinalIgnoreCase) ||
                         row.RevisionStale && options.Filter.Equals("RevisionStale", StringComparison.OrdinalIgnoreCase))
-                        Console.WriteLine(JsonSerializer.Serialize(new { row.Path, status = row.Status.ToString(), row.History, row.ScopeCompatible, row.SelectionChanged, row.CollectiveStale, row.RevisionStale }));
+                        Console.WriteLine(JsonSerializer.Serialize(new { row.Path, row.Documentary, row.NeedsInference, status = row.Status.ToString(), row.History, row.ScopeCompatible, row.SelectionChanged, row.CollectiveStale, row.RevisionStale }));
                     else report.Excluded++;
                 }
                 report.Completed = true;
