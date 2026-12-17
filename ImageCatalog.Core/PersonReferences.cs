@@ -1,4 +1,3 @@
-using System.Text.RegularExpressions;
 using System.Text.Json;
 using System.Xml;
 using System.Xml.Linq;
@@ -17,7 +16,7 @@ public sealed class PersonReferences
     private static readonly XNamespace Tei = "http://www.tei-c.org/ns/1.0";
     private readonly Dictionary<string, string> targets = new(StringComparer.Ordinal);
     private readonly Dictionary<string, (string Type, string Name)> bindings = new(StringComparer.Ordinal);
-    private readonly List<KeyValuePair<string, string?>> names;
+    private readonly Dictionary<string, string?> names = new(StringComparer.Ordinal);
     public string Json { get; }
 
     /// <summary>Builds a deterministic, name-free prompt payload. No partial list is allowed.</summary>
@@ -32,10 +31,8 @@ public sealed class PersonReferences
             string id = collective?[person.Uri] ?? FormattableString.Invariant($"IC_P{aliases.Count + 1}");
             Register(person.Uri, id, "person", person.Name);
             aliases.Add(person.Uri, id);
+            if (!names.TryAdd(person.Name, person.Uri)) names[person.Name] = null;
         }
-        names = people.GroupBy(p => p.Name.Trim().Normalize(), StringComparer.OrdinalIgnoreCase)
-            .OrderByDescending(group => group.Key.Length)
-            .Select(group => new KeyValuePair<string, string?>(group.Key, group.Count() == 1 ? group.First().Uri : null)).ToList();
         var entries = faces.OrderBy(f => f.Uri, StringComparer.Ordinal).Select((face, index) =>
         {
             if (!aliases.TryGetValue(face.PersonUri, out var person) || face.Region is not { } r)
@@ -108,62 +105,50 @@ public sealed class PersonReferences
     }
 
     /// <summary>Serializes the validated inner fragment without its persistent namespace wrapper.</summary>
-    private string Fragment(string value) => string.Concat(Parse(value, false, true).Nodes()
-        .Select(n => n.ToString(SaveOptions.DisableFormatting)));
+    private string Fragment(string value) => Parse(value, false, true).Value;
 
-    /// <summary>Finds whole public names in prose only, preferring the longest local match.</summary>
-    private IEnumerable<(int Start, int Length, string Uri)> Mentions(string text)
+    /// <summary>Parses plain model text, resolving only explicit designations in the current photograph.</summary>
+    public string PersistResponse(string text)
     {
-        if (names.Count == 0) yield break;
-        int consumed = 0;
-        // Never reinterpret parts of web addresses or email addresses as person references.
-        foreach (Match token in Regex.Matches(text, @"\S+", RegexOptions.None, TimeSpan.FromSeconds(1)))
+        if (string.IsNullOrWhiteSpace(text) || text.Length > 32768)
+            throw new InvalidDataException("Réponse vide ou trop longue.");
+        XmlConvert.VerifyXmlChars(text);
+        var segment = new XElement(Tei + "seg");
+        int count = 0;
+        for (int start = 0; start < text.Length;)
         {
-            if (token.Value.Contains("://") || token.Value.Contains('@') || token.Value.StartsWith("www.", StringComparison.OrdinalIgnoreCase))
-                continue;
-            for (int i = token.Index; i < token.Index + token.Length; i++)
+            int open = text.IndexOfAny(['[', ']'], start);
+            string literal = open < 0 ? text[start..] : text[start..open];
+            ValidatePlain(literal);
+            CheckIdentifiers(literal, bindings.Keys);
+            segment.Add(literal);
+            if (open < 0) break;
+            int close = text.IndexOfAny(['[', ']'], open + 1);
+            if (text[open] != '[' || close <= open + 1 || text[close] != ']' || ++count > 128)
+                throw new InvalidDataException("Référence entre crochets invalide.");
+            string label = text[(open + 1)..close];
+            if (!targets.TryGetValue("#" + label, out var uri))
             {
-                if (i < consumed || i > 0 && Word(text[i - 1])) continue;
-                foreach (var name in names)
-                {
-                    int end = i + name.Key.Length;
-                    if (end > text.Length || end < text.Length && Word(text[end]) ||
-                        !text.AsSpan(i).StartsWith(name.Key, StringComparison.OrdinalIgnoreCase)) continue;
-                    if (name.Value == null) throw new InvalidDataException("Nom ambigu. Utiliser un pointeur de personne.");
-                    yield return (i, name.Key.Length, name.Value);
-                    consumed = end;
-                    break;
-                }
+                ValidatePlain(label);
+                CheckIdentifiers(label, bindings.Keys);
+                if (!names.TryGetValue(label, out uri))
+                    throw new InvalidDataException("Désignation inconnue sur cette photographie.");
+                if (uri == null) throw new InvalidDataException("Homonymes. Utiliser un alias unique entre crochets.");
             }
+            segment.Add(new XElement(Tei + "ptr", new XAttribute("type", bindings[uri].Type), new XAttribute("target", uri)));
+            start = close + 1;
         }
-
-        /// <summary>Protects accented words, identifiers and compound names.</summary>
-        static bool Word(char c) => char.IsLetterOrDigit(c) || c is '_' or '-' || char.IsSurrogate(c) ||
-            char.GetUnicodeCategory(c) == System.Globalization.UnicodeCategory.NonSpacingMark;
+        var result = segment.ToString(SaveOptions.DisableFormatting);
+        if (result.Length > 600000) throw new InvalidDataException("Modèle de texte trop long.");
+        return result;
     }
 
-    /// <summary>Converts literal names to person pointers without inferring which face was intended.</summary>
-    private void AppendNames(XElement result, string value, bool alias, ref int count)
-    {
-        string text = value.Normalize();
-        int start = 0;
-        foreach (var (index, length, uri) in Mentions(text))
-        {
-            if (++count > 128) throw new InvalidDataException("Trop de références dans le texte.");
-            if (index > start) result.Add(text[start..index]);
-            result.Add(new XElement(alias ? XName.Get("ptr") : Tei + "ptr", new XAttribute("type", "person"),
-                new XAttribute("target", alias ? targets.Single(p => p.Value == uri).Key : uri)));
-            start = index + length;
-        }
-        result.Add(start == 0 ? value : text[start..]);
-    }
-
-    /// <summary>Rejects explicit names in generated keywords, where the format forbids pointers.</summary>
+    /// <summary>Rejects bracketed references only on generation, preserving historical keyword compatibility.</summary>
     public void ValidateGeneratedKeywords(string[] keywords)
     {
         ValidateLocalKeywords(keywords);
-        if (keywords.Any(word => Mentions(word.Normalize()).Any()))
-            throw new InvalidDataException("Nom de personne interdit dans les mots-clés.");
+        if (keywords.Any(word => word.IndexOfAny(['[', ']']) >= 0))
+            throw new InvalidDataException("Crochets interdits dans les mots-clés.");
     }
 
     /// <summary>Converts model output into a self-contained TEI fragment with persistent targets.</summary>
@@ -193,8 +178,7 @@ public sealed class PersonReferences
             {
                 ValidatePlain(reader.Value);
                 CheckIdentifiers(reader.Value, bindings.Keys);
-                if (local || alias) AppendNames(result, reader.Value, alias, ref count);
-                else result.Add(reader.Value);
+                result.Add(reader.Value);
                 continue;
             }
             if (reader.Depth != 1 || reader.NodeType != XmlNodeType.Element || reader.Name != "ptr" ||
@@ -206,8 +190,7 @@ public sealed class PersonReferences
             if (!bindings.TryGetValue(target, out var binding) || binding.Type != type)
                 throw new InvalidDataException("Référence indisponible ou type incompatible.");
             if (local) result.Add(new XElement(Tei + "ptr", new XAttribute("type", type), new XAttribute("target", target)));
-            else if (alias) result.Add(new XElement("ptr", new XAttribute("type", type),
-                new XAttribute("target", targets.Single(p => p.Value == target).Key)));
+            else if (alias) result.Add("[" + targets.Single(p => p.Value == target).Key[1..] + "]");
             else
             {
                 // Limit French elision to the immediately preceding preposition at a pointer boundary.

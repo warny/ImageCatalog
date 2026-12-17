@@ -32,12 +32,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
         message = json.loads(self.request_body())["messages"][0]
         prompt = message["content"]
         assert "Élodie" not in prompt and "urn:" not in prompt
+        assert "crochets" in prompt and "<ptr" not in prompt
         case = self.server.scenario
         result = dict(title="Nikon F3", description="Une fête", keywords=["jeu", "jardin", "fête"])
         if "OBSERVATIONS JSON" in prompt:
             self.server.calls.append("summary")
             photo = json.loads(prompt.split("OBSERVATIONS JSON :")[1])[0]
             face = photo["projection"]["faces"][0]
+            assert "[" + face["id"] + "]" in json.dumps(photo["observation"])
             other = next(p["id"] for p in photo["projection"]["persons"] if p["id"] != face["person"])
             fact = dict(image=photo["image"], person=face["person"], face=face["id"],
                         observation="Assiettes possibles")
@@ -48,11 +50,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
             result = dict(context="Un jardin", facts=[fact])
         elif message.get("images"):
             self.server.calls.append("initial")
+            result["title"] = "Portrait de [IC_F1]"
         else:
             self.server.calls.append("revision")
             assert "Assiettes possibles" in prompt
+            assert "[IC_I1IC_F1]" in prompt
             result["title"] = {
-                "foreign": '<ptr type="face" target="#IC_I5IC_F1"/>',
+                "foreign": '[IC_I5IC_F1]',
                 "bare": "IC_P1",
                 "uri": "urn:uuid:abc",
             }.get(case, result["title"])

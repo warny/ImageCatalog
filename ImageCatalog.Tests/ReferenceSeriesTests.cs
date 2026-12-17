@@ -90,8 +90,8 @@ internal static class ReferenceSeriesTests
                 else { Initial++; DuringInitial?.Invoke(); }
                 string alias = revision && Reject ? "IC_P999" : prompt.Contains("\"id\":\"IC_P1\"") ? "IC_P1" :
                     prompt.Contains("\"id\":\"IC_P2\"") ? "IC_P2" : "";
-                string title = alias == "" ? "Paysage" : $"<ptr type=\"person\" target=\"#{alias}\"/> marche";
-                if (ReturnLiteralName && alias != "" && !Reject) title = "PrivateName marche";
+                string title = alias == "" ? "Paysage" : $"[{alias}] marche";
+                if (ReturnLiteralName && alias != "" && !Reject) title = "[PrivateName] marche";
                 content = JsonSerializer.Serialize(new { title, description, keywords = (string[])["parc", "jour", "arbre"] });
             }
             return new(HttpStatusCode.OK) { Content = new StringContent(JsonSerializer.Serialize(new { message = new { content } })) };

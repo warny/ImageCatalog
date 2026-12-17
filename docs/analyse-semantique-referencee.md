@@ -54,7 +54,7 @@ Exemple du seul contexte humain envoyé au modèle, en plus de l’image et de l
 
 Les alias suivent l’ordre ordinal des URI. Limites de 128 personnes, 256 occurrences, 32 768 caractères JSON et 128 pointeurs par fragment. La limite du prompt en caractères est une estimation, sans décompte des jetons visuels. La consigne saisie par l’utilisateur est transmise telle quelle. Éviter d’y saisir des noms. Le client demande du JSON et vérifie localement les champs PhotoText, puis le XML. Trois essais de contenu au maximum, en complément des tentatives réseau. Les mots-clés ne peuvent contenir ni # ni chevron ouvrant. Il n’existe pas de détecteur général des noms inventés en texte libre.
 
-Le profil limité TEI P5 accepte du texte et des balises vides telles que `<ptr type="face" target="#IC_F1"/>`. Le parseur séquentiel refuse les autres éléments, les attributs supplémentaires, les alias inconnus ou incompatibles, les DTD et les instructions de traitement. La forme durable est un seg dans http://www.tei-c.org/ns/1.0 avec cibles URI. Il ne s’agit pas d’un document TEI complet. Une référence syntaxiquement valide peut désigner la mauvaise personne. En cas de doute, la consigne demande une formulation impersonnelle. Aucun gain de qualité visuelle n’est établi.
+Le profil limité TEI P5 persiste du texte et des balises vides à URI. Le lecteur interne accepte également les anciens fragments locaux tels que `<ptr type="face" target="#IC_F1"/>`. Le parseur séquentiel refuse les autres éléments, les attributs supplémentaires, les alias inconnus ou incompatibles, les DTD et les instructions de traitement. La forme durable est un seg dans http://www.tei-c.org/ns/1.0 avec cibles URI. Il ne s’agit pas d’un document TEI complet. Une référence syntaxiquement valide peut désigner la mauvaise personne. En cas de doute, la consigne demande une formulation impersonnelle. Aucun gain de qualité visuelle n’est établi.
 
 ## Série, reprise et fraîcheur
 
@@ -217,7 +217,7 @@ Ollama indisponible sur l’hôte Linux. Sur une machine équipée, relever le d
 
 ## Consolidation des dépendances documentaires
 
-Le profil individuel references/2-editorial/2 et la réduction IC-aliases/2-leaf-facts/1-documentary/1 remplacent les profils de la campagne précédente. Les indices documentaires filtrés restent disponibles même si le modèle les omet dans la première observation. Les contrôles rapides ne relisent pas les profils originaux. Consulter les [modes de contrôle et résultats comparatifs](consolidation-r6b.md).
+Le profil individuel references/3-brackets/1 et la réduction IC-aliases/2-leaf-facts/1-documentary/1 remplacent les profils de la campagne précédente. Les indices documentaires filtrés restent disponibles même si le modèle les omet dans la première observation. Les contrôles rapides ne relisent pas les profils originaux. Consulter les [modes de contrôle et résultats comparatifs](consolidation-r6b.md).
 
 ## Provenance et contexte transmis à Ollama
 
@@ -240,8 +240,18 @@ Le diagnostic collectif reste prudent. Une dépendance modifiée peut rendre la 
 
 Le sujet de la légende est la scène visible. Un indice peut préciser le lieu ou une activité corroborée. Les consignes d’analyse, de synthèse et de révision excluent la date et l’heure de capture, le matériel, les réglages EXIF et le classement. Par exemple, « Élise marche sur un sentier de la Tournette » est préférable à une énumération de la date, de la focale et du boîtier. Ce sont des instructions au modèle. Aucune suppression aveugle des dates ou des marques dans un texte libre ou une légende manuelle.
 
-Le mode référencé traite les nœuds de texte après décodage XML de chaque réponse individuelle ou révisée et avant écriture du checkpoint. Une mention complète d’un nom public unique dans la photo devient un pointeur de personne vers son URI. Le modèle persistant peut ainsi contenir `<ptr type="person" target="urn:example:elise"/>` alors que dc:description affiche le nom courant. Une occurrence existante garde son pointeur de visage. La synthèse reçoit des alias locaux, y compris pour les noms identifiables dans une observation antérieure remise en contexte.
+### Crochets réservés aux références humaines
 
-La comparaison prend la forme NFC sans distinction de casse et privilégie le plus long nom complet. Pas d’inférence à partir d’un prénom isolé si le nom déclaré est plus long, ni de remplacement dans une adresse web ou électronique usuelle. Les noms inconnus et variantes non déclarées ne sont pas détectés. Un mot courant identique à un nom déclaré peut être ambigu en langue naturelle. Deux homonymes sur la même photo exigent un pointeur explicite. Une réponse ambiguë ou un nom reconnu dans les mots-clés générés déclenche la validation avec réessais bornés. Aucun pointeur dans les mots-clés.
+Ollama reçoit uniquement les alias de la projection en mode référencé. Le modèle écrit par exemple « Portrait de [IC_P1] devant un mur de pierre ». Une occurrence localisée peut être [IC_F1] en analyse ou [IC_I3IC_F1] en révision. La même convention sert à renvoyer les observations au modèle. Les champs structurés image, person et face des faits conservent leurs identifiants sans crochets. Aucun envoi supplémentaire des noms réels n’est activé, même si le serveur est local.
 
-Les textes externes et modèles historiques ne sont pas convertis en masse. Pour refaire un texte ancien sur une copie, utiliser `ImageCatalog.Cli --analyze-references Photos --force --dry-run`, puis retirer la simulation après vérification. La résolution hors ligne ne peut pas retrouver une identité ancienne à partir d’un nom littéral déjà renommé. Le mode classique sans projection d’identités ne dispose pas de ces URI.
+Le moteur reconnaît également une désignation exacte entre crochets dans la réponse. Pour une seule personne appelée Pierre et dont l’URI est urn:person:123, « Portrait de [Pierre] devant un mur de pierre » donne le fragment persistant suivant.
+
+```xml
+<seg xmlns="http://www.tei-c.org/ns/1.0">Portrait de <ptr type="person" target="urn:person:123"/> devant un mur de pierre</seg>
+```
+
+La légende publique affiche « Portrait de Pierre devant un mur de pierre ». Après renommage en Paul, seule la référence devient Paul. Un texte libre « Pierre et pierre » reste inchangé, même dans un ancien modèle. Si le modèle omet les crochets, un nom littéral ne suivra donc pas le renommage.
+
+Les alias ont priorité. Pour une désignation, la comparaison est exacte, sans changement de casse, de graphie ni de longueur. Un prénom, surnom, nom composé ou incomplet convient s’il est fourni tel quel. Les crochets sont réservés au protocole. Pour un homonyme ou une désignation contenant des crochets, employer l’alias. Une désignation inconnue, complétée, ambiguë, un alias hors photo, un ancien pointeur XML proposé par Ollama ou des crochets mal formés entraînent un nouvel essai, dans la limite de trois réponses. Les mots-clés générés interdisent les références. La consigne exclut les noms, sans rechercher le mot ordinaire « pierre ».
+
+Le profil de série references/3-brackets/1 intervient dans la configuration, les checkpoints et la clé collective via les références de chaque observation. Le profil individuel autonome passe à 2. Une nouvelle analyse peut donc recalculer les résultats de l’ancien protocole. Pour actualiser les seuls noms sans inférence, utiliser `--resolve-people-references`. La lecture hors ligne ne convertit aucun ancien texte libre. Les URI persistantes et le schéma SQLite restent inchangés.

@@ -488,7 +488,7 @@ public sealed partial class XmpFaceCache : IReferenceStore
     public async Task<SidecarWriteResult> ProcessReferencesAsync(string image, IReferencedIntelligence? ai,
         string model, string instruction, CancellationToken token, bool simulate = false)
     {
-        string key = Fingerprint(new { model, instruction, profile = 1 });
+        string key = Fingerprint(new { model, instruction, profile = 2 });
         var (input, old, _, _, _) = await ObserveAsync(image, key, token);
         if (ai == null || input.Revised != null)
         {

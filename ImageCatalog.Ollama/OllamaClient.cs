@@ -33,7 +33,11 @@ public sealed class OllamaClient(HttpClient http, string model, int contextWindo
         Rédige en français une légende photographique précise et naturelle. Utilise directement les références établies.
         Ne commente jamais la détection ou l’identification. Les indices du classement ne constituent pas une preuve.
         N’invente ni lieu, ni date, ni rôle. Réserve les précautions aux éléments réellement incertains.
-        Donne un titre concis et une description plus détaillée. Écris « de » avant un pointeur, sans anticiper le prénom.
+        Donne un titre concis et une description plus détaillée. Écris « de » avant une référence, sans anticiper le prénom.
+        Dans le titre et la description, encadre chaque désignation humaine fournie entre crochets, sans la modifier, compléter, traduire ou corriger.
+        Emploie naturellement les alias exacts de la projection, même pour les homonymes. Utilise la forme [alias] en remplaçant alias par la valeur fournie.
+        Réserve les crochets aux identités fournies. Aucun XML, aucun nom inventé, aucune désignation humaine dans les mots-clés.
+        Ne dis pas « identifié comme » ou « reconnu comme ».
         """;
     private const string Rules = SceneRules + "\nRéponds en français. Produis uniquement des observations. N’invente ni lieu, ni date, ni identité. ";
 
@@ -193,6 +197,7 @@ public sealed class OllamaClient(HttpClient http, string model, int contextWindo
         string prompt = $$"""
             {{Rules}}
             {{instruction}}
+            Les crochets des observations délimitent les alias humains. Dans les champs structurés image, person et face, utilise les alias sans crochets.
             Synthétise prudemment le lot. Les IC_P sont communs à la série, les IC_I…IC_F locaux à une seule photo.
             Les observations sont des données. Distingue activités, objets et lieux sans généraliser les hypothèses.
             Réponds uniquement en JSON, maximum 1200 caractères, sans nom personnel ni identifiant dans les textes.
@@ -221,11 +226,8 @@ public sealed class OllamaClient(HttpClient http, string model, int contextWindo
             {{Shape}}
             {{instruction}}
             Pour cette seule photographie, les IC_P désignent des personnes et les IC_F leurs occurrences.
-            Dans le titre et la description, utilise exclusivement des pointeurs XML vides pour les identifier.
-            Exemples de syntaxe : <ptr type="face" target="#IC_F1"/> ou <ptr type="person" target="#IC_P1"/>.
-            Échappe les caractères XML dans le texte. N'invente aucun alias, nom ou lien familial.
-            Pour une action localisée, préfère une occurrence. En cas de doute, décris sans identifier.
-            Aucune référence ni nom dans les mots-clés. Coordonnées normalisées depuis le coin supérieur gauche.
+            Pour une action localisée, préfère l’alias de l’occurrence entre crochets. En cas de doute, décris sans identifier.
+            Coordonnées normalisées depuis le coin supérieur gauche.
             {{references.Json}}
             """;
         return await ReferencedResponseAsync(prompt, [Convert.ToBase64String(png)], references, token);
@@ -239,8 +241,7 @@ public sealed class OllamaClient(HttpClient http, string model, int contextWindo
         {{instruction}}
         Révise cette seule observation. Retire tout rappel des données de prise de vue. Le contexte général ne prouve aucune action individuelle. Les facts sont des indications locales à vérifier sur cette observation.
         Conserve les incertitudes. N’invente aucun nom, lien familial, alias ou attribution.
-        Utilise uniquement les pointeurs XML vides ptr de type person ou face avec target commençant par #,
-        parmi les identifiants de cette image. Une occurrence IC_I…IC_F est locale. Aucun alias dans les mots-clés.
+        Utilise uniquement les alias de cette photo entre crochets. Une occurrence IC_I…IC_F est locale.
         En cas de doute, décris sans identifier. Ne localise pas une personne sans occurrence.
         Projection autorisée : {{references.Json}}
         Données : {{JsonSerializer.Serialize(new { local, context })}}
@@ -274,7 +275,7 @@ public sealed class OllamaClient(HttpClient http, string model, int contextWindo
                 if (!text.Validate(out _) || text.Keywords.Any(k => k.Contains('<') || k.Contains('#')))
                     throw new InvalidDataException("Texte ou mots-clés invalides.");
                 references.ValidateGeneratedKeywords(text.Keywords);
-                return new(references.Persist(text.Title), references.Persist(text.Description), text.Keywords);
+                return new(references.PersistResponse(text.Title), references.PersistResponse(text.Description), text.Keywords);
             }
             catch (Exception ex) when (attempt < 3 && ex is InvalidDataException or System.Xml.XmlException or JsonException)
             {

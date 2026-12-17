@@ -41,7 +41,7 @@ internal static class EnrichmentTests
                 content = JsonSerializer.Serialize(new
                 {
                     title = "Randonnée sur la Tournette",
-                    description = $"Portrait de <ptr type=\"face\" target=\"#{id}\"/> pendant une randonnée sur la Tournette.",
+                    description = $"Portrait de [{id}] pendant une randonnée sur la Tournette.",
                     keywords = new[] { "LAC", "randonnée", "montagnes" }
                 });
             }
