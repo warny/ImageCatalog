@@ -97,3 +97,69 @@ Sur 500 photos, les phases ci-dessous indiquent les appels individuels, collecti
 Le changement d'une ville laisse 499 observations réutilisables. Les 28 lots sont refaits et la provenance collective est republiée sur les 500 fichiers, même lorsque le texte simulé reste identique. Un changement de politique seul repasse par les publications sans requête IA. Le rejeu documentaire reste sensiblement plus coûteux que sur les images simples. Le volume des métadonnées et les lectures répétées demeurent des points à surveiller. Le maximum RSS cumulé observé parmi les processus enfants est de 238.2 Mio. Une seule passe riche ne donne aucune dispersion fiable.
 
 Pour les essais Windows, NAS et Ollama, suivre le [protocole complémentaire](fusion-metadonnees-xmp.md#contrôles-locaux-et-protocole-complémentaire). Inclure les deux niveaux de diagnostic, la correction avant et pendant traitement, la transition Preserve puis Enrich et les métriques SMB à cache froid et chaud. Ne pas interpréter le transport simulé comme une validation de qualité rédactionnelle.
+
+## Audit complémentaire U1 à U8 depuis 6fe542e
+
+| Point | Constat et décision | Contrôle |
+|---|---|---|
+| U1 confirmé | La seule présence d’Analysis bloquait des lacunes. Vérification du rendu antérieur avant fusion et actualisation des champs fixes dans la publication unique. | Récupération tardive en Preserve, fraîcheur, rejeu identique, anciennes publications v2. |
+| U2 confirmé | Generated pouvait confondre suggestion et propriété. Introduced distingue les ajouts, sans suppression destructive en fusion. | Origines communes, ajout externe et retrait manuel d’une proposition. |
+| U3 confirmé | Plusieurs chemins ne normalisaient pas pareil. TermKey unifie les comparaisons sans assimiler les graphies non accentuées. | NFC/NFD, casse, espaces, RDF qualifié, changements de politique. |
+| U4 confirmé | Un accord sur l’altitude ne suffit pas à valider un axe. Contrôle séparé des composantes puis conservation du groupe en conflit. | ExifTool, latitude et longitude isolées, altitude négative, sélection, limites et deuxième passage. |
+| U5 confirmé | Le chemin seul ne garantissait pas la version de l’en-tête. Extraction partagée par timbre, vérifiée après lecture. | Huit captures concurrentes, changement pendant et après lecture et désactivation de l’extraction. |
+| U6 confirmé pour les valeurs récupérées | La projection locale pouvait faire passer une valeur embarquée pour un apport externe. Marquage par valeur et filtrage avant constitution du contexte. | Corps HTTP des trois phases sur transport simulé, origines désactivées et séparées, catégorie lieu, terme commun. |
+| U7 maintenu | Les états collectifs conservateurs ne prouvent pas la nécessité de refaire chaque observation. | Aucune nouvelle heuristique. L’invalidation fine des lots reste reportée. |
+| U8 confirmé | La conversion en message perdait la pile. Capture locale avant traduction et conservation des échecs parallèles. | Exceptions imbriquées, concurrence, Data illisible, masquage, annulation et test de fenêtre compilé. |
+
+Voir les [exemples de provenance](fusion-metadonnees-xmp.md#compléter-une-analyse-existante), le [contrat des sources](analyse-semantique-referencee.md#provenance-et-contexte-transmis-à-ollama) et le [protocole WPF](reconnaissance-wpf.md#consulter-une-exception). Les données synthétiques et réponses programmées contrôlent le protocole et les fichiers produits. Elles ne mesurent pas la qualité de rédaction.
+
+### Reproduire les contrôles
+
+Depuis la racine après compilation Debug et Release, avec Python 3, ImageMagick et ExifTool dans le PATH, exécuter les commandes suivantes. La variable EXIFTOOL peut aussi désigner l’exécutable.
+
+```sh
+python3 tools/verify-gps-recovery.py
+python3 tools/verify-reference-recovery.py
+dotnet ImageCatalog.Tests/bin/Release/net10.0/ImageCatalog.Tests.dll --benchmark-references 500
+```
+
+Sur un poste avec Ollama et un NAS, utiliser des copies séparées d’une même série sur disque et sur partage. Relever les empreintes des JPEG avant et après. Conserver les rapports JSON et chronométrer les commandes à froid puis à chaud.
+
+```powershell
+ollama pull qwen3.5:4b
+$photos = '\\nas\photos\TestR6b'
+ImageCatalog.Cli --restore-xmp $photos --restore-mode complete --dry-run
+ImageCatalog.Cli --restore-xmp $photos --restore-mode complete
+ImageCatalog.Cli --analyze-references $photos --model qwen3.5:4b --ollama-url http://localhost:11434/
+ImageCatalog.Cli --check-analysis-freshness $photos --documentary
+ImageCatalog.Cli --resolve-people-references $photos
+```
+
+Répéter la commande d’analyse sans modification, puis modifier une seule ville et comparer les appels, lectures, publications et durées. Sur une copie de la série de la Tournette, contrôler manuellement les formulations et les visages cités. Changer ensuite seulement le nom associé à une URI stable et vérifier la résolution hors ligne avec le serveur arrêté. Ne pas envoyer de photos personnelles à un serveur non approuvé.
+
+### Mesures U sur images simples
+
+Même banc Release sous Linux avec HTTP simulé, cinq processus par taille. Médianes en millisecondes. Les colonnes indiquent 6fe542e puis cette correction.
+
+| Photos | Analyse | Rejeu | Résolution |
+|---:|---:|---:|---:|
+| 1 | 640 → 665 | 15 → 16 | 13 → 12 |
+| 10 | 832 → 860 | 46 → 59 | 40 → 44 |
+| 100 | 4 531 → 4 732 | 414 → 414 | 488 → 420 |
+| 500 | 22 119 → 22 302 | 1 471 → 1 438 | 1 015 → 1 015 |
+
+À 500 photos, les intervalles observés sont 21 402–24 526, 1 305–1 774 et 972–1 193 ms. Le décalage d’analyse de +0,83 % reste dans la dispersion. À 10 photos, le rejeu varie de 45 à 198 ms. Ces mesures globales n’isolent pas le coût CPU de chaque comparaison. Les cinq rejeux de 500 conservent 500 extractions de profils, 2 000 lectures de compagnons, zéro appel HTTP, zéro décodage et zéro écriture XMP. Les octets XMP lus passent de 5 964 000 à 6 038 000, soit 37 octets supplémentaires par compagnon et par lecture pour la provenance sur ce corpus. Le checkpoint du rejeu reste à 223 octets. Pas de modification des checkpoints ni des barrières de publication.
+
+Sur des copies de deux anciens lots de test conservant le timbre des JPEG, le retrait volontaire de PixelXDimension suivi d’une récupération restaure la dimension. Une seconde récupération et la résolution hors ligne gardent le même SHA-256 du compagnon. Une copie sans conservation du timbre déclenche bien le refus pour détection périmée.
+
+Le scénario CLI de reprise injecte ensuite un terme externe, une variante Unicode décomposée et la suppression d’un apport généré. Il traverse Preserve → Merge → Complete → Merge → Replace → Merge. Le dernier passage révélait un faux conflit après publication. Le contexte conservait les termes masqués par le remplacement pendant une observation de trop. La liste antérieure reste désormais une dépendance uniquement tant que Replace est maintenu. La protection de concurrence reste active.
+
+Les cinq passages simples ci-dessus précèdent les derniers ajustements de rédaction, de remplacement des noms en clair et de transition Replace → Merge. Les tests de rédaction vérifient les consignes dans les requêtes. Le transport renvoie aussi volontairement un nom littéral dans le titre avant un changement de nom hors ligne. La résolution doit suivre la même URI sans requête supplémentaire.
+
+### Contrôle du code final
+
+Après redémarrage de l’environnement, cinq passages Release supplémentaires sur 500 photos simples donnent 24 117 ms pour l’analyse (21 775–27 032), 1 758 ms au rejeu (1 388–1 834) et 1 060 ms pour la résolution (1 009–1 252). Les médianes dépassent la référence 6fe542e de 9,0 %, 19,5 % et 4,4 %. Les cinq rejeux conservent 2 000 lectures de compagnons, zéro appel HTTP, zéro décodage et zéro publication. Les médianes de capture, vérification et publication au rejeu passent respectivement de 622 à 765, de 405 à 469 et de 263 à 312 ms. Ces phases ne sont pas additives. Le temps des en-têtes passe de 147 à 172 ms. Le ralentissement est mesurable sur ces passages. La dispersion et le changement d’environnement empêchent de l’attribuer à une opération isolée. Surveiller ce coût sur le poste cible avant toute optimisation.
+
+Sur 100 photos riches synthétiques avec EXIF, IPTC, XMP et identités, une passe CLI donne 1 072 ms pour la récupération, 769 ms pour sa répétition sans écriture, 6 304 ms pour l’analyse, 1 348 ms au rejeu et 1 268 ms pour le renommage hors ligne. La série précédente donnait respectivement 975, 907, 8 370, 1 417 et 1 446 ms. Le rejeu ne recalcule et ne republie rien. Après modification d’une ville, une seule image est redécodée, mais sept synthèses et cent publications restent nécessaires dans ce cas. Une passe ne suffit pas pour conclure à un gain.
+
+Debug et Release, 1 297 vérifications moteur et 525 vérifications WPF portables par configuration, compilation des tests natifs et publications CLI linux-x64, CLI win-x64 et WPF win-x64. Contrôles ExifTool 13.25 et scripts Python réussis. L’exécution native, le NAS et le modèle réel restent à vérifier.

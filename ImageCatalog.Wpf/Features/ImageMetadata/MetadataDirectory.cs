@@ -187,6 +187,7 @@ public sealed class MetadataDirectory(
             catch (OperationCanceledException) when (token.IsCancellationRequested) { }
             catch (Exception ex) when (DirectorySession.IsFileError(ex))
             {
+                ImageCatalog.Wpf.Infrastructure.FailureHistory.Shared.Report(ex, "Index des métadonnées XMP");
                 System.Diagnostics.Trace.TraceWarning("Index XMP indisponible : {0}", ex.Message);
             }
             finally

@@ -218,3 +218,30 @@ Ollama indisponible sur l’hôte Linux. Sur une machine équipée, relever le d
 ## Consolidation des dépendances documentaires
 
 Le profil individuel references/2-editorial/2 et la réduction IC-aliases/2-leaf-facts/1-documentary/1 remplacent les profils de la campagne précédente. Les indices documentaires filtrés restent disponibles même si le modèle les omet dans la première observation. Les contrôles rapides ne relisent pas les profils originaux. Consulter les [modes de contrôle et résultats comparatifs](consolidation-r6b.md).
+
+## Provenance et contexte transmis à Ollama
+
+La récupération locale et l’utilisation documentaire sont indépendantes. La propriété facultative `Recovered` du namespace analysis/1.0 relie l’empreinte SHA-256 du nom RDF étendu et de la valeur normalisée à un masque de sources (EXIF 1, IPTC 2, XMP embarqué 4). La fusion logique et la publication utilisent la même règle. Un terme commun peut avoir plusieurs sources. Il suffit que l’une d’elles soit autorisée et que sa catégorie soit ouverte. Une propriété déjà présente dans le compagnon sans marque de récupération est traitée comme externe. Cette convention ne peut ni reconstruire une provenance ancienne absente, ni distinguer une ressaisie identique, ni garantir une protection contre l’altération du registre. Les empreintes ne chiffrent pas les données.
+
+| Paramètre | Portée dans le contexte |
+|---|---|
+| Exif | Autorise la source EXIF et ouvre les champs de prise de vue sélectionnés, dont boîtier, date, optique et focale. |
+| Iptc | Autorise la source IPTC et ouvre Headline. Une ville externe peut rester disponible. |
+| Embedded | Autorise les contributions du XMP embarqué. |
+| Location | Ouvre les lieux structurés sélectionnés, notamment ville, région et pays. Les coordonnées GPS brutes restent exclues. |
+| UseTitle, UseDescription, UseKeywords | Ouvrent séparément ces catégories, y compris les valeurs externes. |
+| FileName, FolderDepth | Ajoutent le nom sans extension et jusqu’à cinq répertoires parents. |
+
+Désactiver Location ne retire pas un toponyme d’une légende, d’un dossier ou des pixels. Le filtrage des noms et identifiants connus reste actif. Les trois phases HTTP simulées vérifient les sources séparément, leur désactivation et les valeurs externes. Un changement du JSON communiqué peut invalider une observation. Le sceau de récupération ne certifie pas cette nouvelle observation.
+
+Le diagnostic collectif reste prudent. Une dépendance modifiée peut rendre la synthèse et les révisions d’autres photos suspectes, même si leurs propres observations restent réutilisables. Aucun diagnostic plus précis n’est déduit d’un contexte partiel.
+
+## Légendes et noms écrits en clair par le modèle
+
+Le sujet de la légende est la scène visible. Un indice peut préciser le lieu ou une activité corroborée. Les consignes d’analyse, de synthèse et de révision excluent la date et l’heure de capture, le matériel, les réglages EXIF et le classement. Par exemple, « Élise marche sur un sentier de la Tournette » est préférable à une énumération de la date, de la focale et du boîtier. Ce sont des instructions au modèle. Aucune suppression aveugle des dates ou des marques dans un texte libre ou une légende manuelle.
+
+Le mode référencé traite les nœuds de texte après décodage XML de chaque réponse individuelle ou révisée et avant écriture du checkpoint. Une mention complète d’un nom public unique dans la photo devient un pointeur de personne vers son URI. Le modèle persistant peut ainsi contenir `<ptr type="person" target="urn:example:elise"/>` alors que dc:description affiche le nom courant. Une occurrence existante garde son pointeur de visage. La synthèse reçoit des alias locaux, y compris pour les noms identifiables dans une observation antérieure remise en contexte.
+
+La comparaison prend la forme NFC sans distinction de casse et privilégie le plus long nom complet. Pas d’inférence à partir d’un prénom isolé si le nom déclaré est plus long, ni de remplacement dans une adresse web ou électronique usuelle. Les noms inconnus et variantes non déclarées ne sont pas détectés. Un mot courant identique à un nom déclaré peut être ambigu en langue naturelle. Deux homonymes sur la même photo exigent un pointeur explicite. Une réponse ambiguë ou un nom reconnu dans les mots-clés générés déclenche la validation avec réessais bornés. Aucun pointeur dans les mots-clés.
+
+Les textes externes et modèles historiques ne sont pas convertis en masse. Pour refaire un texte ancien sur une copie, utiliser `ImageCatalog.Cli --analyze-references Photos --force --dry-run`, puis retirer la simulation après vérification. La résolution hors ligne ne peut pas retrouver une identité ancienne à partir d’un nom littéral déjà renommé. Le mode classique sans projection d’identités ne dispose pas de ces URI.

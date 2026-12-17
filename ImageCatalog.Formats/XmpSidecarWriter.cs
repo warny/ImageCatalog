@@ -253,12 +253,12 @@ public sealed class XmpSidecarWriter(bool appendExtension = false)
         var known = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var item in bag.Elements(Rdf + "li").ToList())
         {
-            if (!known.Add(item.Value) && !preserveDuplicates)
+            if (!known.Add(Metadata.XmpMerge.TermKey(item.Value)) && !preserveDuplicates)
                 item.Remove();
         }
         foreach (var keyword in keywords)
         {
-            if (known.Add(keyword))
+            if (known.Add(Metadata.XmpMerge.TermKey(keyword)))
                 bag.Add(new XElement(Rdf + "li", keyword));
         }
     }

@@ -1,6 +1,8 @@
 """Exercise the built CLI with invalid scoped responses on a loopback Ollama stub."""
 
+import hashlib
 import http.server
+import xml.etree.ElementTree as ET
 import json
 from pathlib import Path
 import subprocess
@@ -68,6 +70,8 @@ def verify(server, folder):
     cli = root / "ImageCatalog.Cli/bin/Debug/net10.0/ImageCatalog.Cli.dll"
     subprocess.run(["dotnet", fixture, "--reference-fixture", folder], check=True)
     path = folder / "fixture.xmp"
+    image = folder / "fixture.jpg"
+    digest = hashlib.sha256(image.read_bytes()).digest()
     initial = path.read_bytes()
     for case in ("person", "face", "image", "mismatch", "foreign", "bare", "uri", "ok", "replay"):
         server.scenario = case
@@ -87,6 +91,31 @@ def verify(server, folder):
             phase = "revision" if case in ("foreign", "bare", "uri") else "summary"
             assert result.returncode == 1 and server.calls == expected + [phase] * 3, result.stderr
             assert path.read_bytes() == initial
+
+
+    # Seed external terms including a decomposed equivalent of the model's "fête".
+    tree = ET.parse(path)
+    bag = tree.find(".//{http://purl.org/dc/elements/1.1/}subject/{*}Bag")
+    bag.clear()
+    for term in ("Vacances", " FE\u0302TE ", "jeu"):
+        ET.SubElement(bag, "{http://www.w3.org/1999/02/22-rdf-syntax-ns#}li").text = term
+    tree.write(path, encoding="utf-8")
+    replaced = False
+    for mode in ("preserve", "merge", "complete", "merge", "replace", "merge"):
+        print("Keyword policy", mode, flush=True)
+        subprocess.run(["dotnet", cli, "--analyze-references", folder, "--ollama-url",
+                        f"http://127.0.0.1:{server.server_port}", "--keywords-mode", mode],
+                       check=True, stdout=subprocess.PIPE, timeout=60)
+        values = [item.text for item in ET.parse(path).findall(
+            ".//{http://purl.org/dc/elements/1.1/}subject/{*}Bag/{*}li")]
+        replaced |= mode == "replace"
+        if replaced:
+            assert values == ["jeu", "jardin", "fête"], values
+        else:
+            assert values[:3] == ["Vacances", " FE\u0302TE ", "jeu"], values
+            assert not values[3:], values  # Manual removal of the earlier AI term survives until Replace.
+    assert hashlib.sha256(image.read_bytes()).digest() == digest
+    print("Keyword transitions and original integrity passed.")
 
 
 if __name__ == "__main__":

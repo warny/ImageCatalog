@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using System.Text.Json;
 using System.Xml;
 using System.Xml.Linq;
@@ -16,6 +17,7 @@ public sealed class PersonReferences
     private static readonly XNamespace Tei = "http://www.tei-c.org/ns/1.0";
     private readonly Dictionary<string, string> targets = new(StringComparer.Ordinal);
     private readonly Dictionary<string, (string Type, string Name)> bindings = new(StringComparer.Ordinal);
+    private readonly List<KeyValuePair<string, string?>> names;
     public string Json { get; }
 
     /// <summary>Builds a deterministic, name-free prompt payload. No partial list is allowed.</summary>
@@ -31,6 +33,9 @@ public sealed class PersonReferences
             Register(person.Uri, id, "person", person.Name);
             aliases.Add(person.Uri, id);
         }
+        names = people.GroupBy(p => p.Name.Trim().Normalize(), StringComparer.OrdinalIgnoreCase)
+            .OrderByDescending(group => group.Key.Length)
+            .Select(group => new KeyValuePair<string, string?>(group.Key, group.Count() == 1 ? group.First().Uri : null)).ToList();
         var entries = faces.OrderBy(f => f.Uri, StringComparer.Ordinal).Select((face, index) =>
         {
             if (!aliases.TryGetValue(face.PersonUri, out var person) || face.Region is not { } r)
@@ -106,6 +111,61 @@ public sealed class PersonReferences
     private string Fragment(string value) => string.Concat(Parse(value, false, true).Nodes()
         .Select(n => n.ToString(SaveOptions.DisableFormatting)));
 
+    /// <summary>Finds whole public names in prose only, preferring the longest local match.</summary>
+    private IEnumerable<(int Start, int Length, string Uri)> Mentions(string text)
+    {
+        if (names.Count == 0) yield break;
+        int consumed = 0;
+        // Never reinterpret parts of web addresses or email addresses as person references.
+        foreach (Match token in Regex.Matches(text, @"\S+", RegexOptions.None, TimeSpan.FromSeconds(1)))
+        {
+            if (token.Value.Contains("://") || token.Value.Contains('@') || token.Value.StartsWith("www.", StringComparison.OrdinalIgnoreCase))
+                continue;
+            for (int i = token.Index; i < token.Index + token.Length; i++)
+            {
+                if (i < consumed || i > 0 && Word(text[i - 1])) continue;
+                foreach (var name in names)
+                {
+                    int end = i + name.Key.Length;
+                    if (end > text.Length || end < text.Length && Word(text[end]) ||
+                        !text.AsSpan(i).StartsWith(name.Key, StringComparison.OrdinalIgnoreCase)) continue;
+                    if (name.Value == null) throw new InvalidDataException("Nom ambigu. Utiliser un pointeur de personne.");
+                    yield return (i, name.Key.Length, name.Value);
+                    consumed = end;
+                    break;
+                }
+            }
+        }
+
+        /// <summary>Protects accented words, identifiers and compound names.</summary>
+        static bool Word(char c) => char.IsLetterOrDigit(c) || c is '_' or '-' || char.IsSurrogate(c) ||
+            char.GetUnicodeCategory(c) == System.Globalization.UnicodeCategory.NonSpacingMark;
+    }
+
+    /// <summary>Converts literal names to person pointers without inferring which face was intended.</summary>
+    private void AppendNames(XElement result, string value, bool alias, ref int count)
+    {
+        string text = value.Normalize();
+        int start = 0;
+        foreach (var (index, length, uri) in Mentions(text))
+        {
+            if (++count > 128) throw new InvalidDataException("Trop de références dans le texte.");
+            if (index > start) result.Add(text[start..index]);
+            result.Add(new XElement(alias ? XName.Get("ptr") : Tei + "ptr", new XAttribute("type", "person"),
+                new XAttribute("target", alias ? targets.Single(p => p.Value == uri).Key : uri)));
+            start = index + length;
+        }
+        result.Add(start == 0 ? value : text[start..]);
+    }
+
+    /// <summary>Rejects explicit names in generated keywords, where the format forbids pointers.</summary>
+    public void ValidateGeneratedKeywords(string[] keywords)
+    {
+        ValidateLocalKeywords(keywords);
+        if (keywords.Any(word => Mentions(word.Normalize()).Any()))
+            throw new InvalidDataException("Nom de personne interdit dans les mots-clés.");
+    }
+
     /// <summary>Converts model output into a self-contained TEI fragment with persistent targets.</summary>
     public string Persist(string fragment) => Parse(fragment, true).ToString(SaveOptions.DisableFormatting);
 
@@ -133,7 +193,8 @@ public sealed class PersonReferences
             {
                 ValidatePlain(reader.Value);
                 CheckIdentifiers(reader.Value, bindings.Keys);
-                result.Add(reader.Value);
+                if (local || alias) AppendNames(result, reader.Value, alias, ref count);
+                else result.Add(reader.Value);
                 continue;
             }
             if (reader.Depth != 1 || reader.NodeType != XmlNodeType.Element || reader.Name != "ptr" ||

@@ -13,7 +13,8 @@ public static class ReferenceRunner
         RunSettings settings, bool force, bool simulate, CancellationToken token,
         Action<string>? opened = null, IProgress<AnalysisProgress>? progress = null, Action<string>? diagnostic = null,
         Func<string, CancellationToken, Task>? published = null, ReferenceReport? report = null,
-        Func<string, SidecarWriteResult, CancellationToken, Task>? reconcile = null, EnrichmentOptions? enrichment = null)
+        Func<string, SidecarWriteResult, CancellationToken, Task>? reconcile = null, EnrichmentOptions? enrichment = null,
+        Action<AggregateException>? parallelFailures = null)
     {
         var files = selection.Select(Path.GetFullPath).Order(StringComparer.Ordinal).ToArray();
         if (files.Length == 0) throw new InvalidDataException("Aucune photographie sélectionnée.");
@@ -42,7 +43,8 @@ public static class ReferenceRunner
         enrichment ??= new();
         var campaign = new ReferenceCampaign(new XmpFaceCache(naming == "append") { Options = enrichment }, model, configuration,
             session.State.ForceReferenceInference, report, reconcile) { Collective = enrichment.Collective };
-        var pipeline = new CatalogPipeline(factory, model, diagnostic, sidecarPublished: published, references: campaign);
+        var pipeline = new CatalogPipeline(factory, model, diagnostic, sidecarPublished: published, references: campaign,
+            parallelFailures: parallelFailures);
         var previous = XmpSidecarWriter.Metrics.Value;
         XmpSidecarWriter.Metrics.Value = report;
         try

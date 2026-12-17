@@ -1,5 +1,6 @@
 <UserControl x:Class="ImageCatalog.Wpf.Features.StatusBar.StatusBarView"
  xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+ xmlns:infra="clr-namespace:ImageCatalog.Wpf.Infrastructure"
  xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
     <Border Style="{StaticResource Panel}" Padding="10,6">
         <StackPanel>
@@ -46,10 +47,22 @@
                     </Style>
                 </TextBox.Style>
             </TextBox>
+            <Button Tag="{Binding Failure}" Click="OpenDetails" ToolTip="Afficher les détails de cette erreur (Entrée)"
+                    HorizontalAlignment="Left" Cursor="Hand" Foreground="{StaticResource ErrorBrush}">
+                <Button.Style>
+                    <Style TargetType="Button">
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding Failure}" Value="{x:Null}"><Setter Property="Visibility" Value="Collapsed"/></DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </Button.Style>
+                <TextBlock Text="{Binding Error}" TextTrimming="CharacterEllipsis" MaxWidth="560"/>
+            </Button>
             <TextBlock Text="{Binding Error}" Foreground="{StaticResource ErrorBrush}" MaxHeight="64" TextWrapping="Wrap" ToolTip="{Binding Error}">
                 <TextBlock.Style>
                     <Style TargetType="TextBlock">
                         <Style.Triggers>
+                            <DataTrigger Binding="{Binding HasFailure}" Value="True"><Setter Property="Visibility" Value="Collapsed"/></DataTrigger>
                             <DataTrigger Binding="{Binding Error}" Value="{x:Null}"><Setter Property="Visibility" Value="Collapsed"/></DataTrigger>
                         </Style.Triggers>
                     </Style>
@@ -64,6 +77,20 @@
                     </Style>
                 </TextBlock.Style>
             </TextBlock>
+            <Button x:Name="FailureButton" HorizontalAlignment="Left" Cursor="Hand" Click="OpenDetails"
+                    DataContext="{Binding Latest, Source={x:Static infra:FailureHistory.Shared}}"
+                    ToolTip="Afficher les détails de cette erreur et les erreurs récentes (Entrée)"
+                    AutomationProperties.Name="Afficher les détails de l’erreur">
+                <Button.Style>
+                    <Style TargetType="Button">
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding}" Value="{x:Null}"><Setter Property="Visibility" Value="Collapsed"/></DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </Button.Style>
+                <TextBlock Foreground="{StaticResource ErrorBrush}" TextTrimming="CharacterEllipsis" MaxWidth="560"
+                           Text="{Binding Summary, StringFormat='⚠ Dernière erreur · {0}'}"/>
+            </Button>
         </StackPanel>
     </Border>
 </UserControl>

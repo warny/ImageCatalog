@@ -35,6 +35,8 @@ public sealed class StatusBarViewModel : ViewModel, IDisposable
     public int Percent => analysis.Progress?.Percent ?? 0;
     public bool IsIndeterminate => analysis.IsRunning && (analysis.Progress?.IsIndeterminate ?? true);
     public string? StatePath => analysis.StatePath;
+    public bool HasFailure => analysis.Failure != null;
+    public FailureDetails? Failure => analysis.Failure;
     public string? Error => analysis.Error ?? settings.Error;
     public string? NavigationError => directory?.SelectionIssue?.Summary is { } selection
         ? directory.ExpansionIssue?.Summary is { } expansion ? selection + "\n" + expansion : selection

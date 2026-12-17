@@ -12,7 +12,8 @@ public sealed class CatalogPipeline(IImageFileFactory factory, IPhotoIntelligenc
     FaceDetectionService? faceDetection = null, Action<IReadOnlyList<PhotoFaceDetection>>? facesDetected = null,
     Func<PhotoFaceDetection, CancellationToken, Task>? saveFace = null,
     Func<string, ConfirmedPhotographContext?>? confirmedContext = null,
-    Func<string, CancellationToken, Task>? sidecarPublished = null, ReferenceCampaign? references = null)
+    Func<string, CancellationToken, Task>? sidecarPublished = null, ReferenceCampaign? references = null,
+    Action<AggregateException>? parallelFailures = null)
 {
     /// <summary>
     /// Runs the complete image analysis pipeline.
@@ -237,7 +238,15 @@ public sealed class CatalogPipeline(IImageFileFactory factory, IPhotoIntelligenc
                 linked.Cancel(); throw;
             }
         }, ct)).ToArray();
-        await Task.WhenAll(consumers.Append(producer));
+        var workers = Task.WhenAll(consumers.Append(producer));
+        try { await workers; }
+        catch
+        {
+            // Await propagates only one failure. Preserve its type and stack for existing callers.
+            if (workers.Exception is { InnerExceptions.Count: > 1 } failures)
+                parallelFailures?.Invoke(failures);
+            throw;
+        }
         // Barrier: every image has been read and analyzed before context/revision/writes.
         var timing = System.Diagnostics.Stopwatch.StartNew();
         if (references != null && references.Report.Analyzed != 0) await references.BarrierAsync(ct);

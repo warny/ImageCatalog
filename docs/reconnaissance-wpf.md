@@ -301,3 +301,21 @@ La fenêtre de diagnostic distingue une sélection différente, une série incom
 Le ruban Métadonnées permet de reconstituer des compagnons indépendamment de la reconnaissance. Dans les paramètres, régler séparément les sources du contexte et les droits de modification du titre, de la description, des mots-clés et des champs techniques. Le choix de conserver un texte ne désactive pas sa lecture. Pour ne pas transmettre une source, désactiver son inclusion. Les réglages sont conservés pour les traitements suivants. Voir le [guide des métadonnées](fusion-metadonnees-xmp.md).
 
 Dans l'état des analyses référencées, le bouton **Vérifier aussi les métadonnées originales** lance la lecture documentaire en arrière-plan avec les réglages capturés. Utiliser les filtres Contexte modifié, Non vérifiée, À publier et Inférence. L'option d'adoption des corrections est persistante. La désactiver après le lot si elle n'est souhaitée que ponctuellement. Le diagnostic d'un conflit ne vaut pas autorisation d'écriture.
+
+## Consulter une exception
+
+Cliquer sur le résumé d’erreur de l’analyse ou sur **⚠ Dernière erreur** dans la barre de statut. Au clavier, utiliser Tab puis Entrée. La fenêtre non modale est redimensionnable. Sélectionner une entrée, faire défiler ou sélectionner le texte, utiliser **Copier tous les détails**, puis **Fermer** ou Échap. Les informations et annulations demandées restent distinctes. Un nouveau message de progression n’efface pas le dernier diagnostic. L’entrée sélectionnée reste stable quand une autre erreur survient. Rouvrir la fenêtre pour actualiser la liste.
+
+Les gestionnaires réduisaient parfois une exception à son message ou à sa traduction, ce qui perdait sa pile. FailureHistory conserve les 16 derniers instantanés en mémoire pour le processus, sans retenir le graphe d’exceptions. La capture inclut date locale avec décalage, opération, chemin et phase disponibles, type, message, HResult, source, méthode, piles, Data lisible, branches internes et représentation technique. L’analyse conserve aussi les échecs multiples des travailleurs avant propagation. Le résumé associé à une analyse reste lié à son propre diagnostic. Pour les autres traitements, utiliser le bouton de la dernière erreur et vérifier l’opération dans la liste.
+
+La navigation, les chargements, miniatures, métadonnées, paramètres, opérations XMP, analyses, accès Ollama, détection et traitements du catalogue (indexation, représentations, regroupement, synchronisation) alimentent ce mécanisme aux points où une exception est disponible. Un résultat déjà réduit à une chaîne, une exception remplacée dans une bibliothèque ou un repli volontairement silencieux ne permet pas de retrouver une pile. Les informations restent locales. Le masquage de secrets usuels est limité. Vérifier les chemins, données personnelles et messages de bibliothèques avant de partager une copie, notamment avec un presse-papiers synchronisé.
+
+### Contrôle sur un bureau Windows interactif
+
+```powershell
+dotnet run -c Debug --project ImageCatalog.Wpf.WindowsTests
+dotnet run -c Release --project ImageCatalog.Wpf.WindowsTests
+dotnet run -c Release --project ImageCatalog.Wpf.WindowsTests -- --background
+```
+
+Laisser le premier plan aux tests natifs. Le dernier mode utilise les événements WPF sans injection système. Vérifier également une connexion Ollama refusée, ouvrir le détail, relancer une opération et contrôler la stabilité de la sélection, la copie intégrale dans le Bloc-notes et la fermeture par Échap. Annuler ensuite une analyse et vérifier que cette annulation ne remplace pas l’erreur.

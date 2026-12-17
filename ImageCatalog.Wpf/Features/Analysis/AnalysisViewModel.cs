@@ -57,6 +57,7 @@ public sealed class AnalysisViewModel : ViewModel, IDisposable
     public string? StatePath { get; private set; }
     public string? RunDirectory { get; private set; }
     public string? Message { get; private set; }
+    public FailureDetails? Failure { get; private set; }
     public string? Error { get; private set; }
 
     /// <summary>Cancels a run and waits for cooperative shutdown.</summary>
@@ -102,6 +103,7 @@ public sealed class AnalysisViewModel : ViewModel, IDisposable
         cancelling = false;
         Progress = null;
         Error = null;
+        Failure = null;
         StatePath = null;
         RunDirectory = request.Directory;
         Message = request.FacesOnly ? "Préparation de la détection des visages…" : request.Force ? "Préparation de la réanalyse…" : "Préparation de l’analyse…";
@@ -160,7 +162,10 @@ public sealed class AnalysisViewModel : ViewModel, IDisposable
         {
             Trace.TraceError(ex.ToString());
             if (ex is CatalogConnectionException unavailable) CatalogUnavailable?.Invoke(unavailable);
-            Error = Describe(ex);
+            Failure = FailureHistory.Shared.Report(ex, request.FacesOnly ? "Détection des visages" :
+                request.Restoration != null ? "Reconstitution XMP" : request.ResolveOnly ? "Résolution des références" :
+                "Analyse photographique", Progress?.File ?? request.Directory, Progress?.Phase.ToString());
+            Error = Describe(ex, Failure.Summary);
             Message = request.FacesOnly ? "Échec de la détection." : StatePath is not null
                 ? "Échec de l’analyse. État de reprise conservé." : "Échec de l’analyse";
         }
@@ -204,14 +209,14 @@ public sealed class AnalysisViewModel : ViewModel, IDisposable
     }
 
     /// <summary>Translates exception categories while preserving actionable error details.</summary>
-    private static string Describe(Exception error) => error switch
+    private static string Describe(Exception error, string summary) => error switch
     {
-        HttpRequestException => $"Communication avec Ollama impossible. {error.Message}",
+        HttpRequestException => $"Communication avec Ollama impossible. {summary}",
         OperationCanceledException => "La requête Ollama a dépassé le délai configuré.",
-        JsonException => $"JSON invalide dans l’état de reprise ou la réponse Ollama. {error.Message}",
-        InvalidDataException => $"Données invalides. {error.Message}",
-        UnauthorizedAccessException or IOException => $"Erreur d’accès aux fichiers. {error.Message}",
-        _ => error.Message
+        JsonException => $"JSON invalide dans l’état de reprise ou la réponse Ollama. {summary}",
+        InvalidDataException => $"Données invalides. {summary}",
+        UnauthorizedAccessException or IOException => $"Erreur d’accès aux fichiers. {summary}",
+        _ => summary
     };
 
     /// <summary>Requests cancellation once while the pipeline is active.</summary>
@@ -249,6 +254,7 @@ public sealed class AnalysisViewModel : ViewModel, IDisposable
         Notify(nameof(RunDirectory));
         Notify(nameof(Message));
         Notify(nameof(Error));
+        Notify(nameof(Failure));
         RefreshCommands();
     }
 }

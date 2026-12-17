@@ -8,6 +8,9 @@ public enum MergeAction { Preserve, SetIfMissing, Replace, Merge, Remove }
 /// <summary>Mutates only named properties within the primary descriptions selected by the atomic writer.</summary>
 internal sealed class XmpMerge(IReadOnlyList<XElement> resources, XElement target, List<string> log)
 {
+    /// <summary>Defines the shared editorial term identity while preserving the original spelling in RDF.</summary>
+    internal static string TermKey(string term) => term.Trim().Normalize().ToUpperInvariant();
+
     internal bool Changed { get; private set; }
     internal static readonly XNamespace Rdf = "http://www.w3.org/1999/02/22-rdf-syntax-ns#",
         Dc = "http://purl.org/dc/elements/1.1/", Exif = "http://ns.adobe.com/exif/1.0/",
@@ -95,11 +98,11 @@ internal sealed class XmpMerge(IReadOnlyList<XElement> resources, XElement targe
             if (old is not XElement e || e.Elements().ToArray() is not [var bag] || bag.Name != Rdf + "Bag" ||
                 bag.Elements().Any(i => i.HasElements || i.Name != Rdf + "li" || i.Attribute(Rdf + "resource") != null) || source.Element(Rdf + "Bag") == null)
                 throw new InvalidDataException($"Collection non fusionnable : {name}");
-            var seen = Values(e).Select(v => v.Trim().Normalize()).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var seen = Values(e).Select(TermKey).ToHashSet(StringComparer.Ordinal);
             var items = source.Element(Rdf + "Bag")!.Elements().ToArray();
             if (items.Any(i => i.Name != Rdf + "li" || i.HasElements || i.Attribute(Rdf + "resource") != null))
                 throw new InvalidDataException($"Source non fusionnable : {name}");
-            var added = items.Where(i => seen.Add(i.Value.Trim().Normalize())).ToArray();
+            var added = items.Where(i => seen.Add(TermKey(i.Value))).ToArray();
             if (added.Length == 0) return;
             foreach (var value in added) bag.Add(new XElement(value));
         }

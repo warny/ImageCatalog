@@ -52,6 +52,7 @@ internal static partial class Program
                     application.Shutdown(0);
                     return;
                 }
+                await CheckFailureViewAsync(background);
                 await CheckControlsAsync(background);
                 await CheckMetadataControlsAsync(background, metadataDiagnostics, useDefaultPopup);
                 await CheckPeopleWorkspaceAsync(background);
@@ -70,6 +71,31 @@ internal static partial class Program
             }
         });
         return application.Run();
+    }
+
+    /// <summary>Checks native activation, immutable error selection and read-only details after progress.</summary>
+    private static async Task CheckFailureViewAsync(bool background)
+    {
+        var bar = new ImageCatalog.Wpf.Features.StatusBar.StatusBarView();
+        var host = new Window { Width = 820, Height = 300, Content = bar, ShowActivated = !background };
+        try
+        {
+            host.Show();
+            var history = ImageCatalog.Wpf.Infrastructure.FailureHistory.Shared;
+            var expected = await Task.Run(() => history.Report(new IOException("Erreur de test"), "Lecture", "photo.jpg"));
+            var button = (Button)bar.FindName("FailureButton");
+            await WaitAsync(() => button.IsVisible && button.ActualWidth > 0 && ReferenceEquals(button.DataContext, expected));
+            if (background) button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            else NativeInput.Click(host, button);
+            await WaitAsync(() => host.OwnedWindows.Count == 1);
+            var dialog = host.OwnedWindows[0];
+            var detail = Controls<TextBox>(dialog).Single(box => box.IsReadOnly && box.Text == expected.Details);
+            history.Report(new InvalidDataException("Autre erreur"), "Écriture");
+            if (detail.Text != expected.Details || !detail.Text.Contains("photo.jpg"))
+                throw new InvalidOperationException("Diagnostic remplacé pendant la consultation.");
+            dialog.Close();
+        }
+        finally { host.Close(); }
     }
 
     /// <summary>Checks path bindings, focus, routed keys, popup state, and the realized tree selection.</summary>

@@ -25,8 +25,9 @@ public sealed record Restoration(string Image, string Outcome, List<string> Deta
 
 public sealed partial class XmpFaceCache
 {
+    internal Func<string, OriginalMetadata> ReadHeader { get; init; } = OriginalMetadata.Read;
     internal EnrichmentOptions? Options { get; init; }
-    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, OriginalMetadata> originals = new(StringComparer.Ordinal);
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<(string, SourceStamp), Lazy<OriginalMetadata>> originals = new();
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, Observation> snapshots = new(StringComparer.Ordinal);
 
     /// <summary>Keeps the original editorial baseline separate from generated output.</summary>
@@ -34,7 +35,8 @@ public sealed partial class XmpFaceCache
         string ContextKey, EnrichmentOptions Policy, bool OwnTitle, bool OwnDescription, Dictionary<string, string> Redactions, string? FixedTitle, string? FixedDescription,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string[]? OriginalTerms = null,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string[]? Suppressed = null,
-        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string[]? ExternalTerms = null);
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string[]? ExternalTerms = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string[]? Introduced = null);
 
     /// <summary>Restores only allowed properties from the original in a single guarded update.</summary>
     public async Task<Restoration> RestoreAsync(string image, RestoreMode mode, bool simulate,
@@ -46,13 +48,39 @@ public sealed partial class XmpFaceCache
         var path = ResolveForWrite(image);
         if (properties is { Count: 0 }) throw new InvalidDataException("Liste de propriétés vide.");
         var stamp = SourceStamp.Read(image);
-        var metadata = OriginalMetadata.Read(image);
+        var metadata = ReadHeader(image);
         List<string> log = [];
         bool created = false;
         var result = await XmpSidecarWriter.UpdateAsync(path, (all, target, exists) =>
         {
             created = !exists;
-            metadata.Merge(all, target, mode, log, GetProperty(all, Analysis) != null, properties);
+            var nodes = all.ToArray();
+            var entry = GetProperty(all, Analysis);
+            var prior = entry == null ? null : ReadAnalysis(entry, Editorial(nodes, "title"), Editorial(nodes, "description"));
+            bool human = GetProperty(all, Details) != null;
+            if (!metadata.Merge(all, target, mode, log, false, properties) || prior == null) return;
+            if (!human && GetProperty(all, Details) != null)
+                log.Add("Identités récupérées, validité de la projection à contrôler.");
+            if (prior.Source is not { } baseline) return;
+            var title = Editorial(nodes, "title");
+            var description = Editorial(nodes, "description");
+            var terms = Values(Find(nodes, Dc + "subject"));
+            var updated = baseline with
+            {
+                Title = baseline.OwnTitle ? baseline.Title : title,
+                Description = baseline.OwnDescription ? baseline.Description : description,
+                FixedTitle = baseline.OwnTitle ? baseline.FixedTitle : title,
+                FixedDescription = baseline.OwnDescription ? baseline.FixedDescription : description,
+                OriginalTerms = metadata.Fields.TryGetValue(Dc + "subject", out var originalBag)
+                    ? Values(originalBag.Value) : baseline.OriginalTerms,
+                Suppressed = baseline.Suppressed?.Where(term => !Has(terms, term)).ToArray()
+            };
+            // Only refresh the integrity seal. Never certify a new inference context or visual identity.
+            var record = prior with { Source = updated };
+            record = record with { Published = PublicationKey(record, title, description) };
+            if (record.Published != prior.Published) entry!.Value = JsonSerializer.Serialize(record);
+            if (Consolidate(image, nodes, metadata, baseline.Policy, record, title, description, [], terms).Source.ContextKey != baseline.ContextKey)
+                log.Add("Contexte documentaire modifié, analyse à vérifier.");
         }, () =>
         {
             if (stamp != SourceStamp.Read(image) || ResolveForWrite(image) != path)
@@ -62,22 +90,29 @@ public sealed partial class XmpFaceCache
             mode == RestoreMode.RepairTechnical ? "Réparé" : "Complété", log, result);
     }
 
-    /// <summary>Recovers original keywords independently of contextual disclosure settings.</summary>
-    private string[] OriginalsKeywords(string path) => Original(path).Fields.TryGetValue(Dc + "subject", out var item)
-        ? Values(item.Value) : [];
-
-    /// <summary>Reads the original once per campaign, then reuses immutable candidates across verification barriers.</summary>
-    private OriginalMetadata Original(string image)
+    /// <summary>Shares a single extraction per stamped original without locking unrelated photos.</summary>
+    private OriginalMetadata Original(string image, SourceStamp stamp)
     {
-        if (originals.TryGetValue(image, out var cached)) return cached;
         if (Options is { Technical: RestoreMode.Preserve, Embedded: false, Exif: false, Iptc: false }) return new();
-        if (XmpSidecarWriter.Metrics.Value is { } report) Interlocked.Increment(ref report.HeaderReads);
-        return originals[image] = OriginalMetadata.Read(image);
+        var key = (image, stamp);
+        var lazy = originals.GetOrAdd(key, _ => new Lazy<OriginalMetadata>(() =>
+        {
+            if (XmpSidecarWriter.Metrics.Value is { } report) Interlocked.Increment(ref report.HeaderReads);
+            var metadata = ReadHeader(image);
+            if (SourceStamp.Read(image) != stamp) throw new IOException("Original modifié pendant la lecture des métadonnées.");
+            return metadata;
+        }));
+        try { return lazy.Value; }
+        catch
+        {
+            originals.TryRemove(new KeyValuePair<(string, SourceStamp), Lazy<OriginalMetadata>>(key, lazy));
+            throw;
+        }
     }
 
     /// <summary>Compares keyword membership with the same normalization as RDF merge.</summary>
     private static bool Has(IEnumerable<string> terms, string value) =>
-        terms.Any(term => string.Equals(term.Trim().Normalize(), value.Trim().Normalize(), StringComparison.OrdinalIgnoreCase));
+        terms.Any(term => TermKey(term) == TermKey(value));
 
     /// <summary>Builds untrusted context from explicitly enabled sources, without paths or person identifiers.</summary>
     private static (EditorialSource Source, string Json) Consolidate(string image, XElement[] nodes, OriginalMetadata original,
@@ -85,17 +120,26 @@ public sealed partial class XmpFaceCache
     {
         var baseline = old?.Source;
         var existing = Values(Find(nodes, Dc + "subject"));
-        var incoming = original.Fields.TryGetValue(Dc + "subject", out var bag) ? Values(bag.Value) : [];
+        var incoming = original.Fields.TryGetValue(Dc + "subject", out var bag) ? Values(bag.Value) : baseline?.OriginalTerms ?? [];
+        var recovered = OriginalMetadata.Recovered(nodes);
         var previous = baseline?.Generated ?? old?.Text.Keywords ?? [];
         var external = baseline?.ExternalTerms ?? externalTerms;
-        var manual = existing.Where(term => !Has(previous, term) || Has(baseline?.Keywords ?? [], term))
-            .Where(term => !Has(incoming, term) || Has(external, term) || Has(baseline?.Keywords ?? [], term)).ToArray();
-        if (baseline?.Policy.Keywords == EditorialMode.Replace)
-            manual = baseline.Keywords.Concat(manual).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
-        var suppressed = (baseline?.Suppressed ?? []).Concat(previous).Where(term => !Has(existing, term))
-            .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
-        var originalTitle = baseline != null ? baseline.Title : old == null ? title : null;
-        var originalDescription = baseline != null ? baseline.Description : old == null ? description : null;
+        // A proposal alone cannot establish exclusive authorship in a legacy record.
+        var introduced = baseline?.Introduced ?? previous.Where(term =>
+            !Has(external, term) && !Has(incoming, term) && !Has(baseline?.Keywords ?? [], term)).ToArray();
+        var externalKeys = external.Concat(baseline?.Keywords ?? []).Select(TermKey).ToHashSet();
+        var introducedKeys = introduced.Select(TermKey).ToHashSet();
+        var originalKeys = incoming.Select(TermKey).ToHashSet();
+        var existingKeys = existing.Select(TermKey).ToHashSet();
+        var manual = existing.Where(term => externalKeys.Contains(TermKey(term)) ||
+            !introducedKeys.Contains(TermKey(term)) && !originalKeys.Contains(TermKey(term))).DistinctBy(TermKey).ToArray();
+        // Replacement hides the earlier bag only while that same policy remains in effect.
+        if (baseline?.Policy.Keywords == EditorialMode.Replace && policy.Keywords == EditorialMode.Replace)
+            manual = baseline.Keywords.Concat(manual).DistinctBy(TermKey).ToArray();
+        var suppressed = (baseline?.Suppressed ?? []).Concat(introduced).Where(term => !existingKeys.Contains(TermKey(term)))
+            .DistinctBy(TermKey).ToArray();
+        var originalTitle = baseline != null ? baseline.Title ?? (baseline.OwnTitle ? null : title) : old == null ? title : null;
+        var originalDescription = baseline != null ? baseline.Description ?? (baseline.OwnDescription ? null : description) : old == null ? description : null;
         var hidden = people.Select(p => p.Name).Concat(people.Select(p => p.Uri))
             .Concat(original.Fields.Values.SelectMany(field => field.Value.DescendantsAndSelf())
                 .Where(e => e.Name.LocalName is "PersonInImage" or "PersonName" or "PersonId").SelectMany(Values))
@@ -121,13 +165,10 @@ public sealed partial class XmpFaceCache
         void Include(XName name, bool enabled, string[] sidecar)
         {
             if (!enabled) return;
-            var raw = sidecar;
-            if (original.Fields.TryGetValue(name, out var candidate))
-            {
-                bool allowed = candidate.Origin switch { "XMP" => policy.Embedded, "IPTC" => policy.Iptc, _ => policy.Exif };
-                if (allowed && (sidecar.Length == 0 || name == Dc + "subject"))
-                    raw = sidecar.Concat(Values(candidate.Value)).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
-            }
+            var raw = sidecar.Where(value => original.Allowed(name, value, recovered, policy, false)).ToArray();
+            if (original.Fields.TryGetValue(name, out var candidate) && (sidecar.Length == 0 || name == Dc + "subject"))
+                raw = raw.Concat(Values(candidate.Value).Where(value => original.Allowed(name, value, recovered, policy, true))).ToArray();
+            if (name == Dc + "subject") raw = raw.Select(v => v.Trim().Normalize()).DistinctBy(TermKey).ToArray();
             if (raw.Length > 0) fields[name.LocalName] = raw.Take(48).Select(Clean).ToArray();
         }
         Include(Dc + "title", policy.UseTitle, originalTitle == null ? [] : [originalTitle]);
@@ -152,7 +193,7 @@ public sealed partial class XmpFaceCache
         bool ownDescription = policy.Description is EditorialMode.Enrich or EditorialMode.Replace ||
             policy.Description == EditorialMode.Complete && (string.IsNullOrWhiteSpace(description) || baseline is { OwnDescription: true, Policy.Description: EditorialMode.Complete });
         return (new(originalTitle, originalDescription, manual, generated, Fingerprint(json), policy,
-            ownTitle, ownDescription, redactions, ownTitle ? null : title, ownDescription ? null : description, incoming, suppressed, external), json);
+            ownTitle, ownDescription, redactions, ownTitle ? null : title, ownDescription ? null : description, incoming, suppressed, external, introduced.Where(t => existingKeys.Contains(TermKey(t))).ToArray()), json);
     }
 
     /// <summary>Applies only authorized default-language values while leaving translations untouched.</summary>

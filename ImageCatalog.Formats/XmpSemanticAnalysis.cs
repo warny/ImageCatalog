@@ -123,11 +123,11 @@ public sealed partial class XmpFaceCache : IReferenceStore
     }
 
     /// <summary>Refuses unknown payloads and edits before any editorial mutation.</summary>
-    private static AnalysisRecord ReadAnalysis(XElement entry, string? title, string? description)
+    private static AnalysisRecord ReadAnalysis(XElement entry, string? title, string? description, AnalysisRecord? parsed = null)
     {
         try
         {
-            var record = JsonSerializer.Deserialize<AnalysisRecord>(Literal(entry.Parent!, Analysis)!, Strict);
+            var record = parsed ?? JsonSerializer.Deserialize<AnalysisRecord>(Literal(entry.Parent!, Analysis)!, Strict);
             if (record is not { Version: 1 or 2, Text.Keywords.Length: >= 3 and <= 8 } || !Digest(record.Configuration) ||
                 !Digest(record.Visual) || (record.Source == null && (title == null || description == null)) ||
                 (record.Version == 2) != (record.Series != null) || record.Published != PublicationKey(record, title, description))
@@ -297,14 +297,24 @@ public sealed partial class XmpFaceCache : IReferenceStore
         if (resources.SelectMany(PropertyNames).Any(n => n.LocalName == "Analysis" && n != Analysis &&
             n.NamespaceName.StartsWith("https://warny.github.io/ImageCatalog/ns/analysis/", StringComparison.Ordinal)))
             throw new InvalidDataException("Provenance d’analyse inconnue.");
+        string? physicalTitle = Editorial(resources, "title"), physicalDescription = Editorial(resources, "description");
         var externalTerms = XmpMerge.Values(XmpMerge.Find(resources, Dublin + "subject"));
         List<string> recovery = [];
         // Preview the exact same recovery plan used by the final guarded publication.
+        AnalysisRecord? parsed = null;
         bool pending = false;
         if (Options != null)
         {
             if (resources.Length == 0) resources = [new XElement(Rdf + "Description")];
-            pending = Original(image).Merge(resources, resources[0], Options.Technical, recovery, GetProperty(resources, Analysis) != null);
+            var previous = GetProperty(resources, Analysis);
+            if (previous != null)
+            {
+                try { parsed = JsonSerializer.Deserialize<AnalysisRecord>(Literal(previous.Parent!, Analysis)!, Strict); }
+                catch (JsonException ex) { throw new InvalidDataException("Provenance d’analyse invalide.", ex); }
+            }
+            bool protectBag = previous != null && parsed?.Source?.Policy.Technical != RestoreMode.Preserve;
+            pending = Original(image, stamp).Merge(resources, resources[0], Options.Technical, recovery, protectBag,
+                mergeTerms: Options.Keywords == EditorialMode.Merge);
         }
         var ledger = Previous(resources);
         if (ledger != null)
@@ -350,7 +360,7 @@ public sealed partial class XmpFaceCache : IReferenceStore
         string? corrected = null;
         if (GetProperty(resources, Analysis) is { } entry)
         {
-            try { old = ReadAnalysis(entry, title, description); }
+            try { old = ReadAnalysis(entry, physicalTitle, physicalDescription, parsed); }
             catch (InvalidDataException) when (Options?.AdoptEdits == true && !inspect)
             {
                 // Verify the private record against the previous rendering before accepting any new literals.
@@ -372,7 +382,7 @@ public sealed partial class XmpFaceCache : IReferenceStore
         string contextual = "";
         if (Options != null)
         {
-            (source, contextual) = Consolidate(image, resources, Original(image), Options, old, title, description, people, externalTerms);
+            (source, contextual) = Consolidate(image, resources, Original(image, stamp), Options, old, title, description, people, externalTerms);
             compatible &= old?.Source?.ContextKey == source.ContextKey;
         }
         var input = new ReferenceInput(image, stamp, visual, configuration, people, faces, detection, orientation,
@@ -420,18 +430,26 @@ public sealed partial class XmpFaceCache : IReferenceStore
         if (inference && source != null)
         {
             var policy = source.Policy;
-            var incoming = OriginalsKeywords(input.Path);
+            var incoming = source.OriginalTerms ?? [];
             bool hasKeywords = source.Keywords.Length + source.Generated.Length > 0 ||
                 incoming.Length > 0 && policy.Technical is RestoreMode.Complete or RestoreMode.Reconstruct;
             bool generate = policy.Keywords is EditorialMode.Replace or EditorialMode.Merge ||
                 policy.Keywords == EditorialMode.Complete && !hasKeywords;
-            var accepted = text.Keywords.Where(term => !Has(source.Suppressed ?? [], term)).ToArray();
+            var accepted = text.Keywords.Where(term => policy.Keywords == EditorialMode.Replace || !Has(source.Suppressed ?? [], term)).DistinctBy(XmpMerge.TermKey).ToArray();
             if (generate) additions = accepted;
-            if (policy.Keywords == EditorialMode.Merge && policy.Technical != RestoreMode.Preserve && old?.Source == null)
-                additions = incoming.Concat(additions).ToArray();
-            var managed = policy.Keywords == EditorialMode.Replace ? accepted :
-                source.Generated.Concat(generate ? accepted : []).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
-            source = source with { Generated = managed };
+            var existing = source.Keywords.Concat(source.ExternalTerms ?? []).Concat(incoming)
+                .Select(XmpMerge.TermKey).ToHashSet();
+            var owned = source.Introduced ?? [];
+            if (generate)
+                owned = owned.Concat(accepted.Where(t => !existing.Contains(XmpMerge.TermKey(t)))).DistinctBy(XmpMerge.TermKey).ToArray();
+            if (policy.Keywords == EditorialMode.Replace)
+                owned = owned.Where(t => Has(accepted, t)).ToArray();
+            source = source with
+            {
+                Generated = generate ? accepted : source.Generated,
+                Introduced = owned,
+                Suppressed = policy.Keywords == EditorialMode.Replace ? [] : source.Suppressed
+            };
         }
         var record = new AnalysisRecord(history == null ? 1 : 2, input.Visual, input.Configuration, text, "", history, source);
         record = record with { Published = PublicationKey(record, source?.OwnTitle == false ? source.FixedTitle : title,
@@ -444,7 +462,8 @@ public sealed partial class XmpFaceCache : IReferenceStore
         {
             if (exists != (bytes != null)) throw new IOException("Compagnon apparu ou disparu.");
             List<string> changes = [];
-            if (inference && source != null) Original(input.Path).Merge(all, target, source.Policy.Technical, changes, analysis: old != null);
+            if (inference && source != null) Original(input.Path, input.Stamp).Merge(all, target, source.Policy.Technical, changes, analysis: old != null && old.Source?.Policy.Technical != RestoreMode.Preserve,
+                mergeTerms: source.Policy.Keywords == EditorialMode.Merge);
             if (old?.Published == record.Published && old.Configuration == record.Configuration && old.Visual == record.Visual) return;
             var merge = new XmpMerge(all, target, changes);
             if (source?.OwnTitle != false) WriteEditorial(merge, "title", title);

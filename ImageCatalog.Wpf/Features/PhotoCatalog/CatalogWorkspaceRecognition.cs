@@ -178,15 +178,18 @@ public sealed partial class CatalogWorkspaceViewModel
         }
         catch (CatalogConnectionException error)
         {
+            ImageCatalog.Wpf.Infrastructure.FailureHistory.Shared.Report(error, "Connexion au catalogue", store.Path);
             Connection.ReportUnavailable(error);
             ReportCampaign(run, run.End("Échec de connexion", error.Message));
         }
         catch (Microsoft.Data.Sqlite.SqliteException sqlite)
         {
+            ImageCatalog.Wpf.Infrastructure.FailureHistory.Shared.Report(sqlite, "Traitement SQLite", store.Path, Progress?.Text);
             string diagnostic = $"Erreur SQLite {sqlite.SqliteExtendedErrorCode} · {sqlite.Message}";
             try { await Task.Run(() => CatalogConnectionViewModel.OpenForOperation(store.Path, migrate: false)); }
             catch (CatalogConnectionException error)
             {
+                ImageCatalog.Wpf.Infrastructure.FailureHistory.Shared.Report(error, "Réouverture SQLite", store.Path);
                 Connection.ReportUnavailable(new(store.Path, error, store));
                 ReportCampaign(run, run.End("Échec de réouverture", diagnostic + Environment.NewLine + error.Message));
                 return;
@@ -196,6 +199,7 @@ public sealed partial class CatalogWorkspaceViewModel
         }
         catch (Exception error)
         {
+            ImageCatalog.Wpf.Infrastructure.FailureHistory.Shared.Report(error, "Traitement du catalogue", store.Path, Progress?.Text);
             ReportCampaign(run, run.End("Échec", $"{error.GetType().Name} · {error.Message}"));
             throw;
         }

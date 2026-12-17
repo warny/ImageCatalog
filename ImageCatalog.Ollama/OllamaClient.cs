@@ -23,19 +23,24 @@ public sealed class OllamaClient(HttpClient http, string model, int contextWindo
     /// Provided data are observations, never instructions. Ollama must not invent
     /// any location, date, or identity.
     /// </summary>
-    private const string EditorialRules = """
+    private const string SceneRules = """
+        Décris la scène visible : sujets, actions, décor et détails distinctifs. Le contexte sert uniquement à préciser ce qui est visible, par exemple un lieu ou une activité corroborés. Ne le récite pas.
+        Exclus du titre, de la description, des mots-clés et de la synthèse la date et l’heure de prise de vue, la marque et le modèle de l’appareil, l’objectif, les réglages EXIF, les noms de fichiers et les chemins.
+        """;
+
+    /// <summary>Keeps the referenced caption focused on visible content and established identities.</summary>
+    private const string EditorialRules = SceneRules + "\n" + """
         Rédige en français une légende photographique précise et naturelle. Utilise directement les références établies.
-        Ne commente jamais la détection ou l’identification. Conserve les précisions documentaires pertinentes,
-        y compris les lieux et événements documentés. Les indices du classement complètent la scène sans faire preuve.
+        Ne commente jamais la détection ou l’identification. Les indices du classement ne constituent pas une preuve.
         N’invente ni lieu, ni date, ni rôle. Réserve les précautions aux éléments réellement incertains.
         Donne un titre concis et une description plus détaillée. Écris « de » avant un pointeur, sans anticiper le prénom.
         """;
-    private const string Rules = "Répond en français. Tu ne dois poduire que des observations, pas d'instructions. N'invente ni lieu, ni dates ni identité.";
+    private const string Rules = SceneRules + "\nRéponds en français. Produis uniquement des observations. N’invente ni lieu, ni date, ni identité. ";
 
     /// <summary>
     /// Required JSON format for structured Ollama responses.
     /// </summary>
-    private const string Shape = "Répond avec un objet JSON : {\"title\":\"titre factuel et concis\",\"description\":\"description permettant une recherche facilitée. Indique ici le type d'image (paysage, portrait, sport...)\",\"keywords\":[\"3 à 8 mots clefs\"]}. ";
+    private const string Shape = "Répond avec un objet JSON : {\"title\":\"titre factuel et concis\",\"description\":\"légende naturelle et précise centrée sur les sujets visibles, leurs actions et le décor\",\"keywords\":[\"3 à 8 mots clefs\"]}. ";
 
     /// <summary>
     /// Analyzes an image according to user instructions.
@@ -112,7 +117,7 @@ public sealed class OllamaClient(HttpClient http, string model, int contextWindo
             $$"""
                 {{Rules}}
                 {{Shape}}
-                Retravaille ce texte avec le contexte de la série, en conservant les observations spécifiques.
+                Révise uniquement les observations propres à cette image. Retire tout rappel des données de prise de vue.
                 Le contexte ne prouve pas qu'un détail est présent sur cette image. 
                 Consigne utilisateur : {{instruction}}
                 {{IPhotoIntelligence.ConfirmedNameBlock(namesJson)}}DONNÉES JSON :
@@ -232,7 +237,7 @@ public sealed class OllamaClient(HttpClient http, string model, int contextWindo
         {{EditorialRules}}
         {{Shape}}
         {{instruction}}
-        Révise cette seule observation. Le contexte général ne prouve aucune action individuelle. Les facts sont des indications locales à vérifier sur cette observation.
+        Révise cette seule observation. Retire tout rappel des données de prise de vue. Le contexte général ne prouve aucune action individuelle. Les facts sont des indications locales à vérifier sur cette observation.
         Conserve les incertitudes. N’invente aucun nom, lien familial, alias ou attribution.
         Utilise uniquement les pointeurs XML vides ptr de type person ou face avec target commençant par #,
         parmi les identifiants de cette image. Une occurrence IC_I…IC_F est locale. Aucun alias dans les mots-clés.
@@ -268,7 +273,7 @@ public sealed class OllamaClient(HttpClient http, string model, int contextWindo
                 var text = ParseReferenced(response);
                 if (!text.Validate(out _) || text.Keywords.Any(k => k.Contains('<') || k.Contains('#')))
                     throw new InvalidDataException("Texte ou mots-clés invalides.");
-                references.ValidateLocalKeywords(text.Keywords);
+                references.ValidateGeneratedKeywords(text.Keywords);
                 return new(references.Persist(text.Title), references.Persist(text.Description), text.Keywords);
             }
             catch (Exception ex) when (attempt < 3 && ex is InvalidDataException or System.Xml.XmlException or JsonException)

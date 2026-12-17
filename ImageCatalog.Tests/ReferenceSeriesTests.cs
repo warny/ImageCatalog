@@ -14,6 +14,9 @@ internal static class ReferenceSeriesTests
     /// <summary>Responds according to phase and rejects disclosure in every request.</summary>
     private sealed class Transport : HttpMessageHandler
     {
+        public bool CapturePrompts { get; init; }
+        public bool ReturnLiteralName { get; set; }
+        public List<string> Prompts { get; } = [];
         public int Initial, Summaries, Revisions, Intermediate, Localized;
         public HashSet<string> RepeatedPeople { get; } = [];
         public Action? DuringInitial, DuringRevision;
@@ -28,6 +31,7 @@ internal static class ReferenceSeriesTests
             using var doc = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(token));
             var message = doc.RootElement.GetProperty("messages")[0];
             string prompt = message.GetProperty("content").GetString()!;
+            if (CapturePrompts) Prompts.Add(prompt);
             if (prompt.Contains("PrivateName") || prompt.Contains("urn:") || prompt.Contains("example.org"))
                 throw new Exception("Leaked identity in request");
             string content;
@@ -87,6 +91,7 @@ internal static class ReferenceSeriesTests
                 string alias = revision && Reject ? "IC_P999" : prompt.Contains("\"id\":\"IC_P1\"") ? "IC_P1" :
                     prompt.Contains("\"id\":\"IC_P2\"") ? "IC_P2" : "";
                 string title = alias == "" ? "Paysage" : $"<ptr type=\"person\" target=\"#{alias}\"/> marche";
+                if (ReturnLiteralName && alias != "" && !Reject) title = "PrivateName marche";
                 content = JsonSerializer.Serialize(new { title, description, keywords = (string[])["parc", "jour", "arbre"] });
             }
             return new(HttpStatusCode.OK) { Content = new StringContent(JsonSerializer.Serialize(new { message = new { content } })) };
@@ -143,9 +148,133 @@ internal static class ReferenceSeriesTests
         finally { Directory.Delete(root, true); }
     }
 
+    /// <summary>Proves single-flight extraction, stamp invalidation and refusal of a torn header read.</summary>
+    private static async Task CheckStampedHeadersAsync(string root, Action<bool, string> assert)
+    {
+        var file = Path.Combine(root, "stamp.jpg");
+        using var frame = new MagickImage(MagickColors.White, 220, 110);
+        frame.Write(file);
+        int reads = 0;
+        bool disrupt = false;
+        /// <summary>Changes the observable stamp after extraction and before publication when requested.</summary>
+        ImageCatalog.Formats.Metadata.OriginalMetadata Read(string path)
+        {
+            Interlocked.Increment(ref reads);
+            var result = ImageCatalog.Formats.Metadata.OriginalMetadata.Read(path);
+            if (disrupt) File.SetLastWriteTimeUtc(path, File.GetLastWriteTimeUtc(path).AddMinutes(1));
+            return result;
+        }
+        var reader = new XmpFaceCache { Options = new(), ReadHeader = Read };
+        var first = await Task.WhenAll(Enumerable.Range(0, 8).Select(_ => Task.Run(() => reader.CaptureAsync(file, "test", default))));
+        assert(reads == 1 && first.All(i => i.Stamp == first[0].Stamp), "Shared stamped header across concurrent observations");
+        File.SetLastWriteTimeUtc(file, File.GetLastWriteTimeUtc(file).AddMinutes(1));
+        disrupt = true;
+        try { await reader.CaptureAsync(file, "test", default); throw new Exception("Torn observation accepted"); }
+        catch (IOException) { assert(reads == 2, "Changed header refused"); }
+        disrupt = false;
+        var last = await reader.CaptureAsync(file, "test", default);
+        assert(reads == 3 && last.Stamp != first[0].Stamp, "New stamp gets a new header");
+        var disabled = new XmpFaceCache { Options = new(Technical: ImageCatalog.Formats.Metadata.RestoreMode.Preserve,
+            Exif: false, Iptc: false, Embedded: false), ReadHeader = Read };
+        await disabled.CaptureAsync(file, "test", default);
+        assert(reads == 3, "All original documentary sources disabled");
+        assert(ImageCatalog.Formats.Metadata.XmpMerge.TermKey(" ÉTÉ ") == ImageCatalog.Formats.Metadata.XmpMerge.TermKey("e\u0301te\u0301") &&
+            ImageCatalog.Formats.Metadata.XmpMerge.TermKey("Été") != ImageCatalog.Formats.Metadata.XmpMerge.TermKey("Ete"),
+            "NFC case and whitespace normalization preserves accents");
+    }
+
+    /// <summary>Exercises delayed recovery, origin isolation and overlapping contributions through actual HTTP bodies.</summary>
+    private static async Task CheckRecoveryPoliciesAsync(string root, Action<bool, string> assert)
+    {
+        var folder = Directory.CreateDirectory(Path.Combine(root, "origin-policy")).FullName;
+        var image = Path.Combine(folder, "test.jpg");
+        var path = Path.ChangeExtension(image, "xmp");
+        XNamespace dc = "http://purl.org/dc/elements/1.1/", rdf = "http://www.w3.org/1999/02/22-rdf-syntax-ns#";
+        using var frame = new MagickImage(MagickColors.White, 400, 200);
+        var exif = new ExifProfile();
+        exif.SetValue(ExifTag.Model, "EXIF_ONLY_SENTINEL");
+        frame.SetProfile(exif);
+        var iptc = new IptcProfile();
+        iptc.SetValue(IptcTag.City, "IPTC_ONLY_SENTINEL");
+        iptc.SetValue(IptcTag.Keyword, "parc");
+        frame.SetProfile(iptc);
+        frame.SetProfile(new XmpProfile(XDocument.Parse("""
+            <r:RDF xmlns:r="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:d="http://purl.org/dc/elements/1.1/">
+              <r:Description r:about="">
+                <d:title><r:Alt><r:li xml:lang="x-default">EMBEDDED_XMP_ONLY_SENTINEL</r:li></r:Alt></d:title>
+                <d:description><r:Alt><r:li xml:lang="x-default">Lac</r:li></r:Alt></d:description>
+                <d:subject><r:Bag><r:li>parc</r:li></r:Bag></d:subject>
+              </r:Description>
+            </r:RDF>
+            """)));
+        frame.Write(image);
+        var transport = new Transport { CapturePrompts = true };
+        using var connection = new HttpClient(transport) { BaseAddress = new Uri("http://localhost/") };
+        var client = new OllamaClient(connection, "test");
+        var keep = new EnrichmentOptions(EditorialMode.Preserve, EditorialMode.Preserve, EditorialMode.Preserve,
+            ImageCatalog.Formats.Metadata.RestoreMode.Preserve, Exif: false, Iptc: false, Embedded: false);
+        var headers = ImageCatalog.Formats.Metadata.OriginalMetadata.Read(image);
+        assert(headers.Allowed(dc + "subject", "parc", [], keep with { Embedded = true }, true) &&
+            headers.Allowed(dc + "subject", "parc", [], keep with { Iptc = true }, true) &&
+            !headers.Allowed(dc + "subject", "parc", [], keep, true), "Shared keyword accepts either actual provider");
+        /// <summary>Executes a reference campaign with a frozen configuration.</summary>
+        Task<RunCompletion> Run(EnrichmentOptions options) => ReferenceRunner.RunAsync(folder, [image], client,
+            "test", connection.BaseAddress, 16384, "stem", Path.Combine(folder, "state.json"), new(1, 1, 1),
+            false, false, default, enrichment: options);
+        await Run(keep);
+        assert(transport.Prompts.Count == 3 && transport.Prompts.All(p =>
+            p.Contains("Décris la scène visible") && p.Contains("Ne le récite pas") &&
+            p.Contains("la date et l’heure de prise de vue") && p.Contains("modèle de l’appareil") && p.Contains("réglages EXIF")),
+            "Analysis, summary and revision use documentary clues without reciting capture metadata");
+        var cache = new XmpFaceCache();
+        assert(!XDocument.Load(path).Descendants(dc + "title").Any(), "Preserve without recovery leaves title absent");
+        int calls = transport.Calls;
+        await cache.RestoreAsync(image, ImageCatalog.Formats.Metadata.RestoreMode.Complete, false, default);
+        var doc = XDocument.Load(path);
+        assert(doc.Descendants(dc + "title").Single().Value == "EMBEDDED_XMP_ONLY_SENTINEL" &&
+            doc.Descendants(dc + "description").Single().Value == "Lac" &&
+            doc.Descendants(dc + "subject").Single().Value == "parc" &&
+            await cache.InspectReferencesAsync(image, default) == ReferenceStatus.Current, "Late recovery reseals unmanaged fields");
+        var restored = File.ReadAllBytes(path);
+        await Run(keep);
+        assert(calls == transport.Calls && restored.SequenceEqual(File.ReadAllBytes(path)), "Recovery remains reusable with undisclosed sources");
+        doc.Descendants(dc + "subject").Single().Element(rdf + "Bag")!.Add(new XElement(rdf + "li", "EXTERNAL_SIDECAR_SENTINEL"));
+        doc.Save(path);
+        await Run(keep with { Technical = ImageCatalog.Formats.Metadata.RestoreMode.Complete });
+        assert(transport.Prompts.All(s => !s.Contains("_ONLY_SENTINEL")) &&
+            transport.Prompts.TakeLast(3).All(s => s.Contains("EXTERNAL_SIDECAR_SENTINEL")), "Recovered values never bypass disabled origins");
+        foreach (var (policy, sentinel) in new[]
+        {
+            (keep with { Exif = true }, "EXIF_ONLY_SENTINEL"),
+            (keep with { Iptc = true }, "IPTC_ONLY_SENTINEL"),
+            (keep with { Embedded = true }, "EMBEDDED_XMP_ONLY_SENTINEL")
+        })
+        {
+            transport.Prompts.Clear();
+            await Run(policy);
+            assert(transport.Prompts.Count == 3 && transport.Prompts.All(s => s.Contains(sentinel) &&
+                !s.Replace(sentinel, "").Contains("_ONLY_SENTINEL")), "Independent source gate " + sentinel);
+        }
+        var merge = keep with { Keywords = EditorialMode.Merge, Iptc = true, Location = false };
+        transport.Prompts.Clear();
+        await Run(merge);
+        assert(transport.Prompts.All(s => !s.Contains("IPTC_ONLY_SENTINEL")), "Location overrides IPTC");
+        doc = XDocument.Load(path);
+        var registry = JsonDocument.Parse(doc.Descendants().Single(n => n.Name.LocalName == "Analysis").Value);
+        var source = registry.RootElement.GetProperty("Source");
+        assert(source.GetProperty("Generated").ToString().Contains("parc") &&
+            !source.GetProperty("Introduced").ToString().Contains("parc"), "Original and AI contribution do not imply ownership");
+        doc.Descendants(dc + "subject").Single().Descendants(rdf + "li").Single(n => n.Value == "jour").Remove();
+        doc.Save(path);
+        await Run(merge);
+        assert(!XDocument.Load(path).Descendants(dc + "subject").Single().Value.Contains("jour"), "Removed AI-only contribution remains absent");
+    }
+
     /// <summary>Creates synthetic homonyms, an empty projection and a new companion.</summary>
     internal static async Task RunAsync(string root, Action<bool, string> assert)
     {
+        await CheckStampedHeadersAsync(root, assert);
+        await CheckRecoveryPoliciesAsync(root, assert);
         string uri = "https://example.org/a";
         var refs = new PersonReferences(512, 256, [new(uri, "D’Angelo « Zoé » & <莉>")],
             [new("urn:example:1", uri, new(0, 0, .001f, .001f)), new("urn:example:2", uri, new(.75f, .75f, .25f, .25f))],
@@ -263,7 +392,7 @@ internal static class ReferenceSeriesTests
         var sidecars = files.Select(p => Path.ChangeExtension(p, "xmp")).ToArray();
         for (int i = 0; i < 3; i++) File.WriteAllText(sidecars[i], Detail(i == 2 ? "b" : "a", "PrivateName"));
         string path = Path.Combine(folder, "state.json");
-        var handler = new Transport();
+        var handler = new Transport { ReturnLiteralName = true };
         using var http = new HttpClient(handler) { BaseAddress = new Uri("http://localhost/") };
         var client = new OllamaClient(http, "test");
         /// <summary>Invokes both client entry points' shared implementation.</summary>
@@ -300,6 +429,7 @@ internal static class ReferenceSeriesTests
         await Run();
         assert(handler.Calls == calls && XDocument.Load(sidecars[0]).Descendants(dc + "title").Single().Value.Contains("PrivateName2"),
             "Name-only update without model");
+        handler.ReturnLiteralName = false;
         xml = XDocument.Load(sidecars[0]);
         var bag = xml.Descendants(dc + "subject").Single().Elements().Single();
         bag.Add(new XElement(bag.Name.Namespace + "li", "manuel"));

@@ -118,6 +118,7 @@ public sealed class SettingsViewModel : ViewModel
         catch (Exception ex) when (DirectorySession.IsFileError(ex))
         {
             galleryDirty = true;
+            ImageCatalog.Wpf.Infrastructure.FailureHistory.Shared.Report(ex, "Enregistrement de la galerie");
             galleryError = $"Préférences de galerie non enregistrées. {ex.Message}";
             Notify(nameof(Error));
         }
@@ -140,6 +141,7 @@ public sealed class SettingsViewModel : ViewModel
         try { SetCurrent(await store.LoadAsync()); }
         catch (Exception ex) when (DirectorySession.IsFileError(ex) || ex is JsonException)
         {
+            ImageCatalog.Wpf.Infrastructure.FailureHistory.Shared.Report(ex, "Lecture des préférences");
             settingsError = $"Préférences indisponibles. {ex.Message}";
             Notify(nameof(Error));
         }
@@ -324,6 +326,7 @@ public sealed class SettingsEditor : ViewModel
         }
         catch (Exception ex) when (ex is ArgumentException || DirectorySession.IsFileError(ex))
         {
+            ImageCatalog.Wpf.Infrastructure.FailureHistory.Shared.Report(ex, "Paramètres");
             Error = ex.Message;
             Notify(nameof(Error));
         }

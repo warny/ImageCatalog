@@ -127,6 +127,7 @@ public sealed class CatalogConnectionViewModel(ICatalogLocation location, Settin
             if (!IsConnected) configuredPath = startup ? candidate : configuredPath;
             var state = IsConnected ? CatalogConnectionState.Connected :
                 startup || configuredPath is not null ? CatalogConnectionState.Unavailable : previous;
+            ImageCatalog.Wpf.Infrastructure.FailureHistory.Shared.Report(ex, "Connexion SQLite", candidate);
             SetState(state, $"Catalogue {(IsConnected ? "sélectionné refusé" : "indisponible")} : {ex.Message}");
         }
     }

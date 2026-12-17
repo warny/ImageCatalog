@@ -68,7 +68,7 @@ public sealed class AnalysisRunner(
                     if (connected.ResolveRoot(request.Directory, false, preferences.ActiveStorageRoot) is { } location)
                         refresh = new CatalogIndexer(connected, location, preferences.Naming == "append");
                 }
-                catch (Exception ex) when (CatalogConnectionViewModel.IsConnectionError(ex)) { diagnostic(ex.Message); }
+                catch (Exception ex) when (CatalogConnectionViewModel.IsConnectionError(ex)) { ImageCatalog.Wpf.Infrastructure.FailureHistory.Shared.Report(ex, "Connexion au catalogue"); diagnostic(ex.Message); }
             }
 
             /// <summary>Retries missed indexing after restart using the content digest already verified by the writer.</summary>
@@ -87,6 +87,7 @@ public sealed class AnalysisRunner(
                 catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or SqliteException
                     or InvalidOperationException or ImageMagick.MagickException)
                 {
+                    ImageCatalog.Wpf.Infrastructure.FailureHistory.Shared.Report(ex, "Réconciliation du catalogue", path);
                     report.CatalogErrors++;
                     diagnostic($"Compagnon validé, actualisation du catalogue en attente. {ex.Message}");
                 }
@@ -96,7 +97,8 @@ public sealed class AnalysisRunner(
                 var completion = await ReferenceRunner.RunAsync(request.Directory, request.Files, client, preferences.Model,
                     transport!.BaseAddress!, preferences.ContextWindow, preferences.Naming, preferences.StatePath,
                     preferences.PipelineSettings(request.Instruction), request.Force, preferences.DryRun, token,
-                    stateOpened, progress, diagnostic, report: report, reconcile: Reconcile, enrichment: preferences.Enrichment);
+                    stateOpened, progress, diagnostic, report: report, reconcile: Reconcile, enrichment: preferences.Enrichment,
+                    parallelFailures: ReportParallelFailures);
                 progress.Report(new(AnalysisPhase.Complete, request.Files.Count, request.Files.Count, request.Files.Count,
                     null, 100, Outcome: completion));
                 return;
@@ -121,6 +123,7 @@ public sealed class AnalysisRunner(
                     System.Xml.XmlException or System.Text.Json.JsonException or ImageMagick.MagickException or SqliteException)
                 {
                     errors++;
+                    ImageCatalog.Wpf.Infrastructure.FailureHistory.Shared.Report(ex, request.Restoration == null ? "Résolution des références" : "Reconstitution XMP", path);
                     first ??= ex.Message;
                     diagnostic(ex.Message);
                 }
@@ -197,6 +200,7 @@ public sealed class AnalysisRunner(
                         or ImageMagick.MagickException)
                     {
                         saveErrors++;
+                        ImageCatalog.Wpf.Infrastructure.FailureHistory.Shared.Report(ex, "Sauvegarde des visages", photo.Path, operation);
                         var message = $"{photo.Path} : sauvegarde ({operation}) : {ex.Message}";
                         if (operation == "catalogue")
                             verified[i] = new(photo.Path, null, message);
@@ -237,7 +241,8 @@ public sealed class AnalysisRunner(
                 if (preferences.SaveFaceCache) await SaveFaceAsync(photo, ct);
             } : null,
             indexing is null ? null : indexing.ConfirmedContext,
-            indexing is null ? null : async (path, ct) => { await indexing.SynchronizeAsync(path, ct); });
+            indexing is null ? null : async (path, ct) => { await indexing.SynchronizeAsync(path, ct); },
+            parallelFailures: ReportParallelFailures);
         var outcome = await session.ExecuteAsync(pipeline, request.Files, preferences.PipelineSettings(request.Instruction),
             preferences.DryRun, token, progress);
         progress.Report(new(AnalysisPhase.Complete, request.Files.Count, request.Files.Count, request.Files.Count,
@@ -265,7 +270,11 @@ public sealed class AnalysisRunner(
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
+            ImageCatalog.Wpf.Infrastructure.FailureHistory.Shared.Report(ex, "Vérification du visage", item.Path);
             return new(item.Path, null, ex.Message);
         }
     }
+    /// <summary>Keeps all worker failures alongside the terminal status.</summary>
+    private static void ReportParallelFailures(AggregateException failures) =>
+        ImageCatalog.Wpf.Infrastructure.FailureHistory.Shared.Report(failures, "Analyse parallèle");
 }

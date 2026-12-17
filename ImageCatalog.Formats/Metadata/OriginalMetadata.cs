@@ -1,4 +1,7 @@
 using ImageMagick;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
 using System.Diagnostics;
 using System.Globalization;
 using System.Xml.Linq;
@@ -13,6 +16,42 @@ public enum RestoreMode { Preserve, Complete, RepairTechnical, Reconstruct }
 internal sealed class OriginalMetadata
 {
     internal readonly Dictionary<XName, (XElement Value, string Origin)> Fields = [];
+    private static readonly XName Recovery = XNamespace.Get("https://warny.github.io/ImageCatalog/ns/analysis/1.0/") + "Recovered";
+    private readonly Dictionary<string, int> origins = [];
+
+    /// <summary>Keys a recovered value by property and spelling without duplicating sensitive literals.</summary>
+    private static string Key(XName name, string value) =>
+        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(name + "\n" + TermKey(value))));
+
+    /// <summary>Records all observed providers of a literal, even if another provider wins the merge.</summary>
+    private void Register(XName name, IEnumerable<string> values, int source)
+    {
+        foreach (var value in values)
+        {
+            var key = Key(name, value);
+            origins[key] = origins.GetValueOrDefault(key) | source;
+        }
+    }
+
+    /// <summary>Reads the optional recovery ledger separately from model output and external values.</summary>
+    internal static Dictionary<string, int> Recovered(IReadOnlyList<XElement> nodes)
+    {
+        if (Find(nodes, Recovery) is not { } entry) return [];
+        if (entry is XElement { HasElements: false } element &&
+            JsonSerializer.Deserialize<Dictionary<string, int>>(element.Value) is { } map &&
+            map.All(pair => pair.Key.Length == 64 && pair.Value is > 0 and <= 7)) return map;
+        throw new InvalidDataException("Provenance de récupération invalide.");
+    }
+
+    /// <summary>Requires at least one authorized origin for recovered or embedded values.</summary>
+    internal bool Allowed(XName name, string value, Dictionary<string, int> recovered, EnrichmentOptions options, bool embedded)
+    {
+        var key = Key(name, value);
+        if (!embedded && !recovered.ContainsKey(key)) return true;
+        int available = origins.GetValueOrDefault(key) | recovered.GetValueOrDefault(key);
+        return (available & ((options.Exif ? 1 : 0) | (options.Iptc ? 2 : 0) | (options.Embedded ? 4 : 0))) != 0;
+    }
+
     internal readonly List<string> Warnings = [];
     private static readonly HashSet<XName> Repairable = [Tiff + "Make", Tiff + "Model", Aux + "Lens",
         Exif + "ExposureTime", Exif + "FNumber", Exif + "FocalLength", Exif + "ISOSpeedRatings",
@@ -117,6 +156,7 @@ internal sealed class OriginalMetadata
         }
         if (tags.Count == 0) result.Warnings.Add("Aucune balise EXIF exploitable dans ce format.");
         result.FromExif(tags, image.Width, image.Height);
+        foreach (var (name, field) in result.Fields) result.Register(name, Values(field.Value), 1);
         if (image.GetXmpProfile()?.ToByteArray() is { Length: > 0 } packet)
         {
             try
@@ -137,6 +177,7 @@ internal sealed class OriginalMetadata
                             result.Warnings.Add($"Non transféré {field.Name}");
                             continue;
                         }
+                        result.Register(field.Name, Values(field), 4);
                         if (field.Name.Namespace == Exif && field.Name.LocalName.StartsWith("GPS", StringComparison.Ordinal) &&
                             result.Fields.Any(pair => pair.Value.Origin == "EXIF" && pair.Key.LocalName.StartsWith("GPS", StringComparison.Ordinal)))
                             continue;
@@ -170,6 +211,7 @@ internal sealed class OriginalMetadata
                     _ => null
                 };
                 if (field == null) continue;
+                result.Register(field.Name, Values(field), 2);
                 if (group.Key == IptcTag.Keyword && result.Fields.TryGetValue(field.Name, out var existing))
                 {
                     var subject = new XElement(Rdf + "Description", new XElement(existing.Value));
@@ -258,25 +300,35 @@ internal sealed class OriginalMetadata
     }
 
     /// <summary>Requires agreement on shared components before filling gaps from a single location.</summary>
-    private bool CompatibleGps(IReadOnlyList<XElement> nodes)
+    private bool CompatibleGps(IReadOnlyList<XElement> nodes, out string component)
     {
+        component = "position horizontale";
         string[] keys = ["GPSLatitude", "GPSLongitude", "GPSAltitude", "GPSLatitudeRef", "GPSLongitudeRef", "GPSAltitudeRef"];
         Dictionary<string, string> current = [], candidate = [];
         foreach (var key in keys)
         {
             if (Find(nodes, Exif + key) is { } field)
             {
-                if (Values(field) is not [var value]) return false;
+                if (Values(field) is not [var value]) { component = key; return false; }
                 current[key] = value;
             }
             if (Fields.TryGetValue(Exif + key, out var item)) candidate[key] = item.Value.Value;
         }
-        if (current.Count == 0 || candidate.Count == 0) return true;
+        if (candidate.Count == 0) return true;
+        bool horizontal = current.ContainsKey("GPSLatitude") || current.ContainsKey("GPSLongitude");
+        bool position = candidate.ContainsKey("GPSLatitude") && candidate.ContainsKey("GPSLongitude");
+        if (candidate.ContainsKey("GPSLatitude") != candidate.ContainsKey("GPSLongitude")) return false;
         var left = GpsMetadata.Normalize(current);
         var right = GpsMetadata.Normalize(candidate);
+        if (position && (!right.ContainsKey("GPSLatitude") || !right.ContainsKey("GPSLongitude"))) return false;
+        component = "altitude ou référence";
+        if (candidate.ContainsKey("GPSAltitude") && (!right.ContainsKey("GPSAltitude") || !candidate.ContainsKey("GPSAltitudeRef"))) return false;
+        if (candidate.ContainsKey("GPSAltitudeRef") && !candidate.ContainsKey("GPSAltitude")) return false;
+        if (current.Count == 0) return true;
         bool shared = false;
         foreach (var key in keys.Take(3))
         {
+            component = key;
             if (!current.ContainsKey(key))
             {
                 if (current.ContainsKey(key + "Ref")) return false;
@@ -286,21 +338,27 @@ internal sealed class OriginalMetadata
             if (!right.TryGetValue(key, out var b)) continue;
             if (!decimal.TryParse(a, CultureInfo.InvariantCulture, out var x) ||
                 !decimal.TryParse(b, CultureInfo.InvariantCulture, out var y) ||
-                Math.Abs(x - y) > (key == "GPSAltitude" ? 0.01m : 0.000001m)) return false;
-            shared = true;
+                decimal.Abs(x - y) > (key == "GPSAltitude" ? 0.01m : 0.000001m)) return false;
+            if (GpsMetadata.IsAxis(key)) shared = true;
         }
-        return shared;
+        component = "position horizontale sans axe commun";
+        return horizontal ? shared : position || current.ContainsKey("GPSAltitude");
     }
 
     /// <summary>Applies scoped restoration with conservative conflict handling and paired GPS ownership.</summary>
     internal bool Merge(IReadOnlyList<XElement> nodes, XElement target, RestoreMode mode, List<string> log,
-        bool analysis = false, IReadOnlySet<string>? selected = null)
+        bool analysis = false, IReadOnlySet<string>? selected = null, bool mergeTerms = false)
     {
         if (mode == RestoreMode.Preserve) return false;
         var writer = new XmpMerge(nodes, target, log);
         log.AddRange(Warnings);
-        bool conflict = !CompatibleGps(nodes);
-        if (conflict) log.Add("Conflit GPS, coordonnées conservées.");
+        var recovered = Recovered(nodes);
+        bool ledgerChanged = false;
+        bool conflict = !CompatibleGps(nodes, out var component);
+        if (!conflict && Find(nodes, Exif + "GPSAltitude") != null && Find(nodes, Exif + "GPSLongitude") == null &&
+            Find(nodes, Exif + "GPSLatitude") == null && Fields.ContainsKey(Exif + "GPSLatitude"))
+            log.Add("Position originale indépendante de l’altitude existante.");
+        if (conflict) log.Add($"Conflit GPS ({component}), coordonnées conservées.");
         bool hasHumanProjection = nodes.Any(n => n.Elements().Any(e => e.Name.LocalName is
             "Regions" or "PersonInImage" or "PersonInImageWDetails" or "Publication" or "Detection"));
         foreach (var (name, field) in Fields)
@@ -310,21 +368,40 @@ internal sealed class OriginalMetadata
             if (selected is { Count: > 0 } && !selected.Contains(name.ToString())) continue;
             bool technical = Repairable.Contains(name);
             if (mode == RestoreMode.RepairTechnical && !technical) continue;
-            if (analysis && (name == Dc + "title" || name == Dc + "description" || name == Dc + "subject" ||
-                name.LocalName is "Regions" or "PersonInImage" or "PersonInImageWDetails")) continue;
+            // A normal replay respects a removed bag. Explicit reconstruction can reimport original terms.
+            if (analysis && name == Dc + "subject" && mode != RestoreMode.Reconstruct) continue;
+            if (name.Namespace == Exif && name.LocalName.StartsWith("GPS", StringComparison.Ordinal) &&
+                name.LocalName is not ("GPSLatitude" or "GPSLongitude" or "GPSAltitude" or "GPSAltitudeRef"))
+            { log.Add($"GPS annexe non importé {name}"); continue; }
             if (name.Namespace == Exif && name.LocalName.StartsWith("GPS", StringComparison.Ordinal) &&
                 (conflict || selected is { Count: > 0 } && Fields.Keys.Any(k => k.Namespace == Exif &&
                     k.LocalName.StartsWith("GPS", StringComparison.Ordinal) && !selected.Contains(k.ToString()))))
             { log.Add($"Conservé groupe GPS {name}"); continue; }
             var action = mode == RestoreMode.RepairTechnical && technical ? MergeAction.Replace :
-                name == Dc + "subject" && mode == RestoreMode.Reconstruct ? MergeAction.Merge : MergeAction.SetIfMissing;
+                name == Dc + "subject" && (mode == RestoreMode.Reconstruct || mergeTerms && mode == RestoreMode.Complete) ? MergeAction.Merge : MergeAction.SetIfMissing;
             if (Find(nodes, name) is { } current && !Values(current).SequenceEqual(Values(field.Value)))
                 log.Add($"Divergence {name} ({field.Origin})");
+            var prior = Find(nodes, name);
+            var priorKeys = action == MergeAction.SetIfMissing && prior != null ? null : Values(prior).Select(TermKey).ToHashSet();
             writer.Apply(field.Value, action);
+            if (priorKeys == null || name.LocalName is not ("title" or "description" or "subject" or "DateTimeOriginal" or
+                "Make" or "Model" or "Lens" or "FocalLength" or "City" or "Country" or "State" or "Location" or "Headline")) continue;
+            foreach (var value in Values(field.Value))
+            {
+                if (priorKeys.Contains(TermKey(value))) continue;
+                var key = Key(name, value);
+                if (origins.TryGetValue(key, out var mask) && recovered.GetValueOrDefault(key) != mask)
+                {
+                    recovered[key] = mask;
+                    ledgerChanged = true;
+                }
+            }
         }
         if (selected != null)
             foreach (var missing in selected.Where(key => !Fields.Keys.Any(name => name.ToString() == key)))
                 log.Add($"Non récupérable {missing}");
+        if (ledgerChanged)
+            writer.Apply(new XElement(Recovery, JsonSerializer.Serialize(recovered)), MergeAction.Replace);
         return writer.Changed;
     }
 }

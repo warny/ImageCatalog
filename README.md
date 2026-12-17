@@ -428,3 +428,17 @@ Simuler avec `ImageCatalog.Cli --restore-xmp Photos --dry-run`, puis retirer `--
 L'analyse référencée enrichit par défaut les textes existants. Pour les préserver et fusionner les mots-clés, utiliser `ImageCatalog.Cli --analyze-references Photos --metadata-mode preserve --keywords-mode merge`. Le nom de fichier et des métadonnées peuvent désormais faire partie du contexte envoyé au serveur. Consulter les [sources, réglages et limites de confidentialité](docs/fusion-metadonnees-xmp.md).
 
 Pour contrôler les sources sans Ollama, ajouter `--documentary` à `--check-analysis-freshness Photos`. Le contrôle rapide laisse la fraîcheur documentaire non vérifiée. Après une correction manuelle, simuler `ImageCatalog.Cli --analyze-references Photos --adopt-edits --title-mode preserve --dry-run` avant d'appliquer. Cette option suppose une ancienne publication vérifiable. Elle ne force pas l'écrasement d'un conflit. Voir le [rapport de consolidation](docs/consolidation-r6b.md).
+
+### Compléter un compagnon après analyse
+
+Sur une copie de la série, simuler puis compléter les champs absents, sans serveur Ollama ni catalogue.
+
+```sh
+ImageCatalog.Cli --restore-xmp Photos --restore-mode complete --dry-run
+ImageCatalog.Cli --restore-xmp Photos --restore-mode complete
+ImageCatalog.Cli --check-analysis-freshness Photos --documentary
+```
+
+Utiliser `--restore-mode reconstruct` pour réunir explicitement les mots-clés originaux et ceux du compagnon. Cette opération peut réintroduire des termes retirés à la main. Lire les [règles de récupération et de divulgation](docs/fusion-metadonnees-xmp.md) avant une nouvelle analyse. Dans WPF, cliquer sur l’erreur d’analyse ou sur **Dernière erreur** pour [consulter la pile et copier le diagnostic](docs/reconnaissance-wpf.md#consulter-une-exception).
+
+Les légendes demandées à Ollama décrivent la scène visible sans répéter la date ni le matériel EXIF. En [analyse référencée](docs/analyse-semantique-referencee.md#légendes-et-noms-écrits-en-clair-par-le-modèle), un nom complet non ambigu écrit en clair par le modèle devient une référence persistante. Le titre et la description lisibles affichent le nom actuel.

@@ -35,6 +35,7 @@ internal static partial class Program
                 RunFaceRestoreBenchmark(root.FullName);
                 return;
             }
+            await CheckFailuresAsync();
             await ValidateDirectoryAsync(root.FullName);
             await RejectObsoleteNavigationAsync();
             await LoadTreeLazilyAsync();
