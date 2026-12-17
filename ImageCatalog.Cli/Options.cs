@@ -235,6 +235,21 @@ internal sealed class PeopleSyncOptions
 /// <summary>Explicit file and directory operations with independent offline modes.</summary>
 public sealed class ReferenceOptions
 {
+    [Option("restore-xmp", HelpText = "Reconstituer les métadonnées d’un fichier ou dossier sans Ollama.")]
+    public string? Restore { get; set; }
+    [Option("restore-mode", Default = "complete", HelpText = "complete, repair-technical ou reconstruct.")]
+    public string RestoreMode { get; set; } = "complete";
+    [Option("property", HelpText = "Propriété ciblée sous forme {URI}nom. Séparer plusieurs propriétés par un point-virgule.")]
+    public string? Property { get; set; }
+    [Option("metadata-mode", Default = "enrich", HelpText = "preserve, complete, enrich ou replace.")]
+    public string MetadataMode { get; set; } = "enrich";
+    [Option("title-mode")] public string? TitleMode { get; set; }
+    [Option("description-mode")] public string? DescriptionMode { get; set; }
+    [Option("keywords-mode", Default = "merge", HelpText = "preserve, complete, merge ou replace.")]
+    public string KeywordsMode { get; set; } = "merge";
+    [Option("folder-depth", Default = 0)] public int FolderDepth { get; set; }
+    [Option("no-filename")] public bool NoFile { get; set; }
+    [Option("no-collective")] public bool NoCollective { get; set; }
     [Option("analyze-references")] public string? Analyze { get; set; }
     [Option("resolve-people-references")] public string? Resolve { get; set; }
     [Option("instruction")] public string Instruction { get; set; } = "";

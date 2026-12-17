@@ -143,3 +143,7 @@ Ces mesures isolent le coût évité au rejeu. Sur un NAS, chaque publication av
 L’option `--public-person-ids` publie des URI IPTC persistantes corrélables entre photos. Une synchronisation de nom peut rééditer les textes gérés hors ligne. Un changement de rattachement retire le modèle de texte dépendant et ses traductions x-default gérées. Vérifier ensuite la série entière. Voir le [guide et les mesures](analyse-semantique-referencee.md).
 
 Les références TEI persistantes conservent leurs URI. Les alias temporaires IC_P, IC_I et IC_F servent au protocole du modèle. Les faits de révision conservés dans le registre Analysis sont liés au périmètre et à la projection de la photo. Un changement de nom compatible ne modifie pas cette projection.
+
+## Interaction avec la reconstitution R6b
+
+L'import de métadonnées ne remplace ni les projections privées ni un groupe humain existant. Ne pas déduire une association confirmée d'un nom figurant dans une légende. Une résolution locale peut republier un nouveau nom sans modifier la référence persistante. Lors du retrait structurel d'une projection, les champs éditoriaux gérés peuvent revenir à leur source, qui peut elle-même contenir des noms. Voir les [limites de confidentialité](fusion-metadonnees-xmp.md).

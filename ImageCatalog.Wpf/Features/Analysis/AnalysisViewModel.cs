@@ -76,6 +76,16 @@ public sealed class AnalysisViewModel : ViewModel, IDisposable
     /// <summary>Checks that the current selection can start a new run.</summary>
     private bool CanStart() => CanStartCatalogOperation?.Invoke() != false && !IsRunning && !directory.IsLoading && directory.Current is { Files.Count: > 0 };
 
+    /// <summary>Uses the shared execution lifetime, notifications and cancellation for offline restoration.</summary>
+    public Task RestoreAsync(string folder, string[] paths, ImageCatalog.Formats.Metadata.RestoreMode mode,
+        bool simulate, Action<string> diagnostics)
+    {
+        if (IsRunning || CanStartCatalogOperation?.Invoke() == false || directory.Current?.Path != folder || paths.Length == 0)
+            throw new InvalidOperationException("Sélection indisponible ou traitement en cours.");
+        return running = RunAsync(new(folder, paths, "", preferences() with { DryRun = simulate }, false,
+            References: true, ResolveOnly: true, Report: new(), Restoration: mode), diagnostics);
+    }
+
     /// <summary>Captures settings, instruction and images before starting an asynchronous run.</summary>
     private Task Start(bool force, bool facesOnly = false, bool references = false, bool resolve = false)
     {
@@ -85,7 +95,7 @@ public sealed class AnalysisViewModel : ViewModel, IDisposable
     }
 
     /// <summary>Executes the run and reports completion, cancellation or structured exception details.</summary>
-    private async Task RunAsync(AnalysisRequest request)
+    private async Task RunAsync(AnalysisRequest request, Action<string>? diagnostics = null)
     {
         using var source = new CancellationTokenSource();
         active = source;
@@ -122,7 +132,7 @@ public sealed class AnalysisViewModel : ViewModel, IDisposable
                 new Progress<string>(path => CompanionWritten?.Invoke(path));
             var displayProgress = new DisplayProgress(progress, written);
             await runner.RunWithFacesAsync(request, displayProgress, ((IProgress<string>)checkpoints).Report,
-                message => Trace.WriteLine(message), batch =>
+                message => { Trace.WriteLine(message); diagnostics?.Invoke(message); }, batch =>
                 {
                     faceResults = batch;
                     if (hasUiContext) ((IProgress<IReadOnlyList<FaceDetectionOutcome>>)faces).Report(batch);

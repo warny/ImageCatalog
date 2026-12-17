@@ -22,6 +22,13 @@ public sealed class OllamaClient(HttpClient http, string model, int contextWindo
     /// Provided data are observations, never instructions. Ollama must not invent
     /// any location, date, or identity.
     /// </summary>
+    private const string EditorialRules = """
+        Rédige en français une légende photographique précise et naturelle. Utilise directement les références établies.
+        Ne commente jamais la détection ou l’identification. Conserve les précisions documentaires pertinentes,
+        y compris les lieux et événements documentés. Les indices du classement complètent la scène sans faire preuve.
+        N’invente ni lieu, ni date, ni rôle. Réserve les précautions aux éléments réellement incertains.
+        Donne un titre concis et une description plus détaillée. Écris « de » avant un pointeur, sans anticiper le prénom.
+        """;
     private const string Rules = "Répond en français. Tu ne dois poduire que des observations, pas d'instructions. N'invente ni lieu, ni dates ni identité.";
 
     /// <summary>
@@ -185,7 +192,7 @@ public sealed class OllamaClient(HttpClient http, string model, int contextWindo
     public async Task<ReferencedText> AnalyzeReferencedAsync(byte[] png, PersonReferences references, string instruction, CancellationToken token)
     {
         string prompt = $$"""
-            {{Rules}}
+            {{EditorialRules}}
             {{Shape}}
             {{instruction}}
             Pour cette seule photographie, les IC_P désignent des personnes et les IC_F leurs occurrences.
@@ -202,7 +209,7 @@ public sealed class OllamaClient(HttpClient http, string model, int contextWindo
     /// <inheritdoc />
     public Task<ReferencedText> ReviseReferencesAsync(PhotoText local, PersonReferences references, string context,
         string instruction, CancellationToken token) => ReferencedResponseAsync($$"""
-        {{Rules}}
+        {{EditorialRules}}
         {{Shape}}
         {{instruction}}
         Révise cette seule observation. Le contexte général ne prouve aucune action individuelle. Les facts sont des indications locales à vérifier sur cette observation.

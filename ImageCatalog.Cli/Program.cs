@@ -4,6 +4,7 @@ using CommandLine;
 using ImageCatalog.Cli;
 using ImageCatalog.Core;
 using ImageCatalog.Formats;
+using ImageCatalog.Formats.Metadata;
 using ImageCatalog.Ollama;
 using ImageCatalog.Index;
 using ImageCatalog.FaceRecognition;
@@ -11,7 +12,7 @@ using ImageCatalog.FaceRecognition.SFace;
 using ImageCatalog.RecognitionPipeline;
 
 var switches = args.Select(a => a.Split('=')[0]).ToHashSet(StringComparer.Ordinal);
-if (switches.Overlaps(["--analyze-references", "--resolve-people-references", "--check-analysis-freshness"]))
+if (switches.Overlaps(["--restore-xmp", "--analyze-references", "--resolve-people-references", "--check-analysis-freshness"]))
 {
     if (!switches.Contains("--analyze-references") && switches.Overlaps(["--instruction", "--model", "--ollama-url",
         "--force", "--state", "--readers", "--ai-workers", "--queue-capacity", "--context-window", "--context-batch-chars", "--timeout"]) ||
@@ -22,7 +23,7 @@ if (switches.Overlaps(["--analyze-references", "--resolve-people-references", "-
 /// <summary>Shares the campaign engine with WPF and keeps inspection and resolution offline.</summary>
 static async Task<int> References(ReferenceOptions options)
 {
-    if (new[] { options.Analyze, options.Resolve, options.Check }.Count(x => x != null) != 1 ||
+    if (new[] { options.Analyze, options.Resolve, options.Check, options.Restore }.Count(x => x != null) != 1 ||
         options.Naming is not ("append" or "stem") || options.Check != null && options.Simulation) return 2;
     using var stop = new CancellationTokenSource();
     ConsoleCancelEventHandler cancel = (_, e) => { e.Cancel = true; stop.Cancel(); };
@@ -30,7 +31,14 @@ static async Task<int> References(ReferenceOptions options)
     var report = new ReferenceReport { Simulated = options.Simulation };
     try
     {
-        string selected = Path.GetFullPath(options.Analyze ?? options.Resolve ?? options.Check!);
+        if (options.FolderDepth is < 0 or > 5 || options.Property != null && options.Restore == null ||
+            options.RestoreMode is not ("complete" or "repair-technical" or "reconstruct" or "preserve") ||
+            options.Restore != null && options.RestoreMode == "preserve" ||
+            options.KeywordsMode is not ("merge" or "complete" or "replace" or "preserve") ||
+            new[] { options.MetadataMode, options.TitleMode, options.DescriptionMode }.Any(v =>
+                v is not (null or "preserve" or "complete" or "replace" or "enrich"))) return 2;
+        var mode = Enum.Parse<RestoreMode>(options.RestoreMode.Replace("-", ""), true);
+        string selected = Path.GetFullPath(options.Analyze ?? options.Resolve ?? options.Restore ?? options.Check!);
         bool folder = Directory.Exists(selected);
         if (!folder && (options.Recursive || options.Include != "*" || options.Exclude != "" ||
             options.Extensions != ImageSelection.SupportedExtensions || options.ExcludeExtensions != "")) return 2;
@@ -48,7 +56,11 @@ static async Task<int> References(ReferenceOptions options)
             await ReferenceRunner.RunAsync(directory, files, new OllamaClient(http, options.Model, options.Window),
                 options.Model, http.BaseAddress, options.Window, options.Naming, options.State,
                 new(options.Readers, options.Workers, options.Capacity, options.Batch, options.Instruction),
-                options.Force, options.Simulation, stop.Token, report: report);
+                options.Force, options.Simulation, stop.Token, report: report, enrichment: new(
+                    Enum.Parse<EditorialMode>(options.TitleMode ?? options.MetadataMode, true),
+                    Enum.Parse<EditorialMode>(options.DescriptionMode ?? options.MetadataMode, true),
+                    Enum.Parse<EditorialMode>(options.KeywordsMode, true), mode, FileName: !options.NoFile,
+                    FolderDepth: options.FolderDepth, Collective: !options.NoCollective));
         }
         else
         {
@@ -75,10 +87,20 @@ static async Task<int> References(ReferenceOptions options)
                 stop.Token.ThrowIfCancellationRequested();
                 try
                 {
+                    if (options.Restore != null)
+                    {
+                        var restored = await cache.RestoreAsync(path, mode, options.Simulation, stop.Token,
+                            options.Property?.Split(';', StringSplitOptions.RemoveEmptyEntries).ToHashSet());
+                        Console.WriteLine(JsonSerializer.Serialize(restored));
+                        if (!restored.Result.Changed) report.Unchanged++;
+                        else if (restored.Outcome == "Créé") report.Created++;
+                        else report.Modified++;
+                        continue;
+                    }
                     var result = await cache.ProcessReferencesAsync(path, null, "", "", stop.Token, options.Simulation);
                     if (result.Changed) report.Modified++; else report.Unchanged++;
                 }
-                catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or System.Xml.XmlException)
+                catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or System.Xml.XmlException or ImageMagick.MagickException)
                 {
                     report.Errors++;
                     Console.Error.WriteLine($"{path} — {ex.Message}");
@@ -282,7 +304,7 @@ static async Task<int> Run(Options o)
                         if ((await cache.SaveAsync(photo, stop.Token)).Changed) saved++;
                         else unchanged++;
                     }
-                    catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or System.Xml.XmlException)
+                    catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or System.Xml.XmlException or ImageMagick.MagickException)
                     {
                         saveErrors++;
                         Console.Error.WriteLine($"{item.Path} : sauvegarde du cache XMP : {ex.Message}");

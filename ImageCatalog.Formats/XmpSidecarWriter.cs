@@ -170,6 +170,8 @@ public sealed class XmpSidecarWriter(bool appendExtension = false)
         await using var stream = File.OpenRead(path);
         if (stream.Length > 4L * Metadata.XmpSidecarReader.MaximumCharacters)
             throw new InvalidDataException($"XMP trop volumineux : {path}");
+        if (Metrics.Value is { } current && path.EndsWith(".xmp", StringComparison.OrdinalIgnoreCase))
+            Interlocked.Add(ref current.CompanionBytes, stream.Length);
         var bytes = new byte[stream.Length];
         await stream.ReadExactlyAsync(bytes, ct);
         if (stream.ReadByte() != -1) throw new IOException($"XMP modifié pendant la lecture : {path}");
@@ -198,32 +200,10 @@ public sealed class XmpSidecarWriter(bool appendExtension = false)
     {
         if (!text.Validate(out string error, requireKeywords: !exists || text.Keywords is { Length: > 0 }))
             throw new InvalidDataException(error);
-        // Update or create title and description in the XMP metadata.
-        (string Field, string Value)[] textFields = [("title", text.Title), ("description", text.Description)];
-        foreach (var (field, value) in textFields)
-        {
-            var properties = descriptions.SelectMany(d => d.Elements(Dc + field)).ToList();
-            var property = properties.FirstOrDefault() ?? new XElement(Dc + field);
-
-            // Add the property to the target Description element if it doesn't exist there.
-            if (property.Parent is null) target.Add(property);
-            // Remove duplicate properties from all Description elements.
-            foreach (var duplicate in properties.Skip(1)) throw new InvalidDataException($"Champ XMP dupliqué : {field}");
-            // Clear the field from all other Description elements to ensure single value per field.
-            foreach (var d in descriptions) d.Attribute(Dc + field)?.Remove();
-
-            var alt = property.Element(Rdf + "Alt");
-            if (alt is null) { property.RemoveNodes(); alt = new XElement(Rdf + "Alt"); property.Add(alt); }
-
-            // Update the value based on the lang attribute of list items.
-            var defaults = alt.Elements(Rdf + "li").Where(e => (string?)e.Attribute(XNamespace.Xml + "lang") == "x-default").ToList();
-            if (defaults.Count > 1) throw new InvalidDataException("Plusieurs valeurs x-default.");
-            if (defaults.Count == 1)
-            {
-                if (defaults[0].Value != value) defaults[0].Value = value;
-            }
-            else alt.AddFirst(new XElement(Rdf + "li", new XAttribute(XNamespace.Xml + "lang", "x-default"), value));
-        }
+        var merge = new Metadata.XmpMerge(descriptions, target, []);
+        foreach (var (field, value) in new[] { ("title", text.Title), ("description", text.Description) })
+            merge.Apply(Metadata.XmpMerge.Array(Dc + field, "Alt", [value], "x-default"),
+                Metadata.MergeAction.Replace, "x-default");
 
         if (text.Keywords is { Length: > 0 }) MergeKeywords(descriptions, target, text.Keywords, preserveDuplicates);
         if (!exists) AddInitialMetadata(target, exif);

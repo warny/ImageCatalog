@@ -202,6 +202,21 @@ public sealed class SettingsEditor : ViewModel
         StatePath = preferences.StatePath;
         DryRun = preferences.DryRun;
         DetectFaces = preferences.DetectFaces;
+        var enrichment = preferences.Enrichment;
+        TitleMode = (int)enrichment.Title;
+        DescriptionMode = (int)enrichment.Description;
+        KeywordsMode = enrichment.Keywords == ImageCatalog.Formats.EditorialMode.Merge ? 2 : (int)enrichment.Keywords;
+        TechnicalMode = (int)enrichment.Technical;
+        FolderDepth = enrichment.FolderDepth;
+        UseTitle = enrichment.UseTitle;
+        UseDescription = enrichment.UseDescription;
+        UseKeywords = enrichment.UseKeywords;
+        FileName = enrichment.FileName;
+        Exif = enrichment.Exif;
+        Iptc = enrichment.Iptc;
+        Embedded = enrichment.Embedded;
+        Location = enrichment.Location;
+        Collective = enrichment.Collective;
         SaveFaceCache = preferences.SaveFaceCache;
         ForceFaceDetection = preferences.ForceFaceDetection;
         Save = new(SaveAsync, () => !saving, errors);
@@ -232,6 +247,20 @@ public sealed class SettingsEditor : ViewModel
     public string StatePath { get; set; }
     private bool detectFaces, saveFaceCache, forceFaceDetection, dryRun;
     public bool DetectFaces { get => detectFaces; set => SetFlag(ref detectFaces, value); }
+    public int TitleMode { get; set; }
+    public int DescriptionMode { get; set; }
+    public int KeywordsMode { get; set; }
+    public int TechnicalMode { get; set; }
+    public int FolderDepth { get; set; }
+    public bool UseTitle { get; set; }
+    public bool UseDescription { get; set; }
+    public bool UseKeywords { get; set; }
+    public bool FileName { get; set; }
+    public bool Exif { get; set; }
+    public bool Iptc { get; set; }
+    public bool Embedded { get; set; }
+    public bool Location { get; set; }
+    public bool Collective { get; set; }
     public bool SaveFaceCache { get => saveFaceCache; set => SetFlag(ref saveFaceCache, value); }
     public bool ForceFaceDetection { get => forceFaceDetection; set => SetFlag(ref forceFaceDetection, value); }
     public bool DryRun { get => dryRun; set => SetFlag(ref dryRun, value); }
@@ -258,6 +287,10 @@ public sealed class SettingsEditor : ViewModel
         ContextWindow = Parse(ContextWindow, "Fenêtre de contexte"), ContextBatchChars = Parse(ContextBatchChars, "Taille des lots"),
         TimeoutSeconds = Parse(TimeoutSeconds, "Délai HTTP"), Naming = Naming, StatePath = StatePath.Trim(), DryRun = DryRun,
         DetectFaces = DetectFaces, SaveFaceCache = SaveFaceCache, ForceFaceDetection = ForceFaceDetection,
+        Enrichment = new((ImageCatalog.Formats.EditorialMode)TitleMode, (ImageCatalog.Formats.EditorialMode)DescriptionMode,
+            KeywordsMode == 2 ? ImageCatalog.Formats.EditorialMode.Merge : (ImageCatalog.Formats.EditorialMode)KeywordsMode,
+            (ImageCatalog.Formats.Metadata.RestoreMode)TechnicalMode, UseTitle, UseDescription, UseKeywords, FileName,
+            FolderDepth, Exif, Iptc, Embedded, Location, Collective),
         Recognition = new(string.IsNullOrWhiteSpace(SFaceModelPath) ? null : SFaceModelPath.Trim(),
             ParseThreshold(AdmissionThreshold, "Admission"), ParseThreshold(ReliableReferenceThreshold, "Référence fiable"),
             ParseThreshold(MinimumCandidateMargin, "Marge minimale"), AllowNewPeopleWithoutReferences)

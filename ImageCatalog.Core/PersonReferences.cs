@@ -80,6 +80,13 @@ public sealed class PersonReferences
         }
     }
 
+    /// <summary>Blocks known persistent targets without banning unrelated web addresses.</summary>
+    internal static void CheckIdentifiers(string text, IEnumerable<string> identifiers)
+    {
+        if (text.Contains(':') && identifiers.Any(uri => text.Contains(uri, StringComparison.OrdinalIgnoreCase)))
+            throw new InvalidDataException("Identifiant humain en texte libre.");
+    }
+
     /// <summary>Rejects known opaque identifiers even when they use ordinary web schemes.</summary>
     public void ValidateLocalKeywords(string[] keywords)
     {
@@ -125,8 +132,7 @@ public sealed class PersonReferences
             if (reader.Depth == 1 && reader.NodeType is XmlNodeType.Text or XmlNodeType.Whitespace)
             {
                 ValidatePlain(reader.Value);
-                if (bindings.Keys.Any(uri => reader.Value.Contains(uri, StringComparison.OrdinalIgnoreCase)))
-                    throw new InvalidDataException("Identifiant humain en texte libre.");
+                CheckIdentifiers(reader.Value, bindings.Keys);
                 result.Add(reader.Value);
                 continue;
             }
@@ -141,7 +147,14 @@ public sealed class PersonReferences
             if (local) result.Add(new XElement(Tei + "ptr", new XAttribute("type", type), new XAttribute("target", target)));
             else if (alias) result.Add(new XElement("ptr", new XAttribute("type", type),
                 new XAttribute("target", targets.Single(p => p.Value == target).Key)));
-            else result.Add(binding.Name);
+            else
+            {
+                // Limit French elision to the immediately preceding preposition at a pointer boundary.
+                if (result.LastNode is XText previous && previous.Value.EndsWith(" de ", StringComparison.Ordinal) &&
+                    "AEIOUYÀÂÄÉÈÊËÎÏÔÖÙÛÜŒ".Contains(char.ToUpperInvariant(binding.Name[0])))
+                    previous.Value = previous.Value[..^3] + "d'";
+                result.Add(new XText(binding.Name));
+            }
         }
         if (count == 0 && string.IsNullOrWhiteSpace(result.Value)) throw new InvalidDataException("Texte vide.");
         return result;

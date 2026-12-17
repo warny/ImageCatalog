@@ -1,4 +1,5 @@
 # Analyse sémantique référencée R6b
+> Les premières mesures ci-dessous précèdent la consolidation documentaire. Le [parcours actuel](fusion-metadonnees-xmp.md) relit les en-têtes en analyse et ajoute un contexte filtré aux alias locaux.
 
 ## Utilisation
 
@@ -79,7 +80,7 @@ Le contrôle hors ligne distingue Current, Rename, Stale, Missing, ClassicOrExte
 
 Le pipeline réobserve les dépendances avant publication et en fin de parcours. Un renommage compatible peut être résolu sur les données relues. Le writer partagé contrôle les octets avant remplacement atomique. Une course externe après le contrôle collectif peut laisser une série partiellement écrite. Reprendre après stabilisation des fichiers. La synchronisation d’une fusion, dissociation ou suppression qui modifie les liens retire les textes x-default gérés et le modèle devenu inapplicable. Vérifier la série puis relancer l’analyse.
 
-Le mode classique refuse un compagnon portant Analysis. Le mode référencé refuse de s’approprier des textes x-default externes. Préserver une copie avant toute transition éditoriale manuelle. Les autres langues sont conservées. Les mots-clés sont ajoutés sans revendiquer ni retirer les termes existants. Un ancien terme généré peut subsister et un terme enlevé manuellement peut revenir lors d’un changement de liste générée.
+Le mode classique refuse un compagnon portant Analysis. Au premier enrichissement, le mode référencé conserve une base éditoriale distincte du texte publié. Les autres langues sont conservées et les mots-clés sont réunis par défaut. Après publication, une divergence externe de x-default reste bloquante. Voir le [guide des politiques et mesures actualisées](fusion-metadonnees-xmp.md).
 
 ## Consolidation du SHA 186ec80
 

@@ -14,7 +14,7 @@ namespace ImageCatalog.Wpf.Features.Analysis;
 
 /// <summary>Captures a run's inputs before control is returned to the user.</summary>
 public sealed record AnalysisRequest(string Directory, IReadOnlyList<string> Files, string Instruction,
-    CatalogPreferences Preferences, bool Force, bool FacesOnly = false, bool References = false, bool ResolveOnly = false, ReferenceReport? Report = null);
+    CatalogPreferences Preferences, bool Force, bool FacesOnly = false, bool References = false, bool ResolveOnly = false, ReferenceReport? Report = null, ImageCatalog.Formats.Metadata.RestoreMode? Restoration = null);
 
 /// <summary>Executes an independent run with its own cancellation and reporting.</summary>
 public interface IAnalysisRunner
@@ -96,7 +96,7 @@ public sealed class AnalysisRunner(
                 var completion = await ReferenceRunner.RunAsync(request.Directory, request.Files, client, preferences.Model,
                     transport!.BaseAddress!, preferences.ContextWindow, preferences.Naming, preferences.StatePath,
                     preferences.PipelineSettings(request.Instruction), request.Force, preferences.DryRun, token,
-                    stateOpened, progress, diagnostic, report: report, reconcile: Reconcile);
+                    stateOpened, progress, diagnostic, report: report, reconcile: Reconcile, enrichment: preferences.Enrichment);
                 progress.Report(new(AnalysisPhase.Complete, request.Files.Count, request.Files.Count, request.Files.Count,
                     null, 100, Outcome: completion));
                 return;
@@ -109,9 +109,12 @@ public sealed class AnalysisRunner(
                 bool changed = false;
                 try
                 {
-                    var result = await cache.ProcessReferencesAsync(path, client, preferences.Model, request.Instruction, token, preferences.DryRun);
+                    var restored = request.Restoration is { } mode ? await cache.RestoreAsync(path, mode, preferences.DryRun, token) : null;
+                    var result = restored?.Result ?? await cache.ProcessReferencesAsync(path, client, preferences.Model, request.Instruction, token, preferences.DryRun);
+                    if (restored != null) diagnostic($"{Path.GetFileName(path)} · {restored.Outcome} · {string.Join(", ", restored.Details)}");
                     changed = result.Changed && !preferences.DryRun;
-                    if (result.Changed) report.Modified++; else report.Unchanged++;
+                    if (restored?.Outcome == "Créé") report.Created++;
+                    else if (result.Changed) report.Modified++; else report.Unchanged++;
                     await Reconcile(path, result, token);
                 }
                 catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or

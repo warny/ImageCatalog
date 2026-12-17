@@ -63,5 +63,10 @@ internal static partial class Program
         var after = await File.ReadAllBytesAsync(xmp);
         Assert(retry.Unchanged == 1 && retry.Indexed == 1 && store.Search(new(Text: "Mathilde")).Count == 1 &&
             before.SequenceEqual(after), "Repair the index after restart without rewriting XMP");
+        var restore = new ReferenceReport();
+        await runner.RunAsync(request with { Report = restore, Restoration = ImageCatalog.Formats.Metadata.RestoreMode.Complete },
+            progress, _ => throw new Exception("Unexpected checkpoint"), _ => { }, default);
+        Assert(restore.Modified == 1 && restore.Indexed == 1 && store.Search(new(Text: "Mathilde")).Count == 1,
+            "Standalone recovery updates the active index without losing identity text");
     }
 }

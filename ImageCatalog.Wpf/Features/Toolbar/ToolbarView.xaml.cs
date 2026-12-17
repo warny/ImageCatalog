@@ -35,10 +35,14 @@ public partial class ToolbarView : UserControl
         Actions.Tabs.Add(new("Analyse", model.References is { } analyze && model.Resolve is { } resolve && model.ForceReferences is { } force && model.InspectReferences is { } inspect
             ? [treatment, new("Identités XMP", [
                 new("references.analyze", "Analyser avec références", "Analyse ou reprend la série avec les références XMP. Les noms IPTC restent locaux.", RibbonIcon.People, analyze),
-                new("references.force", "Forcer avec références", "Relance les inférences et la révision de la série sans écraser les textes externes.", RibbonIcon.Restart, force),
+                new("references.force", "Forcer avec références", "Relance les inférences et la révision de la série selon les politiques éditoriales configurées.", RibbonIcon.Restart, force),
                 new("references.inspect", "État des analyses", "Filtrer les analyses et les mises à jour en attente sans Ollama.", RibbonIcon.Regions, inspect),
                 new("references.resolve", "Actualiser les noms", "Résout les références enregistrées sans appeler Ollama.", RibbonIcon.Refresh, resolve)])]
             : [treatment]));
+        if (model.RestoreXmp is { } restore)
+            Actions.Tabs.Add(new("Métadonnées", [new("Compagnons", [
+                new("metadata.restore", "Reconstituer les métadonnées XMP", "Compléter ou réparer les compagnons sans Ollama.",
+                    RibbonIcon.Refresh, restore)])]));
         Actions.Tabs.Add(new("Affichage", [new("Régions", [
             new("faces.overlay", "Afficher ou masquer les régions", "Bascule l’affichage des cadres de détection dans la galerie.", RibbonIcon.Regions, model.ToggleFaceRegions)
         ])]));

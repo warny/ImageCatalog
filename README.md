@@ -420,3 +420,9 @@ Après une nouvelle détection, relancer la synchronisation avec le catalogue pr
 Pour une photo ou un dossier, utiliser `--analyze-references` pour produire puis réviser les textes, `--check-analysis-freshness` pour contrôler la sélection et `--resolve-people-references` pour actualiser les noms sans Ollama. Commencer sur une copie avec `--dry-run` pour les écritures. L’export IPTC explicite permet de relier plusieurs photographies. Voir le [guide et les mesures](docs/analyse-semantique-referencee.md).
 
 Le diagnostic distingue la validité locale, la cohérence historique et la compatibilité avec la sélection. Par exemple, `--check-analysis-freshness photos --filter SelectionChanged` repère les analyses à recontextualiser. Une sélection différente peut conserver des résultats individuels valides.
+
+### Récupérer les métadonnées sans Ollama
+
+Simuler avec `ImageCatalog.Cli --restore-xmp Photos --dry-run`, puis retirer `--dry-run` pour compléter les compagnons. Dans WPF, utiliser **Métadonnées → Reconstituer les métadonnées XMP**. L'original reste en lecture seule.
+
+L'analyse référencée enrichit par défaut les textes existants. Pour les préserver et fusionner les mots-clés, utiliser `ImageCatalog.Cli --analyze-references Photos --metadata-mode preserve --keywords-mode merge`. Le nom de fichier et des métadonnées peuvent désormais faire partie du contexte envoyé au serveur. Consulter les [sources, réglages et limites de confidentialité](docs/fusion-metadonnees-xmp.md).

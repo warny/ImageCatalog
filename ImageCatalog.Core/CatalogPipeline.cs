@@ -253,7 +253,7 @@ public sealed class CatalogPipeline(IImageFileFactory factory, IPhotoIntelligenc
         {
             contextKey += Hash(JsonSerializer.Serialize(new
             {
-                profile = "IC-aliases/2-leaf-facts/1", settings.ContextBatchChars, scope = files.Select(f => new { Path = f, state.Photos[f].References })
+                profile = "IC-aliases/2-leaf-facts/1", references.Collective, settings.ContextBatchChars, scope = files.Select(f => new { Path = f, state.Photos[f].References })
             }));
             if (state.ContextInputKey != contextKey && references.RestoreSummary(contextKey, state) is { } restored)
             {
@@ -279,7 +279,7 @@ public sealed class CatalogPipeline(IImageFileFactory factory, IPhotoIntelligenc
         }
         if (!cachedContext && references != null) state.LocalFacts = new();
         var context = cachedContext
-            ? state.Context! : await SummarizeTree(observations, settings, state, store, ct);
+            ? state.Context! : references is { Collective: false } ? """{"context":"Observation locale uniquement"}""" : await SummarizeTree(observations, settings, state, store, ct);
         if (references != null && !cachedContext) await references.BarrierAsync(ct);
         if (!cachedContext)
         {

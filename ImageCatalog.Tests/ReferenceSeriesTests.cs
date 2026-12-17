@@ -236,13 +236,19 @@ internal static class ReferenceSeriesTests
         var xml = XDocument.Load(sidecars[0]);
         XNamespace dc = "http://purl.org/dc/elements/1.1/";
         xml.Descendants().Single(e => e.Name.LocalName == "PersonName").Descendants().Last().Value = "PrivateName2";
-        var bag = xml.Descendants(dc + "subject").Single().Elements().Single();
-        bag.Add(new XElement(bag.Name.Namespace + "li", "manuel"));
         xml.Save(sidecars[0]);
         assert(await cache.InspectReferencesAsync(files[0], default) == ReferenceStatus.Rename, "Offline freshness");
         await Run();
         assert(handler.Calls == calls && XDocument.Load(sidecars[0]).Descendants(dc + "title").Single().Value.Contains("PrivateName2"),
             "Name-only update without model");
+        xml = XDocument.Load(sidecars[0]);
+        var bag = xml.Descendants(dc + "subject").Single().Elements().Single();
+        bag.Add(new XElement(bag.Name.Namespace + "li", "manuel"));
+        xml.Save(sidecars[0]);
+        int previousAnalyses = handler.Initial;
+        await Run();
+        assert(handler.Initial == previousAnalyses + 1, "Manual keyword invalidates only its source observation");
+        calls = handler.Calls;
         int initial = handler.Initial;
         await Run(scope: files[..2]);
         var freshness = await cache.InspectSeriesAsync(files, default);
@@ -309,6 +315,21 @@ internal static class ReferenceSeriesTests
             File.WriteAllBytes(sidecars[target], saved);
             await Run(instruction: stage);
         }
+        try
+        {
+            await Run(instruction: "first campaign", published: async (image, ct) =>
+            {
+                if (image == files[0])
+                    await ReferenceRunner.RunAsync(folder, [image], client, "test", http.BaseAddress, 16384, "stem",
+                        Path.Combine(folder, "competitor.json"), new(1, 1, 1, 2000, "different campaign"), false, false, ct);
+            });
+            throw new Exception("Competing publication accepted");
+        }
+        catch (IOException ex)
+        {
+            assert(ex.Message.Contains("partielle") && File.Exists(path), "Competing valid provenance detected");
+        }
+        await Run(instruction: "first campaign");
         var interrupted = new ReferenceReport();
         var previous = File.ReadAllBytes(sidecars[0]);
         try

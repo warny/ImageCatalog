@@ -112,7 +112,28 @@ public partial class App : Application
             {
                 if (directory.Current is { } current)
                     new ReferenceStatusWindow(current, catalog.Connection.CapturePreferences(catalog.PermanentRoot)).ShowDialog();
-            }, errors: errors));
+            }, errors: errors), new Command(async () =>
+            {
+                if (directory.Current is not { } current) return;
+                var dialog = new RestoreMetadataWindow(current, settings.Current.DryRun) { Owner = MainWindow };
+                if (dialog.ShowDialog() != true) return;
+                var files = dialog.Recursive
+                    ? await Task.Run(() => ImageCatalog.Formats.ImageSelection.Enumerate(current.Path, default, true))
+                    : dialog.Files;
+                List<string> details = [];
+                await analysis.RestoreAsync(current.Path, files, dialog.Mode, dialog.Simulate, details.Add);
+                new Window
+                {
+                    Owner = MainWindow, Title = "Rapport de reconstitution XMP", Width = 780, Height = 520,
+                    WindowStartupLocation = WindowStartupLocation.CenterOwner,
+                    Content = new System.Windows.Controls.TextBox
+                    {
+                        IsReadOnly = true, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(12),
+                        VerticalScrollBarVisibility = System.Windows.Controls.ScrollBarVisibility.Auto,
+                        Text = analysis.Message + Environment.NewLine + analysis.Error + Environment.NewLine + string.Join(Environment.NewLine, details)
+                    }
+                }.ShowDialog();
+            }, () => !analysis.IsRunning && !catalog.IsIndexing, errors));
 
         /// <summary>Opens the catalog workspace, optionally scoped to a photograph in the main gallery.</summary>
         async Task OpenPeople(string? photo)

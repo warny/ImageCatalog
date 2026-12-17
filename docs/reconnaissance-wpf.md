@@ -295,3 +295,7 @@ Une nouvelle détection laisse les anciens noms visibles jusqu’à la synchroni
 Le ruban Analyse propose le traitement incrémental, le recalcul forcé, la résolution locale et le contrôle filtrable du dossier. Les commandes reprennent les réglages existants du traitement. Le forçage est ponctuel. La simulation peut solliciter le modèle. Aucun regroupement facial ne découle de ces commandes. Voir le [guide et les mesures](analyse-semantique-referencee.md).
 
 La fenêtre de diagnostic distingue une sélection différente, une série incomplète, une cohérence historique indéterminée et une obsolescence constatée. La colonne locale reste indépendante. Après une publication partielle, stabiliser le dossier, rétablir la sélection et reprendre sans forcer. Un catalogue en attente peut être rattrapé indépendamment.
+
+## Métadonnées et analyse référencée
+
+Le ruban Métadonnées permet de reconstituer des compagnons indépendamment de la reconnaissance. Dans les paramètres, régler séparément les sources du contexte et les droits de modification du titre, de la description, des mots-clés et des champs techniques. Le choix de conserver un texte ne désactive pas sa lecture. Pour ne pas transmettre une source, désactiver son inclusion. Les réglages sont conservés pour les traitements suivants. Voir le [guide des métadonnées](fusion-metadonnees-xmp.md).

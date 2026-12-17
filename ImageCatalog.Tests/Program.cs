@@ -156,6 +156,7 @@ int checks = 0;
 void Assert(bool ok, string message) { if (!ok) throw new Exception(message); checks++; }
 try
 {
+    await ImageCatalog.Tests.EnrichmentTests.RunAsync(root, Assert);
     await ImageCatalog.Tests.ReferenceSeriesTests.RunAsync(root, Assert);
     /// <summary>
     /// XmpSidecarWriter handles the creation and modification of XMP sidecar files for metadata storage.

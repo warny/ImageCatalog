@@ -1,0 +1,144 @@
+using ImageCatalog.Core;
+using ImageCatalog.Formats;
+using ImageCatalog.Formats.Metadata;
+using ImageCatalog.Ollama;
+using ImageMagick;
+using System.Net;
+using System.Text.Json;
+using System.Xml.Linq;
+
+namespace ImageCatalog.Tests;
+
+/// <summary>Exercises the documentary pipeline using synthetic originals and a model-free transport.</summary>
+internal static class EnrichmentTests
+{
+    /// <summary>Rejects missing evidence and leaked identifiers before producing a local pointer.</summary>
+    private sealed class HikingModel : HttpMessageHandler
+    {
+        internal int Calls;
+
+        /// <inheritdoc />
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+        {
+            using var body = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(token));
+            var message = body.RootElement.GetProperty("messages")[0];
+            string prompt = message.GetProperty("content").GetString()!;
+            if (prompt.Contains("Marty") || prompt.Contains("urn:") || prompt.Contains("person.example") || prompt.Contains("PrivateRoot"))
+                throw new Exception("Leaked human metadata");
+            Calls++;
+            string content;
+            if (prompt.Contains("OBSERVATIONS JSON"))
+            {
+                if (!prompt.Contains("Tournette")) throw new Exception("Lost context");
+                content = """{"context":"Randonnée sur la Tournette"}""";
+            }
+            else
+            {
+                if (!prompt.Contains("20090719") || !prompt.Contains("Tournette") || !prompt.Contains("montagnes") ||
+                    !prompt.Contains("lac") || !prompt.Contains("2009-07-19")) throw new Exception("Missing context " + prompt);
+                string id = message.GetProperty("images").ValueKind == JsonValueKind.Array ? "IC_F1" : "IC_I1IC_F1";
+                if (!prompt.Contains(id)) throw new Exception("Missing occurrence");
+                content = JsonSerializer.Serialize(new
+                {
+                    title = "Randonnée sur la Tournette",
+                    description = $"Portrait de <ptr type=\"face\" target=\"#{id}\"/> pendant une randonnée sur la Tournette.",
+                    keywords = new[] { "LAC", "randonnée", "montagnes" }
+                });
+            }
+            return new(HttpStatusCode.OK) { Content = new StringContent(JsonSerializer.Serialize(new { message = new { content } })) };
+        }
+    }
+
+    /// <summary>Tests recovery, conservative merging, simulation, enrichment, local rename and policy replay.</summary>
+    internal static async Task RunAsync(string root, Action<bool, string> assert)
+    {
+        var folder = Directory.CreateDirectory(Path.Combine(root, "PrivateRoot")).FullName;
+        var file = Path.Combine(folder, "20090719 - rando tournette - 001.jpg");
+        var path = Path.ChangeExtension(file, "xmp");
+        XNamespace dc = "http://purl.org/dc/elements/1.1/", rdf = "http://www.w3.org/1999/02/22-rdf-syntax-ns#",
+            tiff = "http://ns.adobe.com/tiff/1.0/", unknown = "https://example.net/private/";
+        using (var frame = new MagickImage(MagickColors.White, 800, 400))
+        {
+            var profile = new ExifProfile();
+            profile.SetValue(ExifTag.Model, "Camera");
+            profile.SetValue(ExifTag.DateTimeOriginal, "2009:07:19 12:34:56");
+            profile.SetValue(ExifTag.ExposureTime, new Rational(1, 200));
+            frame.SetProfile(profile);
+            var iptc = new IptcProfile();
+            iptc.SetValue(IptcTag.City, "Annecy");
+            frame.SetProfile(iptc);
+            frame.SetProfile(new XmpProfile(XDocument.Parse("""
+                <r:RDF xmlns:r="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:f="https://example.net/private/">
+                  <r:Description r:about="" f:Custom="intact"/>
+                </r:RDF>
+                """)));
+            frame.Write(file);
+        }
+        var original = File.ReadAllBytes(file);
+        var cache = new XmpFaceCache();
+        var preview = await cache.RestoreAsync(file, RestoreMode.Complete, true, default);
+        assert(preview.Result.Changed && !File.Exists(path), "Restore preview without creation");
+        await cache.RestoreAsync(file, RestoreMode.Complete, false, default);
+        var doc = XDocument.Load(path);
+        assert(doc.Descendants(unknown + "Custom").Single().Value == "intact", "Embedded unknown property");
+        assert(doc.Descendants().Any(n => n.Name.LocalName == "City" && n.Value == "Annecy"), "Embedded IPTC");
+        assert(!(await cache.RestoreAsync(file, RestoreMode.Complete, false, default)).Result.Changed, "Recovery is idempotent");
+        doc.Descendants(tiff + "Model").Single().Value = "Manual";
+        var description = doc.Descendants(rdf + "Description").First();
+        description.Add(XElement.Parse("""
+            <custom:Record xmlns:custom="urn:custom" xmlns:r="http://www.w3.org/1999/02/22-rdf-syntax-ns#" r:parseType="Resource">
+              <custom:Steps><r:Seq><r:li>second</r:li><r:li>first</r:li></r:Seq></custom:Steps>
+            </custom:Record>
+            """), new XAttribute(XName.Get("Rating", "http://ns.adobe.com/xap/1.0/"), "4"),
+            new XAttribute(XName.Get("Exposure2012", "http://ns.adobe.com/camera-raw-settings/1.0/"), "+0.35"));
+        description.Add(new XElement(dc + "title", new XElement(rdf + "Alt",
+            new XElement(rdf + "li", new XAttribute(XNamespace.Xml + "lang", "x-default"), "Tournette avec Élise Marty"),
+            new XElement(rdf + "li", new XAttribute(XNamespace.Xml + "lang", "en-US"), "Hike"))),
+            new XElement(dc + "description", new XElement(rdf + "Alt",
+                new XElement(rdf + "li", new XAttribute(XNamespace.Xml + "lang", "x-default"), "lac et montagnes"))),
+            new XElement(dc + "subject", new XElement(rdf + "Bag", new XElement(rdf + "li", "lac"))));
+        doc.Save(path);
+        assert(!(await cache.RestoreAsync(file, RestoreMode.Complete, false, default)).Result.Changed, "Keep manual correction");
+        await cache.RestoreAsync(file, RestoreMode.RepairTechnical, false, default, new HashSet<string> { (tiff + "Model").ToString() });
+        assert(XDocument.Load(path).Descendants(tiff + "Model").Single().Value == "Camera", "Repair selected camera");
+        Guid owner = Guid.NewGuid(), person = Guid.NewGuid(), link = Guid.NewGuid();
+        var stamp = SourceStamp.Read(file);
+        var detection = PhotoFaceDetection.FromInference(file, stamp, 800, 400, "synthetic",
+            [new(new(.1f, .1f, .3f, .4f), .95f)]);
+        /// <summary>Uses the shared R6a identity publisher with stable bindings.</summary>
+        Task<SidecarWriteResult> Sync(string name) => cache.SyncNamesAsync(owner, file, stamp, 1, detection,
+            [new(name, detection.Occurrences.Single().Id, person, link)], false, false, new(), () => { }, default, publicIds: true);
+        await Sync("Élise Marty");
+        var handler = new HikingModel();
+        using var http = new HttpClient(handler) { BaseAddress = new Uri("http://localhost/") };
+        var client = new OllamaClient(http, "test");
+        /// <summary>Runs a complete one-photo campaign with the given publication policy.</summary>
+        Task<RunCompletion> Run(EnrichmentOptions? policy = null) => ReferenceRunner.RunAsync(folder, [file], client,
+            "test", http.BaseAddress, 16384, "stem", Path.Combine(folder, "state.json"), new(1, 1, 1), false, false, default, enrichment: policy);
+        await Run();
+        doc = XDocument.Load(path);
+        assert(doc.Descendants(dc + "description").Single().Value.Trim() == "Portrait d'Élise Marty pendant une randonnée sur la Tournette.", "Resolved elision");
+        assert(doc.Descendants(dc + "title").Single().Value.Contains("Hike") && doc.Descendants(unknown + "Custom").Any(),
+            "Alternate language and unknown namespace preserved");
+        assert(doc.Descendants(XName.Get("Steps", "urn:custom")).Single().Descendants(rdf + "li").Select(i => i.Value)
+            .SequenceEqual(["second", "first"]) && doc.Descendants().Attributes().Any(a => a.Value == "+0.35"),
+            "Qualified nested sequence and development settings retained");
+        assert(doc.Descendants(dc + "subject").Single().Descendants(rdf + "li").Count() == 3, "Case-insensitive union");
+        var before = File.ReadAllBytes(path);
+        await Run();
+        assert(handler.Calls == 3 && before.SequenceEqual(File.ReadAllBytes(path)), "No generated context feedback");
+        await Run(new(Technical: RestoreMode.Preserve));
+        assert(handler.Calls == 3, "Policy-only replay");
+        await Run(new(Title: EditorialMode.Preserve));
+        assert(handler.Calls == 3 && await cache.InspectReferencesAsync(file, default) == ReferenceStatus.Current,
+            "Frozen public title remains valid after a policy transition");
+        await Sync("Paul");
+        assert(XDocument.Load(path).Descendants(dc + "description").Single().Value.Contains("Portrait de Paul"), "Rename adjusts elision offline");
+        await Run(new(Technical: RestoreMode.Preserve));
+        assert(handler.Calls == 3, "Compatible rename retains redacted baseline");
+        assert(original.SequenceEqual(File.ReadAllBytes(file)), "Original preserved");
+        File.WriteAllText(path, "<broken>");
+        try { await cache.RestoreAsync(file, RestoreMode.Reconstruct, false, default); throw new Exception("Malformed sidecar overwritten"); }
+        catch (System.Xml.XmlException) { assert(File.ReadAllText(path) == "<broken>", "Malformed companion retained"); }
+    }
+}
