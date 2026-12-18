@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Xml;
+using System.Text.RegularExpressions;
 using System.Xml.Linq;
 
 namespace ImageCatalog.Core;
@@ -57,16 +58,18 @@ public sealed class PersonReferences
 
     /// <summary>Builds a deterministic, name-free prompt payload. No partial list is allowed.</summary>
     public PersonReferences(int width, int height, IReadOnlyList<SemanticPerson> people, IReadOnlyList<SemanticFace> faces,
-        IReadOnlyDictionary<string, string>? collective = null, string photograph = "")
+        IReadOnlyDictionary<string, string>? collective = null, string photograph = "", IReadOnlySet<string>? reserved = null)
     {
         if (width <= 0 || height <= 0 || people.Count > 128 || faces.Count > 256)
             throw new InvalidDataException("Dimensions ou taille du contexte hors limites.");
         portrait = people.Count == 1 && faces.Count == 1 && faces[0].Region is { } region &&
             region.Width * region.Height >= .12f;
+        reserved ??= people.Select(p => p.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        int nextPerson = 0, nextFace = 0;
         var aliases = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var person in people.OrderBy(p => p.Uri, StringComparer.Ordinal))
         {
-            string id = collective?[person.Uri] ?? FormattableString.Invariant($"IC_P{aliases.Count + 1}");
+            string id = collective?[person.Uri] ?? NextAlias("IC_P", ref nextPerson, reserved);
             Register(person.Uri, id, "person", person.Name);
             aliases.Add(person.Uri, id);
             if (!names.TryAdd(person.Name, person.Uri)) names[person.Name] = null;
@@ -75,7 +78,7 @@ public sealed class PersonReferences
         {
             if (!aliases.TryGetValue(face.PersonUri, out var person) || face.Region is not { } r)
                 throw new InvalidDataException("Occurrence sans personne ou sans région.");
-            string id = photograph + FormattableString.Invariant($"IC_F{index + 1}");
+            string id = NextAlias(photograph + "IC_F", ref nextFace, reserved);
             owners.Add(face.Uri, face.PersonUri);
             Register(face.Uri, id, "face", bindings[face.PersonUri].Name);
             return new { id, person, region = new { x = r.X, y = r.Y, w = r.Width, h = r.Height } };
@@ -88,6 +91,39 @@ public sealed class PersonReferences
             faces = entries
         });
         if (Json.Length > 32768) throw new InvalidDataException("Contexte JSON trop volumineux.");
+    }
+
+    /// <summary>Skips reserved designations without changing persistent URI targets.</summary>
+    internal static string NextAlias(string prefix, ref int index, IReadOnlySet<string> reserved)
+    {
+        string alias;
+        do alias = prefix + (++index).ToString(System.Globalization.CultureInfo.InvariantCulture);
+        while (reserved.Contains(alias));
+        return alias;
+    }
+
+    /// <summary>Checks only new nominative output, leaving bracketed tokens and old templates intact.</summary>
+    public string GuardMentions(string text, bool keyword = false)
+    {
+        if (names.Count == 0) return text;
+        var choices = string.Join("|", names.Keys.OrderByDescending(n => n.Length).Select(Regex.Escape));
+        // Match whole Unicode designations. A single word can also denote an object or place.
+        return Regex.Replace(text, @"\[[^\[\]]*\]|(?<![\p{L}\p{M}\p{N}_-])(?<name>(?i:" + choices +
+            @"))(?![\p{L}\p{M}\p{N}_'’-])", match =>
+        {
+            if (!match.Groups["name"].Success) return match.Value;
+            string label = match.Value;
+            if (!keyword && !names.ContainsKey(label) && !label.Contains(' ') && label.All(char.IsLower))
+                return label;
+            // Do not infer identity merely from title case (e.g. a place named Mont Blanc).
+            bool subject = match.Index == 0 && Regex.IsMatch(text[match.Length..],
+                @"^ (?:contemple|marche|regarde|sourit|pose|se tient|porte|fait|observe|court)\b", RegexOptions.CultureInvariant);
+            if (!subject || keyword || !names.TryGetValue(label, out var uri) || uri == null ||
+                !Regex.IsMatch(label, @"^\p{Lu}[\p{L}\p{M}’'-]+(?: \p{Lu}[\p{L}\p{M}’'-]+)+$") ||
+                names.Keys.Any(other => other != label && other.Contains(label, StringComparison.OrdinalIgnoreCase)))
+                throw new InvalidDataException("Désignation possible sans crochets. Utiliser un alias ou reformuler le mot ordinaire.");
+            return "[" + label + "]";
+        }, RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
     }
 
     /// <summary>Stores opaque identifiers without ever dereferencing a URI.</summary>

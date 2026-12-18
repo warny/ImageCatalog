@@ -133,6 +133,42 @@ internal static class ConversationTests
         var collision = new PersonReferences(100, 100, [new("urn:a", "Pierre"), new("urn:b", "IC_P1")], []);
         try { collision.PersistResponse("[IC_P1]"); throw new Exception("Alias collision"); }
         catch (InvalidDataException) { assert(true, "Reserved alias collision refused"); }
+        assert(collision.Resolve(collision.PersistResponse("[IC_P2]")) == "Pierre", "Unlocalized collision has a usable alias");
+        SemanticPerson[] reserved = [new("urn:a", "IC_F1"), new("urn:b", "IC_P1"), new("urn:c", "IC_I1IC_F1")];
+        SemanticFace[] faces = [new("urn:f", "urn:a", new(.1f, .1f, .2f, .2f))];
+        var local = new PersonReferences(100, 100, reserved, faces);
+        var group = new PersonReferences(100, 100, reserved, faces, photograph: "IC_I1");
+        assert(local.Resolve(local.PersistResponse("[IC_F2]")) == "IC_F1" &&
+            group.Resolve(group.PersistResponse("[IC_I1IC_F2]")) == "IC_F1" &&
+            group.Json == new PersonReferences(100, 100, reserved.Reverse().ToArray(), faces, photograph: "IC_I1").Json,
+            "Stable scoped aliases skip simultaneous collisions");
+        var supplied = new PersonReferences(1, 1, [new("urn:a", "Pierre Marty"), new("urn:b", "Anne"), new("urn:c", "Pierre")], []);
+        var renamed = new PersonReferences(1, 1, [new("urn:a", "Paul"), new("urn:b", "Anne"), new("urn:c", "Pierre")], []);
+        using var bare = Http((n, _) => Body(Line(Caption(n == 1 ? "Pierre et [Anne]" : "Pierre Marty contemple le lac avec [Anne]"))));
+        var trace = new Conversation();
+        var corrected = await new OllamaClient(bare, "test", history: trace, sendNames: true).AnalyzeReferencedAsync([1], supplied, "", default);
+        assert(trace.Snapshot().Length == 2 && renamed.Resolve(corrected.Title) == "Paul contemple le lac avec Anne",
+            "Mixed bare first name retried and longest exact subject converted for offline rename");
+        assert(supplied.GuardMentions("Un mur de pierre borde le sentier de Pierrette.") == "Un mur de pierre borde le sentier de Pierrette.",
+            "Lowercase common noun and embedded name are not people");
+        var twins = new PersonReferences(1, 1, [new("urn:a", "Jean D’Arcy"), new("urn:b", "Jean D’Arcy")], []);
+        try { twins.GuardMentions("Jean D’Arcy marche"); throw new Exception("Homonym"); }
+        catch (InvalidDataException) { assert(true, "Unmarked homonyms rejected"); }
+        try { supplied.GuardMentions("Pierre Marty", true); throw new Exception("Keyword"); }
+        catch (InvalidDataException) { assert(true, "Known keyword rejected"); }
+        foreach (float size in new[] { .6f, .18f, .08f, .03f })
+        {
+            var portrait = new PersonReferences(1, 1, [new("urn:p", "Anne")], [new("urn:f", "urn:p", new(0, 0, size, size))]);
+            bool refused = false;
+            try { portrait.CheckCoverage(new(portrait.PersistResponse("Vue"), portrait.PersistResponse("Lac"), []), null); }
+            catch (InvalidDataException) { refused = true; }
+            assert(refused == (size == .6f), "Geometric omission check " + size);
+        }
+        var publications = new Conversation();
+        await Task.WhenAll(new[] { "a/photo.jpg", "b/photo.jpg" }.Select(path => Task.Run(() =>
+            publications.RecordResult(path, new(true, null) { SemanticResult = path }, path.StartsWith('b')))));
+        assert(publications.Results().All(r => r.Text.EndsWith(r.Path) && r.Text.StartsWith(r.Path.StartsWith('b') ? "Simulation" : "Publié")),
+            "Separate successful and simulated publications by full path");
         var brackets = new PersonReferences(100, 100, [new("urn:a", "Léo [Jr]")], []);
         assert(brackets.Resolve(brackets.PersistResponse("[IC_P1]")) == "Léo [Jr]", "Alias for unrepresentable name");
         using var generic = Http((n, _) => Body(Line(Caption("Portrait"))));

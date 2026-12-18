@@ -52,11 +52,11 @@ public sealed class AnalysisRunner(
         var cache = new XmpFaceCache(preferences.Naming == "append");
         if (request.References)
         {
-            using var transport = request.ResolveOnly ? null : new HttpClient
+            using var transport = request.ResolveOnly ? null : new HttpClient(new HttpClientHandler { AllowAutoRedirect = false })
             {
                 BaseAddress = preferences.Validate(), Timeout = TimeSpan.FromSeconds(preferences.TimeoutSeconds)
             };
-            var client = transport == null ? null : new OllamaClient(transport, preferences.Model, preferences.ContextWindow, request.History, preferences.SendReferenceNames);
+            var client = transport == null ? null : new OllamaClient(transport, preferences.Model, preferences.ContextWindow, request.History, preferences.EffectiveNames);
             var report = request.Report ?? new ReferenceReport();
             report.Selected = request.Files.Count;
             CatalogIndexer? refresh = null;
@@ -114,6 +114,7 @@ public sealed class AnalysisRunner(
                     var restored = request.Restoration is { } mode ? await cache.RestoreAsync(path, mode, preferences.DryRun, token) : null;
                     var result = restored?.Result ?? await cache.ProcessReferencesAsync(path, client, preferences.Model, request.Instruction, token, preferences.DryRun);
                     if (restored != null) diagnostic($"{Path.GetFileName(path)} · {restored.Outcome} · {string.Join(", ", restored.Details)}");
+                    request.History?.RecordResult(path, result, preferences.DryRun);
                     changed = result.Changed && !preferences.DryRun;
                     if (restored?.Outcome == "Créé") report.Created++;
                     else if (result.Changed) report.Modified++; else report.Unchanged++;
@@ -243,7 +244,7 @@ public sealed class AnalysisRunner(
             } : null,
             indexing is null ? null : indexing.ConfirmedContext,
             indexing is null ? null : async (path, ct) => { await indexing.SynchronizeAsync(path, ct); },
-            parallelFailures: ReportParallelFailures);
+            parallelFailures: ReportParallelFailures, classicResult: (path, result) => request.History?.RecordResult(path, result, false));
         var outcome = await session.ExecuteAsync(pipeline, request.Files, preferences.PipelineSettings(request.Instruction),
             preferences.DryRun, token, progress);
         progress.Report(new(AnalysisPhase.Complete, request.Files.Count, request.Files.Count, request.Files.Count,

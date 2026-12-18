@@ -29,7 +29,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     def do_POST(self):
         """Use actual authorized triplets as the basis for deliberately invalid replies."""
-        message = json.loads(self.request_body())["messages"][0]
+        request = json.loads(self.request_body())
+        assert request["stream"] is True and request["think"] is False
+        message = request["messages"][0]
         prompt = message["content"]
         assert "urn:" not in prompt
         if self.server.scenario == "named" and "OBSERVATIONS JSON" not in prompt:
@@ -39,7 +41,19 @@ class Handler(http.server.BaseHTTPRequestHandler):
         assert "crochets" in prompt and "<ptr" not in prompt
         case = self.server.scenario
         result = dict(title="Nikon F3", description="Une fête", keywords=["jeu", "jardin", "fête"])
-        if "OBSERVATIONS JSON" in prompt:
+        if case == "reserved":
+            if "OBSERVATIONS JSON" in prompt:
+                self.server.calls.append("summary")
+                photo = json.loads(prompt.split("OBSERVATIONS JSON :")[1])[0]
+                assert photo["image"] == "IC_I2"
+                assert [person["id"] for person in photo["projection"]["persons"]] == ["IC_P2", "IC_P3", "IC_P4"]
+                assert "Marty" not in prompt and "[IC_P4]" in json.dumps(photo["observation"])
+                result = dict(context="Un lac", facts=[])
+            else:
+                self.server.calls.append("initial" if message.get("images") else "revision")
+                assert '"name":"Pierre Marty"' in prompt
+                result["title"] = "Pierre Marty contemple le lac"
+        elif "OBSERVATIONS JSON" in prompt:
             self.server.calls.append("summary")
             photo = json.loads(prompt.split("OBSERVATIONS JSON :")[1])[0]
             face = photo["projection"]["faces"][0]
@@ -84,7 +98,7 @@ def verify(server, folder):
     for case in ("person", "face", "image", "mismatch", "foreign", "bare", "uri", "ok", "replay"):
         server.scenario = case
         server.calls = []
-        result = subprocess.run(["dotnet", cli, "--analyze-references", folder, "--ollama-url",
+        result = subprocess.run(["dotnet", cli, "--analyze-references", folder, "--aliases-only", "--ollama-url",
                                  f"http://127.0.0.1:{server.server_port}"], capture_output=True, timeout=60)
         print(case, result.returncode, server.calls)
         if case == "replay":
@@ -111,7 +125,7 @@ def verify(server, folder):
     replaced = False
     for mode in ("preserve", "merge", "complete", "merge", "replace", "merge"):
         print("Keyword policy", mode, flush=True)
-        subprocess.run(["dotnet", cli, "--analyze-references", folder, "--ollama-url",
+        subprocess.run(["dotnet", cli, "--analyze-references", folder, "--aliases-only", "--ollama-url",
                         f"http://127.0.0.1:{server.server_port}", "--keywords-mode", mode],
                        check=True, stdout=subprocess.PIPE, timeout=60)
         values = [item.text for item in ET.parse(path).findall(
@@ -127,12 +141,41 @@ def verify(server, folder):
     for expected in (["initial", "summary", "revision"], []):
         server.calls = []
         subprocess.run(["dotnet", cli, "--analyze-references", folder, "--ollama-url",
-                        f"http://127.0.0.1:{server.server_port}", "--send-reference-names"],
+                        f"http://127.0.0.1:{server.server_port}"],
                        check=True, stdout=subprocess.PIPE, timeout=60)
         print("Named profile", server.calls)
         assert server.calls == expected
     assert hashlib.sha256(image.read_bytes()).digest() == digest
     print("Keyword transitions and original integrity passed.")
+
+
+def verify_reserved(server, folder):
+    """Check collective aliases, plain-name conversion and offline rename on external IPTC."""
+    cli = Path(__file__).resolve().parents[1] / "ImageCatalog.Cli/bin/Debug/net10.0/ImageCatalog.Cli.dll"
+    path = folder / "fixture.xmp"
+    items = "".join(f"""
+        <rdf:li rdf:parseType="Resource">
+          <p:PersonName><rdf:Alt><rdf:li xml:lang="x-default">{name}</rdf:li></rdf:Alt></p:PersonName>
+          <p:PersonId><rdf:Bag><rdf:li>https://example.org/{i}</rdf:li></rdf:Bag></p:PersonId>
+        </rdf:li>""" for i, name in enumerate(["IC_P1", "IC_I1", "Pierre Marty"]))
+    path.write_text(f"""<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"
+        xmlns:p="http://iptc.org/std/Iptc4xmpExt/2008-02-29/">
+        <rdf:Description rdf:about=""><p:PersonInImageWDetails><rdf:Bag>{items}</rdf:Bag>
+        </p:PersonInImageWDetails></rdf:Description></rdf:RDF>""", encoding="utf-8")
+    server.scenario = "reserved"
+    server.calls = []
+    subprocess.run(["dotnet", cli, "--analyze-references", folder, "--ollama-url",
+                    f"http://127.0.0.1:{server.server_port}"], check=True, stdout=subprocess.PIPE, timeout=60)
+    tree = ET.parse(path)
+    label = tree.findall(".//{*}PersonName/{*}Alt/{*}li")[-1]
+    assert label.text == "Pierre Marty"
+    label.text = "Paul"
+    tree.write(path, encoding="utf-8")
+    subprocess.run(["dotnet", cli, "--resolve-people-references", folder],
+                   check=True, stdout=subprocess.PIPE, timeout=60)
+    assert ET.parse(path).find(".//{*}title/{*}Alt/{*}li").text == "Paul contemple le lac"
+    assert server.calls == ["initial", "summary", "revision"]
+    print("Reserved aliases and offline rename passed.")
 
 
 if __name__ == "__main__":
@@ -142,5 +185,6 @@ if __name__ == "__main__":
         threading.Thread(target=stub.serve_forever, daemon=True).start()
         try:
             verify(stub, Path(work) / "case")
+            verify_reserved(stub, Path(work) / "case")
         finally:
             stub.shutdown()

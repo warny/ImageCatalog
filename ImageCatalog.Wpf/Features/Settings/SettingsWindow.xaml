@@ -84,6 +84,7 @@
                 <Expander Grid.Row="15" Grid.ColumnSpan="2" Header="Analyse référencée et métadonnées XMP" Margin="4,12">
                     <StackPanel Margin="8">
                         <TextBlock Text="Sources transmises au modèle" FontWeight="SemiBold"/>
+                        <TextBlock Text="{Binding Disclosure}" FontWeight="SemiBold"/>
                         <CheckBox IsChecked="{Binding SendReferenceNames}" Margin="0,6">
                             <TextBlock TextWrapping="Wrap" Text="Analyse référencée nominative · transmettre les noms au serveur Ollama configuré, même distant. Décoché, seuls les alias sont fournis."/>
                         </CheckBox>

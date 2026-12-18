@@ -130,7 +130,7 @@ public sealed class AnalysisViewModel : ViewModel, IDisposable
         State = ExecutionState.Running;
         Simulation = request.Preferences.DryRun;
         History = new() { CaptureError = (ex, phase, subject) => FailureDetails.Capture(ex, "Ollama", subject, phase) };
-        request = request with { History = History };
+        request = request with { History = History, Report = request.References ? new ReferenceReport { OnResult = History.RecordResult } : null };
         cancelling = false;
         Progress = null;
         Error = null;

@@ -18,6 +18,30 @@ public sealed class MetadataDirectory(
     private FolderChanges? folder;
     private bool disposed;
     private bool repeat;
+    private long requested, finished;
+    private readonly List<(long Target, TaskCompletionSource<bool> Completion)> fences = [];
+
+    /// <summary>Waits for the pass covering current requests, excluding later independent changes.</summary>
+    internal Task<bool> WaitForCurrentAsync()
+    {
+        if (pending == null || finished >= requested) return Task.FromResult(!IndexFailed);
+        var completion = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        fences.Add((requested, completion));
+        return completion.Task;
+    }
+
+    /// <summary>Completes only waiters whose changes were covered by this pass.</summary>
+    private void Finish(long revision, bool success)
+    {
+        finished = revision;
+        for (int i = fences.Count - 1; i >= 0; i--)
+            if (fences[i].Target <= revision)
+            {
+                fences[i].Completion.TrySetResult(success);
+                fences.RemoveAt(i);
+            }
+    }
+
     internal bool IndexFailed { get; private set; }
     internal Task? Indexing { get; private set; }
 
@@ -30,6 +54,7 @@ public sealed class MetadataDirectory(
         {
             if (folder is { } previous)
             {
+                Finish(requested, true);
                 var outstanding = previous.Stop();
                 ReportOriginalChanges(previous);
                 ReportCompanionChanges(previous.Path, outstanding);
@@ -77,6 +102,7 @@ public sealed class MetadataDirectory(
     public void Dispose()
     {
         disposed = true;
+        Finish(requested, false);
         folder?.Stop();
         pending?.Cancel();
         watcher?.Dispose();
@@ -121,6 +147,7 @@ public sealed class MetadataDirectory(
     private void Schedule(bool immediate)
     {
         if (disposed) return;
+        requested++;
         if (!immediate && pending is not null)
         {
             repeat = true;
@@ -146,6 +173,8 @@ public sealed class MetadataDirectory(
         using (request)
         {
             var token = request.Token;
+            long covered = requested;
+            bool applied = false;
             FileSystemWatcher? created = null;
             try
             {
@@ -157,6 +186,7 @@ public sealed class MetadataDirectory(
                 try
                 {
                     if (!ReferenceEquals(pending, request)) return;
+                    covered = requested;
                     batch = source.Capture();
                     affected = snapshot.Keys.Where(path => Affected(path, batch.Paths)).ToHashSet(StringComparer.Ordinal);
                     service.Invalidate(affected);
@@ -185,6 +215,7 @@ public sealed class MetadataDirectory(
                 service.Invalidate(affected);
                 foreach (var (path, image) in snapshot) image.SetCompanion(index[path], affected.Contains(path));
                 source.Acknowledge(batch.Revision);
+                applied = true;
             }
             catch (OperationCanceledException) when (token.IsCancellationRequested) { }
             catch (Exception ex) when (DirectorySession.IsFileError(ex))
@@ -198,6 +229,8 @@ public sealed class MetadataDirectory(
                 created?.Dispose();
                 if (ReferenceEquals(pending, request))
                 {
+                    IndexFailed = !applied;
+                    Finish(covered, applied);
                     pending = null;
                     if (repeat)
                     {

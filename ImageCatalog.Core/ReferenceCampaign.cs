@@ -76,7 +76,7 @@ public sealed class ReferenceCampaign(IReferenceStore store, IReferenceModel mod
             report.ContextBytes += System.Text.Encoding.UTF8.GetByteCount(input.Context);
             identifiers.UnionWith(input.People.Select(p => p.Uri));
             identifiers.UnionWith(input.Faces.Select(f => f.Uri));
-            photographs.Add(path, FormattableString.Invariant($"IC_I{photographs.Count + 1}"));
+            reserved.UnionWith(input.People.Select(p => p.Name));
             if (state.Photos.TryGetValue(path, out var item) && item.Stamp == input.Stamp &&
                 item.References is { Version: 2 } cached && cached.ContextKey == input.ContextKey && cached.Visual == input.Visual && cached.Configuration == configuration)
             {
@@ -96,10 +96,13 @@ public sealed class ReferenceCampaign(IReferenceStore store, IReferenceModel mod
                     References: new(2, input.Visual, configuration, history.Width, history.Height, input.ContextKey));
             }
         }
+        int imageIndex = 0, personIndex = 0;
+        foreach (var path in inputs.Keys.Order(StringComparer.Ordinal))
+            photographs.Add(path, PersonReferences.NextAlias("IC_I", ref imageIndex, reserved));
         membership = ScopeKey(inputs.Keys.Select(path => (path, "")));
         scopeKey = ScopeKey(inputs.Select(p => (p.Key, p.Value.Visual)));
         foreach (var uri in inputs.Values.SelectMany(i => i.People).Select(p => p.Uri).Distinct().Order(StringComparer.Ordinal))
-            aliases.Add(uri, FormattableString.Invariant($"IC_P{aliases.Count + 1}"));
+            aliases.Add(uri, PersonReferences.NextAlias("IC_P", ref personIndex, reserved));
     }
 
     /// <summary>Rejects corrupt checkpoint templates before they can influence a summary.</summary>
@@ -138,11 +141,13 @@ public sealed class ReferenceCampaign(IReferenceStore store, IReferenceModel mod
         return new(input.Stamp, text, References: new(2, input.Visual, configuration, preview.Width, preview.Height, input.ContextKey));
     }
 
+    private readonly HashSet<string> reserved = new(StringComparer.OrdinalIgnoreCase);
+
     /// <summary>Restricts collective aliases to people in this photo and qualifies each occurrence.</summary>
     private PersonReferences Scope(string path, CachedPhoto photo)
     {
         var input = inputs[path];
-        return new(photo.References!.Width, photo.References.Height, input.People, input.Faces, aliases, photographs[path]);
+        return new(photo.References!.Width, photo.References.Height, input.People, input.Faces, aliases, photographs[path], reserved);
     }
 
     /// <summary>Removes persistent targets before any observation enters an Ollama prompt.</summary>
@@ -237,6 +242,7 @@ public sealed class ReferenceCampaign(IReferenceStore store, IReferenceModel mod
         var result = await store.PublishAsync(inputs[path], new(revised.Title, revised.Description, revised.Keywords),
             new(new(initial.Title, initial.Description, initial.Keywords), state.ContextInputKey!, state.Context!,
                 photo.ContextKey!, photo.References!.Width, photo.References.Height, scopeKey, state.LocalFacts?.GetValueOrDefault(photographs[path]), membership), simulate, token);
+        report.OnResult?.Invoke(path, result, simulate);
         if (!simulate) published[path] = result.EditorialKey;
         if (!result.Changed) report.Unchanged++;
         else if (inputs[path].CompanionHash == null) report.Created++;
@@ -249,6 +255,8 @@ public sealed class ReferenceCampaign(IReferenceStore store, IReferenceModel mod
 /// <summary>Collects non-nominative phase counters. In simulation writes are predictions.</summary>
 public sealed class ReferenceReport
 {
+    [System.Text.Json.Serialization.JsonIgnore]
+    public Action<string, SidecarWriteResult, bool>? OnResult { get; init; }
     public int WithIdentities, Selected, Excluded, Analyzed, ReusedInitial, Summaries, ReusedSummaries, Revised, ReusedRevisions;
     public int Created, Modified, Unchanged, Errors, CatalogErrors, Indexed;
     public bool Cancelled, Obsolete, Completed, Simulated;

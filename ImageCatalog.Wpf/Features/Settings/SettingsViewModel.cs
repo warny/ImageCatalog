@@ -192,7 +192,7 @@ public sealed class SettingsEditor : ViewModel
         ReliableReferenceThreshold = preferences.Recognition.ReliableReferenceThreshold.ToString(NumericCulture);
         MinimumCandidateMargin = preferences.Recognition.MinimumCandidateMargin.ToString(NumericCulture);
         AllowNewPeopleWithoutReferences = preferences.Recognition.AllowNewPeopleWithoutReferences;
-        Url = preferences.Url;
+        url = preferences.Url;
         Model = preferences.Model;
         Readers = preferences.Readers.ToString();
         AiWorkers = preferences.AiWorkers.ToString();
@@ -204,7 +204,7 @@ public sealed class SettingsEditor : ViewModel
         StatePath = preferences.StatePath;
         DryRun = preferences.DryRun;
         DetectFaces = preferences.DetectFaces;
-        SendReferenceNames = preferences.SendReferenceNames;
+        nameChoice = preferences.SendReferenceNames == true ? preferences.EffectiveNames : preferences.SendReferenceNames;
         var enrichment = preferences.Enrichment;
         TitleMode = (int)enrichment.Title;
         DescriptionMode = (int)enrichment.Description;
@@ -239,7 +239,20 @@ public sealed class SettingsEditor : ViewModel
         Notify(nameof(SFaceModelPath));
     }
 
-    public string Url { get; set; }
+    private string url;
+    private bool? nameChoice;
+    public string Url
+    {
+        get => url;
+        set
+        {
+            if (url == value) return;
+            url = value;
+            if (nameChoice == true) nameChoice = null;
+            Notify(nameof(SendReferenceNames));
+            Notify(nameof(Disclosure));
+        }
+    }
     public string Model { get; set; }
     public string Readers { get; set; }
     public string AiWorkers { get; set; }
@@ -256,7 +269,13 @@ public sealed class SettingsEditor : ViewModel
     public int KeywordsMode { get; set; }
     public int TechnicalMode { get; set; }
     public int FolderDepth { get; set; }
-    public bool SendReferenceNames { get; set; }
+    public bool SendReferenceNames
+    {
+        get => nameChoice ?? ImageCatalog.Core.AnalysisDefaults.LocalNames(Url);
+        set { nameChoice = value; Notify(nameof(Disclosure)); }
+    }
+    public string Disclosure => (SendReferenceNames ? "Noms transmis" : "Alias seuls") +
+        (nameChoice == null ? " · automatique selon l’adresse" : " · choix enregistré");
     public bool UseTitle { get; set; }
     public bool UseDescription { get; set; }
     public bool UseKeywords { get; set; }
@@ -293,7 +312,7 @@ public sealed class SettingsEditor : ViewModel
         ContextWindow = Parse(ContextWindow, "Fenêtre de contexte"), ContextBatchChars = Parse(ContextBatchChars, "Taille des lots"),
         TimeoutSeconds = Parse(TimeoutSeconds, "Délai HTTP"), Naming = Naming, StatePath = StatePath.Trim(), DryRun = DryRun,
         DetectFaces = DetectFaces, SaveFaceCache = SaveFaceCache, ForceFaceDetection = ForceFaceDetection,
-        SendReferenceNames = SendReferenceNames,
+        SendReferenceNames = nameChoice, AuthorizedNamesUrl = nameChoice == true ? Url.Trim() : null,
         Enrichment = new((ImageCatalog.Formats.EditorialMode)TitleMode, (ImageCatalog.Formats.EditorialMode)DescriptionMode,
             KeywordsMode == 2 ? ImageCatalog.Formats.EditorialMode.Merge : (ImageCatalog.Formats.EditorialMode)KeywordsMode,
             (ImageCatalog.Formats.Metadata.RestoreMode)TechnicalMode, UseTitle, UseDescription, UseKeywords, FileName,

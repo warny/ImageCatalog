@@ -13,7 +13,7 @@ public sealed class CatalogPipeline(IImageFileFactory factory, IPhotoIntelligenc
     Func<PhotoFaceDetection, CancellationToken, Task>? saveFace = null,
     Func<string, ConfirmedPhotographContext?>? confirmedContext = null,
     Func<string, CancellationToken, Task>? sidecarPublished = null, ReferenceCampaign? references = null,
-    Action<AggregateException>? parallelFailures = null)
+    Action<AggregateException>? parallelFailures = null, Action<string, SidecarWriteResult>? classicResult = null)
 {
     /// <summary>
     /// Runs the complete image analysis pipeline.
@@ -209,7 +209,7 @@ public sealed class CatalogPipeline(IImageFileFactory factory, IPhotoIntelligenc
                 await foreach (var item in queue.Reader.ReadAllAsync(ct))
                 {
                     log?.Invoke($"Analyse : {item.Path}");
-                    ConversationScope.Current.Value = new(Path.GetFileName(item.Path));
+                    ConversationScope.Current.Value = new(item.Path);
 
                     if (references != null)
                     {
@@ -222,7 +222,7 @@ public sealed class CatalogPipeline(IImageFileFactory factory, IPhotoIntelligenc
                     string lastError = "";
                     for (int tries = 0; tries < 5 && !validated; tries++)
                     {
-                        ConversationScope.Current.Value = new(Path.GetFileName(item.Path), tries + 1);
+                        ConversationScope.Current.Value = new(item.Path, tries + 1);
                         photoText = await ai.AnalyzeAsync(item.Preview, settings.Instruction, item.Exif, annotations.GetValueOrDefault(item.Path), ct);
                         validated = photoText.Validate(out lastError);
                     }
@@ -264,7 +264,7 @@ public sealed class CatalogPipeline(IImageFileFactory factory, IPhotoIntelligenc
         {
             contextKey += Hash(JsonSerializer.Serialize(new
             {
-                profile = "IC-aliases/3-leaf-facts/1-documentary/1", references.Collective, settings.ContextBatchChars, scope = files.Select(f => new { Path = f, state.Photos[f].References })
+                profile = "IC-aliases/4-leaf-facts/1-documentary/1", references.Collective, settings.ContextBatchChars, scope = files.Select(f => new { Path = f, state.Photos[f].References })
             }));
             if (state.ContextInputKey != contextKey && references.RestoreSummary(contextKey, state) is { } restored)
             {
@@ -322,7 +322,7 @@ public sealed class CatalogPipeline(IImageFileFactory factory, IPhotoIntelligenc
             }
             await BeginWorkAsync(token);
             log?.Invoke($"Révision : {path}");
-            ConversationScope.Current.Value = new(Path.GetFileName(path));
+            ConversationScope.Current.Value = new(path);
             if (references != null)
             {
                 var result = await references.ReviseAsync(path, item, localContexts![path].text, settings.Instruction, token);
@@ -335,7 +335,7 @@ public sealed class CatalogPipeline(IImageFileFactory factory, IPhotoIntelligenc
             string errors = "";
             for (int i = 0; i < 5 && !validated; i++)
             {
-                ConversationScope.Current.Value = new(Path.GetFileName(path), i + 1);
+                ConversationScope.Current.Value = new(path, i + 1);
                 revised = await ai.ReviseAsync(item.Initial, context, settings.Instruction + "\n" + errors, annotations.GetValueOrDefault(path), token);
                 validated = revised.Validate(out errors);
             }
@@ -398,6 +398,7 @@ public sealed class CatalogPipeline(IImageFileFactory factory, IPhotoIntelligenc
                 VerifyContext(path);
                 var result = references != null ? await references.PublishAsync(path, photo, state, false, ct)
                     : await factory.Open(path).EnsureMetadataAsync(photo.Revised!, photo.Initial.ExifData, ct);
+                if (references == null) classicResult?.Invoke(path, result);
                 if (!result.Changed) reusedWrites++;
                 Report(AnalysisPhase.Write, 4, files.Count, path, advance: true, fileChanged: result.Changed);
                 VerifySource(path, photo.Stamp);

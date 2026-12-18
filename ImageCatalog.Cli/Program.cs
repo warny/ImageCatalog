@@ -53,12 +53,13 @@ static async Task<int> References(ReferenceOptions options)
         report.Selected = files.Length;
         if (options.Analyze != null)
         {
-            using var http = new HttpClient
+            if (options.SendNames && options.AliasesOnly) return 2;
+            using var http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false })
             {
                 BaseAddress = AnalysisDefaults.ValidateEndpoint(options.Url, options.Naming, options.Timeout, options.Window),
                 Timeout = TimeSpan.FromSeconds(options.Timeout)
             };
-            await ReferenceRunner.RunAsync(directory, files, new OllamaClient(http, options.Model, options.Window, sendNames: options.SendNames),
+            await ReferenceRunner.RunAsync(directory, files, new OllamaClient(http, options.Model, options.Window, sendNames: options.SendNames || !options.AliasesOnly && AnalysisDefaults.LocalNames(options.Url)),
                 options.Model, http.BaseAddress, options.Window, options.Naming, options.State,
                 new(options.Readers, options.Workers, options.Capacity, options.Batch, options.Instruction),
                 options.Force, options.Simulation, stop.Token, report: report, enrichment: policy);

@@ -335,6 +335,8 @@ public sealed record SidecarCheckpoint(string Path, string RevisionHash, string 
 public sealed record SidecarWriteResult(bool Changed, string? ContentHash)
 {
     public string? PublishedPath { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string? SemanticResult { get; init; }
     public string? EditorialKey { get; init; }
     public long PublishedBytes { get; init; }
 }

@@ -48,6 +48,15 @@ internal static partial class Program
         late.Report(new(AnalysisPhase.Analyze, 1, 0, 1, null, 3));
         Assert(model.State == ExecutionState.Warning && model.History != first && model.History.Snapshot().Length == 0,
             "New session and metadata warning without stale HTTP exchanges");
+        started = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        gate = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        model.AwaitMetadata = () => { started.TrySetResult(); return gate.Task; };
+        var cancelled = model.Analyze.ExecuteAsync();
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        model.Cancel.Execute(null);
+        await cancelled.WaitAsync(TimeSpan.FromSeconds(5));
+        gate.SetResult(true);
+        Assert(model.State == ExecutionState.Cancelled, "A late refresh cannot turn cancellation into success");
         model.UpdateCatalog(ExecutionState.Running, "Indexation", null, false);
         model.UpdateCatalog(ExecutionState.Running, "Indexation", 34, false);
         model.UpdateCatalog(ExecutionState.Cancelled, "Annulé", null, false);

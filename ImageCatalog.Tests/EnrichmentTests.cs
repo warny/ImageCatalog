@@ -16,7 +16,7 @@ internal static class EnrichmentTests
     private sealed class HikingModel : HttpMessageHandler
     {
         internal int Calls;
-        internal bool Split;
+        internal bool Split, Named;
 
         /// <inheritdoc />
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
@@ -24,7 +24,7 @@ internal static class EnrichmentTests
             using var body = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(token));
             var message = body.RootElement.GetProperty("messages")[0];
             string prompt = message.GetProperty("content").GetString()!;
-            if (prompt.Contains("Marty") || prompt.Contains("urn:") || prompt.Contains("person.example") || prompt.Contains("PrivateRoot"))
+            if (prompt.Contains("Marty") != (Named && !prompt.Contains("OBSERVATIONS JSON")) || prompt.Contains("urn:") || prompt.Contains("person.example") || prompt.Contains("PrivateRoot"))
                 throw new Exception("Leaked human metadata");
             Calls++;
             string content;
@@ -41,7 +41,7 @@ internal static class EnrichmentTests
                 if (!prompt.Contains(id)) throw new Exception("Missing occurrence");
                 content = JsonSerializer.Serialize(new
                 {
-                    title = "Randonnée sur la Tournette",
+                    title = Named ? "Élise Marty marche sur la Tournette" : "Randonnée sur la Tournette",
                     description = $"Portrait de [{id}] pendant une randonnée sur la Tournette.",
                     keywords = new[] { "LAC", "randonnée", "montagnes" }
                 });
@@ -121,11 +121,16 @@ internal static class EnrichmentTests
         var input = File.ReadAllBytes(path);
         await Run();
         var single = XDocument.Load(path);
+        var diagnostics = new Conversation();
         File.WriteAllBytes(path, input);
         handler.Split = true;
         handler.Calls = 0;
         await ReferenceRunner.RunAsync(folder, [file], client, "test", http.BaseAddress, 16384, "stem",
-            Path.Combine(folder, "split.json"), new(1, 1, 1), false, false, default);
+            Path.Combine(folder, "split.json"), new(1, 1, 1), false, false, default,
+            report: new ReferenceReport { OnResult = diagnostics.RecordResult });
+        var publication = diagnostics.Results().Single();
+        assert(publication.Path == file && publication.Text.Contains("Élise Marty") && publication.Text.Contains("fusionnés") &&
+            publication.Text.Contains("montagnes"), "Diagnostic from final merged XMP after successful guarded publication");
         assert(handler.Calls == 3 && XNode.DeepEquals(single, XDocument.Load(path)), "Split and single responses publish identical XMP");
         doc = XDocument.Load(path);
         assert(doc.Descendants(dc + "description").Single().Value.Trim() == "Portrait d'Élise Marty pendant une randonnée sur la Tournette.", "Resolved elision");
@@ -136,6 +141,19 @@ internal static class EnrichmentTests
             "Qualified nested sequence and development settings retained");
         assert(doc.Descendants(dc + "subject").Single().Descendants(rdf + "li").Count() == 3, "Case-insensitive union");
         var before = File.ReadAllBytes(path);
+        File.WriteAllBytes(path, input);
+        var named = new HikingModel { Named = true };
+        using var local = new HttpClient(named) { BaseAddress = http.BaseAddress };
+        var simulated = new Conversation();
+        await ReferenceRunner.RunAsync(folder, [file], new OllamaClient(local, "test", history: simulated, sendNames: true),
+            "test", local.BaseAddress!, 16384, "stem", Path.Combine(folder, "named.json"), new(1, 1, 1), false, true, default,
+            report: new ReferenceReport { OnResult = simulated.RecordResult },
+            enrichment: new(Title: EditorialMode.Preserve, Description: EditorialMode.Preserve));
+        var retained = simulated.Results().Single().Text;
+        assert(named.Calls == 3 && retained.Contains("Simulation") && retained.Contains("Tournette avec Élise Marty") &&
+            retained.Contains("lac et montagnes") && input.SequenceEqual(File.ReadAllBytes(path)),
+            "Simulation preserves external title and description while summarizing with aliases only");
+        File.WriteAllBytes(path, before);
         await Run();
         assert(handler.Calls == 3 && before.SequenceEqual(File.ReadAllBytes(path)), "No generated context feedback");
         await Run(new(Technical: RestoreMode.Preserve));

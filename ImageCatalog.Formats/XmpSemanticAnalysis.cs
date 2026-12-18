@@ -34,6 +34,7 @@ public sealed partial class XmpFaceCache : IReferenceStore
     /// <summary>Caches one bounded observation for byte-verified reuse within the campaign.</summary>
     private sealed record Observation(ReferenceInput Input, AnalysisRecord? Old, byte[]? Bytes, string Path, EditorialSource? Source = null)
     {
+        public required Fields Before { get; init; }
         public bool PendingRecovery { get; init; }
     }
 
@@ -391,7 +392,7 @@ public sealed partial class XmpFaceCache : IReferenceStore
             bytes == null ? null : Convert.ToHexString(SHA256.HashData(bytes)), contextual, source?.ContextKey ?? "");
         var observation = new Observation(input, old, bytes, path, source)
         {
-            PendingRecovery = pending
+            Before = new(physicalTitle, physicalDescription, externalTerms), PendingRecovery = pending
         };
         if (Options != null && bytes is not { Length: > 65536 } && (snapshots.Count < 512 || snapshots.ContainsKey(image)))
             snapshots[image] = observation;
@@ -414,7 +415,24 @@ public sealed partial class XmpFaceCache : IReferenceStore
     public Task<SidecarWriteResult> PublishAsync(ReferenceInput input, ReferencedText revised, ReferenceHistory history,
         bool simulate, CancellationToken token) => CommitAsync(input, revised, history, true, simulate, token);
 
-    /// <summary>Rebases a name-only change and fences the freshly observed bytes through the atomic write.</summary>
+    /// <summary>Describes only the three semantic fields from the actual merged RDF tree.</summary>
+    private sealed record Fields(string? Title, string? Description, string[] Terms)
+    {
+        /// <summary>Compares physical values independently of changes to internal provenance.</summary>
+        public string Describe(Fields before, EditorialSource? source)
+        {
+            /// <summary>Labels the observed change without guessing editorial intent.</summary>
+            static string Action(string? prior, string? value, bool? owned) =>
+                prior == value ? owned == false ? "conservé" : "inchangé" : prior == null ? "créé" : "remplacé";
+            string keywords = Terms.SequenceEqual(before.Terms) ? "inchangés" : before.Terms.Length == 0 ? "créés" :
+                source?.Policy.Keywords == EditorialMode.Replace ? "remplacés" : "fusionnés";
+            return $"Titre ({Action(before.Title, Title, source?.OwnTitle)}) · {Title}\n" +
+                $"Description ({Action(before.Description, Description, source?.OwnDescription)}) · {Description}\n" +
+                $"Mots-clés ({keywords}) · {string.Join(", ", Terms)}";
+        }
+    }
+
+    /// <summary>Returns the selected fields only after the guarded writer succeeds.</summary>
     private async Task<SidecarWriteResult> CommitAsync(ReferenceInput input, ReferencedText text, ReferenceHistory? history,
         bool inference, bool simulate, CancellationToken token)
     {
@@ -457,38 +475,44 @@ public sealed partial class XmpFaceCache : IReferenceStore
         // This capture was just byte-checked. The campaign still performs its final series barrier.
         if (inference && !observed.PendingRecovery && old?.Published == record.Published &&
             old.Configuration == record.Configuration && old.Visual == record.Visual && current.CompanionHash != null)
-            return new SidecarWriteResult(false, current.CompanionHash) { EditorialKey = current.EditorialKey };
+            return new SidecarWriteResult(false, current.CompanionHash) { EditorialKey = current.EditorialKey,
+                SemanticResult = observed.Before.Describe(observed.Before, source) };
+        Fields retained = observed.Before;
         var result = await XmpSidecarWriter.UpdateAsync(path, (all, target, exists) =>
         {
             if (exists != (bytes != null)) throw new IOException("Compagnon apparu ou disparu.");
             List<string> changes = [];
             if (inference && source != null) Original(input.Path, input.Stamp).Merge(all, target, source.Policy.Technical, changes, analysis: old != null && old.Source?.Policy.Technical != RestoreMode.Preserve,
                 mergeTerms: source.Policy.Keywords == EditorialMode.Merge);
-            if (old?.Published == record.Published && old.Configuration == record.Configuration && old.Visual == record.Visual) return;
-            var merge = new XmpMerge(all, target, changes);
-            if (source?.OwnTitle != false) WriteEditorial(merge, "title", title);
-            if (source?.OwnDescription != false) WriteEditorial(merge, "description", description);
-            if (source == null && inference && (old == null || !old.Text.Keywords.SequenceEqual(text.Keywords)))
-                additions = text.Keywords;
-            if (additions.Length > 0)
-                merge.Apply(XmpMerge.Array(Dublin + "subject", "Bag", additions),
-                    source?.Policy.Keywords == EditorialMode.Replace ? MergeAction.Replace : MergeAction.Merge);
-            var json = JsonSerializer.Serialize(record);
-            if (GetProperty(all, Analysis) is { } existing) existing.Value = json;
-            else target.Add(new XElement(Analysis, json));
+            if (old?.Published != record.Published || old.Configuration != record.Configuration || old.Visual != record.Visual)
+            {
+                var merge = new XmpMerge(all, target, changes);
+                if (source?.OwnTitle != false) WriteEditorial(merge, "title", title);
+                if (source?.OwnDescription != false) WriteEditorial(merge, "description", description);
+                if (source == null && inference && (old == null || !old.Text.Keywords.SequenceEqual(text.Keywords)))
+                    additions = text.Keywords;
+                if (additions.Length > 0)
+                    merge.Apply(XmpMerge.Array(Dublin + "subject", "Bag", additions),
+                        source?.Policy.Keywords == EditorialMode.Replace ? MergeAction.Replace : MergeAction.Merge);
+                var json = JsonSerializer.Serialize(record);
+                if (GetProperty(all, Analysis) is { } existing) existing.Value = json;
+                else target.Add(new XElement(Analysis, json));
+            }
+            var tree = all.ToArray();
+            retained = new(Editorial(tree, "title"), Editorial(tree, "description"), XmpMerge.Values(XmpMerge.Find(tree, Dublin + "subject")));
         }, () =>
         {
             if (SourceStamp.Read(input.Path) != input.Stamp || ResolveForWrite(input.Path) != path)
                 throw new IOException("Photographie modifiée.");
         }, token, simulate, expected: bytes);
-        return result with { EditorialKey = Fingerprint(record with { Published = "" }) };
+        return result with { SemanticResult = retained.Describe(observed.Before, source), EditorialKey = Fingerprint(record with { Published = "" }) };
     }
 
     /// <summary>Resolves published templates offline or runs the legacy single-image adapter for independent clients.</summary>
     public async Task<SidecarWriteResult> ProcessReferencesAsync(string image, IReferencedIntelligence? ai,
         string model, string instruction, CancellationToken token, bool simulate = false)
     {
-        string key = Fingerprint(new { model, instruction, profile = 3, names = ai?.SendNames == true });
+        string key = Fingerprint(new { model, instruction, profile = 4, names = ai?.SendNames == true });
         var (input, old, _, _, _) = await ObserveAsync(image, key, token);
         if (ai == null || input.Revised != null)
         {

@@ -237,6 +237,8 @@ public sealed class ReferenceOptions
 {
     [Option("send-reference-names", HelpText = "Transmettre les noms de la projection au serveur Ollama configuré, même distant.")]
     public bool SendNames { get; set; }
+    [Option("aliases-only", HelpText = "Utiliser uniquement les alias, même en boucle locale.")]
+    public bool AliasesOnly { get; set; }
     [Option("restore-xmp", HelpText = "Reconstituer les métadonnées d’un fichier ou dossier sans Ollama.")]
     public string? Restore { get; set; }
     [Option("restore-mode", Default = "complete", HelpText = "complete, repair-technical ou reconstruct.")]

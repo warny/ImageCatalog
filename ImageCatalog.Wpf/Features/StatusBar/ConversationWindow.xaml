@@ -21,6 +21,12 @@
    <Button x:Name="Details" Content="Exception…" Click="ShowFailure"/>
    <Button Content="Effacer" Click="Clear"/>
   </WrapPanel>
+  <Expander DockPanel.Dock="Bottom" Header="Résultats XMP de la session · 64 derniers fichiers" Margin="0,6">
+   <StackPanel>
+    <ComboBox x:Name="Files" SelectionChanged="SelectResult"/>
+    <TextBox x:Name="Publication" MaxHeight="150" VerticalScrollBarVisibility="Auto" Background="White"/>
+   </StackPanel>
+  </Expander>
   <ListBox DockPanel.Dock="Left" Width="244" x:Name="Requests" SelectionChanged="SelectRequest"
            ScrollViewer.HorizontalScrollBarVisibility="Disabled" VirtualizingPanel.VirtualizationMode="Recycling"/>
   <ScrollViewer x:Name="Flow" VerticalScrollBarVisibility="Auto" ScrollChanged="OnScroll" Margin="12,0,0,0">

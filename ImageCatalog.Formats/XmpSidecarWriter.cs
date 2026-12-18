@@ -44,14 +44,22 @@ public sealed class XmpSidecarWriter(bool appendExtension = false)
         _ = await EnsureAsync(imagePath, text, exif, ct);
 
     /// <summary>Applies the normal metadata merge and leaves an already compliant document untouched.</summary>
-    public Task<SidecarWriteResult> EnsureAsync(string imagePath, PhotoText text, ExifData? exif, CancellationToken ct) =>
-        UpdateAsync(GetPath(imagePath), (descriptions, target, exists) =>
+    public async Task<SidecarWriteResult> EnsureAsync(string imagePath, PhotoText text, ExifData? exif, CancellationToken ct)
+    {
+        string? preview = null;
+        var result = await UpdateAsync(GetPath(imagePath), (descriptions, target, exists) =>
         {
             if (descriptions.SelectMany(d => d.Elements().Select(e => e.Name).Concat(d.Attributes().Select(a => a.Name)))
                 .Any(n => n.LocalName == "Analysis" && n.NamespaceName.StartsWith("https://warny.github.io/ImageCatalog/ns/analysis/", StringComparison.Ordinal)))
                 throw new InvalidDataException("Texte référencé protégé. Utiliser le mode référencé.");
             MergeText(descriptions, target, exists, text, exif);
+            // Capture the actual bag, including manually retained spellings and ordering.
+            var terms = descriptions.SelectMany(d => d.Elements(Dc + "subject"))
+                .Elements(Rdf + "Bag").Elements(Rdf + "li").Select(e => e.Value);
+            preview = $"Titre · {text.Title}\nDescription · {text.Description}\nMots-clés · {string.Join(", ", terms)}";
         }, null, ct);
+        return result with { SemanticResult = preview };
+    }
 
     /// <summary>Serializes in-process updates with a fixed set of path-based locks.</summary>
     internal static async Task<SidecarWriteResult> UpdateAsync(string path,

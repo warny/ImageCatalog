@@ -15,6 +15,24 @@ public sealed record Exchange(Guid Session, Guid Id, string Phase, string Subjec
 /// <summary>Bounded per-run history. Consumers poll at display frequency, never at token frequency.</summary>
 public sealed class Conversation
 {
+    private readonly Queue<(string Path, string Text)> results = new();
+
+    /// <summary>Captures a successful writer return under the session and exact source path.</summary>
+    public void RecordResult(string path, SidecarWriteResult result, bool simulate)
+    {
+        if (result.SemanticResult == null) return;
+        string status = simulate ? "Simulation · aucune écriture" : result.Changed ? "Publié" : "Inchangé · aucune écriture";
+        var text = Clean(status + "\n" + result.SemanticResult);
+        lock (entries)
+        {
+            if (results.Count == 64) results.Dequeue();
+            results.Enqueue((path, text));
+        }
+    }
+
+    /// <summary>Returns bounded publication summaries, including offline operations.</summary>
+    public (string Path, string Text)[] Results() { lock (entries) return results.ToArray(); }
+
     private readonly Queue<Entry> entries = new();
     public Guid Session { get; } = Guid.NewGuid();
     public int Removed { get; private set; }
@@ -24,7 +42,7 @@ public sealed class Conversation
     public Entry[] Snapshot() { lock (entries) return entries.ToArray(); }
 
     /// <summary>Discards prior exchanges without affecting any request in progress.</summary>
-    public void Clear() { lock (entries) { entries.Clear(); Removed = 0; } }
+    public void Clear() { lock (entries) { entries.Clear(); results.Clear(); Removed = 0; } }
 
     /// <summary>Starts a correlated request and evicts old entries independently of active workers.</summary>
     internal Entry Begin(string phase, int attempt, string model, string prompt, string images)

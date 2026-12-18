@@ -274,10 +274,12 @@ try
     var previousXmp = await File.ReadAllBytesAsync(sidecar);
     var previousBackups = Directory.GetFiles(root, "*.bak").ToHashSet();
     var revisedText = new PhotoText("Titre réanalysé", "Description réanalysée", ["ARBRE", "montagne", "lac", "MONTAGNE"]);
-    await writer.WriteAsync(paths[0], revisedText, null, default);
+    var receipt = await writer.EnsureAsync(paths[0], revisedText, null, default);
     var merged = XDocument.Load(sidecar);
     var mergedSubject = merged.Descendants(dc + "subject").Single();
     string[] expectedKeywords = ["arbre", "ciel", "paysage", "manuel", "montagne", "lac"];
+    Assert(receipt.Changed && receipt.SemanticResult!.Contains(string.Join(", ", expectedKeywords)) &&
+        receipt.SemanticResult.Contains(revisedText.Title), "Classic receipt includes preserved and generated keywords");
     Assert(mergedSubject.Element(rdf + "Bag")!.Elements(rdf + "li").Select(e => e.Value)
         .SequenceEqual(expectedKeywords), "reanalysis merges keywords without case-insensitive duplicates");
     Assert(merged.Descendants().Attributes(other + "rating").Single().Value == "5"

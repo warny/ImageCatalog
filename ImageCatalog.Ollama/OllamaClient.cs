@@ -367,7 +367,11 @@ public sealed class OllamaClient(HttpClient http, string model, int contextWindo
                     if (!text.Validate(out _) || text.Keywords.Any(k => k.Contains('<') || k.Contains('#')))
                         throw new InvalidDataException("Texte ou mots-clés invalides.");
                     references.ValidateGeneratedKeywords(text.Keywords);
-                    var result = new ReferencedText(references.PersistResponse(text.Title), references.PersistResponse(text.Description), text.Keywords);
+                    if (SendNames)
+                        foreach (var term in text.Keywords) references.GuardMentions(term, keyword: true);
+                    var result = new ReferencedText(
+                        references.PersistResponse(SendNames ? references.GuardMentions(text.Title) : text.Title),
+                        references.PersistResponse(SendNames ? references.GuardMentions(text.Description) : text.Description), text.Keywords);
                     references.CheckCoverage(result, prior);
                     return result;
                 }, attempt, references, attempt < 3);
@@ -375,7 +379,7 @@ public sealed class OllamaClient(HttpClient http, string model, int contextWindo
             catch (Exception ex) when (attempt < 3 && ex is InvalidDataException or System.Xml.XmlException or JsonException)
             {
                 token.ThrowIfCancellationRequested();
-                correction = "Correction requise : conserve les références de l’observation et cite le sujet identifié du portrait. Utilise uniquement les alias locaux exacts entre crochets en cas de difficulté. Vérifie le JSON.\n";
+                correction = "Correction requise : conserve les références de l’observation et cite le sujet identifié du portrait. Utilise uniquement les alias locaux exacts entre crochets en cas de difficulté. Ne laisse aucun nom en clair. Reformule les mots ambigus. Vérifie le JSON.\n";
             }
         }
     }

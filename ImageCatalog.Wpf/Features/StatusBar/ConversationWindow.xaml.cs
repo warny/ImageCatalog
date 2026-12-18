@@ -14,6 +14,25 @@ public partial class ConversationWindow : Window
     private Conversation? session;
     private Conversation.Entry[] entries = [];
     private Exchange? shown;
+    private (string Path, string Text)[] results = [];
+
+    /// <summary>Keeps the selected path explicit, including offline and simulated results.</summary>
+    private void SelectResult(object sender, SelectionChangedEventArgs args) =>
+        Publication.Text = Files.SelectedIndex is int index && index >= 0 && index < results.Length ? results[index].Text : "";
+
+    /// <summary>Links an accepted request by its exact path, never by display name or completion order.</summary>
+    private void ShowResults(bool changed)
+    {
+        var next = session?.Results() ?? [];
+        if (!changed && results.SequenceEqual(next)) return;
+        var prior = Files.SelectedItem as string;
+        results = next;
+        Files.ItemsSource = results.Select(r => r.Path).ToArray();
+        Files.SelectedItem = shown?.State == ExchangeState.Accepted ? shown.Subject : null;
+        if (shown == null) Files.SelectedItem = prior;
+        if (shown == null && Files.SelectedIndex < 0) Files.SelectedIndex = results.Length - 1;
+        if (Files.SelectedIndex < 0) Publication.Text = "Aucun résultat associé à cette tentative.";
+    }
     private bool following = true, updating;
 
     /// <summary>Polls without subscribing the inference workers to any WPF object.</summary>
@@ -47,20 +66,23 @@ public partial class ConversationWindow : Window
             if (Requests.SelectedItem != null && following) Requests.ScrollIntoView(Requests.SelectedItem);
             updating = false;
         }
-        Notice.Text = entries.Length == 0 ? "Aucun appel Ollama dans cet historique." :
+        Notice.Text = entries.Length == 0 ? "Aucun appel Ollama dans cet historique · aucune nouvelle inférence visible." :
             $"{entries.Length} échanges · {session?.Removed} retirés · Données personnelles possibles, vérifier avant de copier.";
         int index = Requests.SelectedIndex;
         if (index < 0)
         {
             shown = null;
+            ShowResults(false);
             Prompt.Text = Raw.Text = Validated.Text = Resolved.Text = Reason.Text = Meta.Text = Sent.Text = Received.Text = "";
             Details.IsEnabled = false;
             return;
         }
         var item = entries[index];
+        bool changed = false;
         if (shown?.Id != item.Id || shown.Revision != item.Revision)
         {
             var row = item.Read();
+            changed = row.Id != shown?.Id || row.State != shown?.State;
             if (row.Id != shown?.Id)
             {
                 Prompt.Text = row.Prompt;
@@ -77,6 +99,7 @@ public partial class ConversationWindow : Window
             Received.Text = $"Réponse brute · {Label(row.State)} {row.End:HH:mm:ss}";
             if (following) Flow.ScrollToEnd();
         }
+        ShowResults(changed);
         Meta.Text = Header(shown);
     }
 

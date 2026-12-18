@@ -83,11 +83,7 @@ public partial class App : Application
         };
         using var analysis = new AnalysisViewModel(directory, () => catalog.Connection.CapturePreferences(catalog.PermanentRoot),
             () => prompt.Instruction, new AnalysisRunner(), errors, faces);
-        analysis.AwaitMetadata = async () =>
-        {
-            if (metadata.Indexing is { } task) await task;
-            return !metadata.IndexFailed;
-        };
+        analysis.AwaitMetadata = metadata.WaitForCurrentAsync;
         catalog.DisplayOperation = analysis.UpdateCatalog;
         catalog.IsAnalysisRunning = () => analysis.IsRunning;
         analysis.CanStartCatalogOperation = () => !catalog.IsIndexing && !catalog.IsPeopleEditing;
