@@ -94,6 +94,20 @@ internal static partial class Program
             if (detail.Text != expected.Details || !detail.Text.Contains("photo.jpg"))
                 throw new InvalidOperationException("Diagnostic remplacé pendant la consultation.");
             dialog.Close();
+            var chat = (Button)bar.FindName("ConversationButton");
+            for (int i = 0; i < 2; i++)
+            {
+                if (background) chat.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                else NativeInput.Click(host, chat);
+                await WaitAsync(() => host.OwnedWindows.Count == 1);
+                var viewer = host.OwnedWindows[0];
+                if (viewer is not ImageCatalog.Wpf.Features.StatusBar.ConversationWindow)
+                    throw new InvalidOperationException("Conversation inaccessible.");
+                chat.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                if (host.OwnedWindows.Count != 1) throw new InvalidOperationException("Conversation dupliquée.");
+                viewer.Close();
+                if (!background) host.Activate();
+            }
         }
         finally { host.Close(); }
     }

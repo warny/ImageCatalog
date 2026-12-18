@@ -17,6 +17,42 @@ public sealed class PersonReferences
     private readonly Dictionary<string, string> targets = new(StringComparer.Ordinal);
     private readonly Dictionary<string, (string Type, string Name)> bindings = new(StringComparer.Ordinal);
     private readonly Dictionary<string, string?> names = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, string> owners = new(StringComparer.Ordinal);
+    private readonly bool portrait;
+
+    /// <summary>Adds exact labels only to an explicitly authorized per-photo projection.</summary>
+    public string Projection(bool disclose)
+    {
+        if (!disclose) return Json;
+        var data = System.Text.Json.Nodes.JsonNode.Parse(Json)!;
+        foreach (var person in data["persons"]!.AsArray())
+        {
+            string key = "#" + person!["id"]!.GetValue<string>();
+            var name = bindings[targets[key]].Name;
+            person["name"] = name;
+            if (names[name] == null || name.IndexOfAny(['[', ']']) >= 0 || name.Contains("IC_", StringComparison.OrdinalIgnoreCase))
+                person["aliasRequired"] = true;
+        }
+        return data.ToJsonString(new JsonSerializerOptions { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping });
+    }
+
+    /// <summary>Rejects missing prominent subjects and lost identities, retaining occurrence precision.</summary>
+    public void CheckCoverage(ReferencedText result, PhotoText? prior)
+    {
+        var actual = Targets(result.Title, result.Description);
+        if (portrait && actual.Count == 0)
+            throw new InvalidDataException("Le sujet identifié de ce portrait doit être cité entre crochets.");
+        if (prior == null) return;
+        var required = Targets(PersistResponse(prior.Title), PersistResponse(prior.Description));
+        foreach (var id in required)
+            if (!actual.Contains(id) && (owners.ContainsKey(id) || !actual.Any(a => owners.GetValueOrDefault(a) == id)))
+                throw new InvalidDataException("La révision a perdu une personne ou une occurrence. Conserve les références de l’observation.");
+
+        /// <summary>Reads validated TEI targets without matching ordinary words.</summary>
+        static HashSet<string> Targets(string title, string description) =>
+            new[] { title, description }.SelectMany(s => XElement.Parse(s).Elements(Tei + "ptr"))
+                .Select(p => p.Attribute("target")!.Value).ToHashSet(StringComparer.Ordinal);
+    }
     public string Json { get; }
 
     /// <summary>Builds a deterministic, name-free prompt payload. No partial list is allowed.</summary>
@@ -25,6 +61,8 @@ public sealed class PersonReferences
     {
         if (width <= 0 || height <= 0 || people.Count > 128 || faces.Count > 256)
             throw new InvalidDataException("Dimensions ou taille du contexte hors limites.");
+        portrait = people.Count == 1 && faces.Count == 1 && faces[0].Region is { } region &&
+            region.Width * region.Height >= .12f;
         var aliases = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var person in people.OrderBy(p => p.Uri, StringComparer.Ordinal))
         {
@@ -38,6 +76,7 @@ public sealed class PersonReferences
             if (!aliases.TryGetValue(face.PersonUri, out var person) || face.Region is not { } r)
                 throw new InvalidDataException("Occurrence sans personne ou sans région.");
             string id = photograph + FormattableString.Invariant($"IC_F{index + 1}");
+            owners.Add(face.Uri, face.PersonUri);
             Register(face.Uri, id, "face", bindings[face.PersonUri].Name);
             return new { id, person, region = new { x = r.X, y = r.Y, w = r.Width, h = r.Height } };
         }).ToArray();
@@ -127,7 +166,12 @@ public sealed class PersonReferences
             if (text[open] != '[' || close <= open + 1 || text[close] != ']' || ++count > 128)
                 throw new InvalidDataException("Référence entre crochets invalide.");
             string label = text[(open + 1)..close];
-            if (!targets.TryGetValue("#" + label, out var uri))
+            if (targets.TryGetValue("#" + label, out var uri))
+            {
+                if (names.TryGetValue(label, out var named) && named != owners.GetValueOrDefault(uri, uri))
+                    throw new InvalidDataException("Collision entre désignation et alias. Utiliser un autre alias local.");
+            }
+            else
             {
                 ValidatePlain(label);
                 CheckIdentifiers(label, bindings.Keys);
@@ -211,6 +255,7 @@ public sealed record ReferencedText(string Title, string Description, string[] K
 /// <summary>Analyzes a full-frame PNG using only aliases of this photograph.</summary>
 public interface IReferencedIntelligence
 {
+    bool SendNames => false;
     /// <summary>Validates the model response before returning persistent references.</summary>
     Task<ReferencedText> AnalyzeReferencedAsync(byte[] png, PersonReferences references, string instruction, CancellationToken token);
 }

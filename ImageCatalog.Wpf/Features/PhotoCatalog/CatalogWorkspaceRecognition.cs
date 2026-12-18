@@ -1,3 +1,4 @@
+using ImageCatalog.Wpf.Features.Analysis;
 using System.Diagnostics;
 using System.IO;
 using ImageCatalog.Core;
@@ -10,6 +11,7 @@ namespace ImageCatalog.Wpf.Features.PhotoCatalog;
 
 public sealed partial class CatalogWorkspaceViewModel
 {
+    internal Action<ExecutionState, string, int?, bool>? DisplayOperation { get; set; }
     public event Action<string>? CompanionWritten;
     public string? PrivateConflicts { get; private set; }
     public bool CanRunRecognition => CanRun && Connection.IsConnected;
@@ -65,6 +67,7 @@ public sealed partial class CatalogWorkspaceViewModel
             RecognitionScope.RecursiveFolder => "Dossier et sous-dossiers",
             _ => "Dossier courant"
         }, selected == null ? path : $"{path} · sélection de {selected.Count} photo(s)");
+        run.Simulation = treatment == CatalogTreatment.SyncPeople && simulate;
         if (Connection.FaceCatalog?.Store != store || !CanRunRecognition)
         {
             if (Connection.FaceCatalog is null) ReportCampaign(run, run.End("Échec", "Catalogue indisponible."));
@@ -151,12 +154,15 @@ public sealed partial class CatalogWorkspaceViewModel
         var completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         indexingFinished = completion;
         Refresh();
+        var terminal = ExecutionState.Failed;
+        DisplayOperation?.Invoke(ExecutionState.Running, "Préparation du catalogue…", null, run.Simulation);
         var dispatcher = new Progress<CampaignProgress>(value =>
         {
             if (!ReferenceEquals(active, request) || request.IsCancellationRequested) return;
             Progress = value;
             Notify(nameof(Progress));
             SetStatus(value.Text);
+            DisplayOperation?.Invoke(ExecutionState.Running, value.Text, (int)Math.Clamp(100L * value.Done / value.Maximum, 0, 100), run.Simulation);
         });
         try
         {
@@ -171,9 +177,17 @@ public sealed partial class CatalogWorkspaceViewModel
             }, request.Token);
             string message = await operation(request.Token, new CampaignReporter(dispatcher));
             ReportCampaign(run, message);
+            terminal = run.Outcome switch
+            {
+                "Annulé" => ExecutionState.Cancelled,
+                null or "Terminé" or "Simulation" => ExecutionState.Success,
+                { } failure when failure.StartsWith("Échec", StringComparison.Ordinal) => ExecutionState.Failed,
+                _ => ExecutionState.Warning
+            };
         }
         catch (OperationCanceledException) when (request.IsCancellationRequested)
         {
+            terminal = ExecutionState.Cancelled;
             ReportCampaign(run, run.End("Annulé", "Traitement annulé · les écritures déjà validées sont conservées."));
         }
         catch (CatalogConnectionException error)
@@ -211,6 +225,7 @@ public sealed partial class CatalogWorkspaceViewModel
             indexingFinished = null;
             completion.SetResult();
             Refresh();
+            DisplayOperation?.Invoke(terminal, Status, null, run.Simulation);
         }
     }
 

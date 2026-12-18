@@ -235,6 +235,8 @@ internal sealed class PeopleSyncOptions
 /// <summary>Explicit file and directory operations with independent offline modes.</summary>
 public sealed class ReferenceOptions
 {
+    [Option("send-reference-names", HelpText = "Transmettre les noms de la projection au serveur Ollama configuré, même distant.")]
+    public bool SendNames { get; set; }
     [Option("restore-xmp", HelpText = "Reconstituer les métadonnées d’un fichier ou dossier sans Ollama.")]
     public string? Restore { get; set; }
     [Option("restore-mode", Default = "complete", HelpText = "complete, repair-technical ou reconstruct.")]

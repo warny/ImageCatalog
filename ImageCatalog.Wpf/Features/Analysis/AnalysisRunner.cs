@@ -14,7 +14,7 @@ namespace ImageCatalog.Wpf.Features.Analysis;
 
 /// <summary>Captures a run's inputs before control is returned to the user.</summary>
 public sealed record AnalysisRequest(string Directory, IReadOnlyList<string> Files, string Instruction,
-    CatalogPreferences Preferences, bool Force, bool FacesOnly = false, bool References = false, bool ResolveOnly = false, ReferenceReport? Report = null, ImageCatalog.Formats.Metadata.RestoreMode? Restoration = null);
+    CatalogPreferences Preferences, bool Force, bool FacesOnly = false, bool References = false, bool ResolveOnly = false, ReferenceReport? Report = null, ImageCatalog.Formats.Metadata.RestoreMode? Restoration = null, Conversation? History = null);
 
 /// <summary>Executes an independent run with its own cancellation and reporting.</summary>
 public interface IAnalysisRunner
@@ -56,7 +56,7 @@ public sealed class AnalysisRunner(
             {
                 BaseAddress = preferences.Validate(), Timeout = TimeSpan.FromSeconds(preferences.TimeoutSeconds)
             };
-            var client = transport == null ? null : new OllamaClient(transport, preferences.Model, preferences.ContextWindow);
+            var client = transport == null ? null : new OllamaClient(transport, preferences.Model, preferences.ContextWindow, request.History, preferences.SendReferenceNames);
             var report = request.Report ?? new ReferenceReport();
             report.Selected = request.Files.Count;
             CatalogIndexer? refresh = null;
@@ -122,6 +122,7 @@ public sealed class AnalysisRunner(
                 catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or
                     System.Xml.XmlException or System.Text.Json.JsonException or ImageMagick.MagickException or SqliteException)
                 {
+                    report.Errors++;
                     errors++;
                     ImageCatalog.Wpf.Infrastructure.FailureHistory.Shared.Report(ex, request.Restoration == null ? "Résolution des références" : "Reconstitution XMP", path);
                     first ??= ex.Message;
@@ -232,7 +233,7 @@ public sealed class AnalysisRunner(
         stateOpened(session.Path);
         using var http = new HttpClient { BaseAddress = url, Timeout = TimeSpan.FromSeconds(preferences.TimeoutSeconds) };
         IPhotoIntelligence ai = intelligenceProvider?.Invoke(http, preferences) ??
-            new OllamaClient(http, preferences.Model, preferences.ContextWindow);
+            new OllamaClient(http, preferences.Model, preferences.ContextWindow, request.History);
         var pipeline = new CatalogPipeline(factory, ai, diagnostic, faces,
             results => publishFaces(results.Select(photo => new FaceDetectionOutcome(photo.Path, photo, null)).ToArray()),
             preferences.SaveFaceCache || indexing is not null ? async (photo, ct) =>

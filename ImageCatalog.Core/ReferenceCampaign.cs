@@ -72,6 +72,7 @@ public sealed class ReferenceCampaign(IReferenceStore store, IReferenceModel mod
         {
             var input = await store.CaptureAsync(path, configuration, token);
             inputs.Add(path, input);
+            if (input.People.Length > 0) report.WithIdentities++;
             report.ContextBytes += System.Text.Encoding.UTF8.GetByteCount(input.Context);
             identifiers.UnionWith(input.People.Select(p => p.Uri));
             identifiers.UnionWith(input.Faces.Select(f => f.Uri));
@@ -248,7 +249,7 @@ public sealed class ReferenceCampaign(IReferenceStore store, IReferenceModel mod
 /// <summary>Collects non-nominative phase counters. In simulation writes are predictions.</summary>
 public sealed class ReferenceReport
 {
-    public int Selected, Excluded, Analyzed, ReusedInitial, Summaries, ReusedSummaries, Revised, ReusedRevisions;
+    public int WithIdentities, Selected, Excluded, Analyzed, ReusedInitial, Summaries, ReusedSummaries, Revised, ReusedRevisions;
     public int Created, Modified, Unchanged, Errors, CatalogErrors, Indexed;
     public bool Cancelled, Obsolete, Completed, Simulated;
     public bool Partial => !Simulated && !Completed && Created + Modified > 0;
@@ -266,6 +267,6 @@ public sealed class ReferenceReport
 
     /// <summary>Formats the counters shared by desktop and diagnostic consumers.</summary>
     public override string ToString() =>
-        $"{Selected} photos · analyses {Analyzed} ({ReusedInitial} reprises) · synthèses {Summaries} ({ReusedSummaries} reprises) · " +
+        $"{Selected} photos · avec identités {WithIdentities} · analyses {Analyzed} ({ReusedInitial} reprises) · synthèses {Summaries} ({ReusedSummaries} reprises) · " +
         $"révisions {Revised} ({ReusedRevisions} reprises) · XMP créés {Created}, modifiés {Modified}, inchangés {Unchanged} · indexés {Indexed}, en attente catalogue {CatalogErrors}";
 }

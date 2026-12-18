@@ -1,0 +1,153 @@
+using System.Diagnostics;
+using System.Net;
+using System.Text;
+using System.Text.Json;
+using ImageCatalog.Core;
+using ImageCatalog.Ollama;
+
+namespace ImageCatalog.Tests;
+
+/// <summary>Exercises the actual HTTP client with split UTF-8 lines and deterministic asynchronous gates.</summary>
+internal static class ConversationTests
+{
+    /// <summary>Returns a fresh, potentially incomplete response stream per request.</summary>
+    private sealed class Transport(Func<int, string, Stream> response) : HttpMessageHandler
+    {
+        private int attempts;
+
+        /// <summary>Inspects real serialized requests before supplying a response body.</summary>
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+        {
+            using var doc = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(token));
+            if (!doc.RootElement.GetProperty("stream").GetBoolean() || doc.RootElement.GetProperty("think").GetBoolean())
+                throw new Exception("Invalid generation options");
+            string prompt = doc.RootElement.GetProperty("messages")[0].GetProperty("content").GetString()!;
+            return new(HttpStatusCode.OK) { Content = new StreamContent(response(Interlocked.Increment(ref attempts), prompt)) };
+        }
+    }
+
+    /// <summary>Splits the first line at every byte and blocks the next line until explicitly released.</summary>
+    private sealed class SplitStream(string first, string last) : MemoryStream(Encoding.UTF8.GetBytes(first + last))
+    {
+        private readonly int boundary = Encoding.UTF8.GetByteCount(first);
+        public TaskCompletionSource Blocked { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        /// <summary>Forces reads across UTF-8 boundaries and honors body cancellation.</summary>
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken token = default)
+        {
+            if (Position == boundary)
+            {
+                Blocked.TrySetResult();
+                await Release.Task.WaitAsync(token);
+            }
+            return await base.ReadAsync(buffer[..1], token);
+        }
+    }
+
+    /// <summary>Encodes one Ollama record without escaping multibyte characters.</summary>
+    private static string Line(string content, bool done = true) => JsonSerializer.Serialize(new { done, message = new { content } },
+        new JsonSerializerOptions { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping }) + "\n";
+
+    /// <summary>Builds a short photo response.</summary>
+    private static string Caption(string title) => JsonSerializer.Serialize(new { title, description = "Une randonnée", keywords = new[] { "été", "lac", "montagne" } });
+
+    /// <summary>Encodes a complete test body.</summary>
+    private static Stream Body(string value) => new MemoryStream(Encoding.UTF8.GetBytes(value));
+
+    /// <summary>Creates a simulated local transport with no real network activity.</summary>
+    private static HttpClient Http(Func<int, string, Stream> response) => new(new Transport(response)) { BaseAddress = new("http://localhost/") };
+
+    /// <summary>Checks streaming, isolation, corrective retries, disclosure, closure and retention.</summary>
+    internal static async Task RunAsync(Action<bool, string> assert)
+    {
+        var history = new Conversation();
+        var split = new SplitStream(Line("{\"title\":\"Été", false), Line("\",\"description\":\"Lac\",\"keywords\":[\"eau\",\"lac\",\"été\"]}"));
+        using var http = Http((n, _) => n == 1 ? split : Body(Line(Caption("Autre"))));
+        var client = new OllamaClient(http, "test", history: history);
+        var first = client.AnalyzeAsync([1, 2, 3], "A", default);
+        await split.Blocked.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        assert(!first.IsCompleted && history.Snapshot().Single().Read() is { State: ExchangeState.Receiving } partial &&
+            partial.Raw.EndsWith("Été") && !partial.Prompt.Contains("AQID"), "Partial UTF-8 content visible before done");
+        var second = await client.AnalyzeAsync([1], "B", default);
+        split.Release.SetResult();
+        var completed = await first;
+        var rows = history.Snapshot().Select(e => e.Read()).ToArray();
+        assert(completed.Title == "Été" && second.Title == "Autre" && rows[0].Id != rows[1].Id &&
+            rows.All(e => e.State == ExchangeState.Accepted) && !rows[0].Raw.Contains("Autre"), "Independent concurrent replies");
+        foreach (var broken in new[] { Line(Caption("A"), false), Line("a", false) + "{\"error\":\"failure\"}\n",
+            "{bad", Line(new string('x', 65537)), "{\"done\":true,\"done_reason\":\"length\"}", Line("invalid") })
+        {
+            using var bad = Http((_, _) => Body(broken));
+            try { await new OllamaClient(bad, "test").AnalyzeAsync([1], "test", default); throw new Exception("Bad stream accepted"); }
+            catch (Exception ex) when (ex is InvalidDataException or JsonException) { assert(true, "Rejected incomplete or invalid stream"); }
+        }
+        foreach (bool cancel in new[] { true, false })
+        {
+            var stalled = new SplitStream(Line("partial", false), "");
+            using var paused = Http((_, _) => stalled);
+            if (!cancel) paused.Timeout = TimeSpan.FromMilliseconds(300);
+            using var stop = new CancellationTokenSource();
+            var task = new OllamaClient(paused, "test", history: history).AnalyzeAsync([1], "", stop.Token);
+            await stalled.Blocked.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            if (cancel) stop.Cancel();
+            try { await task.WaitAsync(TimeSpan.FromSeconds(3)); throw new Exception("Blocked response accepted"); }
+            catch (OperationCanceledException)
+            {
+                assert(history.Snapshot().Last().Read().State == (cancel ? ExchangeState.Cancelled : ExchangeState.Failed), "Timeout distinct from user cancellation");
+            }
+        }
+        const string name = "Élise d’Or";
+        var refs = new PersonReferences(100, 100, [new("urn:person:1", name)], [new("urn:face:1", "urn:person:1", new(.2f, .2f, .5f, .5f))]);
+        foreach (bool disclose in new[] { false, true })
+        {
+            var run = new Conversation();
+            using var server = Http((n, prompt) =>
+            {
+                if (prompt.Contains(name) != disclose || prompt.Contains("urn:person") || n % 2 == 0 && !prompt.Contains("Correction requise"))
+                    throw new Exception("Incorrect projection or retry");
+                return Body(Line(Caption(n % 2 == 1 ? "Une personne" : disclose ? $"[{name}]" : "[IC_P1]")));
+            });
+            var model = new OllamaClient(server, "test", history: run, sendNames: disclose);
+            var result = await model.AnalyzeReferencedAsync([1], refs, "Tournette", default);
+            var revision = await model.ReviseReferencesAsync(new("[IC_P1]", "Lac", ["été", "lac", "montagne"]), refs, "{}", "", default);
+            var events = run.Snapshot().Select(e => e.Read()).ToArray();
+            assert(result == revision || result.Title == revision.Title, "Persistent target remains identical");
+            assert(events.Length == 4 && events[0].State == ExchangeState.Rejected && events[2].State == ExchangeState.Rejected &&
+                events[3].Resolved.Contains(name) && events[3].Validated.Contains("urn:person:1"), "Reject generic portrait and lost revision reference");
+        }
+        var nonPortrait = new PersonReferences(1, 1, [new("urn:person:2", "Mamie")], []);
+        nonPortrait.CheckCoverage(new(nonPortrait.PersistResponse("Lac"), nonPortrait.PersistResponse("Vue"), []), null);
+        assert(!nonPortrait.Json.Contains("Mamie"), "Unlocalized identity does not force a mention");
+        var plain = new OllamaClient(http, "test");
+        var baseline = Stopwatch.StartNew();
+        for (int i = 0; i < 500; i++) await plain.AnalyzeAsync([1], "test", default);
+        Console.WriteLine($"Conversation disabled 500 calls: {baseline.ElapsedMilliseconds} ms");
+        var concurrent = new Conversation();
+        var parallel = new OllamaClient(http, "test", history: concurrent);
+        baseline.Restart();
+        await Parallel.ForEachAsync(Enumerable.Range(0, 500), new ParallelOptions { MaxDegreeOfParallelism = 4 },
+            async (index, token) => { await parallel.AnalyzeAsync([1], index.ToString(), token); });
+        Console.WriteLine($"Conversation 4 workers 500 calls: {baseline.ElapsedMilliseconds} ms");
+        assert(concurrent.Snapshot().Length == 64 && concurrent.Removed == 436, "Concurrent history eviction");
+        var collision = new PersonReferences(100, 100, [new("urn:a", "Pierre"), new("urn:b", "IC_P1")], []);
+        try { collision.PersistResponse("[IC_P1]"); throw new Exception("Alias collision"); }
+        catch (InvalidDataException) { assert(true, "Reserved alias collision refused"); }
+        var brackets = new PersonReferences(100, 100, [new("urn:a", "Léo [Jr]")], []);
+        assert(brackets.Resolve(brackets.PersistResponse("[IC_P1]")) == "Léo [Jr]", "Alias for unrepresentable name");
+        using var generic = Http((n, _) => Body(Line(Caption("Portrait"))));
+        var rejected = new Conversation();
+        try { await new OllamaClient(generic, "test", history: rejected).AnalyzeReferencedAsync([1], refs, "", default); throw new Exception("Portrait omitted"); }
+        catch (InvalidDataException)
+        {
+            assert(rejected.Snapshot().Length == 3 && rejected.Snapshot().Last().Read().State == ExchangeState.Failed, "Omission retry limit");
+        }
+        var watch = Stopwatch.StartNew();
+        for (int i = 0; i < 500; i++) await client.AnalyzeAsync([1], "test", default);
+        var kept = history.Snapshot();
+        assert(kept.Length == 64 && history.Removed == 440, "History bounded over long runs");
+        Console.WriteLine($"Conversation 500 calls: {watch.ElapsedMilliseconds} ms, retained UTF16 payload bytes: {kept.Select(e => e.Read()).Sum(r => 2 * (r.Raw.Length + r.Prompt.Length + r.Validated.Length))}");
+        history.Clear();
+        assert(history.Snapshot().Length == 0, "Manual history clearing");
+    }
+}

@@ -66,11 +66,13 @@ internal static class ReferenceSeriesTests
             {
                 bool revision = message.GetProperty("images").ValueKind != JsonValueKind.Array;
                 string description = "Un parc";
+                string? previousTitle = null;
                 if (revision)
                 {
                     Revisions++;
                     DuringRevision?.Invoke();
                     using var data = JsonDocument.Parse(prompt.Split("Données : ")[1]);
+                    previousTitle = data.RootElement.GetProperty("local").GetProperty("Title").GetString();
                     using var context = JsonDocument.Parse(data.RootElement.GetProperty("context").GetString()!);
                     if (context.RootElement.TryGetProperty("facts", out var facts))
                     {
@@ -91,10 +93,11 @@ internal static class ReferenceSeriesTests
                 string alias = revision && Reject ? "IC_P999" : prompt.Contains("\"id\":\"IC_P1\"") ? "IC_P1" :
                     prompt.Contains("\"id\":\"IC_P2\"") ? "IC_P2" : "";
                 string title = alias == "" ? "Paysage" : $"[{alias}] marche";
+                if (!Reject && previousTitle != null) title = previousTitle;
                 if (ReturnLiteralName && alias != "" && !Reject) title = "[PrivateName] marche";
                 content = JsonSerializer.Serialize(new { title, description, keywords = (string[])["parc", "jour", "arbre"] });
             }
-            return new(HttpStatusCode.OK) { Content = new StringContent(JsonSerializer.Serialize(new { message = new { content } })) };
+            return new(HttpStatusCode.OK) { Content = new StringContent(JsonSerializer.Serialize(new { done = true, message = new { content } })) };
         }
     }
 

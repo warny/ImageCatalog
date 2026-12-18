@@ -31,7 +31,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
         """Use actual authorized triplets as the basis for deliberately invalid replies."""
         message = json.loads(self.request_body())["messages"][0]
         prompt = message["content"]
-        assert "Élodie" not in prompt and "urn:" not in prompt
+        assert "urn:" not in prompt
+        if self.server.scenario == "named" and "OBSERVATIONS JSON" not in prompt:
+            assert prompt.count('"name":"Élodie"') == 2 and prompt.count('"aliasRequired":true') == 2
+        else:
+            assert "Élodie" not in prompt
         assert "crochets" in prompt and "<ptr" not in prompt
         case = self.server.scenario
         result = dict(title="Nikon F3", description="Une fête", keywords=["jeu", "jardin", "fête"])
@@ -59,8 +63,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 "foreign": '[IC_I5IC_F1]',
                 "bare": "IC_P1",
                 "uri": "urn:uuid:abc",
-            }.get(case, result["title"])
-        reply = json.dumps({"message": {"content": json.dumps(result)}}).encode()
+            }.get(case, "[IC_I1IC_F1]")
+        reply = json.dumps({"done": True, "message": {"content": json.dumps(result)}}).encode()
         self.send_response(200)
         self.send_header("Content-Length", str(len(reply)))
         self.end_headers()
@@ -118,6 +122,15 @@ def verify(server, folder):
         else:
             assert values[:3] == ["Vacances", " FE\u0302TE ", "jeu"], values
             assert not values[3:], values  # Manual removal of the earlier AI term survives until Replace.
+    # Changing the disclosure profile invalidates inference once, even with identical sources.
+    server.scenario = "named"
+    for expected in (["initial", "summary", "revision"], []):
+        server.calls = []
+        subprocess.run(["dotnet", cli, "--analyze-references", folder, "--ollama-url",
+                        f"http://127.0.0.1:{server.server_port}", "--send-reference-names"],
+                       check=True, stdout=subprocess.PIPE, timeout=60)
+        print("Named profile", server.calls)
+        assert server.calls == expected
     assert hashlib.sha256(image.read_bytes()).digest() == digest
     print("Keyword transitions and original integrity passed.")
 

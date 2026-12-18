@@ -58,7 +58,7 @@ static async Task<int> References(ReferenceOptions options)
                 BaseAddress = AnalysisDefaults.ValidateEndpoint(options.Url, options.Naming, options.Timeout, options.Window),
                 Timeout = TimeSpan.FromSeconds(options.Timeout)
             };
-            await ReferenceRunner.RunAsync(directory, files, new OllamaClient(http, options.Model, options.Window),
+            await ReferenceRunner.RunAsync(directory, files, new OllamaClient(http, options.Model, options.Window, sendNames: options.SendNames),
                 options.Model, http.BaseAddress, options.Window, options.Naming, options.State,
                 new(options.Readers, options.Workers, options.Capacity, options.Batch, options.Instruction),
                 options.Force, options.Simulation, stop.Token, report: report, enrichment: policy);

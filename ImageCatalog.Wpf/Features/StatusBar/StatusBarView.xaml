@@ -22,8 +22,14 @@
                 <DockPanel Grid.Column="2" LastChildFill="True">
                     <TextBlock DockPanel.Dock="Right" Text="{Binding Percent, StringFormat={}{0} %}"
                                VerticalAlignment="Center" MinWidth="44" TextAlignment="Right"/>
-                    <ProgressBar Height="7" Value="{Binding Percent, Mode=OneWay}" IsIndeterminate="{Binding IsIndeterminate}"
-                                 AutomationProperties.Name="Progression de l’analyse" Foreground="#6389B3"/>
+                    <Button x:Name="ConversationButton" ToolTip="Consulter les échanges avec Ollama" Cursor="Hand" Click="OpenConversation"
+                            AutomationProperties.Name="Consulter les échanges avec Ollama" HorizontalContentAlignment="Stretch" Padding="6,2">
+                        <StackPanel>
+                            <TextBlock Text="{Binding RunLabel, StringFormat='💬  {0}'}" FontSize="11"/>
+                            <ProgressBar Height="8" Value="{Binding Percent, Mode=OneWay}" IsIndeterminate="{Binding IsIndeterminate}"
+                                         AutomationProperties.Name="Progression de l’analyse" Foreground="{Binding RunColor}"/>
+                        </StackPanel>
+                    </Button>
                 </DockPanel>
             </Grid>
             <TextBlock Text="{Binding Status}" TextTrimming="CharacterEllipsis" ToolTip="{Binding CurrentFile}">

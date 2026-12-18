@@ -442,3 +442,9 @@ ImageCatalog.Cli --check-analysis-freshness Photos --documentary
 Utiliser `--restore-mode reconstruct` pour réunir explicitement les mots-clés originaux et ceux du compagnon. Cette opération peut réintroduire des termes retirés à la main. Lire les [règles de récupération et de divulgation](docs/fusion-metadonnees-xmp.md) avant une nouvelle analyse. Dans WPF, cliquer sur l’erreur d’analyse ou sur **Dernière erreur** pour [consulter la pile et copier le diagnostic](docs/reconnaissance-wpf.md#consulter-une-exception).
 
 Les légendes demandées à Ollama décrivent la scène visible sans répéter la date ni le matériel EXIF. En [analyse référencée](docs/analyse-semantique-referencee.md#légendes-et-noms-écrits-en-clair-par-le-modèle), Ollama indique les personnes entre crochets, par exemple `[IC_P1]`. Seules ces mentions explicites deviennent des références persistantes. Les noms en texte libre restent inchangés. Le titre et la description lisibles affichent le nom actuel.
+
+### Suivre Ollama et utiliser les identités établies
+
+Dans **Personnes**, synchronisez les identités avec **Identifiants IPTC persistants** avant l’analyse référencée. Les alias suffisent pour résoudre les noms localement. Pour aider le modèle à rédiger avec les noms exacts, cochez **Analyse référencée nominative** ou utilisez `--analyze-references Photos --send-reference-names`. Cette option transmet les noms au serveur Ollama configuré, potentiellement distant.
+
+Cliquez sur la barre de progression pour suivre les tentatives et comparer la réponse brute, les références validées et le rendu local. Le vert indique la fin effective, l’orange un résultat incomplet ou un avertissement. Consultez les [limites de confidentialité](docs/confidentialite-ollama.md) avant de copier un échange.

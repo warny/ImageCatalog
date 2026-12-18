@@ -319,3 +319,27 @@ dotnet run -c Release --project ImageCatalog.Wpf.WindowsTests -- --background
 ```
 
 Laisser le premier plan aux tests natifs. Le dernier mode utilise les événements WPF sans injection système. Vérifier également une connexion Ollama refusée, ouvrir le détail, relancer une opération et contrôler la stabilité de la sélection, la copie intégrale dans le Bloc-notes et la fermeture par Échap. Annuler ensuite une analyse et vérifier que cette annulation ne remplace pas l’erreur.
+
+## Suivi du traitement
+
+Cliquer sur la progression ou utiliser Tab puis Entrée. La fenêtre non modale présente les tentatives par ordre de départ. Sélectionner une demande pour lire son texte et la réponse progressive. Chaque requête est indépendante. Remonter suspend le suivi automatique. Revenir au dernier échange pour le rétablir. La vue interroge la session toutes les 125 ms tant qu’elle est ouverte. Elle ne relit pas les originaux et affiche les dimensions des aperçus PNG reconnus. Aucune miniature n’est conservée.
+
+Comparer la réponse brute, la validation avec pointeurs TEI et la proposition résolue avant fusion. Une politique éditoriale peut préserver un texte différent sur disque. Les erreurs détaillées restent liées à leur tentative. Voir les [précautions de copie](confidentialite-ollama.md). Un rejeu conforme ou une résolution locale peut laisser la session vide.
+
+| Libellé | Couleur |
+|---|---|
+| Inactif | Neutre |
+| En cours ou finalisation | Bleu |
+| Succès à 100 % | Vert |
+| Avec avertissements ou résultat partiel | Orange |
+| Annulé à la dernière progression | Gris |
+| Échec | Rouge |
+
+La simulation est signalée séparément. La navigation conserve le bilan jusqu’au prochain traitement.
+
+### Contrôle sur poste Windows avec modèle local
+
+1. Sur un bureau interactif, lancer `dotnet run -c Release --project ImageCatalog.Wpf.WindowsTests` puis en Debug. Vérifier ouverture, fermeture et réouverture au clavier et à la souris.
+2. Préparer sur une copie autorisée un portrait annoté pendant une randonnée sur la Tournette et une seconde photo sans cette personne. Synchroniser les identifiants IPTC et contrôler les régions. Installer `ollama pull qwen3.5:4b`, vérifier le serveur local et choisir ce modèle dans WPF.
+3. Forcer une analyse référencée dans chaque mode. Contrôler le nom ou son absence dans la demande, le lieu, les crochets dans la réponse, les URI validées, les faits de synthèse par photo, la révision, le rendu et enfin les champs dc:title et dc:description du XMP. Vérifier l’absence de transfert entre photos et de récitation des EXIF.
+4. Fermer puis rouvrir pendant la génération, remonter, copier et suivre deux réponses parallèles. Comparer durée et mémoire du processus sur la même série forcée avec fenêtre ouverte puis fermée après chauffe. Tester interruption du serveur, annulation et refus d’écriture. Rejouer sans forcer et vérifier l’absence de requête. Renommer puis résoudre hors ligne.

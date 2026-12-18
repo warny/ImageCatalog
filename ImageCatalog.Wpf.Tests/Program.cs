@@ -56,6 +56,7 @@ internal static partial class Program
             await CheckStandaloneFacesAsync(root.FullName);
             await CheckFaceRegionsAsync(root.FullName);
             await CheckCleanupWarningAsync();
+            await CheckExecutionAsync();
             await CheckAnalysisAsync(root.FullName);
             await CheckStatePathsAsync(root.FullName);
             await CheckAddressCompletionAsync();
@@ -676,7 +677,7 @@ internal static partial class Program
             new CleanupWarningRunner(warning));
         await model.Analyze.ExecuteAsync();
         Assert(model.Message == warning && model.Error is null &&
-            model.Progress is { Phase: AnalysisPhase.Complete, Percent: 100 },
+            model.State == ExecutionState.Warning && model.Progress is { Phase: AnalysisPhase.Complete, Percent: 100 },
             "A cleanup warning does not turn successful XMP writes into an analysis failure");
     }
 

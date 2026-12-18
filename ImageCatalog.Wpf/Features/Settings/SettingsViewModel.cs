@@ -204,6 +204,7 @@ public sealed class SettingsEditor : ViewModel
         StatePath = preferences.StatePath;
         DryRun = preferences.DryRun;
         DetectFaces = preferences.DetectFaces;
+        SendReferenceNames = preferences.SendReferenceNames;
         var enrichment = preferences.Enrichment;
         TitleMode = (int)enrichment.Title;
         DescriptionMode = (int)enrichment.Description;
@@ -255,6 +256,7 @@ public sealed class SettingsEditor : ViewModel
     public int KeywordsMode { get; set; }
     public int TechnicalMode { get; set; }
     public int FolderDepth { get; set; }
+    public bool SendReferenceNames { get; set; }
     public bool UseTitle { get; set; }
     public bool UseDescription { get; set; }
     public bool UseKeywords { get; set; }
@@ -291,6 +293,7 @@ public sealed class SettingsEditor : ViewModel
         ContextWindow = Parse(ContextWindow, "Fenêtre de contexte"), ContextBatchChars = Parse(ContextBatchChars, "Taille des lots"),
         TimeoutSeconds = Parse(TimeoutSeconds, "Délai HTTP"), Naming = Naming, StatePath = StatePath.Trim(), DryRun = DryRun,
         DetectFaces = DetectFaces, SaveFaceCache = SaveFaceCache, ForceFaceDetection = ForceFaceDetection,
+        SendReferenceNames = SendReferenceNames,
         Enrichment = new((ImageCatalog.Formats.EditorialMode)TitleMode, (ImageCatalog.Formats.EditorialMode)DescriptionMode,
             KeywordsMode == 2 ? ImageCatalog.Formats.EditorialMode.Merge : (ImageCatalog.Formats.EditorialMode)KeywordsMode,
             (ImageCatalog.Formats.Metadata.RestoreMode)TechnicalMode, UseTitle, UseDescription, UseKeywords, FileName,

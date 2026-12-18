@@ -10,6 +10,16 @@ public partial class StatusBarView : UserControl
 {
     /// <summary>Initializes the controls defined in XAML.</summary>
     public StatusBarView() => InitializeComponent();
+    private ConversationWindow? conversation;
+
+    /// <summary>Reuses the modeless viewer and follows the current session.</summary>
+    private void OpenConversation(object sender, RoutedEventArgs args)
+    {
+        if (conversation != null) { conversation.WindowState = WindowState.Normal; conversation.Activate(); return; }
+        conversation = new ConversationWindow(() => (DataContext as StatusBarViewModel)?.History) { Owner = Window.GetWindow(this) };
+        conversation.Closed += (_, _) => conversation = null;
+        conversation.Show();
+    }
 
     /// <summary>Freezes the selected history entry before opening a non-modal local viewer.</summary>
     private void OpenDetails(object sender, RoutedEventArgs args)

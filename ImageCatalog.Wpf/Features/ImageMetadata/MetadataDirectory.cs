@@ -18,6 +18,7 @@ public sealed class MetadataDirectory(
     private FolderChanges? folder;
     private bool disposed;
     private bool repeat;
+    internal bool IndexFailed { get; private set; }
     internal Task? Indexing { get; private set; }
 
     /// <summary>Replaces directory membership without reading individual image or XMP metadata.</summary>
@@ -134,6 +135,7 @@ public sealed class MetadataDirectory(
         var snapshot = images;
         bool append = preferAppend();
         bool watch = watchChanges && watcher is null;
+        IndexFailed = false;
         Indexing = UiTasks.RunAsync(() => RefreshAsync(current, snapshot, append, immediate, watch, request), errors);
     }
 
@@ -187,6 +189,7 @@ public sealed class MetadataDirectory(
             catch (OperationCanceledException) when (token.IsCancellationRequested) { }
             catch (Exception ex) when (DirectorySession.IsFileError(ex))
             {
+                if (ReferenceEquals(pending, request)) IndexFailed = true;
                 ImageCatalog.Wpf.Infrastructure.FailureHistory.Shared.Report(ex, "Index des métadonnées XMP");
                 System.Diagnostics.Trace.TraceWarning("Index XMP indisponible : {0}", ex.Message);
             }

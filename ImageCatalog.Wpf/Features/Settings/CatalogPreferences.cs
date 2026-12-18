@@ -18,6 +18,7 @@ public sealed record CatalogPreferences(
     string StatePath = AnalysisDefaults.State,
     bool DryRun = false, bool DetectFaces = false, bool SaveFaceCache = false, bool ForceFaceDetection = false, string? ActiveCatalogPath = null, string? ActiveStorageRoot = null, bool ShowFaceRegions = true)
 {
+    public bool SendReferenceNames { get; init; }
     public ImageCatalog.Formats.EnrichmentOptions Enrichment { get; init; } = new();
     public PeopleGalleryPreferences PeopleGallery { get; init; } = new();
     public RecognitionPreferences Recognition { get; init; } = new();

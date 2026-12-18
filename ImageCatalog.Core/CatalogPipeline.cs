@@ -209,6 +209,7 @@ public sealed class CatalogPipeline(IImageFileFactory factory, IPhotoIntelligenc
                 await foreach (var item in queue.Reader.ReadAllAsync(ct))
                 {
                     log?.Invoke($"Analyse : {item.Path}");
+                    ConversationScope.Current.Value = new(Path.GetFileName(item.Path));
 
                     if (references != null)
                     {
@@ -221,6 +222,7 @@ public sealed class CatalogPipeline(IImageFileFactory factory, IPhotoIntelligenc
                     string lastError = "";
                     for (int tries = 0; tries < 5 && !validated; tries++)
                     {
+                        ConversationScope.Current.Value = new(Path.GetFileName(item.Path), tries + 1);
                         photoText = await ai.AnalyzeAsync(item.Preview, settings.Instruction, item.Exif, annotations.GetValueOrDefault(item.Path), ct);
                         validated = photoText.Validate(out lastError);
                     }
@@ -262,7 +264,7 @@ public sealed class CatalogPipeline(IImageFileFactory factory, IPhotoIntelligenc
         {
             contextKey += Hash(JsonSerializer.Serialize(new
             {
-                profile = "IC-aliases/2-leaf-facts/1-documentary/1", references.Collective, settings.ContextBatchChars, scope = files.Select(f => new { Path = f, state.Photos[f].References })
+                profile = "IC-aliases/3-leaf-facts/1-documentary/1", references.Collective, settings.ContextBatchChars, scope = files.Select(f => new { Path = f, state.Photos[f].References })
             }));
             if (state.ContextInputKey != contextKey && references.RestoreSummary(contextKey, state) is { } restored)
             {
@@ -320,6 +322,7 @@ public sealed class CatalogPipeline(IImageFileFactory factory, IPhotoIntelligenc
             }
             await BeginWorkAsync(token);
             log?.Invoke($"Révision : {path}");
+            ConversationScope.Current.Value = new(Path.GetFileName(path));
             if (references != null)
             {
                 var result = await references.ReviseAsync(path, item, localContexts![path].text, settings.Instruction, token);
@@ -332,6 +335,7 @@ public sealed class CatalogPipeline(IImageFileFactory factory, IPhotoIntelligenc
             string errors = "";
             for (int i = 0; i < 5 && !validated; i++)
             {
+                ConversationScope.Current.Value = new(Path.GetFileName(path), i + 1);
                 revised = await ai.ReviseAsync(item.Initial, context, settings.Instruction + "\n" + errors, annotations.GetValueOrDefault(path), token);
                 validated = revised.Validate(out errors);
             }
@@ -496,6 +500,7 @@ public sealed class CatalogPipeline(IImageFileFactory factory, IPhotoIntelligenc
                 if (!state.SummaryBatches.TryGetValue(key, out var summary))
                 {
                     if (references != null) references.Report.Summaries++;
+                    ConversationScope.Current.Value = new($"Lot {depth + 1}.{summaries.Count + 1} · {group.Count} éléments");
                     summary = references == null ? await ai.SummarizeAsync(group, settings.Instruction, ct)
                         : await references.Model.SummarizeReferencesAsync(group, settings.Instruction, false, ct);
                     if (references != null)

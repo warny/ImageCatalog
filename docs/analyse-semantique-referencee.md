@@ -46,7 +46,7 @@ Sans PublicV2, le lecteur accepte un sac IPTC avec nom x-default et URI absolues
 
 Le parcours classique produit un carré recadré. Le nouveau parcours applique AutoOrient à la première trame et ajuste le champ entier dans 512 × 512 sans marge. Pour les visages gérés, le cache contient déjà les rectangles orientés. Le lecteur vérifie leur projection MWG dans l’image stockée, la géométrie publiée, la taille et la date de la source. Il compare les dimensions orientées et l’orientation lors du décodage. La réduction conserve les coordonnées normalisées. Une occurrence utilise l’URI urn:imagecatalog:face suivie de la version UUID de l’inférence et de l’identifiant local. Une version absente empêche la localisation.
 
-Exemple du seul contexte humain envoyé au modèle, en plus de l’image et de la consigne.
+Exemple de la projection par défaut envoyée au modèle, en plus de l’image et de la consigne.
 
 ```json
 {"schemaVersion":2,"image":{"width":512,"height":256,"coordinates":"normalized-top-left"},"persons":[{"id":"IC_P1","faces":["IC_F1"]}],"faces":[{"id":"IC_F1","person":"IC_P1","region":{"x":0.1,"y":0.2,"w":0.2,"h":0.3}}]}
@@ -84,7 +84,7 @@ Le mode classique refuse un compagnon portant Analysis. Au premier enrichissemen
 
 ## Consolidation du SHA 186ec80
 
-La clé collective inclut le profil IC-aliases/2-leaf-facts/1. Les anciens lots de synthèse sont ainsi isolés sans invalider les fragments initiaux à URI. Le XMP Analysis v2 ajoute deux champs facultatifs, Facts et Membership, omis si absents pour conserver les anciennes empreintes. Le nouveau RevisionKey concatène les SHA-256 de l’observation sérialisée avec sa projection, des dépendances individuelles et du contexte local recomposé. Le changement d’un lot relance la synthèse, mais une révision dont les trois entrées restent identiques est réutilisable. Le rejeu après nettoyage requiert la concordance des entrées et de la synthèse des compagnons. Les fragments v1 restent résolubles hors ligne.
+La clé collective inclut le profil IC-aliases/3-leaf-facts/1. Les anciens lots de synthèse sont ainsi isolés sans invalider les fragments initiaux à URI. Le XMP Analysis v2 ajoute deux champs facultatifs, Facts et Membership, omis si absents pour conserver les anciennes empreintes. Le nouveau RevisionKey concatène les SHA-256 de l’observation sérialisée avec sa projection, des dépendances individuelles et du contexte local recomposé. Le changement d’un lot relance la synthèse, mais une révision dont les trois entrées restent identiques est réutilisable. Le rejeu après nettoyage requiert la concordance des entrées et de la synthèse des compagnons. Les fragments v1 restent résolubles hors ligne.
 
 ### Diagnostic de série
 
@@ -217,7 +217,7 @@ Ollama indisponible sur l’hôte Linux. Sur une machine équipée, relever le d
 
 ## Consolidation des dépendances documentaires
 
-Le profil individuel references/3-brackets/1 et la réduction IC-aliases/2-leaf-facts/1-documentary/1 remplacent les profils de la campagne précédente. Les indices documentaires filtrés restent disponibles même si le modèle les omet dans la première observation. Les contrôles rapides ne relisent pas les profils originaux. Consulter les [modes de contrôle et résultats comparatifs](consolidation-r6b.md).
+Le profil individuel references/4-established/1 et la réduction IC-aliases/3-leaf-facts/1-documentary/1 remplacent les profils de la campagne précédente. Les indices documentaires filtrés restent disponibles même si le modèle les omet dans la première observation. Les contrôles rapides ne relisent pas les profils originaux. Consulter les [modes de contrôle et résultats comparatifs](consolidation-r6b.md).
 
 ## Provenance et contexte transmis à Ollama
 
@@ -242,7 +242,7 @@ Le sujet de la légende est la scène visible. Un indice peut préciser le lieu 
 
 ### Crochets réservés aux références humaines
 
-Ollama reçoit uniquement les alias de la projection en mode référencé. Le modèle écrit par exemple « Portrait de [IC_P1] devant un mur de pierre ». Une occurrence localisée peut être [IC_F1] en analyse ou [IC_I3IC_F1] en révision. La même convention sert à renvoyer les observations au modèle. Les champs structurés image, person et face des faits conservent leurs identifiants sans crochets. Aucun envoi supplémentaire des noms réels n’est activé, même si le serveur est local.
+Par défaut, Ollama reçoit uniquement les alias de la projection en mode référencé. Le modèle écrit par exemple « Portrait de [IC_P1] devant un mur de pierre ». Une occurrence localisée peut être [IC_F1] en analyse ou [IC_I3IC_F1] en révision. La même convention sert à renvoyer les observations au modèle. Les champs structurés image, person et face des faits conservent leurs identifiants sans crochets. Le mode nominatif est facultatif, même sur un serveur local.
 
 Le moteur reconnaît également une désignation exacte entre crochets dans la réponse. Pour une seule personne appelée Pierre et dont l’URI est urn:person:123, « Portrait de [Pierre] devant un mur de pierre » donne le fragment persistant suivant.
 
@@ -252,6 +252,16 @@ Le moteur reconnaît également une désignation exacte entre crochets dans la r
 
 La légende publique affiche « Portrait de Pierre devant un mur de pierre ». Après renommage en Paul, seule la référence devient Paul. Un texte libre « Pierre et pierre » reste inchangé, même dans un ancien modèle. Si le modèle omet les crochets, un nom littéral ne suivra donc pas le renommage.
 
-Les alias ont priorité. Pour une désignation, la comparaison est exacte, sans changement de casse, de graphie ni de longueur. Un prénom, surnom, nom composé ou incomplet convient s’il est fourni tel quel. Les crochets sont réservés au protocole. Pour un homonyme ou une désignation contenant des crochets, employer l’alias. Une désignation inconnue, complétée, ambiguë, un alias hors photo, un ancien pointeur XML proposé par Ollama ou des crochets mal formés entraînent un nouvel essai, dans la limite de trois réponses. Les mots-clés générés interdisent les références. La consigne exclut les noms, sans rechercher le mot ordinaire « pierre ».
+Une collision entre un alias et le nom d’une autre identité interdit une attribution ambiguë. Pour une désignation, la comparaison est exacte, sans changement de casse, de graphie ni de longueur. Un prénom, surnom, nom composé ou incomplet convient s’il est fourni tel quel. Les crochets sont réservés au protocole. Pour un homonyme ou une désignation contenant des crochets, employer l’alias. Une désignation inconnue, complétée, ambiguë, un alias hors photo, un ancien pointeur XML proposé par Ollama ou des crochets mal formés entraînent un nouvel essai, dans la limite de trois réponses. Les mots-clés générés interdisent les références. La consigne exclut les noms, sans rechercher le mot ordinaire « pierre ».
 
-Le profil de série references/3-brackets/1 intervient dans la configuration, les checkpoints et la clé collective via les références de chaque observation. Le profil individuel autonome passe à 2. Une nouvelle analyse peut donc recalculer les résultats de l’ancien protocole. Pour actualiser les seuls noms sans inférence, utiliser `--resolve-people-references`. La lecture hors ligne ne convertit aucun ancien texte libre. Les URI persistantes et le schéma SQLite restent inchangés.
+Le profil de série references/4-established/1 intervient dans la configuration, les checkpoints et la clé collective via les références de chaque observation. Le profil individuel autonome passe à 3. Une nouvelle analyse peut donc recalculer les résultats de l’ancien protocole. Pour actualiser les seuls noms sans inférence, utiliser `--resolve-people-references`. La lecture hors ligne ne convertit aucun ancien texte libre. Les URI persistantes et le schéma SQLite restent inchangés.
+
+### Identités établies et contrôle des omissions
+
+La reconnaissance et la synchronisation R6a précèdent cette analyse. Une personne connue de SQLite mais absente des données publiques admissibles du compagnon ne rejoint pas implicitement la projection. Vérifier la publication des identifiants et les exclusions R6a avant de diagnostiquer Ollama. Une présence globale a une liste de visages vide.
+
+En mode nominatif (`--send-reference-names`), chaque personne de la photo en analyse et en révision reçoit aussi un champ `name` exact, par exemple `Élise d’Or`. Le modèle doit écrire [Élise d’Or] sans compléter ni traduire. Le marqueur aliasRequired demande un alias unique en cas d’homonymie, de syntaxe réservée ou de crochets. Les identifications sont acquises. Les actions et les liens familiaux restent à justifier par la scène. Un personnage d’arrière-plan peut être omis.
+
+Le contrôle de portrait est une heuristique géométrique. Avec une seule identité et une seule occurrence couvrant au moins 12 % de la surface, le titre ou la description doit contenir une référence. Ce critère peut manquer un portrait éloigné ou surcontraindre une scène. Les synthèses utilisent les alias des lots, sans ajouter les noms. Les faits locaux restent limités à leur photographie. La révision doit conserver chaque occurrence initiale et chaque personne citée, éventuellement précisée par son occurrence. Une perte déclenche une consigne corrective dans le budget de trois essais. Aucun nom n’est ajouté après coup.
+
+Le mode de divulgation et la version du protocole participent à la fraîcheur avec les paramètres du modèle, la consigne, la source, les indices et la projection à alias. Les libellés nominatifs ne sont pas ajoutés aux clés. Une modification des indices eux-mêmes peut toutefois invalider le résultat. Le renommage seul reste résoluble localement. Une ancienne légende n’est pas régénérée à l’ouverture. Les politiques de fusion et la protection des éditions externes s’appliquent après résolution.

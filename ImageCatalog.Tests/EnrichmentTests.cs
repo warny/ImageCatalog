@@ -16,6 +16,7 @@ internal static class EnrichmentTests
     private sealed class HikingModel : HttpMessageHandler
     {
         internal int Calls;
+        internal bool Split;
 
         /// <inheritdoc />
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
@@ -45,7 +46,9 @@ internal static class EnrichmentTests
                     keywords = new[] { "LAC", "randonnée", "montagnes" }
                 });
             }
-            return new(HttpStatusCode.OK) { Content = new StringContent(JsonSerializer.Serialize(new { message = new { content } })) };
+            string prefix = Split ? JsonSerializer.Serialize(new { done = false, message = new { content = content[..8] } }) + "\n" : "";
+            if (Split) content = content[8..];
+            return new(HttpStatusCode.OK) { Content = new StringContent(prefix + JsonSerializer.Serialize(new { done = true, message = new { content } })) };
         }
     }
 
@@ -115,7 +118,15 @@ internal static class EnrichmentTests
         /// <summary>Runs a complete one-photo campaign with the given publication policy.</summary>
         Task<RunCompletion> Run(EnrichmentOptions? policy = null) => ReferenceRunner.RunAsync(folder, [file], client,
             "test", http.BaseAddress, 16384, "stem", Path.Combine(folder, "state.json"), new(1, 1, 1), false, false, default, enrichment: policy);
+        var input = File.ReadAllBytes(path);
         await Run();
+        var single = XDocument.Load(path);
+        File.WriteAllBytes(path, input);
+        handler.Split = true;
+        handler.Calls = 0;
+        await ReferenceRunner.RunAsync(folder, [file], client, "test", http.BaseAddress, 16384, "stem",
+            Path.Combine(folder, "split.json"), new(1, 1, 1), false, false, default);
+        assert(handler.Calls == 3 && XNode.DeepEquals(single, XDocument.Load(path)), "Split and single responses publish identical XMP");
         doc = XDocument.Load(path);
         assert(doc.Descendants(dc + "description").Single().Value.Trim() == "Portrait d'Élise Marty pendant une randonnée sur la Tournette.", "Resolved elision");
         assert(doc.Descendants(dc + "title").Single().Value.Contains("Hike") && doc.Descendants(unknown + "Custom").Any(),

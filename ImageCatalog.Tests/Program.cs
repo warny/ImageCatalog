@@ -157,6 +157,7 @@ void Assert(bool ok, string message) { if (!ok) throw new Exception(message); ch
 try
 {
     await ImageCatalog.Tests.EnrichmentTests.RunAsync(root, Assert);
+    await ImageCatalog.Tests.ConversationTests.RunAsync(Assert);
     await ImageCatalog.Tests.ReferenceSeriesTests.RunAsync(root, Assert);
     /// <summary>
     /// XmpSidecarWriter handles the creation and modification of XMP sidecar files for metadata storage.
@@ -650,7 +651,7 @@ sealed class FakeHandler(string title = "Photo") : HttpMessageHandler
             : JsonSerializer.Serialize(new { title, description = "Description", keywords = (string[])["un", "deux", "trois"] });
         return new(HttpStatusCode.OK)
         {
-            Content = new StringContent(JsonSerializer.Serialize(new { message = new { content } }),
+            Content = new StringContent(JsonSerializer.Serialize(new { done = true, message = new { content } }),
                 Encoding.UTF8, "application/json")
         };
     }
