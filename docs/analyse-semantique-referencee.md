@@ -297,3 +297,5 @@ Un seul mot-clé pertinent suffit pour une scène simple. La validation ne fixe 
 ### Contrôle manuel sur Windows
 
 Sur des copies annotées, choisir qwen3.5:4b et noter son digest. Comparer les deux commandes WPF avec et sans noms pour une randonnée sur la Tournette, des portraits rapprochés et en pied, un sujet secondaire et une série mixte. Dans la conversation, comparer le cadre orienté et les rectangles, la réponse initiale, les alias collectifs, la révision, le TEI et le rendu publié. Vérifier un cas de plus de huit termes dans le compagnon et la recherche du dernier terme. Renommer une personne puis actualiser hors ligne. Contrôler que la barre reste bleue jusqu’à l’application des métadonnées. Les transports simulés ne permettent pas d’évaluer la qualité des légendes.
+
+Dans le titre comme dans la description, Ollama encadre les identités fournies de crochets. Un nom propre hors projection encadré par erreur est conservé comme texte ordinaire après retrait des crochets. Seules les références résolues suivent les renommages.

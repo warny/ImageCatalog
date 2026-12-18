@@ -24,7 +24,8 @@ internal static class ReferenceTests
         assert(context.Resolve(context.PersistResponse("[Alice & <Bob>]")) == "Alice & <Bob>", "Exact name with XML characters");
         var ambiguous = new PersonReferences(100, 100, [new("urn:example:a", "Jean"), new("urn:example:b", "Jean")], []);
         assert(renamed.Resolve(ambiguous.PersistResponse("[IC_P2]")) == "Marie", "Explicit alias resolves a homonym");
-        foreach (var invalid in new[] { "[Jean]", "[Jean Marty]", "[jean]", "[ Jean]", "[IC_P3]", "[IC_F1]", "[]", "[[Jean]]", "[Jean", "Jean]", ptr })
+        assert(renamed.Resolve(direct.PersistResponse("[Pierre] sur [la Tournette]")) == "Paul sur la Tournette", "Only the known subject of the title follows a rename");
+        foreach (var invalid in new[] { "[Jean]", "[jean]", "[ Jean]", "[IC_P3]", "[IC_F1]", "[]", "[[Jean]]", "[Jean", "Jean]", ptr })
         {
             try { ambiguous.PersistResponse(invalid); throw new Exception("Invalid designation accepted"); }
             catch (InvalidDataException) { assert(true, "Rejected designation " + invalid); }

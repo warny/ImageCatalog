@@ -212,7 +212,14 @@ public sealed class PersonReferences
                 ValidatePlain(label);
                 CheckIdentifiers(label, bindings.Keys);
                 if (!names.TryGetValue(label, out uri))
-                    throw new InvalidDataException("Désignation inconnue sur cette photographie.");
+                {
+                    if (label != label.Trim() || names.Keys.Contains(label, StringComparer.OrdinalIgnoreCase) ||
+                        !Regex.IsMatch(label, @"^\p{L}[\p{L}\p{M}\p{N} '’.-]*$", RegexOptions.CultureInvariant))
+                        throw new InvalidDataException("Désignation entre crochets invalide.");
+                    segment.Add(label);
+                    start = close + 1;
+                    continue;
+                }
                 if (uri == null) throw new InvalidDataException("Homonymes. Utiliser un alias unique entre crochets.");
             }
             segment.Add(new XElement(Tei + "ptr", new XAttribute("type", bindings[uri].Type), new XAttribute("target", uri)));

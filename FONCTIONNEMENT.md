@@ -1842,3 +1842,5 @@ Le diagnostic décrit le résultat de la fusion. Une erreur de l’observateur n
 ### Analyse unifiée dans WPF et en ligne de commande
 
 Les deux entrées passent par ReferenceRunner puis CatalogPipeline et ReferenceCampaign. La détection facultative précède la capture des dépendances. Une projection vide suit exactement les mêmes étapes. Les commandes de résolution, de restauration et de détection seules restent indépendantes. Les commandes de détection attendent la révision des métadonnées du dossier visible si un compagnon a changé. Voir les [contrôles et la compatibilité des anciens états](docs/analyse-semantique-referencee.md#parcours-unique).
+
+Dans le titre comme dans la description, Ollama encadre les identités fournies de crochets. Un nom propre hors projection encadré par erreur est conservé comme texte ordinaire après retrait des crochets. Seules les références résolues suivent les renommages.
