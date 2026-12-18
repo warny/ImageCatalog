@@ -15,6 +15,9 @@ internal static partial class Program
     private static async Task CheckFailuresAsync()
     {
         var history = new FailureHistory();
+        const string signature = "Run(string path, CancellationToken token) in Runner.cs:line 72";
+        var trace = history.Report(new IOException(signature + "\nAuthorization: Bearer secret-a\npassword=secret-b\nhttps://user:secret-c@example.org"), "HTTP");
+        Assert(trace.Details.Contains(signature) && !trace.Details.Contains("secret-"), "Keep method signatures and hide credentials");
         Exception? original = null;
         try { await Task.Run(() => throw new IOException("fichier indisponible")); }
         catch (IOException error) { original = error; }

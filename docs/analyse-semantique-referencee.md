@@ -44,7 +44,7 @@ Sans PublicV2, le lecteur accepte un sac IPTC avec nom x-default et URI absolues
 
 ## Aperçu et modèle
 
-Le parcours classique produit un carré recadré. Le nouveau parcours applique AutoOrient à la première trame et ajuste le champ entier dans 512 × 512 sans marge. Pour les visages gérés, le cache contient déjà les rectangles orientés. Le lecteur vérifie leur projection MWG dans l’image stockée, la géométrie publiée, la taille et la date de la source. Il compare les dimensions orientées et l’orientation lors du décodage. La réduction conserve les coordonnées normalisées. Une occurrence utilise l’URI urn:imagecatalog:face suivie de la version UUID de l’inférence et de l’identifiant local. Une version absente empêche la localisation.
+Le moteur unique applique AutoOrient à la première trame et ajuste le champ entier dans 512 × 512 sans marge. Pour les visages gérés, le cache contient déjà les rectangles orientés. Le lecteur vérifie leur projection MWG dans l’image stockée, la géométrie publiée, la taille et la date de la source. Il compare les dimensions orientées et l’orientation lors du décodage. La réduction conserve les coordonnées normalisées. Une occurrence utilise l’URI urn:imagecatalog:face suivie de la version UUID de l’inférence et de l’identifiant local. Une version absente empêche la localisation.
 
 Exemple de la projection à alias envoyée au modèle, en plus de l’image et de la consigne.
 
@@ -80,11 +80,11 @@ Le contrôle hors ligne distingue Current, Rename, Stale, Missing, ClassicOrExte
 
 Le pipeline réobserve les dépendances avant publication et en fin de parcours. Un renommage compatible peut être résolu sur les données relues. Le writer partagé contrôle les octets avant remplacement atomique. Une course externe après le contrôle collectif peut laisser une série partiellement écrite. Reprendre après stabilisation des fichiers. La synchronisation d’une fusion, dissociation ou suppression qui modifie les liens retire les textes x-default gérés et le modèle devenu inapplicable. Vérifier la série puis relancer l’analyse.
 
-Le mode classique refuse un compagnon portant Analysis. Au premier enrichissement, le mode référencé conserve une base éditoriale distincte du texte publié. Les autres langues sont conservées et les mots-clés sont réunis par défaut. Après publication, une divergence externe de x-default reste bloquante. Voir le [guide des politiques et mesures actualisées](fusion-metadonnees-xmp.md).
+Au premier enrichissement, le mode référencé conserve une base éditoriale distincte du texte publié. Les autres langues sont conservées et les mots-clés sont réunis par défaut. Après publication, une divergence externe de x-default reste bloquante. Voir le [guide des politiques et mesures actualisées](fusion-metadonnees-xmp.md).
 
 ## Consolidation du SHA 186ec80
 
-La clé collective inclut le profil IC-aliases/4-leaf-facts/1. Les anciens lots de synthèse sont ainsi isolés sans invalider les fragments initiaux à URI. Le XMP Analysis v2 ajoute deux champs facultatifs, Facts et Membership, omis si absents pour conserver les anciennes empreintes. Le nouveau RevisionKey concatène les SHA-256 de l’observation sérialisée avec sa projection, des dépendances individuelles et du contexte local recomposé. Le changement d’un lot relance la synthèse, mais une révision dont les trois entrées restent identiques est réutilisable. Le rejeu après nettoyage requiert la concordance des entrées et de la synthèse des compagnons. Les fragments v1 restent résolubles hors ligne.
+La clé collective inclut le profil IC-aliases/5-leaf-facts/1. Les anciens lots de synthèse sont ainsi isolés sans invalider les fragments initiaux à URI. Le XMP Analysis v2 ajoute deux champs facultatifs, Facts et Membership, omis si absents pour conserver les anciennes empreintes. Le nouveau RevisionKey concatène les SHA-256 de l’observation sérialisée avec sa projection, des dépendances individuelles et du contexte local recomposé. Le changement d’un lot relance la synthèse, mais une révision dont les trois entrées restent identiques est réutilisable. Le rejeu après nettoyage requiert la concordance des entrées et de la synthèse des compagnons. Les fragments v1 restent résolubles hors ligne.
 
 ### Diagnostic de série
 
@@ -217,7 +217,7 @@ Ollama indisponible sur l’hôte Linux. Sur une machine équipée, relever le d
 
 ## Consolidation des dépendances documentaires
 
-Le profil individuel references/5-mentions/1 et la réduction IC-aliases/4-leaf-facts/1-documentary/1 remplacent les profils de la campagne précédente. Les indices documentaires filtrés restent disponibles même si le modèle les omet dans la première observation. Les contrôles rapides ne relisent pas les profils originaux. Consulter les [modes de contrôle et résultats comparatifs](consolidation-r6b.md).
+Le profil individuel references/6-unified/1 et la réduction IC-aliases/5-leaf-facts/1-documentary/1 remplacent les profils de la campagne précédente. Les indices documentaires filtrés restent disponibles même si le modèle les omet dans la première observation. Les contrôles rapides ne relisent pas les profils originaux. Consulter les [modes de contrôle et résultats comparatifs](consolidation-r6b.md).
 
 ## Provenance et contexte transmis à Ollama
 
@@ -254,7 +254,7 @@ La légende publique affiche « Portrait de Pierre devant un mur de pierre ». A
 
 Une collision entre un alias et le nom d’une autre identité interdit une attribution ambiguë. Pour une désignation, la comparaison est exacte, sans changement de casse, de graphie ni de longueur. Un prénom, surnom, nom composé ou incomplet convient s’il est fourni tel quel. Les crochets sont réservés au protocole. Pour un homonyme ou une désignation contenant des crochets, employer l’alias. Une désignation inconnue, complétée, ambiguë, un alias hors photo, un ancien pointeur XML proposé par Ollama ou des crochets mal formés entraînent un nouvel essai, dans la limite de trois réponses. Les mots-clés générés interdisent les références. La consigne exclut les noms, sans rechercher le mot ordinaire « pierre ».
 
-Le profil de série references/5-mentions/1 intervient dans la configuration, les checkpoints et la clé collective via les références de chaque observation. Le profil individuel autonome passe à 4. Une nouvelle analyse peut donc recalculer les résultats de l’ancien protocole. Pour actualiser les seuls noms sans inférence, utiliser `--resolve-people-references`. La lecture hors ligne ne convertit aucun ancien texte libre. Les URI persistantes et le schéma SQLite restent inchangés.
+Le profil de série references/6-unified/1 intervient dans la configuration, les checkpoints et la clé collective via les références de chaque observation. Le profil individuel autonome passe à 5. Une nouvelle analyse peut donc recalculer les résultats de l’ancien protocole. Pour actualiser les seuls noms sans inférence, utiliser `--resolve-people-references`. La lecture hors ligne ne convertit aucun ancien texte libre. Les URI persistantes et le schéma SQLite restent inchangés.
 
 ### Identités établies et contrôle des omissions
 
@@ -275,3 +275,25 @@ Une conversion automatique est réservée à un nom exact unique de plusieurs mo
 Avant réduction, les pointeurs redeviennent des alias. L’allocation déterministe saute les numéros correspondant à une désignation réservée, sans distinction de casse. Le contexte local réserve ses propres noms. Le contexte collectif réserve ceux de toute la sélection avant d’allouer les IC_I et IC_P, puis les IC_I…IC_F. Les indices peuvent donc être discontinus. Les URI TEI restent stables. Un renommage vers une chaîne réservée peut modifier la projection temporaire.
 
 La consigne de mentionner les sujets pertinents vaut à toute taille. Le filet de sécurité de 12 % ne détecte pas un portrait en pied ou environnemental dont le visage est petit. Les rectangles synthétiques de 60 %, 18 %, 8 % et 3 % de côté vérifient le déclenchement géométrique uniquement. Évaluer visuellement ces cas, un passant en arrière-plan et un groupe sur un corpus annoté avant de revoir ce seuil.
+
+## Parcours unique
+
+Les commandes WPF **Analyser ou reprendre** et **Forcer la réanalyse**, la CLI `--directory` et la forme compatible `--analyze-references` passent par ReferenceRunner. Une série peut mélanger des paysages, des visages non identifiés et des portraits nommés. Une projection vide est valide. La détection facultative ne suffit jamais à attribuer un nom. La synthèse travaille avec les alias de série et la révision ne peut conserver que des références locales autorisées.
+
+### Catalogue et autorisation
+
+Le contexte historique ConfirmedContext apportait une liste de noms sans désigner leurs occurrences. R6b utilise le compagnon comme source des identifiants persistants. Avec un catalogue indexé, CatalogIndexer contrôle la projection au début et lors des vérifications de fraîcheur. Pour les liens confirmés admissibles, il vérifie le nom et l’URI IPTC. Un lien localisé exige aussi l’URI de l’occurrence correspondant à la version de détection et son rectangle. Une annotation sur la photo entière ne crée aucune région.
+
+Si une donnée attendue manque, l’analyse signale la photo et demande la synchronisation depuis Personnes avec les identifiants IPTC persistants et les régions MWG. L’utilisateur garde ainsi la maîtrise de la divulgation dans le XMP, y compris en simulation. Un fichier sans source indexée reste tributaire des seules données disponibles dans le compagnon. Les identités externes ne sont pas importées automatiquement dans SQLite.
+
+### Reprise et compatibilité
+
+La sélection des générations tient compte du profil de génération, du mode de divulgation et de la série. Un ancien checkpoint de texte libre incompatible reste sur disque. La nouvelle session réserve un fichier distinct si le chemin est déjà occupé. Elle ne déduit aucun pointeur de ce texte. Les modèles TEI valides restent résolubles sans Ollama. Les modifications manuelles sont soumises aux protections de fusion habituelles. Sur une reprise conforme, les étapes sémantiques réutilisent leurs résultats. Une détection explicitement forcée reste une opération distincte.
+
+### Validation des réponses
+
+Un seul mot-clé pertinent suffit pour une scène simple. La validation ne fixe aucun maximum de termes. Les limites de transport, du contexte et de génération demeurent. Un terme ordinaire en minuscules comme « pierre » peut coexister avec une personne nommée Pierre. Les noms explicites, crochets, identifiants et balises sont interdits dans les termes générés. Les erreurs de structure, de titre, de description, de mots-clés ou de références déclenchent au plus deux nouvelles tentatives avec un conseil ciblé. Le message correctif provient de règles locales. Le client ne réinjecte pas la réponse rejetée dans la consigne.
+
+### Contrôle manuel sur Windows
+
+Sur des copies annotées, choisir qwen3.5:4b et noter son digest. Comparer les deux commandes WPF avec et sans noms pour une randonnée sur la Tournette, des portraits rapprochés et en pied, un sujet secondaire et une série mixte. Dans la conversation, comparer le cadre orienté et les rectangles, la réponse initiale, les alias collectifs, la révision, le TEI et le rendu publié. Vérifier un cas de plus de huit termes dans le compagnon et la recherche du dernier terme. Renommer une personne puis actualiser hors ligne. Contrôler que la barre reste bleue jusqu’à l’application des métadonnées. Les transports simulés ne permettent pas d’évaluer la qualité des légendes.

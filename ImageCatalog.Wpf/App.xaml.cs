@@ -109,7 +109,7 @@ public partial class App : Application
         };
         var toolbar = new ToolbarViewModel(path.Browse, path.Reload, analysis.Analyze, analysis.Reanalyze,
             analysis.DetectFaces, analysis.Cancel, settings.Edit, faces, catalog,
-            new Command(settings.ToggleFaceRegionsAsync, errors: errors), openPeople, analysis.References, analysis.Resolve, analysis.ForceReferences,
+            new Command(settings.ToggleFaceRegionsAsync, errors: errors), openPeople, analysis.Resolve,
             new Command(() =>
             {
                 if (directory.Current is { } current)

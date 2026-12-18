@@ -7,7 +7,7 @@ namespace ImageCatalog.Cli;
 /// Command-line options for the image catalog application.
 /// Manages input/output paths, model configuration, and processing parameters.
 /// </summary>
-public sealed class Options
+public sealed class Options : SemanticOptions
 {
     [Option("catalog", HelpText = "Local ImageCatalog (.imc; legacy .sqlite, .sqlite3 and .db are supported).")]
     public string? Catalog { get; set; }
@@ -233,31 +233,16 @@ internal sealed class PeopleSyncOptions
 }
 
 /// <summary>Explicit file and directory operations with independent offline modes.</summary>
-public sealed class ReferenceOptions
+public sealed class ReferenceOptions : SemanticOptions
 {
-    [Option("send-reference-names", HelpText = "Transmettre les noms de la projection au serveur Ollama configuré, même distant.")]
-    public bool SendNames { get; set; }
-    [Option("aliases-only", HelpText = "Utiliser uniquement les alias, même en boucle locale.")]
-    public bool AliasesOnly { get; set; }
     [Option("restore-xmp", HelpText = "Reconstituer les métadonnées d’un fichier ou dossier sans Ollama.")]
     public string? Restore { get; set; }
     [Option("restore-mode", Default = "complete", HelpText = "complete, repair-technical ou reconstruct.")]
     public string RestoreMode { get; set; } = "complete";
     [Option("property", HelpText = "Propriété ciblée sous forme {URI}nom. Séparer plusieurs propriétés par un point-virgule.")]
     public string? Property { get; set; }
-    [Option("metadata-mode", Default = "enrich", HelpText = "preserve, complete, enrich ou replace.")]
-    public string MetadataMode { get; set; } = "enrich";
-    [Option("title-mode")] public string? TitleMode { get; set; }
-    [Option("description-mode")] public string? DescriptionMode { get; set; }
-    [Option("keywords-mode", Default = "merge", HelpText = "preserve, complete, merge ou replace.")]
-    public string KeywordsMode { get; set; } = "merge";
-    [Option("folder-depth", Default = 0)] public int FolderDepth { get; set; }
-    [Option("no-filename")] public bool NoFile { get; set; }
-    [Option("adopt-edits", HelpText = "Adopter les corrections éditoriales vérifiables avant analyse.")]
-    public bool AdoptEdits { get; set; }
     [Option("documentary", HelpText = "Vérifier aussi les dépendances documentaires des analyses.")]
     public bool Documentary { get; set; }
-    [Option("no-collective")] public bool NoCollective { get; set; }
     [Option("analyze-references")] public string? Analyze { get; set; }
     [Option("resolve-people-references")] public string? Resolve { get; set; }
     [Option("instruction")] public string Instruction { get; set; } = "";
@@ -280,4 +265,36 @@ public sealed class ReferenceOptions
     [Option("exclude-extensions")] public string ExcludeExtensions { get; set; } = "";
     [Option("include-pattern")] public string Include { get; set; } = "*";
     [Option("exclude-pattern")] public string Exclude { get; set; } = "";
+}
+
+/// <summary>Shares the disclosure and editorial policy of both CLI spellings.</summary>
+public abstract class SemanticOptions
+{
+    [Option("send-reference-names", HelpText = "Transmettre les noms de la projection au serveur Ollama configuré, même distant.")]
+    public bool SendNames { get; set; }
+    [Option("aliases-only", HelpText = "Utiliser uniquement les alias, même en boucle locale.")]
+    public bool AliasesOnly { get; set; }
+    [Option("metadata-mode", Default = "enrich", HelpText = "preserve, complete, enrich ou replace.")]
+    public string MetadataMode { get; set; } = "enrich";
+    [Option("title-mode")] public string? TitleMode { get; set; }
+    [Option("description-mode")] public string? DescriptionMode { get; set; }
+    [Option("keywords-mode", Default = "merge", HelpText = "preserve, complete, merge ou replace.")]
+    public string KeywordsMode { get; set; } = "merge";
+    [Option("folder-depth", Default = 0)] public int FolderDepth { get; set; }
+    [Option("no-filename")] public bool NoFile { get; set; }
+    [Option("adopt-edits", HelpText = "Adopter les corrections éditoriales vérifiables avant analyse.")]
+    public bool AdoptEdits { get; set; }
+    [Option("no-collective")] public bool NoCollective { get; set; }
+
+    /// <summary>Allows only named policies, never numeric enum values.</summary>
+    public EnrichmentOptions Policy( ImageCatalog.Formats.Metadata.RestoreMode technical = ImageCatalog.Formats.Metadata.RestoreMode.Complete)
+    {
+        if (SendNames && AliasesOnly || FolderDepth is < 0 or > 5 ||
+            KeywordsMode is not ("merge" or "complete" or "replace" or "preserve") ||
+            new[] { MetadataMode, TitleMode, DescriptionMode }.Any(v => v is not (null or "preserve" or "complete" or "replace" or "enrich")))
+            throw new ArgumentException("Options d’analyse incompatibles ou invalides.");
+        return new(Enum.Parse<EditorialMode>(TitleMode ?? MetadataMode, true),
+            Enum.Parse<EditorialMode>(DescriptionMode ?? MetadataMode, true), Enum.Parse<EditorialMode>(KeywordsMode, true),
+            technical, FileName: !NoFile, FolderDepth: FolderDepth, Collective: !NoCollective, AdoptEdits: AdoptEdits);
+    }
 }

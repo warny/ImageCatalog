@@ -90,7 +90,7 @@ internal static partial class Program
         File.Copy(second, auto);
         var autoDetection = Detection(auto, SourceStamp.Read(auto)) with { Detector = detector };
         await xmp.SaveAsync(autoDetection, default);
-        var runner = new AnalysisRunner(intelligenceProvider: (_, _) => throw new InvalidOperationException("Ollama invoked"));
+        var runner = new AnalysisRunner(handler: () => throw new InvalidOperationException("Ollama invoked"));
         string state = Path.Combine(folder, "semantic-checkpoint.json");
         var prefs = new CatalogPreferences(Url: "invalid", StatePath: state, ActiveCatalogPath: store.Path) { ActiveCatalog = store };
         var request = new AnalysisRequest(folder, [auto], "", prefs, false, FacesOnly: true);

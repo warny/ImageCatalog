@@ -700,7 +700,7 @@ internal static partial class Program
         await File.WriteAllTextAsync(path, "original");
         var image = new TestImage(path);
         var ai = new TestIntelligence();
-        var runner = new AnalysisRunner(_ => image, (_, _) => ai);
+        var runner = new LegacyFixture(image, ai);
         var prefs = new CatalogPreferences(StatePath: Path.Combine(root, "run.json"), DryRun: true);
         var request = new AnalysisRequest(root, [path], "Consigne", prefs, false);
         var progress = new ProgressLog();
@@ -765,7 +765,7 @@ internal static partial class Program
             "Cancellation leaves checkpoints and never reports completion or writes XMP");
 
         var interrupted = stateFile;
-        var restarted = new AnalysisRunner(_ => image, (_, _) => ai);
+        var restarted = new LegacyFixture(image, ai);
         var analysesBeforeResume = ai.Analyses;
         await restarted.RunAsync(writing, new ProgressLog(), state => stateFile = state, _ => { }, default);
         Assert(stateFile == interrupted && ai.Analyses == analysesBeforeResume && image.Writes == 3,
@@ -788,6 +788,27 @@ internal static partial class Program
         Assert(stateFile == legacy && ai.Analyses == beforeLegacy, "A compatible reanalysis from before the update is resumed");
 
 
+    }
+
+    /// <summary>Exercises the historical lease format with synthetic providers, never a production command.</summary>
+    private sealed class LegacyFixture(IImageFileFactory factory, ICheckpointFixture ai)
+    {
+        /// <summary>Creates historical checkpoints for compatibility and file lifetime assertions.</summary>
+        public async Task RunAsync(AnalysisRequest request, IProgress<AnalysisProgress> progress, Action<string> opened,
+            Action<string> diagnostic, CancellationToken token)
+        {
+            var preferences = request.Preferences;
+            var url = preferences.Validate();
+            var key = RunConfigurationKey.Create(request.Directory, preferences.Model, url, request.Instruction,
+                preferences.ContextBatchChars, preferences.ContextWindow, preferences.Naming, ImageSelection.SupportedExtensions);
+            var path = StateSession.Resolve(preferences.StatePath, request.Directory, ImageSelection.ExtensionsForStateValidation);
+            using var session = await StateSession.OpenActiveAsync(path, key, request.Force, factory, request.Files,
+                ImageSelection.ExtensionsForStateValidation, token);
+            opened(session.Path);
+            var completion = await session.ExecuteAsync(new CatalogPipeline(factory, ai, diagnostic), request.Files,
+                preferences.PipelineSettings(request.Instruction), preferences.DryRun, token, progress);
+            progress.Report(new(AnalysisPhase.Complete, 1, 1, 1, null, 100, Outcome: completion));
+        }
     }
 
     /// <summary>Checks protected artifact paths, configuration validation, and lock release.</summary>
@@ -953,7 +974,7 @@ internal static partial class Program
     }
 
     /// <summary>Produces valid workflow responses without accessing Ollama.</summary>
-    private sealed class TestIntelligence : IPhotoIntelligence
+    private sealed class TestIntelligence : ICheckpointFixture
     {
         public string? Instruction { get; private set; }
         public int Analyses { get; private set; }

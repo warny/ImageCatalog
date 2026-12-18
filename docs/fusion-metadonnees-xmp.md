@@ -79,7 +79,7 @@ Pour compléter la validation sur les machines cibles, utiliser des copies autor
 
 1. Sur bureau Windows interactif, lancer `dotnet run -c Release --project ImageCatalog.Wpf.WindowsTests`. Vérifier aussi la sélection multiple, l'annulation, la simulation, la persistance des options après redémarrage, la déconnexion du catalogue et le rattrapage.
 2. Sur NAS, comparer cache froid et chaud, les octets SMB, les temps de relecture et les conflits avec un éditeur concurrent sur les mêmes sélections.
-3. Avec Ollama et qwen3.5:4b, fixer le digest et le corpus annoté. Comparer classique, version précédente, contexte sans collectif, collectif puis enrichissement de légendes existantes. Relever les erreurs d'identité, omissions, lieux inventés, contradictions, style, préservation des faits et coûts. Aucun résultat de qualité multimodale ne découle du serveur simulé.
+3. Avec Ollama et qwen3.5:4b, fixer le digest et le corpus annoté. Comparer la version précédente, contexte sans collectif, collectif puis enrichissement de légendes existantes. Relever les erreurs d'identité, omissions, lieux inventés, contradictions, style, préservation des faits et coûts. Aucun résultat de qualité multimodale ne découle du serveur simulé.
 
 ### Campagne de mesure Release antérieure à T1–T12
 
@@ -128,3 +128,8 @@ Supposons que l’original indique Randonnée et Annecy, que le compagnon contie
 ### Groupes GPS
 
 Les axes sont normalisés pour la comparaison (tolérance 0,000001 degré), l’altitude avec sa référence (0,01 m). Une paire originale complète peut remplir une position absente, même si seule une altitude compatible existe. Cette altitude ne démontre aucune correspondance horizontale. Un axe existant doit coïncider avant de compléter l’autre. En cas de divergence, donnée invalide ou sélection partielle du groupe, conserver les valeurs et examiner le diagnostic. Une altitude contradictoire empêche aussi de mélanger les groupes. Référence 0 au-dessus du niveau de la mer, 1 au-dessous, grandeur rationnelle positive. Aucun nouvel encodage, aucune reprise de la direction ni de l’heure GPS. Voir CIPA Exif, GPS IFD, et Adobe XMP Part 2, schéma EXIF (GPSCoordinate et Rational).
+
+
+### Publication commune aux commandes d’analyse
+
+La fusion sélective de R6b s’applique aussi sans personne identifiée. Seuls les termes générés passent par le nettoyage des hashtags, la normalisation NFC, le retrait des entrées vides et la déduplication sans distinction de casse. Le nombre de termes ne déclenche ni troncature ni rejet. Les protections éditoriales et la provenance des termes manuels restent applicables. La notification du résultat est isolée après comptabilisation et tentative de réconciliation. Sa défaillance ne masque pas une erreur réelle du catalogue.

@@ -129,7 +129,7 @@ public sealed partial class XmpFaceCache : IReferenceStore
         try
         {
             var record = parsed ?? JsonSerializer.Deserialize<AnalysisRecord>(Literal(entry.Parent!, Analysis)!, Strict);
-            if (record is not { Version: 1 or 2, Text.Keywords.Length: >= 3 and <= 8 } || !Digest(record.Configuration) ||
+            if (record is not { Version: 1 or 2, Text.Keywords.Length: > 0 } || !Digest(record.Configuration) ||
                 !Digest(record.Visual) || (record.Source == null && (title == null || description == null)) ||
                 (record.Version == 2) != (record.Series != null) || record.Published != PublicationKey(record, title, description))
                 throw new InvalidDataException("Analyse invalide ou texte modifié extérieurement.");
@@ -512,7 +512,7 @@ public sealed partial class XmpFaceCache : IReferenceStore
     public async Task<SidecarWriteResult> ProcessReferencesAsync(string image, IReferencedIntelligence? ai,
         string model, string instruction, CancellationToken token, bool simulate = false)
     {
-        string key = Fingerprint(new { model, instruction, profile = 4, names = ai?.SendNames == true });
+        string key = Fingerprint(new { model, instruction, profile = 5, names = ai?.SendNames == true });
         var (input, old, _, _, _) = await ObserveAsync(image, key, token);
         if (ai == null || input.Revised != null)
         {

@@ -235,6 +235,17 @@ internal static class PhotoCatalogTests
         catalog.AddPersonName(person, "Alice", primary: true);
         await catalog.ConfirmAsync(new(Guid.NewGuid(), first, person, null), default);
 
+        var projection = await new XmpFaceCache().CaptureAsync(a, "test", default);
+        try
+        {
+            indexer.CheckSemanticProjection(projection);
+            throw new Exception("Missing catalog identity silently ignored");
+        }
+        catch (InvalidDataException ex) when (ex.Message.Contains("synchronisée"))
+        {
+            assert(!ex.Message.Contains("Alice"), "Diagnose unpublished annotations without leaking the label");
+        }
+        indexer.CheckSemanticProjection(projection with { People = [new($"urn:uuid:{person:D}", "Alice")] });
         var statePath = Path.Combine(temp, "catalog-state.json");
         var checkpoint = new StateStore(statePath);
         var ai = new RecordingIntelligence();
@@ -356,7 +367,7 @@ internal static class PhotoCatalogTests
     }
 
     /// <summary>Records scoped Ollama inputs without a network dependency.</summary>
-    private sealed class RecordingIntelligence(Action? duringFirstAnalysis = null) : IPhotoIntelligence
+    private sealed class RecordingIntelligence(Action? duringFirstAnalysis = null) : ICheckpointFixture
     {
         public List<string> Inputs { get; } = [];
         public IReadOnlyList<string> Observations { get; private set; } = [];

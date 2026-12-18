@@ -418,8 +418,9 @@ try
     var handler = new FakeHandler();
     using var http = new HttpClient(handler) { BaseAddress = new Uri("http://localhost:11434/") };
     var ollama = new OllamaClient(http, "test-model");
-    var result = await ollama.AnalyzeAsync([1, 2, 3], "consigne", default);
-    Assert(result.Title == "Photo", "Ollama parsing");
+    var scope = new PersonReferences(1, 1, [], []);
+    var result = await ollama.AnalyzeReferencedAsync([1, 2, 3], scope, "consigne", default);
+    Assert(scope.Resolve(result.Title) == "Photo", "Ollama parsing");
     Assert(handler.SawImage, "Ollama image payload");
     await factory.Open(pngExifPath).WriteMetadataAsync(text, new ExifData { ShutterSpeed = exif.ShutterSpeed }, default);
     Assert(XDocument.Load(writer.GetPath(pngExifPath)).Descendants(xmpExif + "ExposureTime").Single().Value == "1/125",
@@ -428,11 +429,9 @@ try
     var exifStore = new StateStore(System.IO.Path.Combine(root, "exif-state.json"));
     var exifState = await exifStore.LoadAsync("exif", default);
     File.Delete(writer.GetPath(exifPath));
-    await new CatalogPipeline(factory, ollama).RunAsync([exifPath], settings with { Instruction = "consigne EXIF" },
+    await new CatalogPipeline(factory, new FakeAi([])).RunAsync([exifPath], settings with { Instruction = "consigne EXIF" },
         exifStore, exifState, false, default);
-    using var sentExif = JsonDocument.Parse(handler.ExifJson ?? throw new Exception("Ollama EXIF payload missing"));
-    Assert(handler.SawExifImage && sentExif.RootElement.GetProperty("CameraModel").GetString() == "Test camera"
-        && sentExif.RootElement.GetProperty("ShutterSpeed").GetString() == "1/125", "Ollama image and EXIF payload");
+    Assert(handler.SawProjection, "Empty identity projection uses the same scoped protocol");
     var savedExif = (await exifStore.LoadAsync("exif", default)).Photos[exifPath].Initial.ExifData;
     Assert(savedExif?.DateTimeOriginal == exif.DateTimeOriginal, "EXIF saved in pipeline checkpoint");
     var pipelineXmp = XDocument.Load(writer.GetPath(exifPath));
@@ -446,7 +445,7 @@ try
     var legacyState = await exifStore.LoadAsync("exif", default);
     legacyState.Photos[exifPath].Initial.ExifData = null;
     await exifStore.SaveAsync(legacyState, default);
-    await new CatalogPipeline(factory, ollama).RunAsync([exifPath], settings, exifStore, legacyState, false, default);
+    await new CatalogPipeline(factory, new FakeAi([])).RunAsync([exifPath], settings, exifStore, legacyState, false, default);
     Assert((await exifStore.LoadAsync("exif", default)).Photos[exifPath].Initial.ExifData?.CameraModel
         == "Test camera", "legacy checkpoint recovers missing EXIF");
     Assert(XDocument.Load(writer.GetPath(exifPath)).Descendants(xmpExif + "ExposureTime").Count() == 1,
@@ -504,15 +503,22 @@ static async Task CheckTitleLengthsAsync(string root, string source, IImageFileF
         File.Copy(source, photo);
         var handler = new FakeHandler(title);
         using var http = new HttpClient(handler) { BaseAddress = new Uri("http://localhost:11434/") };
-        var pipeline = new CatalogPipeline(factory, new OllamaClient(http, "test-model"));
-        var store = new StateStore(Path.Combine(root, $"long-title-{length}.json"));
-        await pipeline.RunAsync([photo], settings, store, await store.LoadAsync("title", default), true, default);
+        var model = new OllamaClient(http, "test-model");
+        var statePath = Path.Combine(root, $"long-title-{length}.json");
+        var store = new StateStore(statePath);
+        /// <summary>Exercises the actual unified runner including simulated checkpoints.</summary>
+        Task<RunCompletion> Run(bool simulate) => ReferenceRunner.RunAsync(root, [photo], model, "test-model",
+            http.BaseAddress!, 16384, "stem", statePath, settings, false, simulate, default);
+        await Run(true);
         assert(handler.Calls == 3 && handler.TitlePrompts == 2,
             $"Title length {length} needs exactly one analysis, summary and revision");
-        var checkpoint = await store.LoadAsync("title", default);
-        assert(checkpoint.Photos[photo].Initial.Title == title && checkpoint.Photos[photo].Revised?.Title == title,
+        using var stateJson = JsonDocument.Parse(File.ReadAllText(statePath));
+        var checkpoint = await store.LoadAsync(stateJson.RootElement.GetProperty("ConfigurationKey").GetString()!, default);
+        var refs = new PersonReferences(1, 1, [], []);
+        assert(refs.Resolve(checkpoint.Photos[photo].Initial.Title) == title &&
+            refs.Resolve(checkpoint.Photos[photo].Revised!.Title) == title,
             $"Checkpoint JSON preserves all {length} title characters");
-        await pipeline.RunAsync([photo], settings, store, checkpoint, false, default);
+        await Run(false);
         assert(handler.Calls == 3, $"Checkpoint resume reuses the {length}-character title");
         XNamespace dc = "http://purl.org/dc/elements/1.1/";
         assert(XDocument.Load(writer.GetPath(photo)).Descendants(dc + "title").Single().Value == title,
@@ -566,11 +572,11 @@ sealed class FakeImage(string path, List<string> events) : IImageFile
     public Task WriteMetadataAsync(PhotoText text, ExifData? exif, CancellationToken ct) { lock(events) events.Add("write"); return Task.CompletedTask; }
 }
 /// <summary>
-/// FakeAi is a mock implementation of IPhotoIntelligence for testing the catalog pipeline.
+/// FakeAi is a mock implementation of ICheckpointFixture for testing the catalog pipeline.
 /// It simulates AI inference operations including analysis, summarization, and revision.
 /// Supports configurable failure modes for testing error handling scenarios.
 /// </summary>
-sealed class FakeAi(List<string> events, bool fail = false) : IPhotoIntelligence
+sealed class FakeAi(List<string> events, bool fail = false) : ICheckpointFixture
 {
     /// <summary>
     /// Performs AI-based image analysis on preview data and returns structured photo text metadata.
@@ -612,6 +618,7 @@ sealed class FakeHandler(string title = "Photo") : HttpMessageHandler
     /// Flag indicating whether an image payload was received in the HTTP request.
     /// Used to verify that images are correctly transmitted during Ollama analysis.
     /// </summary>
+    public bool SawProjection { get; private set; }
     public bool SawImage;
     /// <summary>Counts requests to detect unnecessary retries and inference during resume.</summary>
     public int Calls { get; private set; }
@@ -630,8 +637,7 @@ sealed class FakeHandler(string title = "Photo") : HttpMessageHandler
         var message = doc.RootElement.GetProperty("messages")[0];
         var images = message.GetProperty("images");
         var prompt = message.GetProperty("content").GetString()!;
-        const string marker = "MÉTADONNÉES EXIF (JSON) :";
-        var exifStart = prompt.IndexOf(marker, StringComparison.Ordinal);
+        SawProjection |= prompt.Contains("\"persons\":[]") && prompt.Contains("crochets");
         Calls++;
         if (prompt.Contains("\"title\":\"titre factuel et concis\"", StringComparison.Ordinal))
             TitlePrompts++;
@@ -639,13 +645,6 @@ sealed class FakeHandler(string title = "Photo") : HttpMessageHandler
         if (images.ValueKind == JsonValueKind.Array)
         {
             SawImage = request.RequestUri!.AbsolutePath == "/api/chat" && images[0].GetString() == "AQID";
-            if (exifStart >= 0)
-            {
-                ExifJson = prompt[(exifStart + marker.Length)..].Trim();
-                SawExifImage = request.RequestUri!.AbsolutePath == "/api/chat"
-                    && prompt.Contains("Consigne utilisateur : consigne EXIF", StringComparison.Ordinal)
-                    && images[0].GetString() is { Length: > 4 };
-            }
         }
 
         string content = prompt.Contains("OBSERVATIONS JSON", StringComparison.Ordinal)

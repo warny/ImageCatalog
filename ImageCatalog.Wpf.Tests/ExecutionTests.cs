@@ -17,6 +17,8 @@ internal static partial class Program
             Action<string> diagnostic, CancellationToken token)
         {
             Last = progress;
+            if (request.FacesOnly)
+                progress.Report(new(AnalysisPhase.WriteFaceCache, 1, 1, 1, request.Files.Single(), 90, FileChanged: true));
             progress.Report(new(AnalysisPhase.Complete, 1, 1, 1, null, 100));
             return Task.CompletedTask;
         }
@@ -57,6 +59,14 @@ internal static partial class Program
         await cancelled.WaitAsync(TimeSpan.FromSeconds(5));
         gate.SetResult(true);
         Assert(model.State == ExecutionState.Cancelled, "A late refresh cannot turn cancellation into success");
+        started = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        gate = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        var faces = model.DetectFaces.ExecuteAsync();
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert(model.State == ExecutionState.Finalizing && !faces.IsCompleted, "Face writes await metadata");
+        gate.SetResult(false);
+        await faces;
+        Assert(model.State == ExecutionState.Warning, "Incomplete face refresh cannot succeed");
         model.UpdateCatalog(ExecutionState.Running, "Indexation", null, false);
         model.UpdateCatalog(ExecutionState.Running, "Indexation", 34, false);
         model.UpdateCatalog(ExecutionState.Cancelled, "Annulé", null, false);

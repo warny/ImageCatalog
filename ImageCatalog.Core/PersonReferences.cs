@@ -113,7 +113,7 @@ public sealed class PersonReferences
         {
             if (!match.Groups["name"].Success) return match.Value;
             string label = match.Value;
-            if (!keyword && !names.ContainsKey(label) && !label.Contains(' ') && label.All(char.IsLower))
+            if (!label.Contains(' ') && label.All(char.IsLower) && (keyword || !names.ContainsKey(label)))
                 return label;
             // Do not infer identity merely from title case (e.g. a place named Mont Blanc).
             bool subject = match.Index == 0 && Regex.IsMatch(text[match.Length..],
@@ -147,7 +147,7 @@ public sealed class PersonReferences
     /// <summary>Accepts only plain editorial keywords.</summary>
     public static void ValidateKeywords(string[] keywords)
     {
-        if (keywords is not { Length: >= 3 and <= 8 }) throw new InvalidDataException("Mots-clés invalides.");
+        if (keywords is not { Length: > 0 }) throw new InvalidDataException("Mots-clés invalides.");
         foreach (var keyword in keywords)
         {
             if (string.IsNullOrWhiteSpace(keyword) || keyword.Contains('<') || keyword.Contains('#'))

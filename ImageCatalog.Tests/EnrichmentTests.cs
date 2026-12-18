@@ -1,3 +1,4 @@
+using ImageCatalog.Index;
 using ImageCatalog.Core;
 using ImageCatalog.Formats;
 using ImageCatalog.Formats.Metadata;
@@ -16,6 +17,7 @@ internal static class EnrichmentTests
     private sealed class HikingModel : HttpMessageHandler
     {
         internal int Calls;
+        internal int Extra;
         internal bool Split, Named;
 
         /// <inheritdoc />
@@ -43,7 +45,7 @@ internal static class EnrichmentTests
                 {
                     title = Named ? "Élise Marty marche sur la Tournette" : "Randonnée sur la Tournette",
                     description = $"Portrait de [{id}] pendant une randonnée sur la Tournette.",
-                    keywords = new[] { "LAC", "randonnée", "montagnes" }
+                    keywords = new[] { "LAC", "randonnée", "montagnes" }.Concat(Enumerable.Range(1, Extra).Select(i => $"sentier{i:D3}"))
                 });
             }
             string prefix = Split ? JsonSerializer.Serialize(new { done = false, message = new { content = content[..8] } }) + "\n" : "";
@@ -79,6 +81,23 @@ internal static class EnrichmentTests
         }
         var original = File.ReadAllBytes(file);
         var cache = new XmpFaceCache();
+        foreach (var (w, h, orientation) in new[] { (800, 400, 1), (400, 800, 3), (900, 600, 6), (600, 900, 8) })
+        {
+            string photo = Path.Combine(root, $"orientation-{orientation}.jpg");
+            using var frame = new MagickImage(MagickColors.White, (uint)w, (uint)h);
+            var exif = new ExifProfile();
+            exif.SetValue(ExifTag.Orientation, (ushort)orientation);
+            frame.SetProfile(exif);
+            frame.Orientation = (Orientation)orientation;
+            frame.Write(photo);
+            var captured = await cache.CaptureAsync(photo, "geometry", default);
+            var png = await cache.PreviewAsync(captured, default);
+            var actual = new MagickImageInfo(png.Bytes);
+            double ratio = orientation >= 6 ? (double)h / w : (double)w / h;
+            assert(actual.Width == png.Width && actual.Height == png.Height &&
+                Math.Abs(png.Width - ratio * png.Height) <= 1 && Math.Max(png.Width, png.Height) == 512,
+                $"Full oriented field for EXIF {orientation}");
+        }
         var preview = await cache.RestoreAsync(file, RestoreMode.Complete, true, default);
         assert(preview.Result.Changed && !File.Exists(path), "Restore preview without creation");
         await cache.RestoreAsync(file, RestoreMode.Complete, false, default);
@@ -120,6 +139,53 @@ internal static class EnrichmentTests
             "test", http.BaseAddress, 16384, "stem", Path.Combine(folder, "state.json"), new(1, 1, 1), false, false, default, enrichment: policy);
         var input = File.ReadAllBytes(path);
         await Run();
+        string legacyPath = Path.Combine(folder, "classic.json");
+        using (var legacy = new StateStore(legacyPath))
+        {
+            var state = await legacy.LoadAsync("classic", default);
+            state.Photos[file] = new(SourceStamp.Read(file), new PhotoText("Ancien texte libre", "Sans référence", ["un", "deux", "trois"], new()));
+            await legacy.SaveAsync(state, default);
+        }
+        var legacyBytes = File.ReadAllBytes(legacyPath);
+        var originalPublication = File.ReadAllBytes(path);
+        var catalog = CatalogStore.Create(Path.Combine(folder, "keywords.imc"));
+        var indexer = new CatalogIndexer(catalog, catalog.GetOrAddRoot(folder));
+        foreach (int count in new[] { 8, 9, 15, 30, 50 })
+        {
+            File.WriteAllBytes(path, input);
+            handler.Extra = count - 3;
+            var checkpoint = Path.Combine(folder, $"terms{count}.json");
+            string last = $"sentier{handler.Extra:D3}";
+            bool observed = false, saved = false;
+            var report = new ReferenceReport { OnResult = (_, _, _) => { observed = true; throw new IOException("observer"); } };
+            await ReferenceRunner.RunAsync(folder, [file], client, "test", http.BaseAddress, 16384, "stem",
+                checkpoint, new(1, 1, 1), false, false, default, report: report,
+                reconcile: async (_, _, ct) =>
+                {
+                    saved = File.ReadAllText(checkpoint).Contains(last);
+                    await indexer.RunAsync([file], ct);
+                });
+            assert(saved && observed && report.Modified == 1 && report.Revised == 1 && !File.Exists(checkpoint) &&
+                catalog.Search(new(Text: last)).Count == 1 &&
+                XDocument.Load(path).Descendants(dc + "subject").Single().Descendants(rdf + "li").Count() == count,
+                $"Preserve {count} keywords across checkpoint, revision, publication and indexing despite observer failure");
+            int calls = handler.Calls;
+            var bytes = File.ReadAllBytes(path);
+            var offline = await cache.ProcessReferencesAsync(file, null, "test", "", default);
+            assert(!offline.Changed && bytes.SequenceEqual(File.ReadAllBytes(path)), $"Offline read with {count} keywords");
+            await ReferenceRunner.RunAsync(folder, [file], client, "test", http.BaseAddress, 16384, "stem",
+                checkpoint, new(1, 1, 1), false, false, default);
+            assert(handler.Calls == calls && File.ReadAllBytes(path).SequenceEqual(bytes), $"Reuse {count} keywords");
+        }
+        File.WriteAllBytes(path, input);
+        string? active = null;
+        int previous = handler.Calls;
+        await ReferenceRunner.RunAsync(folder, [file], client, "test", http.BaseAddress, 16384, "stem",
+            legacyPath, new(1, 1, 1), false, false, default, opened: value => active = value);
+        assert(active != null && active != legacyPath && handler.Calls == previous + 3 &&
+            File.ReadAllBytes(legacyPath).SequenceEqual(legacyBytes), "Isolate legacy free text and keep its checkpoint intact");
+        handler.Extra = 0;
+        File.WriteAllBytes(path, originalPublication);
         var single = XDocument.Load(path);
         var diagnostics = new Conversation();
         File.WriteAllBytes(path, input);

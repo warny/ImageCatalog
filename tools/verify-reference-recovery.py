@@ -1,5 +1,7 @@
 """Exercise the built CLI with invalid scoped responses on a loopback Ollama stub."""
 
+import base64
+import struct
 import hashlib
 import http.server
 import xml.etree.ElementTree as ET
@@ -35,6 +37,15 @@ class Handler(http.server.BaseHTTPRequestHandler):
         prompt = message["content"]
         assert "urn:" not in prompt
         if self.server.scenario == "named" and "OBSERVATIONS JSON" not in prompt:
+            if message.get("images"):
+                preview = base64.b64decode(message["images"][0], validate=True)
+                assert struct.unpack(">II", preview[16:24]) == (512, 256)
+                start = prompt.index('{"schemaVersion":2,')
+                projection, _ = json.JSONDecoder().raw_decode(prompt[start:])
+                assert projection["image"] == dict(width=512, height=256, coordinates="normalized-top-left")
+                face = projection["faces"][0]
+                assert face["id"] == "IC_F1" and face["person"] in {p["id"] for p in projection["persons"]}
+                assert face["region"] == dict(x=.01, y=.1, w=.2, h=.4)
             assert prompt.count('"name":"Élodie"') == 2 and prompt.count('"aliasRequired":true') == 2
         else:
             assert "Élodie" not in prompt
@@ -140,7 +151,7 @@ def verify(server, folder):
     server.scenario = "named"
     for expected in (["initial", "summary", "revision"], []):
         server.calls = []
-        subprocess.run(["dotnet", cli, "--analyze-references", folder, "--ollama-url",
+        subprocess.run(["dotnet", cli, "--directory", folder, "--ollama-url",
                         f"http://127.0.0.1:{server.server_port}"],
                        check=True, stdout=subprocess.PIPE, timeout=60)
         print("Named profile", server.calls)
@@ -164,7 +175,7 @@ def verify_reserved(server, folder):
         </p:PersonInImageWDetails></rdf:Description></rdf:RDF>""", encoding="utf-8")
     server.scenario = "reserved"
     server.calls = []
-    subprocess.run(["dotnet", cli, "--analyze-references", folder, "--ollama-url",
+    subprocess.run(["dotnet", cli, "--directory", folder, "--ollama-url",
                     f"http://127.0.0.1:{server.server_port}"], check=True, stdout=subprocess.PIPE, timeout=60)
     tree = ET.parse(path)
     label = tree.findall(".//{*}PersonName/{*}Alt/{*}li")[-1]

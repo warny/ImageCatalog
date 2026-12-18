@@ -62,24 +62,25 @@ internal static class ConversationTests
     internal static async Task RunAsync(Action<bool, string> assert)
     {
         var history = new Conversation();
+        var empty = new PersonReferences(1, 1, [], []);
         var split = new SplitStream(Line("{\"title\":\"Été", false), Line("\",\"description\":\"Lac\",\"keywords\":[\"eau\",\"lac\",\"été\"]}"));
         using var http = Http((n, _) => n == 1 ? split : Body(Line(Caption("Autre"))));
         var client = new OllamaClient(http, "test", history: history);
-        var first = client.AnalyzeAsync([1, 2, 3], "A", default);
+        var first = client.AnalyzeReferencedAsync([1, 2, 3], empty, "A", default);
         await split.Blocked.Task.WaitAsync(TimeSpan.FromSeconds(5));
         assert(!first.IsCompleted && history.Snapshot().Single().Read() is { State: ExchangeState.Receiving } partial &&
             partial.Raw.EndsWith("Été") && !partial.Prompt.Contains("AQID"), "Partial UTF-8 content visible before done");
-        var second = await client.AnalyzeAsync([1], "B", default);
+        var second = await client.AnalyzeReferencedAsync([1], empty, "B", default);
         split.Release.SetResult();
         var completed = await first;
         var rows = history.Snapshot().Select(e => e.Read()).ToArray();
-        assert(completed.Title == "Été" && second.Title == "Autre" && rows[0].Id != rows[1].Id &&
+        assert(empty.Resolve(completed.Title) == "Été" && empty.Resolve(second.Title) == "Autre" && rows[0].Id != rows[1].Id &&
             rows.All(e => e.State == ExchangeState.Accepted) && !rows[0].Raw.Contains("Autre"), "Independent concurrent replies");
         foreach (var broken in new[] { Line(Caption("A"), false), Line("a", false) + "{\"error\":\"failure\"}\n",
             "{bad", Line(new string('x', 65537)), "{\"done\":true,\"done_reason\":\"length\"}", Line("invalid") })
         {
             using var bad = Http((_, _) => Body(broken));
-            try { await new OllamaClient(bad, "test").AnalyzeAsync([1], "test", default); throw new Exception("Bad stream accepted"); }
+            try { await new OllamaClient(bad, "test").AnalyzeReferencedAsync([1], empty, "test", default); throw new Exception("Bad stream accepted"); }
             catch (Exception ex) when (ex is InvalidDataException or JsonException) { assert(true, "Rejected incomplete or invalid stream"); }
         }
         foreach (bool cancel in new[] { true, false })
@@ -88,7 +89,7 @@ internal static class ConversationTests
             using var paused = Http((_, _) => stalled);
             if (!cancel) paused.Timeout = TimeSpan.FromMilliseconds(300);
             using var stop = new CancellationTokenSource();
-            var task = new OllamaClient(paused, "test", history: history).AnalyzeAsync([1], "", stop.Token);
+            var task = new OllamaClient(paused, "test", history: history).AnalyzeReferencedAsync([1], empty, "", stop.Token);
             await stalled.Blocked.Task.WaitAsync(TimeSpan.FromSeconds(5));
             if (cancel) stop.Cancel();
             try { await task.WaitAsync(TimeSpan.FromSeconds(3)); throw new Exception("Blocked response accepted"); }
@@ -121,13 +122,13 @@ internal static class ConversationTests
         assert(!nonPortrait.Json.Contains("Mamie"), "Unlocalized identity does not force a mention");
         var plain = new OllamaClient(http, "test");
         var baseline = Stopwatch.StartNew();
-        for (int i = 0; i < 500; i++) await plain.AnalyzeAsync([1], "test", default);
+        for (int i = 0; i < 500; i++) await plain.AnalyzeReferencedAsync([1], empty, "test", default);
         Console.WriteLine($"Conversation disabled 500 calls: {baseline.ElapsedMilliseconds} ms");
         var concurrent = new Conversation();
         var parallel = new OllamaClient(http, "test", history: concurrent);
         baseline.Restart();
         await Parallel.ForEachAsync(Enumerable.Range(0, 500), new ParallelOptions { MaxDegreeOfParallelism = 4 },
-            async (index, token) => { await parallel.AnalyzeAsync([1], index.ToString(), token); });
+            async (index, token) => { await parallel.AnalyzeReferencedAsync([1], empty, index.ToString(), token); });
         Console.WriteLine($"Conversation 4 workers 500 calls: {baseline.ElapsedMilliseconds} ms");
         assert(concurrent.Snapshot().Length == 64 && concurrent.Removed == 436, "Concurrent history eviction");
         var collision = new PersonReferences(100, 100, [new("urn:a", "Pierre"), new("urn:b", "IC_P1")], []);
@@ -143,6 +144,22 @@ internal static class ConversationTests
             group.Json == new PersonReferences(100, 100, reserved.Reverse().ToArray(), faces, photograph: "IC_I1").Json,
             "Stable scoped aliases skip simultaneous collisions");
         var supplied = new PersonReferences(1, 1, [new("urn:a", "Pierre Marty"), new("urn:b", "Anne"), new("urn:c", "Pierre")], []);
+        var attempts = new List<string>();
+        using var repair = Http((n, prompt) =>
+        {
+            attempts.Add(prompt);
+            return Body(Line(n switch
+            {
+                1 => "{}",
+                2 => """{"title":"Vue"}""",
+                _ => """{"title":"[Pierre]","description":"Mur de pierre","keywords":["pierre"," #randonnée ","RANDONNÉE",""]}"""
+            }));
+        });
+        var fixedCaption = await new OllamaClient(repair, "test", sendNames: true)
+            .AnalyzeReferencedAsync([1], supplied, "", default);
+        assert(fixedCaption.Keywords.SequenceEqual(["pierre", "randonnée"]) &&
+            attempts[1].StartsWith("Correction requise : Fournis un titre") &&
+            attempts[2].StartsWith("Correction requise : Fournis une description"), "Corrective feedback and benign keyword normalization");
         var renamed = new PersonReferences(1, 1, [new("urn:a", "Paul"), new("urn:b", "Anne"), new("urn:c", "Pierre")], []);
         using var bare = Http((n, _) => Body(Line(Caption(n == 1 ? "Pierre et [Anne]" : "Pierre Marty contemple le lac avec [Anne]"))));
         var trace = new Conversation();
@@ -179,7 +196,7 @@ internal static class ConversationTests
             assert(rejected.Snapshot().Length == 3 && rejected.Snapshot().Last().Read().State == ExchangeState.Failed, "Omission retry limit");
         }
         var watch = Stopwatch.StartNew();
-        for (int i = 0; i < 500; i++) await client.AnalyzeAsync([1], "test", default);
+        for (int i = 0; i < 500; i++) await client.AnalyzeReferencedAsync([1], empty, "test", default);
         var kept = history.Snapshot();
         assert(kept.Length == 64 && history.Removed == 440, "History bounded over long runs");
         Console.WriteLine($"Conversation 500 calls: {watch.ElapsedMilliseconds} ms, retained UTF16 payload bytes: {kept.Select(e => e.Read()).Sum(r => 2 * (r.Raw.Length + r.Prompt.Length + r.Validated.Length))}");

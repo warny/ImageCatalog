@@ -38,11 +38,7 @@ static async Task<int> References(ReferenceOptions options)
             new[] { options.MetadataMode, options.TitleMode, options.DescriptionMode }.Any(v =>
                 v is not (null or "preserve" or "complete" or "replace" or "enrich"))) return 2;
         var mode = Enum.Parse<RestoreMode>(options.RestoreMode.Replace("-", ""), true);
-        var policy = new EnrichmentOptions(
-                    Enum.Parse<EditorialMode>(options.TitleMode ?? options.MetadataMode, true),
-                    Enum.Parse<EditorialMode>(options.DescriptionMode ?? options.MetadataMode, true),
-                    Enum.Parse<EditorialMode>(options.KeywordsMode, true), mode, FileName: !options.NoFile,
-                    FolderDepth: options.FolderDepth, Collective: !options.NoCollective, AdoptEdits: options.AdoptEdits);
+        var policy = options.Policy(mode);
         string selected = Path.GetFullPath(options.Analyze ?? options.Resolve ?? options.Restore ?? options.Check!);
         bool folder = Directory.Exists(selected);
         if (!folder && (options.Recursive || options.Include != "*" || options.Exclude != "" ||
@@ -346,36 +342,27 @@ static async Task<int> Run(Options o)
         // Exit if no files matched the criteria
         if (files.Length == 0) return 0;
 
-        // Create ImageFileFactory with naming strategy for sidecar management
-        var factory = new ImageFileFactory(new XmpSidecarWriter(o.Naming == "append"));
-
-        var key = RunConfigurationKey.Create(o.Directory, o.Model, url!, o.Instruction, o.ContextBatchChars,
-            o.ContextWindow, o.Naming, o.IncludeExtensions, o.ExcludeExtensions, o.IncludePattern, o.ExcludePattern, o.Recursive);
-
-        var extensions = ImageSelection.ExtensionsForStateValidation;
-        var statePath = StateSession.Resolve(o.State, o.Directory, extensions);
-        using var session = await StateSession.OpenActiveAsync(statePath, key, o.Force, factory, files, extensions, stop.Token);
-
-        // Create HttpClient for Ollama API communication with configured timeout
-        using var http = new HttpClient { BaseAddress = url, Timeout = TimeSpan.FromSeconds(o.Timeout) };
-
-        // Initialize CatalogPipeline with factory, Ollama client, and console logger
-        var pipeline = new CatalogPipeline(factory, new OllamaClient(http, o.Model, o.ContextWindow), Console.WriteLine,
-            detector is null ? null : new FaceDetectionService(indexing is null || o.DryRun ? detector : indexing.ForAnalysis(Console.Error.WriteLine, o.ForceFaceDetection ? detector : null)),
-            results => Console.WriteLine($"Détection locale : {results.Count} photos, {results.Sum(item => item.Faces.Count)} visages."),
-            o.SaveFaceCache || indexing is not null ? async (photo, ct) =>
+        using var http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false })
+            { BaseAddress = url, Timeout = TimeSpan.FromSeconds(o.Timeout) };
+        var client = new OllamaClient(http, o.Model, o.ContextWindow,
+            sendNames: o.SendNames || !o.AliasesOnly && AnalysisDefaults.LocalNames(o.Url));
+        var outcome = await ReferenceRunner.RunAsync(o.Directory, files, client, o.Model, url!, o.ContextWindow, o.Naming,
+            o.State, new(o.Readers, o.AiWorkers, o.QueueCapacity, o.ContextBatchChars, o.Instruction), o.Force, o.DryRun,
+            stop.Token, diagnostic: Console.WriteLine, enrichment: o.Policy(),
+            checkProjection: indexing is null ? null : indexing.CheckSemanticProjection,
+            reconcile: indexing is null ? null : async (path, result, ct) =>
+            {
+                if (result.Changed || result.ContentHash != null && indexing.RequiresSynchronization(path, result.ContentHash))
+                    await indexing.SynchronizeAsync(path, ct);
+            },
+            detection: detector is null ? null : new FaceDetectionService(indexing is null || o.DryRun ? detector :
+                indexing.ForAnalysis(Console.Error.WriteLine, o.ForceFaceDetection ? detector : null)),
+            saveDetection: o.SaveFaceCache || indexing is not null ? async (photo, ct) =>
             {
                 if (indexing is not null) await indexing.PersistAnalysisDetectionAsync(photo, ct);
                 if (o.SaveFaceCache && (await cache.SaveAsync(photo, ct)).Changed && indexing is not null)
                     await indexing.SynchronizeAsync(photo.Path, ct);
-            } : null,
-            indexing is null ? null : indexing.ConfirmedContext,
-            indexing is null ? null : async (path, ct) => { await indexing.SynchronizeAsync(path, ct); });
-
-        // Execute the main catalog processing pipeline
-        if (session.State.Photos.Count > 0) Console.WriteLine($"Reprise du traitement précédent : {session.Path}");
-        var outcome = await session.ExecuteAsync(pipeline, files,
-            new(o.Readers, o.AiWorkers, o.QueueCapacity, o.ContextBatchChars, o.Instruction), o.DryRun, stop.Token);
+            } : null);
         if (outcome.CleanupWarning is { } warning) Console.Error.WriteLine(warning);
         if (outcome.StateDeleted) Console.WriteLine("État de reprise supprimé.");
 

@@ -1,6 +1,6 @@
 # Confidentialité et échanges Ollama
 
-Vérifiez l’adresse du serveur avant de lancer une analyse. Un serveur Ollama distant reçoit l’aperçu et le texte du prompt. Le mode à alias de l’analyse référencée est actif par défaut hors boucle locale. L’option nominative transmet aussi les noms exacts de la photographie au serveur en analyse et en révision. Les synthèses utilisent les alias collectifs. Cette option ne gouverne pas le contexte des personnes confirmées du parcours classique avec catalogue.
+Vérifiez l’adresse du serveur avant de lancer une analyse. Un serveur Ollama distant reçoit l’aperçu et le texte du prompt. Le mode à alias de l’analyse référencée est actif par défaut hors boucle locale. L’option nominative transmet aussi les noms exacts de la photographie au serveur en analyse et en révision. Les synthèses utilisent les alias collectifs. Cette politique couvre aussi les commandes ordinaires de la CLI et de WPF. Aucune liste nominative SQLite séparée ne contourne le mode à alias.
 
 Une projection à alias ne garantit pas l’anonymat. L’image, la consigne saisie, les indices de classement, les textes libres et les réponses peuvent identifier une personne. La résolution locale et le nom du fichier affichés dans la fenêtre peuvent révéler davantage que la demande HTTP. Les politiques de conservation du serveur sont indépendantes de l’application.
 

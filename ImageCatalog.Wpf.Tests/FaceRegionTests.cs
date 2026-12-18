@@ -49,7 +49,7 @@ internal static partial class Program
         using (var picture = new MagickImage(MagickColors.Gray, 128, 128)) await picture.WriteAsync(valid);
         var invalid = Path.Combine(folder, "broken.jpg");
         await File.WriteAllTextAsync(invalid, "invalid");
-        var runner = new AnalysisRunner(_ => new TestImage(valid), (_, _) => new TestIntelligence());
+        var runner = new AnalysisRunner(() => new SemanticTransport());
         var progress = new ProgressLog();
         IReadOnlyList<FaceDetectionOutcome>? results = null;
         var preferences = new CatalogPreferences(Url: "invalid", StatePath: Path.Combine(folder, "analysis.json"));
@@ -101,7 +101,7 @@ internal static partial class Program
             DetectFaces = true, StatePath = Path.Combine(folder, "state.json")
         } };
         progress = new ProgressLog();
-        var failing = new AnalysisRunner(_ => new TestImage(path), (_, _) => new UnavailableFaceIntelligence());
+        var failing = new AnalysisRunner(() => new SemanticTransport(true));
         published = null;
         try
         {
@@ -117,7 +117,7 @@ internal static partial class Program
 
         File.Delete(sidecar);
         progress = new ProgressLog();
-        var simulation = new AnalysisRunner(_ => new TestImage(path), (_, _) => new TestIntelligence());
+        var simulation = new AnalysisRunner(() => new SemanticTransport());
         await simulation.RunWithFacesAsync(integrated with
             { Preferences = integrated.Preferences with { DryRun = true } },
             progress, _ => { }, _ => { }, _ => { }, default);
@@ -125,20 +125,24 @@ internal static partial class Program
             "Simulation neither persists the detection nor announces a companion change");
     }
 
-    /// <summary>Simulates an unavailable Ollama endpoint after the face phase.</summary>
-    private sealed class UnavailableFaceIntelligence : IPhotoIntelligence
+    /// <summary>Checks the actual R6b HTTP contract after the face detection stage.</summary>
+    private sealed class SemanticTransport(bool fail = false, Action<string>? inspect = null) : HttpMessageHandler
     {
         /// <inheritdoc />
-        public Task<PhotoText> AnalyzeAsync(byte[] preview, string instruction, CancellationToken ct) =>
-            throw new IOException("Ollama indisponible");
-
-        /// <inheritdoc />
-        public Task<string> SummarizeAsync(IReadOnlyList<string> observations, string instruction, CancellationToken ct) =>
-            throw new InvalidOperationException();
-
-        /// <inheritdoc />
-        public Task<PhotoText> ReviseAsync(PhotoText original, string context, string instruction, CancellationToken ct) =>
-            throw new InvalidOperationException();
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+        {
+            using var doc = System.Text.Json.JsonDocument.Parse(await request.Content!.ReadAsStringAsync(token));
+            var body = doc.RootElement;
+            string prompt = body.GetProperty("messages")[0].GetProperty("content").GetString()!;
+            if (!body.GetProperty("stream").GetBoolean() || body.GetProperty("think").GetBoolean() || !prompt.Contains("crochets"))
+                throw new InvalidOperationException("Unexpected Ollama protocol");
+            inspect?.Invoke(prompt);
+            if (fail) throw new IOException("Ollama indisponible");
+            var content = prompt.Contains("OBSERVATIONS JSON") ? """{"context":"Montagne"}""" :
+                """{"title":"Vue","description":"Une randonnée","keywords":["sentier"]}""";
+            return new(System.Net.HttpStatusCode.OK) { Content = new StringContent(
+                System.Text.Json.JsonSerializer.Serialize(new { done = true, message = new { content } })) };
+        }
     }
 
     /// <summary>Checks that navigation and cancellation fence terminal result publication.</summary>

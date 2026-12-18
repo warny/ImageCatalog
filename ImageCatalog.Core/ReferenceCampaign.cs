@@ -34,7 +34,7 @@ public interface IReferenceStore
 }
 
 /// <summary>Supplies photo-specific authority to the revision phase.</summary>
-public interface IReferenceModel : IPhotoIntelligence, IReferencedIntelligence
+public interface IReferenceModel : IReferencedIntelligence
 {
     /// <summary>Produces a structured reduction restricted to the supplied subset.</summary>
     Task<string> SummarizeReferencesAsync(IReadOnlyList<string> group, string instruction, bool final, CancellationToken token);
@@ -50,6 +50,7 @@ public sealed class ReferenceCampaign(IReferenceStore store, IReferenceModel mod
 {
     public bool Collective { get; init; } = true;
     internal ReferenceReport Report => report;
+    internal Action<ReferenceInput>? CheckProjection { get; init; }
     internal IReferenceModel Model => model;
     internal Dictionary<string, string> ObservationPaths { get; } = new();
     private string membership = "";
@@ -71,6 +72,7 @@ public sealed class ReferenceCampaign(IReferenceStore store, IReferenceModel mod
         foreach (string path in files.Order(StringComparer.Ordinal))
         {
             var input = await store.CaptureAsync(path, configuration, token);
+            CheckProjection?.Invoke(input);
             inputs.Add(path, input);
             if (input.People.Length > 0) report.WithIdentities++;
             report.ContextBytes += System.Text.Encoding.UTF8.GetByteCount(input.Context);
@@ -226,6 +228,7 @@ public sealed class ReferenceCampaign(IReferenceStore store, IReferenceModel mod
         long start = System.Diagnostics.Stopwatch.GetTimestamp();
         var current = await store.CaptureAsync(path, configuration, token);
         Interlocked.Add(ref report.VerificationTicks, System.Diagnostics.Stopwatch.GetTimestamp() - start);
+        CheckProjection?.Invoke(current);
         if (current.ContextKey != inputs[path].ContextKey || current.Visual != inputs[path].Visual || current.Stamp != inputs[path].Stamp ||
             current.EditorialKey != published.GetValueOrDefault(path, inputs[path].EditorialKey))
         {
@@ -242,12 +245,19 @@ public sealed class ReferenceCampaign(IReferenceStore store, IReferenceModel mod
         var result = await store.PublishAsync(inputs[path], new(revised.Title, revised.Description, revised.Keywords),
             new(new(initial.Title, initial.Description, initial.Keywords), state.ContextInputKey!, state.Context!,
                 photo.ContextKey!, photo.References!.Width, photo.References.Height, scopeKey, state.LocalFacts?.GetValueOrDefault(photographs[path]), membership), simulate, token);
-        report.OnResult?.Invoke(path, result, simulate);
         if (!simulate) published[path] = result.EditorialKey;
         if (!result.Changed) report.Unchanged++;
         else if (inputs[path].CompanionHash == null) report.Created++;
         else report.Modified++;
-        if (!simulate && reconcile != null) await reconcile(path, result, token);
+        try
+        {
+            if (!simulate && reconcile != null) await reconcile(path, result, token);
+        }
+        finally
+        {
+            try { report.OnResult?.Invoke(path, result, simulate); }
+            catch (Exception) { /* Observation cannot undo publication or obscure a reconciliation error. */ }
+        }
         return result;
     }
 }

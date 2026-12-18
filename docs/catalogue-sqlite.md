@@ -188,6 +188,10 @@ aurait conservé à la fois la longueur et la date du fichier.
 Le contexte nominatif lit dans une même transaction l’identité, la révision
 et les associations confirmées. La vérification de l’original a lieu après la
 lecture SQL. Les clés des noms restent fondées sur leur contenu sémantique.
+Depuis l’unification R6b, la CLI et WPF utilisent la projection IPTC/MWG
+pour les prompts. Le contrôle de concordance avec le catalogue signale les
+confirmations non synchronisées. Aucune liste de noms issue de cette
+requête historique n’est ajoutée séparément au prompt.
 
 
 La migration 004 ajoute une version du contenu et un indicateur de vérification

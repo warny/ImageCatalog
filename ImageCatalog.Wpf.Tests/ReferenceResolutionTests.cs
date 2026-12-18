@@ -4,6 +4,7 @@ using ImageCatalog.Index;
 using ImageCatalog.Wpf.Features.Analysis;
 using ImageCatalog.Wpf.Features.Settings;
 using ImageMagick;
+using ImageCatalog.Wpf.Features.DirectoryNavigation;
 
 namespace ImageCatalog.Wpf.Tests;
 
@@ -42,7 +43,7 @@ internal static partial class Program
         string data = await File.ReadAllTextAsync(xmp);
         await File.WriteAllTextAsync(xmp, data.Replace(">Anne</rdf:li></rdf:Alt></p:PersonName>", ">Marianne</rdf:li></rdf:Alt></p:PersonName>"));
         var preferences = new CatalogPreferences(Url: "invalid", ActiveCatalogPath: store.Path) { ActiveCatalog = store };
-        var request = new AnalysisRequest(folder, [image], "", preferences, false, References: true, ResolveOnly: true);
+        var request = new AnalysisRequest(folder, [image], "", preferences, false, ResolveOnly: true);
         var progress = new ProgressLog();
         var runner = new AnalysisRunner();
         for (int i = 0; i < 2; i++)
@@ -68,5 +69,19 @@ internal static partial class Program
             progress, _ => throw new Exception("Unexpected checkpoint"), _ => { }, default);
         Assert(restore.Modified == 1 && restore.Indexed == 1 && store.Search(new(Text: "Mathilde")).Count == 1,
             "Standalone recovery updates the active index without losing identity text");
+        using var session = new DirectorySession(new BrowserStub((path, _) =>
+            Task.FromResult(new DirectorySelection(path, [image]))));
+        await session.SelectAsync(folder);
+        var prompts = new List<string>();
+        using var model = new AnalysisViewModel(session, () => new CatalogPreferences(), () => "Tournette",
+            new AnalysisRunner(() => new SemanticTransport(inspect: prompts.Add)));
+        foreach (var command in new[] { model.Analyze, model.Reanalyze })
+        {
+            prompts.Clear();
+            await command.ExecuteAsync();
+            Assert(prompts.Count == 3 && prompts.All(p => p.Contains("crochets")) &&
+                prompts.First().Contains("Mathilde") && prompts.First().Contains("IC_P1") &&
+                prompts.Last().Contains("Mathilde"), "Both public commands send referenced HTTP requests: " + model.Message);
+        }
     }
 }

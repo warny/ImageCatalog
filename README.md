@@ -77,7 +77,7 @@ La lecture n'est pas récursive par défaut, comme dans le script. Utiliser `--r
 
 ## Fonctionnement
 
-1. Les lecteurs décodent l'image, appliquent l'orientation EXIF puis créent un aperçu PNG en mémoire, recadré au centre et redimensionné à exactement 512 × 512 pixels. Seule la première image d'un GIF est utilisée. Les petites images sont agrandies. Ce choix diffère du script initial qui conservait le ratio sans recadrage : les bords ne sont donc pas vus par le modèle.
+1. Le moteur oriente la première trame selon les EXIF et conserve le cadre entier dans un aperçu PNG de 512 pixels sur le plus grand côté. Les régions normalisées restent alignées.
 2. Une file bornée transmet les aperçus aux traitements IA. `--readers` et `--ai-workers` règlent séparément les accès disque et les appels HTTP. Il peut y avoir au plus la capacité de la file, les aperçus détenus par les lecteurs et ceux détenus par les consommateurs en mémoire ; chaque lecteur conserve aussi une image décodée. Pour de très gros fichiers, réduire `--readers`. Le décodage peut nécessiter une lecture complète du fichier sur le NAS.
 3. Quand toutes les analyses sont terminées, toutes leurs descriptions alimentent la synthèse du contexte. Au-delà de `--context-batch-chars` (12000 caractères), la synthèse est hiérarchique : synthèses par groupes, puis synthèse des synthèses. Ce sont des limites en caractères et non en tokens. `--context-window` (16384 tokens) doit correspondre aux capacités et à la mémoire disponibles pour le modèle ; augmenter la fenêtre ou réduire les lots en cas de troncature. Une observation trop longue fait échouer la phase explicitement, sans être tronquée silencieusement.
 4. Chaque texte initial est révisé avec ce contexte. Les consignes imposent de ne pas inventer de lieux, dates ou identités et de distinguer les hypothèses de la série des détails réellement observés. Cela ne remplace pas une relecture humaine.
@@ -417,7 +417,11 @@ Après une nouvelle détection, relancer la synchronisation avec le catalogue pr
 
 ## Analyse référencée R6b
 
-Pour une photo ou un dossier, utiliser `--analyze-references` pour produire puis réviser les textes, `--check-analysis-freshness` pour contrôler la sélection et `--resolve-people-references` pour actualiser les noms sans Ollama. Commencer sur une copie avec `--dry-run` pour les écritures. L’export IPTC explicite permet de relier plusieurs photographies. Voir le [guide et les mesures](docs/analyse-semantique-referencee.md).
+**Analyser ou reprendre** et **Forcer la réanalyse** utilisent R6b, même pour un paysage sans identité. En CLI, lancer `ImageCatalog.Cli --directory Photos` et ajouter `--force` pour recalculer. Les options `--aliases-only`, `--send-reference-names`, `--metadata-mode preserve`, `--keywords-mode merge` et `--no-collective` sont aussi disponibles sur ce parcours. Les mots-clés générés ne sont plus limités à huit.
+
+Avec un catalogue, si une identité confirmée manque dans le compagnon, synchroniser les identifiants IPTC et, pour les occurrences localisées, les régions MWG. L’analyse ne déclenche pas d’export nominatif implicite.
+
+Pour une photo ou un dossier, on peut encore utiliser `--analyze-references` pour produire puis réviser les textes, `--check-analysis-freshness` pour contrôler la sélection et `--resolve-people-references` pour actualiser les noms sans Ollama. Commencer sur une copie avec `--dry-run` pour les écritures. L’export IPTC explicite permet de relier plusieurs photographies. Voir le [guide et les mesures](docs/analyse-semantique-referencee.md).
 
 Le diagnostic distingue la validité locale, la cohérence historique et la compatibilité avec la sélection. Par exemple, `--check-analysis-freshness photos --filter SelectionChanged` repère les analyses à recontextualiser. Une sélection différente peut conserver des résultats individuels valides.
 

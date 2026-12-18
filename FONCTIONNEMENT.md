@@ -75,24 +75,23 @@ Le service partagé par le CLI et WPF vérifie que le chemin de l’état et cel
 Pour chaque fichier qui n'a pas d'analyse initiale réutilisable :
 
 1. Lire une empreinte `SourceStamp` formée de la **taille** et de la **date de dernière modification UTC**.
-2. Extraire les métadonnées EXIF. Sur les JPEG, `JpegExifReader` parcourt nativement les marqueurs JPEG et les segments APP1 EXIF, puis les répertoires TIFF (IFD0, EXIF, GPS, interopérabilité), avec gestion little/big endian, bornes d'offset et protection contre les cycles. Sur les PNG, Magick.NET extrait le profil EXIF et le parseur TIFF commun l'interprète. GIF/BMP renvoient actuellement des EXIF vides.
-3. Mapper les champs utiles dans `ExifData` : date d'origine, séquence dérivée de `ImageDescription`, appareil, focale, ouverture, vitesse, ISO et informations d'objectif. Une erreur EXIF de type `InvalidDataException` ou `EndOfStreamException` est journalisée et conduit à des EXIF vides ; une autre erreur peut interrompre l'exécution.
-4. Décoder la première trame avec Magick.NET, appliquer l'orientation automatique, agrandir/redimensionner puis **recadrer au centre en 512 × 512 pixels** et encoder l'aperçu en PNG en mémoire. Ce recadrage peut masquer les bords de l'original.
-5. Contrôler à nouveau l'empreinte avant de remettre l'aperçu et les EXIF à une file bornée.
+2. Capturer les indices documentaires autorisés et les identités persistantes de la photo. Vérifier la concordance avec les annotations confirmées du catalogue actif.
+3. Décoder et orienter la première trame, vérifier ses dimensions et ajuster son champ entier dans 512 × 512 pixels sans recadrage.
+4. Transmettre le PNG et ses dimensions à la file bornée. Vérifier les dépendances avant publication.
 
 Les originaux peuvent être volumineux, notamment sur NAS ; le parallélisme des lecteurs augmente l'utilisation mémoire.
 
 ### 3.3 Analyse IA
 
-Le client appelle `POST /api/chat` d'Ollama avec `stream=false`, `format=json`, `think=false`, `temperature=0`, une fenêtre `num_ctx` paramétrable et `num_predict=2048`. L'aperçu est envoyé sous forme Base64, avec les EXIF sérialisés séparément de la consigne.
+Le client appelle `POST /api/chat` d'Ollama avec `stream=true`, `format=json`, `think=false`, `temperature=0`, une fenêtre `num_ctx` paramétrable et `num_predict=2048`. L'aperçu est envoyé sous forme Base64, avec la projection locale et le contexte documentaire. Les fragments sont réunis avant validation.
 
 Les réponses sont structurées en `PhotoText` :
 - **Title** : obligatoire et non blanc. Le prompt demande un titre factuel et concis sans fixer de longueur. La longueur seule ne déclenche aucun réessai. Le titre complet est conservé dans les checkpoints JSON et le XMP, et la fiche WPF l’affiche avec retour à la ligne. Les checkpoints déjà compatibles restent réutilisables ;
 - **Description** : non vide, destinée notamment à la recherche et à l'identification du type d'image ;
-- **Keywords** : entre 3 et 8 chaînes non vides ;
-- **ExifData** : données extraites, associées à l'analyse initiale sauvegardée.
+- **Keywords** : au moins une chaîne non vide après normalisation, sans plafond de nombre ;
+- Les références entre crochets deviennent des pointeurs TEI après validation.
 
-Une réponse qui ne respecte pas les contraintes métier est redemandée jusqu'à **5 essais**. Le client HTTP retente au maximum deux fois supplémentaires les erreurs réseau admissibles et les réponses HTTP 429/5xx. Une réponse Ollama JSON invalide, vide ou explicitement tronquée fait échouer le traitement. Les prompts interdisent d'inventer une localisation, une date ou une identité.
+Une réponse qui ne respecte pas les contraintes métier est redemandée jusqu'à **3 essais sémantiques**. Le client HTTP retente au maximum deux fois supplémentaires les erreurs réseau admissibles et les réponses HTTP 429/5xx. Une réponse Ollama JSON invalide, vide ou explicitement tronquée fait échouer le traitement. Les prompts interdisent d'inventer une localisation, une date ou une identité.
 
 Chaque analyse validée produit immédiatement un **checkpoint JSON**.
 
@@ -117,7 +116,7 @@ Une collision entre sidecars de plusieurs images (ex. `photo.jpg` et `photo.png`
 
 **Nouveau XMP :** création d'un document RDF/XMP avec `dc:title` et `dc:description` en `rdf:Alt / x-default`, les mots-clés en `dc:subject / rdf:Bag` (sans doublons insensibles à la casse), et les informations EXIF disponibles dans les espaces de noms EXIF/TIFF/CIPA.
 
-**XMP existant :** modification de `dc:title` et `dc:description` pour `x-default`, et fusion des mots-clés IA révisés dans `dc:subject/rdf:Bag`. Les mots-clés antérieurs (manuels ou générés) sont conservés, avec déduplication insensible à la casse ; la première graphie et l'ordre des entrées conservées sont préservés. Un sujet absent ou vide est créé ou complété. Les structures de sujet ambiguës ou non prises en charge sont rejetées avant écriture. Les autres langues et propriétés sont préservées et les EXIF ne sont pas actualisés : `AddInitialMetadata` n'est invoqué que pour la création d'un sidecar. Le pipeline fournit toujours 3 à 8 mots-clés validés ; un appel direct au writer avec une liste vide sur un XMP existant conserve ses mots-clés sans modification.
+**XMP existant :** modification de `dc:title` et `dc:description` pour `x-default`, et fusion des mots-clés IA révisés dans `dc:subject/rdf:Bag`. Les mots-clés antérieurs (manuels ou générés) sont conservés, avec déduplication insensible à la casse ; la première graphie et l'ordre des entrées conservées sont préservés. Un sujet absent ou vide est créé ou complété. Les structures de sujet ambiguës ou non prises en charge sont rejetées avant écriture. Les autres langues et propriétés sont préservées et les EXIF ne sont pas actualisés : `AddInitialMetadata` n'est invoqué que pour la création d'un sidecar. Le moteur fournit des mots-clés validés sans plafond de nombre ; un appel direct au writer avec une liste vide sur un XMP existant conserve ses mots-clés sans modification.
 
 Le writer prépare un fichier temporaire dans le même répertoire. Pour un sidecar existant, il vérifie qu'il n'a pas été modifié pendant la préparation, puis utilise `File.Replace` avec sauvegarde `*.bak` horodatée. Les remplacements s'effectuent **séquentiellement**, mais **sans transaction globale** : si une écriture échoue en fin de lot, des XMP précédents peuvent déjà avoir été remplacés. Aucune exclusion mutuelle n'est assurée avec un logiciel de catalogage externe.
 
@@ -1087,22 +1086,20 @@ personnes dans FTS5 et les filtres par personne utilisent la même règle que le
 contexte Ollama. Les listes de consultation conservent les associations et les
 occurrences historiques. `--rebuild-catalog-search` reconstruit FTS5 depuis les relations.
 
-Avant Ollama, le pipeline peut lire les noms principaux confirmés de la photo,
-en utilisant les associations applicables à son contenu courant. Un bloc
-JSON distinct de la consigne transporte ces valeurs comme données, avec la
-restriction à la seule photographie annotée. Un hash déterministe par photographie
-englobe les identifiants des associations et des noms, leurs valeurs et la
-version de contenu des confirmations portant sur la photo entière.
-Une transaction de lecture capture ensemble l’identité, la révision, le
-rattachement, la détection courante et les noms confirmés. L’empreinte source
-est vérifiée hors transaction avant la lecture de l’image. Les noms capturés restent stables pendant les appels Ollama. Le
-pipeline revalide les dépendances avant la barrière sémantique, pour chaque
-écriture et après la séquence. Un conflit signale la reprise et préserve les
-checkpoints. Une modification pendant des écritures séquentielles peut
-intervenir après une publication déjà effectuée. SQLite et les fichiers XMP
-ont des transactions séparées. La reprise recalcule les analyses individuelles
-concernées et les phases de synthèse ou de révision qui en dépendent. Les
-checkpoints historiques sans contexte restent compatibles.
+La requête historique ConfirmedContext reste disponible pour consulter les
+dépendances des annotations. Le client Ollama ne reçoit plus ce bloc de noms.
+Avec le catalogue, les confirmations applicables sont confrontées à la
+projection persistante du compagnon. Le contrôle porte sur l’original, les
+identifiants, les noms et, pour une occurrence, la version de détection et
+la région. Une divergence demande une synchronisation explicite. Le mode
+à alias reste applicable. Un changement de nom synchronisé peut être
+résolu localement sans recalculer la légende.
+
+Les contrôles avant et après publication ne rendent pas SQLite et les
+compagnons transactionnels ensemble. Une modification concurrente peut
+intervenir après une première écriture. Les checkpoints permettent alors
+de reprendre le travail. Les anciens états de texte libre sont isolés par
+la clé de génération et ne deviennent jamais implicitement des modèles TEI.
 
 L’indexation après publication relit le compagnon réellement produit,
 y compris les mots-clés conservés par la fusion XMP. Un échec SQLite
@@ -1789,9 +1786,9 @@ Les descriptions RDF portant un autre sujet ne servent pas de cible. Le contrôl
 
 ## Analyse référencée R6b
 
-ReferenceRunner ouvre la session et confie la stratégie référencée à CatalogPipeline. Les observations locales validées, les lots de synthèse et les révisions sont sauvegardés dans le JSON atomique. Le compagnon Analysis v2 permet le rejeu après finalisation. La portée de la série est contrôlée avant publication puis à la fin. L’atomicité concerne chaque fichier séparément. Les noms sont résolus à la publication. Le mode classique refuse de remplacer un texte référencé. Voir le [guide et les mesures](docs/analyse-semantique-referencee.md).
+ReferenceRunner ouvre la session et confie la stratégie référencée à CatalogPipeline. Les observations locales validées, les lots de synthèse et les révisions sont sauvegardés dans le JSON atomique. Le compagnon Analysis v2 permet le rejeu après finalisation. La portée de la série est contrôlée avant publication puis à la fin. L’atomicité concerne chaque fichier séparément. Les noms sont résolus à la publication. Voir le [guide et les mesures](docs/analyse-semantique-referencee.md).
 
-Le profil collectif IC-aliases/4 sépare la scène commune des observations issues des lots initiaux. Le checkpoint LocalFacts les groupe par image. Chaque révision consomme uniquement ses indications locales validées. Sa clé dépend de la projection, du texte initial, du profil individuel et du contexte réellement transmis. Analysis v2 conserve uniquement les faits de sa photo et deux empreintes distinctes de portée et d’appartenance. Les anciennes synthèses incompatibles sont recalculées en conservant les observations individuelles compatibles.
+Le profil collectif IC-aliases/5 sépare la scène commune des observations issues des lots initiaux. Le checkpoint LocalFacts les groupe par image. Chaque révision consomme uniquement ses indications locales validées. Sa clé dépend de la projection, du texte initial, du profil individuel et du contexte réellement transmis. Analysis v2 conserve uniquement les faits de sa photo et deux empreintes distinctes de portée et d’appartenance. Les anciennes synthèses incompatibles sont recalculées en conservant les observations individuelles compatibles.
 
 Le moteur contrôle les dépendances en sortie d’inférence, aux frontières collectives et à intervalles bornés pendant les écritures. En cas d’interruption, conserver les compagnons déjà publiés et relancer la même sélection sans forçage. ReferenceSeriesTests couvre les homonymes, les occurrences, les réductions, les accès concurrents et la reprise. StateStore mesure les écritures logiques JSON sans journal supplémentaire.
 
@@ -1819,7 +1816,7 @@ Dans WPF, la [consultation des erreurs](docs/reconnaissance-wpf.md#consulter-une
 
 ### Rédaction centrée sur la photographie
 
-Les consignes Ollama des trois phases utilisent les indices pour préciser le contenu visible et excluent la répétition de la date, de l’appareil et des réglages dans le texte généré. En analyse référencée, PersonReferences convertit les mentions explicites entre crochets en pointeurs TEI de personne ou de visage. Ollama reçoit les alias, avec les noms en mode nominatif. Une désignation exacte et unique entre crochets est aussi acceptée. Seules les nouvelles réponses nominatives passent par le contrôle des noms sans crochets. Le profil de série passe à references/5-mentions/1 et le profil autonome à 4. La résolution hors ligne conserve les anciens modèles. Les champs XMP lisibles affichent toujours le nom résolu. Les [règles de désambiguïsation](docs/analyse-semantique-referencee.md#légendes-et-noms-écrits-en-clair-par-le-modèle) décrivent les limites. Les tests simulent les trois requêtes HTTP, une désignation entre crochets puis son renommage hors ligne, les homonymes, les crochets invalides et le maintien des mots ordinaires. Les scripts de contrôle couvrent en complément le GPS, la reprise et les transitions de mots-clés.
+Les consignes Ollama des trois phases utilisent les indices pour préciser le contenu visible et excluent la répétition de la date, de l’appareil et des réglages dans le texte généré. En analyse référencée, PersonReferences convertit les mentions explicites entre crochets en pointeurs TEI de personne ou de visage. Ollama reçoit les alias, avec les noms en mode nominatif. Une désignation exacte et unique entre crochets est aussi acceptée. Seules les nouvelles réponses nominatives passent par le contrôle des noms sans crochets. Le profil de série passe à references/6-unified/1 et le profil autonome à 5. La résolution hors ligne conserve les anciens modèles. Les champs XMP lisibles affichent toujours le nom résolu. Les [règles de désambiguïsation](docs/analyse-semantique-referencee.md#légendes-et-noms-écrits-en-clair-par-le-modèle) décrivent les limites. Les tests simulent les trois requêtes HTTP, une désignation entre crochets puis son renommage hors ligne, les homonymes, les crochets invalides et le maintien des mots ordinaires. Les scripts de contrôle couvrent en complément le GPS, la reprise et les transitions de mots-clés.
 
 ### Échanges Ollama et fin effective du traitement
 
@@ -1839,4 +1836,9 @@ La [règle de divulgation](docs/confidentialite-ollama.md#choix-initial-et-migra
 
 Le rédacteur référencé transmet le résultat éditorial issu du même arbre RDF après le retour de l’écriture gardée. Le diagnostic reste hors des checkpoints. La session mémorise les 64 derniers résultats par chemin complet, y compris simulations identifiées et résolutions locales. [Résultats XMP et finalisation](docs/reconnaissance-wpf.md#résultats-xmp-et-finalisation) décrit les limites. MetadataDirectory associe une révision à chaque demande, capture la borne couverte au départ de la lecture et libère les attentes après application. Les tests couvrent les passes supplémentaires et remplacées, les échecs, la navigation et l’annulation, ainsi que l’indépendance des publications, la fusion et la confidentialité des synthèses.
 
-En analyse classique, le résultat de l’écriture inclut également les champs par défaut et le sac de mots-clés après fusion, avec la graphie manuelle conservée. Le contrôle CLI de tools/verify-reference-recovery.py associe des noms réservés à des personnes sans région, inspecte la synthèse, puis renomme hors ligne un sujet initialement fourni sans crochets. Le serveur vérifie stream=true et think=false à chaque requête.
+Le diagnostic décrit le résultat de la fusion. Une erreur de l’observateur ne modifie ni les compteurs ni le résultat de la réconciliation. Le contrôle CLI de tools/verify-reference-recovery.py associe des noms réservés à des personnes sans région, inspecte la synthèse, puis renomme hors ligne un sujet initialement fourni sans crochets. Le serveur vérifie stream=true et think=false à chaque requête.
+
+
+### Analyse unifiée dans WPF et en ligne de commande
+
+Les deux entrées passent par ReferenceRunner puis CatalogPipeline et ReferenceCampaign. La détection facultative précède la capture des dépendances. Une projection vide suit exactement les mêmes étapes. Les commandes de résolution, de restauration et de détection seules restent indépendantes. Les commandes de détection attendent la révision des métadonnées du dossier visible si un compagnon a changé. Voir les [contrôles et la compatibilité des anciens états](docs/analyse-semantique-referencee.md#parcours-unique).

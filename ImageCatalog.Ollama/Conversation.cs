@@ -63,7 +63,7 @@ public sealed class Conversation
     {
         try
         {
-            string safe = Regex.Replace(value, @"(?i)(?:authorization|bearer|cookie|password|secret|token|api[-_]?key)[""']*\s*[:= ]\s*[^\r\n]*|(?<=://)[^/\s]+:[^/\s]+@", "[masqué]",
+            string safe = Regex.Replace(value, @"(?i)(?:\b(?:authorization|cookie|mot de passe|password|passwd|secret|(?:access[-_]?|refresh[-_]?)?token|api[-_]?key)[""']*\s*[:=]\s*|\bbearer\s+)[^\r\n]*|(?<=://)[^/\s]+:[^/\s]+@", "[masqué]",
                 RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(150));
             return safe.Length <= 65536 ? safe : safe[..65536] + "… [limite d’affichage]";
         }

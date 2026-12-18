@@ -114,6 +114,27 @@ public sealed class CatalogIndexer(CatalogStore store, StorageRoot root, bool ap
         return context;
     }
 
+    /// <summary>Checks R6a authority without implicitly exporting private identifiers, including in simulation.</summary>
+    public void CheckSemanticProjection(ReferenceInput input)
+    {
+        var (location, source) = FindSource(input.Path);
+        if (source == null) return;
+        var current = catalog.ProjectPeople(new(source.PhotographId, location, input.Path), null)
+            ?? throw new IOException("Projection SQLite indisponible.");
+        if (input.Stamp != current.Stamp) throw new IOException($"Original modifié depuis l’indexation : {input.Path}");
+        foreach (var link in current.Links.Where(l => l.Confirmed && !l.Unknown && !l.Absorbed && !l.Ignored &&
+            !l.Conflict && !string.IsNullOrWhiteSpace(l.Name)))
+        {
+            string person = $"urn:uuid:{link.Person:D}";
+            if (!input.People.Any(p => p.Uri == person && p.Name == link.Name) ||
+                link.Face != null && (link.Occurrence == null || current.Detection == null ||
+                    !input.Faces.Any(f => f.PersonUri == person &&
+                        f.Uri == $"urn:imagecatalog:face:{current.Detection.InferenceVersion:N}:{link.Occurrence}" &&
+                        current.Detection.Occurrences.Any(o => o.Id == link.Occurrence && o.Face.Rectangle == f.Region))))
+                throw new InvalidDataException($"Identité ou région SQLite non synchronisée dans {input.Path}. Synchroniser les personnes avec les identifiants IPTC persistants et les régions MWG avant l’analyse.");
+        }
+    }
+
     /// <summary>Publishes only a previously captured analysis observation, never a new lookup at the same path.</summary>
     public Task PersistAnalysisDetectionAsync(PhotoFaceDetection detection, CancellationToken token)
     {

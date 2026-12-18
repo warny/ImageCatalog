@@ -56,7 +56,7 @@ public sealed partial class CatalogStore
     private sealed class IndexedAbsence() : IOException("Original indisponible dans le catalogue.");
 
     /// <summary>Reads one immutable observation without accessing a file server.</summary>
-    private PeopleProjection? ProjectPeople(RecognitionScopePhoto photo, (long Epoch, HashSet<Guid> Faces)? solid)
+    internal PeopleProjection? ProjectPeople(RecognitionScopePhoto photo, (long Epoch, HashSet<Guid> Faces)? solid)
     {
         using var db = Connect(readOnly: true);
         using var tx = db.BeginTransaction(deferred: true);

@@ -38,9 +38,7 @@ public sealed class AnalysisViewModel : ViewModel, IDisposable
         this.faceCache = faceCache;
         Analyze = new(() => Start(false), CanStart, errors);
         Reanalyze = new(() => Start(true), CanStart, errors);
-        ForceReferences = new(() => Start(true, references: true), CanStart, errors);
-        References = new(() => Start(false, references: true), CanStart, errors);
-        Resolve = new(() => Start(false, references: true, resolve: true), CanStart, errors);
+        Resolve = new(() => Start(false, resolve: true), CanStart, errors);
         DetectFaces = new(() => Start(false, facesOnly: true), CanStart, errors);
         Cancel = new(RequestCancel, () => active is not null && !cancelling, errors);
         directory.Changed += OnDirectoryChanged;
@@ -48,8 +46,6 @@ public sealed class AnalysisViewModel : ViewModel, IDisposable
 
     public Command Analyze { get; }
     public Command Reanalyze { get; }
-    public Command ForceReferences { get; }
-    public Command References { get; }
     public Command Resolve { get; }
     public Command DetectFaces { get; }
     public Command Cancel { get; }
@@ -111,14 +107,14 @@ public sealed class AnalysisViewModel : ViewModel, IDisposable
         if (IsRunning || CanStartCatalogOperation?.Invoke() == false || directory.Current?.Path != folder || paths.Length == 0)
             throw new InvalidOperationException("Sélection indisponible ou traitement en cours.");
         return running = RunAsync(new(folder, paths, "", preferences() with { DryRun = simulate }, false,
-            References: true, ResolveOnly: true, Report: new(), Restoration: mode), diagnostics);
+            ResolveOnly: true, Report: new(), Restoration: mode), diagnostics);
     }
 
     /// <summary>Captures settings, instruction and images before starting an asynchronous run.</summary>
-    private Task Start(bool force, bool facesOnly = false, bool references = false, bool resolve = false)
+    private Task Start(bool force, bool facesOnly = false, bool resolve = false)
     {
         var current = directory.Current!;
-        var request = new AnalysisRequest(current.Path, Array.AsReadOnly(current.Files.ToArray()), instruction(), preferences(), force, facesOnly, references, resolve, references ? new ReferenceReport() : null);
+        var request = new AnalysisRequest(current.Path, Array.AsReadOnly(current.Files.ToArray()), instruction(), preferences(), force, facesOnly, resolve);
         return running = RunAsync(request);
     }
 
@@ -130,7 +126,7 @@ public sealed class AnalysisViewModel : ViewModel, IDisposable
         State = ExecutionState.Running;
         Simulation = request.Preferences.DryRun;
         History = new() { CaptureError = (ex, phase, subject) => FailureDetails.Capture(ex, "Ollama", subject, phase) };
-        request = request with { History = History, Report = request.References ? new ReferenceReport { OnResult = History.RecordResult } : null };
+        request = request with { History = History, Report = !request.FacesOnly ? new ReferenceReport { OnResult = History.RecordResult } : null };
         cancelling = false;
         Progress = null;
         Error = null;
@@ -158,7 +154,7 @@ public sealed class AnalysisViewModel : ViewModel, IDisposable
             StatePath = path;
             Notify(nameof(StatePath));
         });
-        long? faceTicket = !request.References && (request.FacesOnly || request.Preferences.DetectFaces) ? faceCache?.Begin(request.Directory, request.Preferences.ActiveCatalogPath is not null) : null;
+        long? faceTicket = request.FacesOnly || !request.ResolveOnly && request.Preferences.DetectFaces ? faceCache?.Begin(request.Directory, request.Preferences.ActiveCatalogPath is not null) : null;
         bool hasUiContext = SynchronizationContext.Current is not null;
         var faces = new Progress<IReadOnlyList<FaceDetectionOutcome>>(batch =>
         {
@@ -184,7 +180,11 @@ public sealed class AnalysisViewModel : ViewModel, IDisposable
             if (request.FacesOnly && displayProgress.FaceSummary is { } summary)
             {
                 if (faceTicket is { } ticket && faceResults is { } batch) faceCache?.Publish(ticket, batch);
-                State = summary.FaceErrors + summary.FaceSaveErrors > 0 ? ExecutionState.Warning : ExecutionState.Success;
+                bool incomplete = displayProgress.FaceWritten && !request.Preferences.DryRun &&
+                    directory.Current?.Path == request.Directory && AwaitMetadata != null &&
+                    !await AwaitMetadata().WaitAsync(source.Token);
+                source.Token.ThrowIfCancellationRequested();
+                State = incomplete || summary.FaceErrors + summary.FaceSaveErrors > 0 ? ExecutionState.Warning : ExecutionState.Success;
                 Progress = summary;
                 Error = summary.FirstFaceError ?? summary.FirstFaceSaveError;
                 Message = $"Détection terminée · {summary.Completed - summary.FaceErrors}/{summary.ImageCount} photos · {summary.Faces} visages · {summary.FaceErrors} échecs de détection · {summary.FaceSaveErrors} échecs de sauvegarde";
@@ -202,7 +202,7 @@ public sealed class AnalysisViewModel : ViewModel, IDisposable
             State = refreshWarning || outcome?.CleanupWarning != null || request.Report is { Errors: > 0 } or { IndexPending: true } ||
                 directory.SelectionIssue?.Path == request.Directory ? ExecutionState.Warning : ExecutionState.Success;
             Progress = new(AnalysisPhase.Complete, request.Files.Count, request.Files.Count, request.Files.Count, null, 100);
-            Message = refreshWarning ? "Traitement terminé, actualisation des métadonnées incomplète." : outcome?.CleanupWarning ?? (request.References ? (request.Preferences.DryRun ? "Simulation · " : "Terminé · ") + (request.Report?.ToString() ?? "Résolution des noms") : null) ??
+            Message = refreshWarning ? "Traitement terminé, actualisation des métadonnées incomplète." : outcome?.CleanupWarning ?? (!request.FacesOnly ? (request.Preferences.DryRun ? "Simulation · " : "Terminé · ") + (request.Report?.ToString() ?? "Résolution des noms") : null) ??
                 (request.Preferences.DryRun ? "Simulation terminée. État de reprise conservé." :
                     outcome?.StateDeleted == true ? "Analyse terminée. État de reprise supprimé." : "Analyse terminée");
         }
@@ -237,6 +237,7 @@ public sealed class AnalysisViewModel : ViewModel, IDisposable
     {
         private AnalysisPhase? phase;
         private long updatedAt;
+        public bool FaceWritten { get; private set; }
         public AnalysisProgress? FaceSummary { get; private set; }
         public RunCompletion? Outcome { get; private set; }
 
@@ -245,6 +246,7 @@ public sealed class AnalysisViewModel : ViewModel, IDisposable
         {
             if (update is { Phase: AnalysisPhase.WriteFaceCache, File: { } faceFile, FileChanged: true })
             {
+                FaceWritten = true;
                 written?.Report(faceFile);
                 return;
             }
@@ -290,8 +292,6 @@ public sealed class AnalysisViewModel : ViewModel, IDisposable
     {
         Analyze.Refresh();
         Reanalyze.Refresh();
-        ForceReferences.Refresh();
-        References.Refresh();
         Resolve.Refresh();
         DetectFaces.Refresh();
         Cancel.Refresh();

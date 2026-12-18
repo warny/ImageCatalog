@@ -9,7 +9,7 @@ public sealed record FailureDetails(DateTimeOffset Time, string Operation, strin
     string Summary, string Details)
 {
     private static readonly Regex Secrets = new(
-        @"(?im)(?:authorization|cookie|mot de passe|password|passwd|secret|token|api[-_]?key|bearer)\s*[""']*\s*[:= ]\s*[^\r\n]*|(?<=://)[^/\s]+:[^/\s]+@",
+        @"(?im)(?:\b(?:authorization|cookie|mot de passe|password|passwd|secret|(?:access[-_]?|refresh[-_]?)?token|api[-_]?key)[""']*\s*[:=]\s*|\bbearer\s+)[^\r\n]*|(?<=://)[^/\s]+:[^/\s]+@",
         RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(250));
 
     /// <summary>Isolates broken exception getters and unsafe string conversions.</summary>

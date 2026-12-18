@@ -8,12 +8,12 @@ namespace ImageCatalog.Core;
 /// Pipeline for processing image files with AI analysis.
 /// Reads images, analyzes them with an AI model, and writes metadata to XMP sidecar files.
 /// </summary>
-public sealed class CatalogPipeline(IImageFileFactory factory, IPhotoIntelligence ai, Action<string>? log = null,
+internal sealed class CatalogPipeline(IImageFileFactory factory, ICheckpointFixture? fixture, Action<string>? log = null,
     FaceDetectionService? faceDetection = null, Action<IReadOnlyList<PhotoFaceDetection>>? facesDetected = null,
     Func<PhotoFaceDetection, CancellationToken, Task>? saveFace = null,
     Func<string, ConfirmedPhotographContext?>? confirmedContext = null,
     Func<string, CancellationToken, Task>? sidecarPublished = null, ReferenceCampaign? references = null,
-    Action<AggregateException>? parallelFailures = null, Action<string, SidecarWriteResult>? classicResult = null)
+    Action<AggregateException>? parallelFailures = null)
 {
     /// <summary>
     /// Runs the complete image analysis pipeline.
@@ -217,17 +217,8 @@ public sealed class CatalogPipeline(IImageFileFactory factory, IPhotoIntelligenc
                         Report(AnalysisPhase.Analyze, 0, files.Count, item.Path, advance: true);
                         continue;
                     }
-                    PhotoText photoText = new();
-                    bool validated = false;
-                    string lastError = "";
-                    for (int tries = 0; tries < 5 && !validated; tries++)
-                    {
-                        ConversationScope.Current.Value = new(item.Path, tries + 1);
-                        photoText = await ai.AnalyzeAsync(item.Preview, settings.Instruction, item.Exif, annotations.GetValueOrDefault(item.Path), ct);
-                        validated = photoText.Validate(out lastError);
-                    }
-                    if (!validated) throw new InvalidDataException (lastError);
-                    
+                    var photoText = await fixture!.AnalyzeAsync(item.Preview, settings.Instruction + annotations.GetValueOrDefault(item.Path), ct);
+                    if (!photoText.Validate(out var problem)) throw new InvalidDataException(problem);
                     // Store EXIF data in the checkpoint
                     photoText.ExifData = item.Exif;
                     var cachedPhoto = new CachedPhoto(item.Stamp, photoText, null, string.Empty, ConfirmedContextKey: contexts.GetValueOrDefault(item.Path)?.DependencyKey);
@@ -264,7 +255,7 @@ public sealed class CatalogPipeline(IImageFileFactory factory, IPhotoIntelligenc
         {
             contextKey += Hash(JsonSerializer.Serialize(new
             {
-                profile = "IC-aliases/4-leaf-facts/1-documentary/1", references.Collective, settings.ContextBatchChars, scope = files.Select(f => new { Path = f, state.Photos[f].References })
+                profile = "IC-aliases/5-leaf-facts/1-documentary/1", references.Collective, settings.ContextBatchChars, scope = files.Select(f => new { Path = f, state.Photos[f].References })
             }));
             if (state.ContextInputKey != contextKey && references.RestoreSummary(contextKey, state) is { } restored)
             {
@@ -330,17 +321,8 @@ public sealed class CatalogPipeline(IImageFileFactory factory, IPhotoIntelligenc
                 Report(AnalysisPhase.Revise, 2, files.Count, path, advance: true);
                 return;
             }
-            PhotoText revised = new PhotoText();
-            bool validated = false;
-            string errors = "";
-            for (int i = 0; i < 5 && !validated; i++)
-            {
-                ConversationScope.Current.Value = new(path, i + 1);
-                revised = await ai.ReviseAsync(item.Initial, context, settings.Instruction + "\n" + errors, annotations.GetValueOrDefault(path), token);
-                validated = revised.Validate(out errors);
-            }
-            if(!validated) throw new InvalidDataException (errors);
-
+            var revised = await fixture!.ReviseAsync(item.Initial, context, settings.Instruction, token);
+            if (!revised.Validate(out var problem)) throw new InvalidDataException(problem);
             await Checkpoint(path, item with { Revised = revised, ContextKey = contextKey, Sidecar = null });
             Report(AnalysisPhase.Revise, 2, files.Count, path, advance: true);
         });
@@ -398,7 +380,6 @@ public sealed class CatalogPipeline(IImageFileFactory factory, IPhotoIntelligenc
                 VerifyContext(path);
                 var result = references != null ? await references.PublishAsync(path, photo, state, false, ct)
                     : await factory.Open(path).EnsureMetadataAsync(photo.Revised!, photo.Initial.ExifData, ct);
-                if (references == null) classicResult?.Invoke(path, result);
                 if (!result.Changed) reusedWrites++;
                 Report(AnalysisPhase.Write, 4, files.Count, path, advance: true, fileChanged: result.Changed);
                 VerifySource(path, photo.Stamp);
@@ -443,7 +424,7 @@ public sealed class CatalogPipeline(IImageFileFactory factory, IPhotoIntelligenc
     }
     /// <summary>Validates cached results without mutating records while a checkpoint may serialize them.</summary>
     private static bool IsUsable(PhotoText? text) =>
-        text is { Keywords.Length: >= 3 and <= 8 } && text.Validate(out _, requireKeywords: false) &&
+        text is { Keywords.Length: > 0 } && text.Validate(out _, requireKeywords: false) &&
         text.Keywords.All(keyword => !string.IsNullOrWhiteSpace(keyword));
 
     /// <summary>Verifies the source again immediately before or after a sidecar operation.</summary>
@@ -502,7 +483,7 @@ public sealed class CatalogPipeline(IImageFileFactory factory, IPhotoIntelligenc
                 {
                     if (references != null) references.Report.Summaries++;
                     ConversationScope.Current.Value = new($"Lot {depth + 1}.{summaries.Count + 1} · {group.Count} éléments");
-                    summary = references == null ? await ai.SummarizeAsync(group, settings.Instruction, ct)
+                    summary = references == null ? await fixture!.SummarizeAsync(group, settings.Instruction, ct)
                         : await references.Model.SummarizeReferencesAsync(group, settings.Instruction, false, ct);
                     if (references != null)
                     {
