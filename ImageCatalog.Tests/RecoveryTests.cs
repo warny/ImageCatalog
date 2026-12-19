@@ -559,7 +559,7 @@ internal static class RecoveryTests
     }
 
     /// <summary>Produces realistic text lengths without contacting a model.</summary>
-    private sealed class FixedIntelligence(int failSummaryAt = 0, bool longObservations = false, string titlePrefix = "Promenade dans la vallée") : IPhotoIntelligence
+    private sealed class FixedIntelligence(int failSummaryAt = 0, bool longObservations = false, string titlePrefix = "Promenade dans la vallée") : ICheckpointFixture
     {
         private int requests;
         private int summaries;

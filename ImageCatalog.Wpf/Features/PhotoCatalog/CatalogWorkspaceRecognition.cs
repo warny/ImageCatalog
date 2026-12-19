@@ -1,3 +1,4 @@
+using ImageCatalog.Wpf.Features.Analysis;
 using System.Diagnostics;
 using System.IO;
 using ImageCatalog.Core;
@@ -10,6 +11,7 @@ namespace ImageCatalog.Wpf.Features.PhotoCatalog;
 
 public sealed partial class CatalogWorkspaceViewModel
 {
+    internal Action<ExecutionState, string, int?, bool>? DisplayOperation { get; set; }
     public event Action<string>? CompanionWritten;
     public string? PrivateConflicts { get; private set; }
     public bool CanRunRecognition => CanRun && Connection.IsConnected;
@@ -49,7 +51,7 @@ public sealed partial class CatalogWorkspaceViewModel
     /// <summary>Captures the UI selection and preferences before giving work to the shared operation.</summary>
     internal Task RunRecognitionAsync(CatalogStore store, CatalogTreatment treatment, RecognitionScope scope,
         Func<IReadOnlyList<string>, string?> chooseProvider, bool human = true, bool solid = false,
-        bool identifiers = false, bool simulate = true, IReadOnlySet<Guid>? selected = null)
+        bool identifiers = false, bool simulate = true, IReadOnlySet<Guid>? selected = null, bool publicIds = false)
     {
         if (!CanRun) return Task.CompletedTask;
         string? path = scope == RecognitionScope.Catalog ? null : directory.Current?.Path;
@@ -65,6 +67,7 @@ public sealed partial class CatalogWorkspaceViewModel
             RecognitionScope.RecursiveFolder => "Dossier et sous-dossiers",
             _ => "Dossier courant"
         }, selected == null ? path : $"{path} · sélection de {selected.Count} photo(s)");
+        run.Simulation = treatment == CatalogTreatment.SyncPeople && simulate;
         if (Connection.FaceCatalog?.Store != store || !CanRunRecognition)
         {
             if (Connection.FaceCatalog is null) ReportCampaign(run, run.End("Échec", "Catalogue indisponible."));
@@ -95,7 +98,7 @@ public sealed partial class CatalogWorkspaceViewModel
             if (treatment == CatalogTreatment.SyncPeople)
             {
                 var export = new PeopleExport(human, solid ? preferences.Recognition.Policy(identity) : null,
-                    identifiers, simulate, preferences.Naming == "append");
+                    identifiers, simulate, preferences.Naming == "append", PublicIds: publicIds);
                 var result = await Task.Run(async () =>
                 {
                     var location = path != null && root != null ? store.ResolveRoot(path, false, root) : null;
@@ -151,12 +154,15 @@ public sealed partial class CatalogWorkspaceViewModel
         var completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         indexingFinished = completion;
         Refresh();
+        var terminal = ExecutionState.Failed;
+        DisplayOperation?.Invoke(ExecutionState.Running, "Préparation du catalogue…", null, run.Simulation);
         var dispatcher = new Progress<CampaignProgress>(value =>
         {
             if (!ReferenceEquals(active, request) || request.IsCancellationRequested) return;
             Progress = value;
             Notify(nameof(Progress));
             SetStatus(value.Text);
+            DisplayOperation?.Invoke(ExecutionState.Running, value.Text, (int)Math.Clamp(100L * value.Done / value.Maximum, 0, 100), run.Simulation);
         });
         try
         {
@@ -171,22 +177,33 @@ public sealed partial class CatalogWorkspaceViewModel
             }, request.Token);
             string message = await operation(request.Token, new CampaignReporter(dispatcher));
             ReportCampaign(run, message);
+            terminal = run.Outcome switch
+            {
+                "Annulé" => ExecutionState.Cancelled,
+                null or "Terminé" or "Simulation" => ExecutionState.Success,
+                { } failure when failure.StartsWith("Échec", StringComparison.Ordinal) => ExecutionState.Failed,
+                _ => ExecutionState.Warning
+            };
         }
         catch (OperationCanceledException) when (request.IsCancellationRequested)
         {
+            terminal = ExecutionState.Cancelled;
             ReportCampaign(run, run.End("Annulé", "Traitement annulé · les écritures déjà validées sont conservées."));
         }
         catch (CatalogConnectionException error)
         {
+            ImageCatalog.Wpf.Infrastructure.FailureHistory.Shared.Report(error, "Connexion au catalogue", store.Path);
             Connection.ReportUnavailable(error);
             ReportCampaign(run, run.End("Échec de connexion", error.Message));
         }
         catch (Microsoft.Data.Sqlite.SqliteException sqlite)
         {
+            ImageCatalog.Wpf.Infrastructure.FailureHistory.Shared.Report(sqlite, "Traitement SQLite", store.Path, Progress?.Text);
             string diagnostic = $"Erreur SQLite {sqlite.SqliteExtendedErrorCode} · {sqlite.Message}";
             try { await Task.Run(() => CatalogConnectionViewModel.OpenForOperation(store.Path, migrate: false)); }
             catch (CatalogConnectionException error)
             {
+                ImageCatalog.Wpf.Infrastructure.FailureHistory.Shared.Report(error, "Réouverture SQLite", store.Path);
                 Connection.ReportUnavailable(new(store.Path, error, store));
                 ReportCampaign(run, run.End("Échec de réouverture", diagnostic + Environment.NewLine + error.Message));
                 return;
@@ -196,6 +213,7 @@ public sealed partial class CatalogWorkspaceViewModel
         }
         catch (Exception error)
         {
+            ImageCatalog.Wpf.Infrastructure.FailureHistory.Shared.Report(error, "Traitement du catalogue", store.Path, Progress?.Text);
             ReportCampaign(run, run.End("Échec", $"{error.GetType().Name} · {error.Message}"));
             throw;
         }
@@ -207,6 +225,7 @@ public sealed partial class CatalogWorkspaceViewModel
             indexingFinished = null;
             completion.SetResult();
             Refresh();
+            DisplayOperation?.Invoke(terminal, Status, null, run.Simulation);
         }
     }
 

@@ -11,6 +11,7 @@
     <Compile Include="../ImageCatalog.Wpf/Features/FaceRegions/FaceDetectionRestoreService.cs" Link="Desktop/FaceDetectionRestoreService.cs" />
     <Compile Include="../ImageCatalog.Wpf/Features/FaceRegions/FaceOverlayLayout.cs" Link="Desktop/FaceOverlayLayout.cs" />
     <Compile Include="../ImageCatalog.Wpf/Infrastructure/Presentation.cs" Link="Desktop/Presentation.cs" />
+    <Compile Include="../ImageCatalog.Wpf/Infrastructure/FailureDetails.cs" Link="Desktop/FailureDetails.cs" />
     <Compile Include="../ImageCatalog.Wpf/Features/DirectoryNavigation/DirectoryPathViewModel.cs" Link="Desktop/DirectoryPathViewModel.cs" />
     <Compile Include="../ImageCatalog.Wpf/Features/DirectoryNavigation/Autocomplete/*.cs" Exclude="../ImageCatalog.Wpf/Features/DirectoryNavigation/Autocomplete/*.xaml.cs" Link="Desktop/%(Filename)%(Extension)" />
     <Compile Include="../ImageCatalog.Wpf/Features/DirectoryNavigation/Network/Discovery/*.cs" Link="Desktop/%(Filename)%(Extension)" />

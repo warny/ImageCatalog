@@ -29,6 +29,7 @@ internal sealed class CampaignRun(CatalogStore store, string treatment, string s
     internal PersonGroupingPolicy? Policy { get; set; }
     internal PersonAnalysis? Analysis { get; set; }
     internal PersonGroupingReport? Grouping { get; set; }
+    internal bool Simulation { get; set; }
     internal string? Outcome { get; set; }
     internal CatalogStore Store => store;
     internal long Writes => store.WriteCount - writes;

@@ -14,6 +14,12 @@ public static class AnalysisDefaults
     public const string State = "imagecatalog-state.json";
     public const string Naming = "stem";
 
+    /// <summary>Trusts only literal loopback addresses and localhost without network lookup.</summary>
+    public static bool LocalNames(string url) =>
+        Uri.TryCreate(url, UriKind.Absolute, out var uri) && uri.Scheme is "http" or "https" &&
+        uri.UserInfo.Length == 0 && (uri.Host == "localhost" ||
+        System.Net.IPAddress.TryParse(uri.IdnHost, out var ip) && System.Net.IPAddress.IsLoopback(ip));
+
     /// <summary>Validates service settings and normalizes the endpoint's trailing slash.</summary>
     public static Uri ValidateEndpoint(string url, string naming, int timeout, int contextWindow)
     {

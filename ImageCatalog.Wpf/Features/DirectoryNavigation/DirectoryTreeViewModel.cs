@@ -536,6 +536,7 @@ public sealed class DirectoryNode : ViewModel
         catch (Exception ex) when (DirectorySession.IsFileError(ex) || ex is Win32Exception)
         {
             if (!IsAttached || requestToken.IsCancellationRequested) return;
+            ImageCatalog.Wpf.Infrastructure.FailureHistory.Shared.Report(ex, "Exploration du dossier");
             ChildrenError = ex.Message;
             Notify(nameof(ChildrenError));
             Notify(nameof(HasAccessFailure));

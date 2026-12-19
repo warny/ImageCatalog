@@ -98,7 +98,7 @@ public sealed class ImageMetadataReader
     }
 
     /// <summary>Projects existing EXIF parser results into the consultation field model.</summary>
-    private static void AddExif(IReadOnlyList<JpegExifTag> tags, Dictionary<string, string> fields)
+    internal static void AddExif(IReadOnlyList<JpegExifTag> tags, Dictionary<string, string> fields)
     {
         var lookup = tags.ToLookup(tag => (tag.Directory, tag.TagId), tag => tag.Value);
         foreach (var (directory, id, key) in ExifFields)

@@ -77,7 +77,7 @@ La lecture n'est pas récursive par défaut, comme dans le script. Utiliser `--r
 
 ## Fonctionnement
 
-1. Les lecteurs décodent l'image, appliquent l'orientation EXIF puis créent un aperçu PNG en mémoire, recadré au centre et redimensionné à exactement 512 × 512 pixels. Seule la première image d'un GIF est utilisée. Les petites images sont agrandies. Ce choix diffère du script initial qui conservait le ratio sans recadrage : les bords ne sont donc pas vus par le modèle.
+1. Le moteur oriente la première trame selon les EXIF et conserve le cadre entier dans un aperçu PNG de 512 pixels sur le plus grand côté. Les régions normalisées restent alignées.
 2. Une file bornée transmet les aperçus aux traitements IA. `--readers` et `--ai-workers` règlent séparément les accès disque et les appels HTTP. Il peut y avoir au plus la capacité de la file, les aperçus détenus par les lecteurs et ceux détenus par les consommateurs en mémoire ; chaque lecteur conserve aussi une image décodée. Pour de très gros fichiers, réduire `--readers`. Le décodage peut nécessiter une lecture complète du fichier sur le NAS.
 3. Quand toutes les analyses sont terminées, toutes leurs descriptions alimentent la synthèse du contexte. Au-delà de `--context-batch-chars` (12000 caractères), la synthèse est hiérarchique : synthèses par groupes, puis synthèse des synthèses. Ce sont des limites en caractères et non en tokens. `--context-window` (16384 tokens) doit correspondre aux capacités et à la mémoire disponibles pour le modèle ; augmenter la fenêtre ou réduire les lots en cas de troncature. Une observation trop longue fait échouer la phase explicitement, sans être tronquée silencieusement.
 4. Chaque texte initial est révisé avec ce contexte. Les consignes imposent de ne pas inventer de lieux, dates ou identités et de distinguer les hypothèses de la série des détails réellement observés. Cela ne remplace pas une relecture humaine.
@@ -414,3 +414,41 @@ dotnet run --project ImageCatalog.Cli -c Release -- --sync-people-xmp --catalog 
 Retirer `--dry-run` pour écrire. Le [guide R6a](docs/synchronisation-identites-xmp.md) décrit les options, la confidentialité, les conflits de provenance et la reprise sans nouvelle reconnaissance.
 
 Après une nouvelle détection, relancer la synchronisation avec le catalogue propriétaire pour réconcilier les anciennes régions nommées. Un XMP conforme au catalogue ne garantit pas une nouvelle vérification intégrale du contenu de la photo. Une écriture prévue déclenche le contrôle SHA-256 si le catalogue possède cette empreinte.
+
+## Analyse référencée R6b
+
+**Analyser ou reprendre** et **Forcer la réanalyse** utilisent R6b, même pour un paysage sans identité. En CLI, lancer `ImageCatalog.Cli --directory Photos` et ajouter `--force` pour recalculer. Les options `--aliases-only`, `--send-reference-names`, `--metadata-mode preserve`, `--keywords-mode merge` et `--no-collective` sont aussi disponibles sur ce parcours. Les mots-clés générés ne sont plus limités à huit.
+
+Avec un catalogue actif, Analyser ou reprendre et Forcer la réanalyse vérifient les identités de chaque photo. Avant le premier appel Ollama, les références confirmées manquantes sont publiées dans le compagnon avec leurs identifiants IPTC et leurs régions MWG. Une simulation conserve les fichiers en l’état. Les conflits et les associations révoquées restent signalés.
+
+Pour une photo ou un dossier, on peut encore utiliser `--analyze-references` pour produire puis réviser les textes, `--check-analysis-freshness` pour contrôler la sélection et `--resolve-people-references` pour actualiser les noms sans Ollama. Commencer sur une copie avec `--dry-run` pour les écritures. L’export IPTC explicite permet de relier plusieurs photographies. Voir le [guide et les mesures](docs/analyse-semantique-referencee.md).
+
+Le diagnostic distingue la validité locale, la cohérence historique et la compatibilité avec la sélection. Par exemple, `--check-analysis-freshness photos --filter SelectionChanged` repère les analyses à recontextualiser. Une sélection différente peut conserver des résultats individuels valides.
+
+### Récupérer les métadonnées sans Ollama
+
+Simuler avec `ImageCatalog.Cli --restore-xmp Photos --dry-run`, puis retirer `--dry-run` pour compléter les compagnons. Dans WPF, utiliser **Métadonnées → Reconstituer les métadonnées XMP**. L'original reste en lecture seule.
+
+L'analyse référencée enrichit par défaut les textes existants. Pour les préserver et fusionner les mots-clés, utiliser `ImageCatalog.Cli --analyze-references Photos --metadata-mode preserve --keywords-mode merge`. Le nom de fichier et des métadonnées peuvent désormais faire partie du contexte envoyé au serveur. Consulter les [sources, réglages et limites de confidentialité](docs/fusion-metadonnees-xmp.md).
+
+Pour contrôler les sources sans Ollama, ajouter `--documentary` à `--check-analysis-freshness Photos`. Le contrôle rapide laisse la fraîcheur documentaire non vérifiée. Après une correction manuelle, simuler `ImageCatalog.Cli --analyze-references Photos --adopt-edits --title-mode preserve --dry-run` avant d'appliquer. Cette option suppose une ancienne publication vérifiable. Elle ne force pas l'écrasement d'un conflit. Voir le [rapport de consolidation](docs/consolidation-r6b.md).
+
+### Compléter un compagnon après analyse
+
+Sur une copie de la série, simuler puis compléter les champs absents, sans serveur Ollama ni catalogue.
+
+```sh
+ImageCatalog.Cli --restore-xmp Photos --restore-mode complete --dry-run
+ImageCatalog.Cli --restore-xmp Photos --restore-mode complete
+ImageCatalog.Cli --check-analysis-freshness Photos --documentary
+```
+
+Utiliser `--restore-mode reconstruct` pour réunir explicitement les mots-clés originaux et ceux du compagnon. Cette opération peut réintroduire des termes retirés à la main. Lire les [règles de récupération et de divulgation](docs/fusion-metadonnees-xmp.md) avant une nouvelle analyse. Dans WPF, cliquer sur l’erreur d’analyse ou sur **Dernière erreur** pour [consulter la pile et copier le diagnostic](docs/reconnaissance-wpf.md#consulter-une-exception).
+
+Les légendes demandées à Ollama décrivent la scène visible sans répéter la date ni le matériel EXIF. En [analyse référencée](docs/analyse-semantique-referencee.md#légendes-et-noms-écrits-en-clair-par-le-modèle), Ollama indique les personnes entre crochets, par exemple `[IC_P1]`. En mode nominatif, les mentions sans crochets sont contrôlées avant la synthèse et lors de la révision. Les anciens textes libres restent inchangés. Le titre et la description lisibles affichent le nom actuel.
+
+### Suivre Ollama et utiliser les identités établies
+
+Les alias suffisent pour résoudre les noms localement. Sans préférence enregistrée, les noms sont transmis sur la boucle locale uniquement. Vérifiez **Analyse référencée nominative** dans les paramètres. En CLI, utilisez `--aliases-only` pour masquer les noms ou `--send-reference-names` pour autoriser leur transmission au serveur configuré, même distant.
+
+Cliquez sur la barre de progression pour suivre les tentatives et comparer la réponse brute, les références validées et le rendu local et les champs retenus après fusion dans **Résultats XMP**. Le vert indique la fin effective, l’orange un résultat incomplet ou un avertissement. Consultez les [limites de confidentialité](docs/confidentialite-ollama.md) avant de copier un échange.

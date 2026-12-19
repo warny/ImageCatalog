@@ -137,3 +137,19 @@ La trace séparée des appels de lecture Linux (`strace -f -yy -e trace=openat,p
 | 40 | Renommage | 134.69 | 16.10 | 1 | 41943040 | 110.95 | 1 | 1 |
 
 Ces mesures isolent le coût évité au rejeu. Sur un NAS, chaque publication avec empreinte nécessite toujours la lecture du volume complet. La latence des contrôles de chemin et des relectures de compagnons subsiste même sans publication. Sur les six catalogues, le schéma est resté en v11, `PRAGMA integrity_check` a renvoyé `ok` et `PRAGMA foreign_key_check` aucune ligne. L’aller-retour ExifTool 13.25 décrit ci-dessus a été répété avec Geometry et a conservé le littéral Publication complet.
+
+## Analyse référencée R6b
+
+L’option `--public-person-ids` publie des URI IPTC persistantes corrélables entre photos. Une synchronisation de nom peut rééditer les textes gérés hors ligne. Un changement de rattachement retire le modèle de texte dépendant et ses traductions x-default gérées. Vérifier ensuite la série entière. Voir le [guide et les mesures](analyse-semantique-referencee.md).
+
+Les références TEI persistantes conservent leurs URI. Les alias temporaires IC_P, IC_I et IC_F servent au protocole du modèle. Les faits de révision conservés dans le registre Analysis sont liés au périmètre et à la projection de la photo. Un changement de nom compatible ne modifie pas cette projection.
+
+## Interaction avec la reconstitution R6b
+
+L'import de métadonnées ne remplace ni les projections privées ni un groupe humain existant. Ne pas déduire une association confirmée d'un nom figurant dans une légende. Une résolution locale peut republier un nouveau nom sans modifier la référence persistante. Lors du retrait structurel d'une projection, les champs éditoriaux gérés peuvent revenir à leur source, qui peut elle-même contenir des noms. Voir les [limites de confidentialité](fusion-metadonnees-xmp.md).
+
+La récupération intégrée complète le groupe humain absent avant la construction des références. Un identifiant IPTC externe valide reste une indication non localisée. Les régions MWG externes ne deviennent pas des détections gérées et les noms seuls ne génèrent pas de références. L'import documentaire ne crée aucune confirmation SQLite. Le registre de publication R6a reste prioritaire.
+
+## Récupération après analyse référencée
+
+La récupération conserve les groupes humains existants (publication, détection, régions ou identités). Elle ne remplace ni les URI persistantes ni les pointeurs des modèles par le nom affiché. Si la récupération ajoute des identités précédemment absentes, vérifier la projection et la fraîcheur avant toute nouvelle inférence. Un renommage compatible se résout avec `ImageCatalog.Cli --resolve-people-references Photos` sans modèle. Un changement de présence ou de géométrie peut exiger une nouvelle analyse. Le [registre documentaire](analyse-semantique-referencee.md#provenance-et-contexte-transmis-à-ollama) ne donne aucun droit de retrait sur les projections de personnes.

@@ -30,6 +30,7 @@
                     <RowDefinition Height="Auto"/>
                     <RowDefinition Height="Auto"/>
                     <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
                 </Grid.RowDefinitions>
                 <Label Grid.Row="0" Content="Adresse du serveur Ollama" Target="{Binding ElementName=UrlBox}" Margin="0,3,8,3"/>
                 <TextBox Grid.Row="0" Grid.Column="1" x:Name="UrlBox" Text="{Binding Url, UpdateSourceTrigger=PropertyChanged}" Margin="0,3" Padding="4"/>
@@ -80,6 +81,63 @@
                                   IsChecked="{Binding AllowNewPeopleWithoutReferences}"/>
                     </StackPanel>
                 </GroupBox>
+                <Expander Grid.Row="15" Grid.ColumnSpan="2" Header="Analyse référencée et métadonnées XMP" Margin="4,12">
+                    <StackPanel Margin="8">
+                        <TextBlock Text="Sources transmises au modèle" FontWeight="SemiBold"/>
+                        <TextBlock Text="{Binding Disclosure}" FontWeight="SemiBold"/>
+                        <CheckBox IsChecked="{Binding SendReferenceNames}" Margin="0,6">
+                            <TextBlock TextWrapping="Wrap" Text="Analyse référencée nominative · transmettre les noms au serveur Ollama configuré, même distant. Décoché, seuls les alias sont fournis."/>
+                        </CheckBox>
+                        <CheckBox Content="Titre existant" IsChecked="{Binding UseTitle}" Margin="0,3"/>
+                        <CheckBox Content="Description existante" IsChecked="{Binding UseDescription}" Margin="0,3"/>
+                        <CheckBox Content="Mots-clés existants" IsChecked="{Binding UseKeywords}" Margin="0,3"/>
+                        <CheckBox Content="Nom du fichier" IsChecked="{Binding FileName}" Margin="0,3"/>
+                        <CheckBox Content="EXIF utiles" IsChecked="{Binding Exif}" Margin="0,3"/>
+                        <CheckBox Content="IPTC utiles" IsChecked="{Binding Iptc}" Margin="0,3"/>
+                        <CheckBox Content="XMP embarqué" IsChecked="{Binding Embedded}" Margin="0,3"/>
+                        <CheckBox Content="Lieux documentés" IsChecked="{Binding Location}" Margin="0,3"/>
+                        <CheckBox Content="Adopter les corrections manuelles vérifiables à l’analyse" IsChecked="{Binding AdoptEdits}" Margin="0,3"/>
+                        <CheckBox Content="Synthèse collective" IsChecked="{Binding Collective}" Margin="0,3"/>
+                        <TextBlock Text="Dossiers parents utilisés" Margin="0,6,0,2"/>
+                        <ComboBox SelectedIndex="{Binding FolderDepth}">
+                            <ComboBoxItem Content="Aucun"/>
+                            <ComboBoxItem Content="1"/>
+                            <ComboBoxItem Content="2"/>
+                            <ComboBoxItem Content="3"/>
+                            <ComboBoxItem Content="4"/>
+                            <ComboBoxItem Content="5"/>
+                        </ComboBox>
+                        <TextBlock Text="Titre" Margin="0,6,0,2"/>
+                        <ComboBox SelectedIndex="{Binding TitleMode}">
+                            <ComboBoxItem Content="Conserver"/>
+                            <ComboBoxItem Content="Compléter"/>
+                            <ComboBoxItem Content="Enrichir"/>
+                            <ComboBoxItem Content="Remplacer"/>
+                        </ComboBox>
+                        <TextBlock Text="Description" Margin="0,6,0,2"/>
+                        <ComboBox SelectedIndex="{Binding DescriptionMode}">
+                            <ComboBoxItem Content="Conserver"/>
+                            <ComboBoxItem Content="Compléter"/>
+                            <ComboBoxItem Content="Enrichir"/>
+                            <ComboBoxItem Content="Remplacer"/>
+                        </ComboBox>
+                        <TextBlock Text="Mots-clés" Margin="0,6,0,2"/>
+                        <ComboBox SelectedIndex="{Binding KeywordsMode}">
+                            <ComboBoxItem Content="Conserver"/>
+                            <ComboBoxItem Content="Compléter"/>
+                            <ComboBoxItem Content="Fusionner"/>
+                            <ComboBoxItem Content="Remplacer"/>
+                        </ComboBox>
+                        <TextBlock Text="Récupération des métadonnées" Margin="0,6,0,2"/>
+                        <ComboBox SelectedIndex="{Binding TechnicalMode}">
+                            <ComboBoxItem Content="Conserver"/>
+                            <ComboBoxItem Content="Compléter"/>
+                            <ComboBoxItem Content="Réparer"/>
+                            <ComboBoxItem Content="Reconstituer"/>
+                        </ComboBox>
+                        <TextBlock TextWrapping="Wrap" Margin="0,8" Text="Les noms inconnus peuvent rester visibles dans les textes ou les noms de fichiers. Remplacer les mots-clés retire les termes existants."/>
+                    </StackPanel>
+                </Expander>
             </Grid>
         </ScrollViewer>
     </DockPanel>

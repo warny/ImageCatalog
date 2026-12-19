@@ -192,7 +192,10 @@ public sealed class DirectorySession(IDirectoryBrowser browser) : ViewModel, IDi
         catch (Exception ex) when (IsFileError(ex))
         {
             if (ReferenceEquals(active, request) && !request.IsCancellationRequested)
+            {
+                ImageCatalog.Wpf.Infrastructure.FailureHistory.Shared.Report(ex, "Ouverture du dossier", path);
                 SetSelectionIssue(new(path, NavigationIssueOrigin.Selection, ex.Message));
+            }
         }
         finally
         {

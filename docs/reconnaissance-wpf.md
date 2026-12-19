@@ -289,3 +289,65 @@ une fois les relations stabilisées.
 Le ruban **Personnes → Traitements** propose la [synchronisation explicite](synchronisation-identites-xmp.md) dans le périmètre choisi. Pour limiter le traitement à des photos, sélectionner leurs visages ou ouvrir une photo et cocher la limitation à la sélection. La simulation est activée à l’ouverture. Le traitement utilise la progression, l’arrêt et le rapport copiable du catalogue. Le volet privé des conflits expose séparément les valeurs à comparer. Les noms lus dans les métadonnées n’entraînent aucun changement des décisions humaines.
 
 Une nouvelle détection laisse les anciens noms visibles jusqu’à la synchronisation par le propriétaire. Un conflit de géométrie empêche également le retrait d’un nom. Le rapport distingue les absences, les écritures différées et les conflits de provenance. « Conforme » décrit le compagnon par rapport au catalogue et ne certifie pas une nouvelle lecture SHA-256 de l’original.
+
+## Analyse référencée R6b
+
+Le ruban Analyse propose le traitement incrémental, le recalcul forcé, la résolution locale et le contrôle filtrable du dossier. Les commandes reprennent les réglages existants du traitement. Le forçage est ponctuel. La simulation peut solliciter le modèle. Aucun regroupement facial ne découle de ces commandes. Voir le [guide et les mesures](analyse-semantique-referencee.md).
+
+La fenêtre de diagnostic distingue une sélection différente, une série incomplète, une cohérence historique indéterminée et une obsolescence constatée. La colonne locale reste indépendante. Après une publication partielle, stabiliser le dossier, rétablir la sélection et reprendre sans forcer. Un catalogue en attente peut être rattrapé indépendamment.
+
+## Métadonnées et analyse référencée
+
+Le ruban Métadonnées permet de reconstituer des compagnons indépendamment de la reconnaissance. Dans les paramètres, régler séparément les sources du contexte et les droits de modification du titre, de la description, des mots-clés et des champs techniques. Le choix de conserver un texte ne désactive pas sa lecture. Pour ne pas transmettre une source, désactiver son inclusion. Les réglages sont conservés pour les traitements suivants. Voir le [guide des métadonnées](fusion-metadonnees-xmp.md).
+
+Dans l'état des analyses référencées, le bouton **Vérifier aussi les métadonnées originales** lance la lecture documentaire en arrière-plan avec les réglages capturés. Utiliser les filtres Contexte modifié, Non vérifiée, À publier et Inférence. L'option d'adoption des corrections est persistante. La désactiver après le lot si elle n'est souhaitée que ponctuellement. Le diagnostic d'un conflit ne vaut pas autorisation d'écriture.
+
+## Consulter une exception
+
+Cliquer sur le résumé d’erreur de l’analyse ou sur **⚠ Dernière erreur** dans la barre de statut. Au clavier, utiliser Tab puis Entrée. La fenêtre non modale est redimensionnable. Sélectionner une entrée, faire défiler ou sélectionner le texte, utiliser **Copier tous les détails**, puis **Fermer** ou Échap. Les informations et annulations demandées restent distinctes. Un nouveau message de progression n’efface pas le dernier diagnostic. L’entrée sélectionnée reste stable quand une autre erreur survient. Rouvrir la fenêtre pour actualiser la liste.
+
+Les gestionnaires réduisaient parfois une exception à son message ou à sa traduction, ce qui perdait sa pile. FailureHistory conserve les 16 derniers instantanés en mémoire pour le processus, sans retenir le graphe d’exceptions. La capture inclut date locale avec décalage, opération, chemin et phase disponibles, type, message, HResult, source, méthode, piles, Data lisible, branches internes et représentation technique. L’analyse conserve aussi les échecs multiples des travailleurs avant propagation. Le résumé associé à une analyse reste lié à son propre diagnostic. Pour les autres traitements, utiliser le bouton de la dernière erreur et vérifier l’opération dans la liste.
+
+La navigation, les chargements, miniatures, métadonnées, paramètres, opérations XMP, analyses, accès Ollama, détection et traitements du catalogue (indexation, représentations, regroupement, synchronisation) alimentent ce mécanisme aux points où une exception est disponible. Un résultat déjà réduit à une chaîne, une exception remplacée dans une bibliothèque ou un repli volontairement silencieux ne permet pas de retrouver une pile. Les informations restent locales. Le masquage de secrets usuels est limité. Vérifier les chemins, données personnelles et messages de bibliothèques avant de partager une copie, notamment avec un presse-papiers synchronisé.
+
+### Contrôle sur un bureau Windows interactif
+
+```powershell
+dotnet run -c Debug --project ImageCatalog.Wpf.WindowsTests
+dotnet run -c Release --project ImageCatalog.Wpf.WindowsTests
+dotnet run -c Release --project ImageCatalog.Wpf.WindowsTests -- --background
+```
+
+Laisser le premier plan aux tests natifs. Le dernier mode utilise les événements WPF sans injection système. Vérifier également une connexion Ollama refusée, ouvrir le détail, relancer une opération et contrôler la stabilité de la sélection, la copie intégrale dans le Bloc-notes et la fermeture par Échap. Annuler ensuite une analyse et vérifier que cette annulation ne remplace pas l’erreur.
+
+## Suivi du traitement
+
+Cliquer sur la progression ou utiliser Tab puis Entrée. La fenêtre non modale présente les tentatives par ordre de départ. Sélectionner une demande pour lire son texte et la réponse progressive. Chaque requête est indépendante. Remonter suspend le suivi automatique. Revenir au dernier échange pour le rétablir. La vue interroge la session toutes les 125 ms tant qu’elle est ouverte. Elle ne relit pas les originaux et affiche les dimensions des aperçus PNG reconnus. Aucune miniature n’est conservée.
+
+Comparer la réponse brute, la validation avec pointeurs TEI et la proposition résolue avant fusion. Une politique éditoriale peut préserver un texte différent sur disque. Les erreurs détaillées restent liées à leur tentative. Voir les [précautions de copie](confidentialite-ollama.md). Un rejeu conforme ou une résolution locale peut laisser la session vide.
+
+| Libellé | Couleur |
+|---|---|
+| Inactif | Neutre |
+| En cours ou finalisation | Bleu |
+| Succès à 100 % | Vert |
+| Avec avertissements ou résultat partiel | Orange |
+| Annulé à la dernière progression | Gris |
+| Échec | Rouge |
+
+La simulation est signalée séparément. La navigation conserve le bilan jusqu’au prochain traitement.
+
+### Contrôle sur poste Windows avec modèle local
+
+1. Sur un bureau interactif, lancer `dotnet run -c Release --project ImageCatalog.Wpf.WindowsTests` puis en Debug. Vérifier ouverture, fermeture et réouverture au clavier et à la souris.
+2. Préparer sur une copie autorisée un portrait annoté pendant une randonnée sur la Tournette et une seconde photo sans cette personne. Synchroniser les identifiants IPTC et contrôler les régions. Installer `ollama pull qwen3.5:4b`, vérifier le serveur local et choisir ce modèle dans WPF.
+3. Forcer une analyse référencée dans chaque mode. Contrôler le nom ou son absence dans la demande, le lieu, les crochets dans la réponse, les URI validées, les faits de synthèse par photo, la révision, le rendu et enfin les champs dc:title et dc:description du XMP. Vérifier l’absence de transfert entre photos et de récitation des EXIF.
+4. Fermer puis rouvrir pendant la génération, remonter, copier et suivre deux réponses parallèles. Comparer durée et mémoire du processus sur la même série forcée avec fenêtre ouverte puis fermée après chauffe. Tester interruption du serveur, annulation et refus d’écriture. Rejouer sans forcer et vérifier l’absence de requête. Renommer puis résoudre hors ligne.
+
+### Résultats XMP et finalisation
+
+Déplier **Résultats XMP de la session** pour consulter les champs retenus après fusion référencée. Choisir le chemin complet dans la liste, notamment en résolution locale. Une tentative acceptée sélectionne le résultat correspondant quand il est disponible. L’affichage compare le titre et la description par défaut et les mots-clés avant et après fusion. « Conservé » désigne un champ laissé à la politique éditoriale. Une simulation n’a rien écrit. Un refus ou un échec avant écriture ne fournit pas de résultat publié. La vue décrit l’instant de publication, sans surveiller ensuite les éditions externes.
+
+La finalisation attend la passe d’indexation qui couvre les demandes de métadonnées déjà enregistrées. Une passe de remplacement reprend les attentes en cours. Les changements indépendants ultérieurs n’annulent pas un résultat terminé. Un échec de la passe requise entraîne un avertissement. L’annulation interrompt l’attente et la navigation libère celle de l’ancien dossier.
+
+**Analyser ou reprendre** et **Forcer la réanalyse** incluent les références sans commande supplémentaire. Une détection seule ayant écrit des régions XMP reste en finalisation bleue pendant la passe de métadonnées nécessaire. Un échec de cette passe donne un avertissement orange. La simulation, une détection sans écriture ou la navigation vers un autre dossier dispensent de cette attente. Les erreurs de validation restent consultables par tentative. Le masquage protège les valeurs d’authentification tout en laissant lisible une signature comme `CancellationToken token`.

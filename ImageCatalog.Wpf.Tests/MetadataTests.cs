@@ -16,6 +16,58 @@ namespace ImageCatalog.Wpf.Tests;
 /// <summary>Verifies metadata resolution, display, concurrency and directory feedback on portable .NET.</summary>
 internal static partial class Program
 {
+    /// <summary>Holds the index worker across a repeat, failure, replacement and navigation.</summary>
+    private static async Task CheckFencesAsync(string root)
+    {
+        var local = new CatalogPreferences();
+        var editor = new SettingsEditor(local, new ImmediatePreferencesStore(local));
+        Assert(editor.SendReferenceNames && AnalysisDefaults.LocalNames("http://[::1]:11434") &&
+            !AnalysisDefaults.LocalNames("http://localhost.example") && !AnalysisDefaults.LocalNames("http://192.168.1.1"),
+            "Only explicit loopback defaults to names");
+        editor.Url = "http://192.168.1.1";
+        Assert(!editor.SendReferenceNames, "Private network needs authorization");
+        editor.SendReferenceNames = true;
+        var granted = editor.CreatePreferences();
+        Assert(granted.EffectiveNames && !(granted with { Url = "https://example.org" }).EffectiveNames &&
+            !(local with { SendReferenceNames = false }).EffectiveNames, "Explicit preference scoped to the endpoint");
+        var started = Enumerable.Range(0, 5).Select(_ => new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously)).ToArray();
+        var releases = Enumerable.Range(0, 5).Select(_ => new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously)).ToArray();
+        int calls = -1;
+        using var index = new MetadataDirectory(new ImageMetadataService((_, _, _) => throw new Exception()), () => true,
+            new MetadataContext(), listFiles: (_, token) =>
+            {
+                int n = Interlocked.Increment(ref calls);
+                started[n].SetResult();
+                releases[n].Task.WaitAsync(TimeSpan.FromSeconds(10), token).GetAwaiter().GetResult();
+                if (n == 1) throw new IOException("index unavailable");
+                return [];
+            }, watchChanges: false);
+        var path = Path.Combine(root, "fence.jpg");
+        index.Open(new(root, [path]));
+        await started[0].Task.WaitAsync(TimeSpan.FromSeconds(5));
+        var first = index.WaitForCurrentAsync();
+        index.CompanionWritten(path);
+        var second = index.WaitForCurrentAsync();
+        releases[0].SetResult();
+        await started[1].Task.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert(await first && !second.IsCompleted, "Newer refresh waits for its own pass without blocking older tickets");
+        releases[1].SetResult();
+        Assert(!await second.WaitAsync(TimeSpan.FromSeconds(5)), "Required repeat failure propagated");
+        index.PreferencesChanged();
+        await started[2].Task.WaitAsync(TimeSpan.FromSeconds(5));
+        var replaced = index.WaitForCurrentAsync();
+        index.PreferencesChanged();
+        await started[3].Task.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert(!replaced.IsCompleted, "Replacement inherits previous waiters");
+        releases[3].SetResult();
+        Assert(await replaced.WaitAsync(TimeSpan.FromSeconds(5)), "Replacement applied");
+        index.PreferencesChanged();
+        await started[4].Task.WaitAsync(TimeSpan.FromSeconds(5));
+        var navigation = index.WaitForCurrentAsync();
+        index.Open(null);
+        Assert(await navigation.WaitAsync(TimeSpan.FromSeconds(5)), "Navigation releases obsolete waiters");
+    }
+
     /// <summary>Exercises writer interoperability, third-party RDF, hostile XML and companion collisions.</summary>
     private static async Task CheckMetadataAsync(string root)
     {
@@ -224,6 +276,7 @@ internal static partial class Program
     /// <summary>Exercises the post-run file rescan and the metadata refresh without a file watcher.</summary>
     private static async Task CheckAnalysisRefreshAsync(string root)
     {
+        await CheckFencesAsync(root);
         var folder = Directory.CreateDirectory(Path.Combine(root, "post-analysis")).FullName;
         var kept = Path.Combine(folder, "kept.jpg");
         var removed = Path.Combine(folder, "removed.jpg");

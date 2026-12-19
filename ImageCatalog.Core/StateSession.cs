@@ -200,7 +200,7 @@ public sealed class StateSession : IDisposable
     }
 
     /// <summary>Runs the pipeline and finalizes a successful real run while its lease is still held.</summary>
-    public Task<RunCompletion> ExecuteAsync(CatalogPipeline pipeline, IReadOnlyList<string> files,
+    internal Task<RunCompletion> ExecuteAsync(CatalogPipeline pipeline, IReadOnlyList<string> files,
         RunSettings settings, bool dryRun, CancellationToken token, IProgress<AnalysisProgress>? progress = null) =>
         ExecuteAsync(pipeline, files, settings, dryRun, token, progress, Store.SaveAsync, File.Delete);
 
