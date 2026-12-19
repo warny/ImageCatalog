@@ -39,7 +39,7 @@ public sealed class OllamaClient(HttpClient http, string model, int contextWindo
         Utilise naturellement [nom exact] pour les sujets pertinents, même si le nom est incomplet. Sans nom, pour les homonymes ou aliasRequired, utilise [alias] avec l’alias local exact.
         Un portrait identifié doit citer son sujet plutôt que « une personne ». Ne cite pas systématiquement les personnes en arrière-plan.
         Les incertitudes portent sur les actions, relations, objets et lieux. Ne déduis ni parenté ni autre identité par ressemblance.
-        Réserve les crochets aux identités fournies. Aucun XML, aucun nom inventé, aucune désignation humaine dans les mots-clés.
+        Réserve les crochets aux identités fournies. Aucun XML, aucun nom inventé. Utilise aussi les crochets pour toute mention humaine dans les mots-clés.
         Ne dis pas « identifié comme » ou « reconnu comme ».
         """;
     private const string Rules = SceneRules + "\nRéponds en français. Produis uniquement des observations. N’invente ni lieu, ni date, ni identité. ";
@@ -271,7 +271,7 @@ public sealed class OllamaClient(HttpClient http, string model, int contextWindo
         {
             var s when s.Contains("titre") => "Fournis un titre non vide en conservant les références établies.",
             var s when s.Contains("Description") => "Fournis une description non vide de la scène.",
-            var s when s.Contains("mot-clé") || s.Contains("mots-clés") => "Fournis des mots-clés textuels pertinents sans nom, référence, balise ni identifiant.",
+            var s when s.Contains("mot-clé") || s.Contains("mots-clés") => "Fournis des mots-clés textuels pertinents avec les désignations humaines entre crochets, sans balise XML.",
             var s when s.Contains("Homonymes") => "Distingue les homonymes avec leurs alias locaux uniques entre crochets.",
             var s when s.Contains("portrait") => "Cite le sujet identifié du portrait entre crochets.",
             var s when s.Contains("perdu") => "Conserve toutes les références et occurrences locales de l’observation initiale.",
@@ -297,12 +297,11 @@ public sealed class OllamaClient(HttpClient http, string model, int contextWindo
                 {
                     var text = ParseReferenced(response);
                     if (!text.Validate(out var problem)) throw new InvalidDataException(problem.Trim());
-                    references.ValidateGeneratedKeywords(text.Keywords);
                     if (SendNames)
                         foreach (var term in text.Keywords) references.GuardMentions(term, keyword: true);
                     var result = new ReferencedText(
                         references.PersistResponse(SendNames ? references.GuardMentions(text.Title) : text.Title),
-                        references.PersistResponse(SendNames ? references.GuardMentions(text.Description) : text.Description), text.Keywords);
+                        references.PersistResponse(SendNames ? references.GuardMentions(text.Description) : text.Description), references.PersistKeywords(text.Keywords));
                     references.CheckCoverage(result, prior);
                     return result;
                 }, attempt, references, attempt < 3);

@@ -33,9 +33,14 @@ internal static class ReferenceTests
             try { ambiguous.PersistResponse(invalid); throw new Exception("Invalid designation accepted"); }
             catch (InvalidDataException) { assert(true, "Rejected designation " + invalid); }
         }
-        direct.ValidateGeneratedKeywords(["pierre", "lac", "rando"]);
-        try { direct.ValidateGeneratedKeywords(["[Pierre]", "lac", "rando"]); throw new Exception("Reference in keyword"); }
-        catch (InvalidDataException) { assert(true, "Bracketed keywords rejected"); }
+        var terms = direct.PersistKeywords(["[Pierre]", "avec [IC_P2]", "[Annecy]", "pierre"]);
+        assert(renamed.ResolveKeywords(terms).SequenceEqual(["Paul", "avec Marie", "Annecy", "pierre"]),
+            "Keyword references follow renames and unlisted proper names stay literal");
+        var redacted = direct.Aliased(new PhotoText(portrait, portrait, terms));
+        assert(redacted.Keywords.SequenceEqual(["[IC_P1]", "avec [IC_P2]", "Annecy", "pierre"]),
+            "Collective keywords contain scoped aliases and ordinary words");
+        try { direct.PersistKeywords(["[IC_F99]"]); throw new Exception("Foreign keyword alias accepted"); }
+        catch (InvalidDataException) { assert(true, "Foreign keyword alias rejected"); }
         assert(context.Resolve(context.Persist(ptr)) == "Alice & <Bob>", "Name remains plain text");
         foreach (var bad in new[] { ptr.Replace("IC_P1", "IC_P2"), ptr.Replace("person", "face"), "<script/>",
             "<?bad instruction?>", "<!--x-->", "<!DOCTYPE a>", ptr.Replace("/>", " other='x'/>"), "<a><b/></a>" })
@@ -53,7 +58,7 @@ internal static class ReferenceTests
         assert(xml.Descendants().Count(e => e.Name.LocalName == "PersonId") == 2 &&
             !File.ReadAllText(file).Contains(face.Association.ToString()), "Two homonyms without internal IDs");
         assert(!(await Sync(face.Name)).Changed, "Details replay");
-        var handler = new FakeHandler("[IC_F1] joue");
+        var handler = new FakeHandler("[IC_F1] joue", ["portrait de [IC_F1]", "[Annecy]"]);
         using var http = new HttpClient(handler) { BaseAddress = new Uri("http://localhost/") };
         var client = new OllamaClient(http, "test");
         await cache.ProcessReferencesAsync(photo, client, "test", "", default);
@@ -63,6 +68,9 @@ internal static class ReferenceTests
         xml = XDocument.Load(file);
         var title = xml.Descendants(XName.Get("title", "http://purl.org/dc/elements/1.1/")).Single();
         assert(title.Value.Trim() == "Élodie & Co joue", "Plain Dublin Core rename");
+        var subjects = xml.Descendants(title.Name.Namespace + "subject").Elements().Elements().Select(e => e.Value).ToArray();
+        assert(subjects.Contains("portrait d'Élodie & Co") && subjects.Contains("Annecy") &&
+            !subjects.Contains("portrait de " + face.Name), "Offline rename updates only the managed RDF keyword");
         var saved = File.ReadAllBytes(file);
         title.Descendants().Last().Value = "Externe";
         xml.Save(file);

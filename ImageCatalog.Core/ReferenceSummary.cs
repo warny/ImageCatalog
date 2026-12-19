@@ -44,6 +44,10 @@ public static class ReferenceSummary
         return JsonSerializer.Serialize(local, Options);
     }
 
+    /// <summary>Accepts a single pair of delimiters around a structured alias before checking the batch scope.</summary>
+    private static string Unwrap(string value) =>
+        value is ['[', .., ']'] ? value[1..^1] : value;
+
     /// <summary>Checks model and checkpoint content. The final cross-photo context cannot carry individual facts.</summary>
     public static string Validate(string json, IReadOnlyList<string> batch, bool final)
     {
@@ -74,12 +78,16 @@ public static class ReferenceSummary
                     foreach (var fact in JsonSerializer.Deserialize<Summary>(item, Options)!.Facts ?? [])
                         allowed.Add((fact.Image, fact.Person, fact.Face));
             }
-            foreach (var fact in facts)
+            for (int i = 0; i < facts.Length; i++)
             {
-                if (fact == null || !allowed.Contains((fact.Image, fact.Person, fact.Face)) ||
+                var value = facts[i] ?? throw new InvalidDataException("Observation absente.");
+                var fact = value with { Image = Unwrap(value.Image), Person = Unwrap(value.Person),
+                    Face = value.Face == null ? null : Unwrap(value.Face) };
+                if (!allowed.Contains((fact.Image, fact.Person, fact.Face)) ||
                     string.IsNullOrWhiteSpace(fact.Observation))
                     throw new InvalidDataException("Observation hors du lot de synthèse.");
                 PersonReferences.ValidatePlain(fact.Observation);
+                facts[i] = fact;
             }
         }
         return JsonSerializer.Serialize(final ? result with { Facts = null } : result, Options);

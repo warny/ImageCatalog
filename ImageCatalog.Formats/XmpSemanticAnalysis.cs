@@ -29,7 +29,9 @@ public sealed partial class XmpFaceCache : IReferenceStore
     private sealed record AnalysisRecord(int Version, string Visual, string Configuration, ReferencedText Text, string Published,
         ReferenceHistory? Series = null,
         [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
-        EditorialSource? Source = null);
+        EditorialSource? Source = null,
+        [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        Dictionary<string, string>? ManagedTerms = null);
 
     /// <summary>Caches one bounded observation for byte-verified reuse within the campaign.</summary>
     private sealed record Observation(ReferenceInput Input, AnalysisRecord? Old, byte[]? Bytes, string Path, EditorialSource? Source = null)
@@ -40,6 +42,7 @@ public sealed partial class XmpFaceCache : IReferenceStore
 
     /// <summary>Preserves the original v1 digest and binds every v2 field to its editorial output.</summary>
     private static string PublicationKey(AnalysisRecord record, string? title, string? description) =>
+        record.ManagedTerms != null ? Fingerprint(new { title, description, record.Version, record.Visual, record.Configuration, record.Text, record.Series, record.Source, record.ManagedTerms }) :
         record.Source != null ? Fingerprint(new { title, description, record.Version, record.Visual, record.Configuration, record.Text, record.Series, record.Source }) :
         record.Version == 1 ? Fingerprint(new { title, description, record.Text }) :
         Fingerprint(new { title, description, record.Version, record.Visual, record.Configuration, record.Text, record.Series });
@@ -62,6 +65,47 @@ public sealed partial class XmpFaceCache : IReferenceStore
             value.Attributes().Any(a => !a.IsNamespaceDeclaration && a.Name != XNamespace.Xml + "lang"))
             throw new InvalidDataException("Champ éditorial externe ambigu.");
         return value.Value;
+    }
+
+    /// <summary>Updates only exact keyword literals introduced by this analysis, preserving external edits and shared terms.</summary>
+    private static AnalysisRecord RefreshTerms(AnalysisRecord record, IEnumerable<XElement> resources, PersonReferences? context)
+    {
+        if (record.ManagedTerms == null) return record;
+        var bag = (XmpMerge.Find(resources, Dublin + "subject") as XElement)?.Element(Rdf + "Bag");
+        var managed = new Dictionary<string, string>();
+        var introduced = record.Source?.Introduced?.ToList() ?? [];
+        var generated = record.Source?.Generated.ToList() ?? [];
+        var replacements = new List<KeyValuePair<string, string>>();
+        foreach (var group in record.ManagedTerms.GroupBy(pair => pair.Value))
+        {
+            var items = bag?.Elements(Rdf + "li").Where(e => !e.HasElements && !e.HasAttributes && e.Value == group.Key).ToArray();
+            if (items is not [var item]) continue;
+            var next = context == null ? [] : group.Select(pair => KeyValuePair.Create(pair.Key, context.Resolve(pair.Key))).ToArray();
+            if (next.All(pair => pair.Value != group.Key) && !record.Text.Keywords.Contains(group.Key))
+            {
+                item.Remove();
+                introduced.Remove(group.Key);
+                generated.Remove(group.Key);
+            }
+            foreach (var pair in next)
+            {
+                if (pair.Value == group.Key) managed[pair.Key] = pair.Value;
+                else replacements.Add(pair);
+            }
+        }
+        foreach (var group in replacements.GroupBy(pair => pair.Value))
+        {
+            if (!managed.ContainsValue(group.Key))
+            {
+                if (Has(XmpMerge.Values(bag!.Parent), group.Key)) continue;
+                bag.Add(new XElement(Rdf + "li", group.Key));
+                introduced.Add(group.Key);
+                generated.Add(group.Key);
+            }
+            foreach (var pair in group) managed[pair.Key] = pair.Value;
+        }
+        return record with { ManagedTerms = managed.Count == 0 ? null : managed,
+            Source = record.Source == null ? null : record.Source with { Introduced = introduced.ToArray(), Generated = generated.ToArray() } };
     }
 
     /// <summary>Validates ownership before refreshing names or withdrawing managed translations after a dependency loss.</summary>
@@ -108,11 +152,13 @@ public sealed partial class XmpFaceCache : IReferenceStore
                     property.DescendantNodes().All(n => n == alt || n is XText t && string.IsNullOrWhiteSpace(t.Value)))
                     property.Remove();
             }
+            RefreshTerms(record, resources, null);
             entry.Remove();
             changes.ReanalysisRequired = true;
             return;
         }
         var context = Context(after);
+        record = RefreshTerms(record, resources, context);
         if (record.Source?.OwnTitle != false) title = context.Resolve(record.Text.Title);
         if (record.Source?.OwnDescription != false) description = context.Resolve(record.Text.Description);
         string published = PublicationKey(record, title, description);
@@ -133,6 +179,8 @@ public sealed partial class XmpFaceCache : IReferenceStore
                 !Digest(record.Visual) || (record.Source == null && (title == null || description == null)) ||
                 (record.Version == 2) != (record.Series != null) || record.Published != PublicationKey(record, title, description))
                 throw new InvalidDataException("Analyse invalide ou texte modifié extérieurement.");
+            if (record.ManagedTerms?.Keys.Any(key => !PersonReferences.IsKeywordTemplate(key) || !record.Text.Keywords.Contains(key)) == true)
+                throw new InvalidDataException("Analyse invalide, provenance de mot-clé inconnue.");
             if (record.Series is { } history && (!Digest(history.Scope) || history.Initial == null ||
                 history.Width is < 1 or > 512 || history.Height is < 1 or > 512 || history.InputKey is not { Length: 128 } ||
                 history.RevisionKey is not { Length: 192 } || string.IsNullOrWhiteSpace(history.Summary)))
@@ -262,7 +310,8 @@ public sealed partial class XmpFaceCache : IReferenceStore
                 if (old.Visual == input.Visual)
                 {
                     var context = new PersonReferences(1, 1, input.People, input.Faces);
-                    status = PublicationKey(old, old.Source?.OwnTitle == false ? old.Source.FixedTitle : context.Resolve(old.Text.Title), old.Source?.OwnDescription == false ? old.Source.FixedDescription : context.Resolve(old.Text.Description)) == old.Published
+                    bool termsCurrent = old.ManagedTerms?.All(pair => context.Resolve(pair.Key) == pair.Value) != false;
+                    status = termsCurrent && PublicationKey(old, old.Source?.OwnTitle == false ? old.Source.FixedTitle : context.Resolve(old.Text.Title), old.Source?.OwnDescription == false ? old.Source.FixedDescription : context.Resolve(old.Text.Description)) == old.Published
                         ? ReferenceStatus.Current : ReferenceStatus.Rename;
                 }
             }
@@ -453,7 +502,7 @@ public sealed partial class XmpFaceCache : IReferenceStore
         if (current.Stamp != input.Stamp || current.ContextKey != input.ContextKey || current.Visual != input.Visual || current.EditorialKey != input.EditorialKey)
             throw new IOException("Projection ou provenance modifiée depuis la capture.");
         var context = new PersonReferences(1, 1, current.People, current.Faces);
-        PersonReferences.ValidateKeywords(text.Keywords);
+        var terms = context.ResolveKeywords(text.Keywords);
         string title = context.Resolve(text.Title), description = context.Resolve(text.Description);
         var source = inference ? captured : old?.Source;
         string[] additions = [];
@@ -465,7 +514,7 @@ public sealed partial class XmpFaceCache : IReferenceStore
                 incoming.Length > 0 && policy.Technical is RestoreMode.Complete or RestoreMode.Reconstruct;
             bool generate = policy.Keywords is EditorialMode.Replace or EditorialMode.Merge ||
                 policy.Keywords == EditorialMode.Complete && !hasKeywords;
-            var accepted = text.Keywords.Where(term => policy.Keywords == EditorialMode.Replace || !Has(source.Suppressed ?? [], term)).DistinctBy(XmpMerge.TermKey).ToArray();
+            var accepted = terms.Where(term => policy.Keywords == EditorialMode.Replace || !Has(source.Suppressed ?? [], term)).DistinctBy(XmpMerge.TermKey).ToArray();
             if (generate) additions = accepted;
             var existing = source.Keywords.Concat(source.ExternalTerms ?? []).Concat(incoming)
                 .Select(XmpMerge.TermKey).ToHashSet();
@@ -481,7 +530,20 @@ public sealed partial class XmpFaceCache : IReferenceStore
                 Suppressed = policy.Keywords == EditorialMode.Replace ? [] : source.Suppressed
             };
         }
-        var record = new AnalysisRecord(history == null ? 1 : 2, input.Visual, input.Configuration, text, "", history, source);
+        var managed = new Dictionary<string, string>();
+        for (int i = 0; i < terms.Length; i++)
+        {
+            var term = terms[i];
+            var template = text.Keywords[i];
+            if (!PersonReferences.IsKeywordTemplate(template) || Has(text.Keywords, term)) continue;
+            bool alreadyManaged = old?.ManagedTerms?.GetValueOrDefault(template) == term && Has(observed.Before.Terms, term);
+            bool introduced = source == null ? !Has(observed.Before.Terms, term) :
+                Has(additions, term) && Has(source.Introduced ?? [], term);
+            if (introduced || alreadyManaged) managed[template] = term;
+        }
+        var managedTerms = inference ? managed : old?.ManagedTerms;
+        var record = new AnalysisRecord(history == null ? 1 : 2, input.Visual, input.Configuration, text, "", history, source,
+            managedTerms is { Count: > 0 } ? managedTerms : null);
         record = record with { Published = PublicationKey(record, source?.OwnTitle == false ? source.FixedTitle : title,
             source?.OwnDescription == false ? source.FixedDescription : description) };
         // This capture was just byte-checked. The campaign still performs its final series barrier.
@@ -496,13 +558,19 @@ public sealed partial class XmpFaceCache : IReferenceStore
             List<string> changes = [];
             if (inference && source != null) Original(input.Path, input.Stamp).Merge(all, target, source.Policy.Technical, changes, analysis: old != null && old.Source?.Policy.Technical != RestoreMode.Preserve,
                 mergeTerms: source.Policy.Keywords == EditorialMode.Merge);
+            if (!inference && record.ManagedTerms != null)
+            {
+                record = RefreshTerms(record, all, context);
+                record = record with { Published = PublicationKey(record, source?.OwnTitle == false ? source.FixedTitle : title,
+                    source?.OwnDescription == false ? source.FixedDescription : description) };
+            }
             if (old?.Published != record.Published || old.Configuration != record.Configuration || old.Visual != record.Visual)
             {
                 var merge = new XmpMerge(all, target, changes);
                 if (source?.OwnTitle != false) WriteEditorial(merge, "title", title);
                 if (source?.OwnDescription != false) WriteEditorial(merge, "description", description);
                 if (source == null && inference && (old == null || !old.Text.Keywords.SequenceEqual(text.Keywords)))
-                    additions = text.Keywords;
+                    additions = terms;
                 if (additions.Length > 0)
                     merge.Apply(XmpMerge.Array(Dublin + "subject", "Bag", additions),
                         source?.Policy.Keywords == EditorialMode.Replace ? MergeAction.Replace : MergeAction.Merge);
@@ -524,7 +592,7 @@ public sealed partial class XmpFaceCache : IReferenceStore
     public async Task<SidecarWriteResult> ProcessReferencesAsync(string image, IReferencedIntelligence? ai,
         string model, string instruction, CancellationToken token, bool simulate = false)
     {
-        string key = Fingerprint(new { model, instruction, profile = 5, names = ai?.SendNames == true });
+        string key = Fingerprint(new { model, instruction, profile = 6, names = ai?.SendNames == true });
         var (input, old, _, _, _) = await ObserveAsync(image, key, token);
         if (ai == null || input.Revised != null)
         {

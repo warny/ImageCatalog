@@ -24,7 +24,7 @@ public static class ReferenceRunner
         var factory = new ImageFileFactory(new XmpSidecarWriter(naming == "append"));
         string configuration = Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new
         {
-            mode = "references/6-unified/1", model.SendNames, preview = "oriented-fit-512/1", tag, endpoint = endpoint.AbsoluteUri,
+            mode = "references/6-unified/2", model.SendNames, preview = "oriented-fit-512/1", tag, endpoint = endpoint.AbsoluteUri,
             window, settings.Instruction, temperature = 0, prediction = 2048
         })));
         string key = Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new

@@ -403,6 +403,8 @@ internal static class ReferenceSeriesTests
         var batch = JsonSerializer.Serialize(new { image = "IC_I3", projection = JsonSerializer.Deserialize<JsonElement>(refs.Json) });
         string summary = """{"context":"Parc","facts":[{"image":"IC_I3","person":"IC_P2","face":"IC_I3IC_F1","observation":"Près du lac"}]}""";
         var reduced = ReferenceSummary.Validate(summary, [batch], false);
+        var bracketed = summary.Replace("\"IC_P2\"", "\"[IC_P2]\"").Replace("\"IC_I3IC_F1\"", "\"[IC_I3IC_F1]\"");
+        assert(ReferenceSummary.Validate(bracketed, [batch], false) == reduced, "Bracketed structured references retain the exact batch scope");
         assert(!ReferenceSummary.Validate(summary, [reduced], true).Contains("IC_I3IC_F1"), "Scoped facts do not escape into common context");
         foreach (var invalid in new[] { summary.Replace("IC_I3IC_F1", "IC_I3IC_F2"), summary.Replace("IC_P2", "IC_P1"), summary.Replace("IC_I3", "IC_I4") })
         {

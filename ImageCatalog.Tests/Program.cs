@@ -612,7 +612,7 @@ sealed class FakeAi(List<string> events, bool fail = false) : ICheckpointFixture
 /// FakeHandler is a mock HTTPMessageHandler that simulates the Ollama API at localhost:11434.
 /// It captures and validates incoming HTTP requests to test image payload handling in catalog processing.
 /// </summary>
-sealed class FakeHandler(string title = "Photo") : HttpMessageHandler
+sealed class FakeHandler(string title = "Photo", string[]? keywords = null) : HttpMessageHandler
 {
     /// <summary>
     /// Flag indicating whether an image payload was received in the HTTP request.
@@ -649,7 +649,7 @@ sealed class FakeHandler(string title = "Photo") : HttpMessageHandler
 
         string content = prompt.Contains("OBSERVATIONS JSON", StringComparison.Ordinal)
             ? """{"context":"Contexte prudent."}"""
-            : JsonSerializer.Serialize(new { title, description = "Description", keywords = (string[])["un", "deux", "trois"] });
+            : JsonSerializer.Serialize(new { title, description = "Description", keywords = keywords ?? ["un", "deux", "trois"] });
         return new(HttpStatusCode.OK)
         {
             Content = new StringContent(JsonSerializer.Serialize(new { done = true, message = new { content } }),

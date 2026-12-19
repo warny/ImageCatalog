@@ -167,8 +167,11 @@ public sealed class PersonReferences
     /// <summary>Rejects known opaque identifiers even when they use ordinary web schemes.</summary>
     public void ValidateLocalKeywords(string[] keywords)
     {
-        ValidateKeywords(keywords);
-        if (keywords.Any(word => bindings.Keys.Any(uri => word.Contains(uri, StringComparison.OrdinalIgnoreCase))))
+        if (keywords is not { Length: > 0 }) throw new InvalidDataException("Mots-clés invalides.");
+        var literals = keywords.Where(word => !IsKeywordTemplate(word)).ToArray();
+        if (literals.Length > 0) ValidateKeywords(literals);
+        foreach (var template in keywords.Where(IsKeywordTemplate)) _ = Resolve(template);
+        if (literals.Any(word => bindings.Keys.Any(uri => word.Contains(uri, StringComparison.OrdinalIgnoreCase))))
             throw new InvalidDataException("Identifiant humain dans un mot-clé.");
     }
 
@@ -176,7 +179,7 @@ public sealed class PersonReferences
     internal PhotoText Aliased(PhotoText text)
     {
         ValidateLocalKeywords(text.Keywords);
-        return new(Fragment(text.Title), Fragment(text.Description), text.Keywords);
+        return new(Fragment(text.Title), Fragment(text.Description), text.Keywords.Select(word => IsKeywordTemplate(word) ? Fragment(word) : word).ToArray());
     }
 
     /// <summary>Serializes the validated inner fragment without its persistent namespace wrapper.</summary>
@@ -230,12 +233,33 @@ public sealed class PersonReferences
         return result;
     }
 
-    /// <summary>Rejects bracketed references only on generation, preserving historical keyword compatibility.</summary>
-    public void ValidateGeneratedKeywords(string[] keywords)
+    /// <summary>Distinguishes validated templates from ordinary historical keyword strings.</summary>
+    internal static bool IsKeywordTemplate(string word) => word?.StartsWith("<seg ", StringComparison.Ordinal) == true;
+
+    /// <summary>Renders stored keywords against the current local identities.</summary>
+    public string[] ResolveKeywords(string[] words)
     {
-        ValidateLocalKeywords(keywords);
-        if (keywords.Any(word => word.IndexOfAny(['[', ']']) >= 0))
-            throw new InvalidDataException("Crochets interdits dans les mots-clés.");
+        ValidateLocalKeywords(words);
+        return words.Select(word => IsKeywordTemplate(word) ? Resolve(word) : word).ToArray();
+    }
+
+    /// <summary>Converts model keyword designations with the same scoped parser used for captions.</summary>
+    public string[] PersistKeywords(string[] words)
+    {
+        var result = new List<string>();
+        foreach (var word in words)
+        {
+            if (word.Contains('#') || word.Contains('<')) throw new InvalidDataException("Balise dans un mot-clé.");
+            if (word.IndexOfAny(['[', ']']) < 0)
+            {
+                result.Add(word);
+                continue;
+            }
+            var template = PersistResponse(word);
+            result.Add(template.Contains("<ptr ", StringComparison.Ordinal) ? template : Resolve(template));
+        }
+        ValidateLocalKeywords(result.ToArray());
+        return result.Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
     }
 
     /// <summary>Converts model output into a self-contained TEI fragment with persistent targets.</summary>
@@ -292,7 +316,7 @@ public sealed class PersonReferences
     }
 }
 
-/// <summary>Holds only persistent TEI fragments and plain keywords.</summary>
+/// <summary>Holds caption templates and keywords, including scoped keyword templates.</summary>
 public sealed record ReferencedText(string Title, string Description, string[] Keywords);
 
 /// <summary>Analyzes a full-frame PNG using only aliases of this photograph.</summary>
