@@ -133,3 +133,11 @@ Les axes sont normalisés pour la comparaison (tolérance 0,000001 degré), l’
 ### Publication commune aux commandes d’analyse
 
 La fusion sélective de R6b s’applique aussi sans personne identifiée. Seuls les termes générés passent par le nettoyage des hashtags, la normalisation NFC, le retrait des entrées vides et la déduplication sans distinction de casse. Le nombre de termes ne déclenche ni troncature ni rejet. Les protections éditoriales et la provenance des termes manuels restent applicables. La notification du résultat est isolée après comptabilisation et tentative de réconciliation. Sa défaillance ne masque pas une erreur réelle du catalogue.
+
+## Feuille de route pour la correction manuelle du titre et de la description
+
+La fiche WPF et ImageMetadataViewModel savent déjà présenter le texte résolu. L’éditeur devra aussi charger le fragment TEI, la projection locale et une observation du compagnon lors de l’ouverture. Une chaîne résolue seule perd la différence entre un nom tapé, une personne et une occurrence. La zone de saisie pourra présenter des segments éditables et un sélecteur limité aux identités et occurrences admissibles de cette photo. L’insertion explicite produira un pointeur TEI existant. Un nom tapé restera du texte ordinaire.
+
+À la sauvegarde, revalider les dépendances des pointeurs et l’observation du compagnon. En cas de divergence, proposer une relecture. Le rédacteur devra mettre à jour ensemble le fragment, le rendu x-default et la provenance éditoriale du champ corrigé. Les traductions, les mots-clés, les propriétés étrangères et les parties intactes du document devront traverser cette opération. Le remplacement atomique et les protections du rédacteur XMP pourront être réutilisés. Il reste à définir comment distinguer durablement un modèle TEI corrigé par l’utilisateur de la dernière révision générée.
+
+Une réanalyse devra appliquer la politique du champ et protéger la correction manuelle. Le renommage hors ligne devra résoudre les seuls pointeurs restés présents. Après écriture, réutiliser CatalogIndexer.SynchronizeAsync pour la photo concernée et l’actualisation ciblée du dossier visible. L’écriture du compagnon et l’indexation sont deux opérations distinctes. Si la seconde échoue, l’interface devra conserver la correction et signaler la réconciliation en attente.

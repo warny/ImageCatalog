@@ -13,7 +13,14 @@ public sealed record ReferenceHistory(ReferencedText Initial, string InputKey, s
 /// <summary>Immutable observation for an individual file, excluding the potentially large sidecar bytes.</summary>
 public sealed record ReferenceInput(string Path, SourceStamp Stamp, string Visual, string Configuration,
     SemanticPerson[] People, SemanticFace[] Faces, PhotoFaceDetection? Detection, int Orientation,
-    ReferenceHistory? History, ReferencedText? Revised, string? EditorialKey, string? CompanionHash, string Context = "", string ContextKey = "");
+    ReferenceHistory? History, ReferencedText? Revised, string? EditorialKey, string? CompanionHash, string Context = "", string ContextKey = "")
+{
+    internal string? PublicationOwner { get; init; }
+    internal ExportedAssociation[] Exported { get; init; } = [];
+}
+
+/// <summary>One catalog-owned assertion from the validated private XMP publication.</summary>
+internal sealed record ExportedAssociation(string PersonUri, string Name, string? Occurrence, Guid? Association);
 
 /// <summary>Complete oriented preview with actual encoded dimensions.</summary>
 public sealed record ReferencePreview(byte[] Bytes, int Width, int Height);
@@ -242,6 +249,7 @@ public sealed class ReferenceCampaign(IReferenceStore store, IReferenceModel mod
     {
         var revised = photo.Revised!;
         var initial = photo.Initial;
+        CheckProjection?.Invoke(inputs[path]);
         var result = await store.PublishAsync(inputs[path], new(revised.Title, revised.Description, revised.Keywords),
             new(new(initial.Title, initial.Description, initial.Keywords), state.ContextInputKey!, state.Context!,
                 photo.ContextKey!, photo.References!.Width, photo.References.Height, scopeKey, state.LocalFacts?.GetValueOrDefault(photographs[path]), membership), simulate, token);

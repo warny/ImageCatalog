@@ -3,6 +3,7 @@
 	<ItemGroup>
 		<InternalsVisibleTo Include="ImageCatalog.Tests" />
         <InternalsVisibleTo Include="ImageCatalog.Wpf.Tests" />
+        <InternalsVisibleTo Include="ImageCatalog.Index" />
         <InternalsVisibleTo Include="ImageCatalog.Formats" />
 	</ItemGroup>
 </Project>

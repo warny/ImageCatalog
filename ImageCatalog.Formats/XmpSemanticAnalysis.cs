@@ -334,6 +334,12 @@ public sealed partial class XmpFaceCache : IReferenceStore
                 // A label alone is preserved but cannot create a durable reference.
             }
         }
+        var owned = ledger?.PublicV2;
+        if (ledger != null && details != null && details.Descendants(People.Namespace + "PersonId").Any())
+        {
+            var combined = ExternalPeople(details);
+            projection = new(combined.Persons, projection.Faces);
+        }
         var detection = projection.Faces.Count == 0 ? null : ReadSnapshot(image, path, stamp, null, bytes!)
             ?? throw new InvalidDataException("Détection périmée.");
         var cache = detection == null ? null : ReadPayload(GetProperty(resources, Ic + "Detection"))!;
@@ -389,7 +395,13 @@ public sealed partial class XmpFaceCache : IReferenceStore
         var input = new ReferenceInput(image, stamp, visual, configuration, people, faces, detection, orientation,
             compatible ? old!.Series : null, compatible ? old!.Text : null,
             corrected ?? (old == null ? (title == null && description == null ? null : Fingerprint(new { title, description })) : Fingerprint(old with { Published = "" })),
-            bytes == null ? null : Convert.ToHexString(SHA256.HashData(bytes)), contextual, source?.ContextKey ?? "");
+            bytes == null ? null : Convert.ToHexString(SHA256.HashData(bytes)), contextual, source?.ContextKey ?? "")
+        {
+            PublicationOwner = ledger?.Owner,
+            Exported = ledger?.Links?.Select(l => new ExportedAssociation($"urn:uuid:{l.Person:D}", l.Name, l.Occurrence, l.Association)).ToArray()
+                ?? (owned == null ? [] : owned.Faces.Select(f => new ExportedAssociation(f.Value, owned.Persons[f.Value], f.Key, null))
+                    .Concat(owned.Persons.Where(p => !owned.Faces.ContainsValue(p.Key)).Select(p => new ExportedAssociation(p.Key, p.Value, null, null))).ToArray())
+        };
         var observation = new Observation(input, old, bytes, path, source)
         {
             Before = new(physicalTitle, physicalDescription, externalTerms), PendingRecovery = pending

@@ -1,4 +1,5 @@
 using ImageCatalog.Core;
+using ImageCatalog.Index;
 using ImageCatalog.Formats;
 using ImageCatalog.Ollama;
 using ImageMagick;
@@ -98,6 +99,58 @@ internal static class ReferenceSeriesTests
                 content = JsonSerializer.Serialize(new { title, description, keywords = (string[])["parc", "jour", "arbre"] });
             }
             return new(HttpStatusCode.OK) { Content = new StringContent(JsonSerializer.Serialize(new { done = true, message = new { content } })) };
+        }
+    }
+
+    /// <summary>Edits SQLite synchronously at each inference boundary and at the final write notification.</summary>
+    private sealed class WriteBoundary(Action edit) : IProgress<AnalysisProgress>
+    {
+        public void Report(AnalysisProgress update)
+        {
+            if (update.Phase == AnalysisPhase.Write && update.Completed == 0) edit();
+        }
+    }
+
+    /// <summary>Exercises the production campaign against real catalog changes and a deterministic HTTP transport.</summary>
+    private static async Task CheckRevocationAsync(string root, Action<bool, string> assert)
+    {
+        string folder = Directory.CreateDirectory(Path.Combine(root, "revocation")).FullName;
+        string image = Path.Combine(folder, "photo.jpg");
+        using (var frame = new MagickImage(MagickColors.White, 80, 40)) frame.Write(image);
+        var store = CatalogStore.Create(Path.Combine(folder, "people.imc"));
+        var index = new CatalogIndexer(store, store.GetOrAddRoot(folder));
+        var photo = await index.SynchronizeAsync(image, default);
+        var person = store.CreatePerson();
+        store.AddPersonName(person, "Sujet", primary: true);
+        foreach (var phase in new[] { "prepare", "initial", "summary", "revision", "write" })
+        {
+            var id = Guid.NewGuid();
+            await store.ConfirmAsync(new(id, photo, person, null), default);
+            var export = await store.SyncPeopleAsync(store.CaptureRecognitionScope(), new(Identifiers: true, PublicIds: true));
+            if (export.ExitCode != 0) throw new Exception("Test export failed");
+            var before = File.ReadAllBytes(Path.ChangeExtension(image, "xmp"));
+            void Revoke() => store.Dissociate(id);
+            if (phase == "prepare") Revoke();
+            var handler = new Transport
+            {
+                DuringInitial = phase == "initial" ? Revoke : null,
+                DuringSummary = phase == "summary" ? Revoke : null,
+                DuringRevision = phase == "revision" ? Revoke : null
+            };
+            using var http = new HttpClient(handler) { BaseAddress = new Uri("http://localhost/") };
+            try
+            {
+                await ReferenceRunner.RunAsync(folder, [image], new OllamaClient(http, "test"), "test", http.BaseAddress,
+                    16384, "stem", Path.Combine(folder, phase + ".json"), new(1, 1, 1), false, phase == "prepare",
+                    default, checkProjection: index.CheckSemanticProjection, progress: phase == "write" ? new WriteBoundary(Revoke) : null);
+                throw new Exception("Obsolete campaign accepted");
+            }
+            catch (InvalidDataException ex) when (ex.Message.Contains("Synchroniser"))
+            {
+                assert(before.SequenceEqual(File.ReadAllBytes(Path.ChangeExtension(image, "xmp"))) &&
+                    handler.Calls == (phase switch { "prepare" => 0, "initial" => 1, "summary" => 2, _ => 3 }),
+                    "Catalog revocation stops publication at " + phase);
+            }
         }
     }
 
@@ -276,6 +329,7 @@ internal static class ReferenceSeriesTests
     /// <summary>Creates synthetic homonyms, an empty projection and a new companion.</summary>
     internal static async Task RunAsync(string root, Action<bool, string> assert)
     {
+        await CheckRevocationAsync(root, assert);
         await CheckStampedHeadersAsync(root, assert);
         await CheckRecoveryPoliciesAsync(root, assert);
         string uri = "https://example.org/a";

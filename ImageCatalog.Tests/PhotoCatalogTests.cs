@@ -1,3 +1,4 @@
+using System.Xml.Linq;
 using ImageCatalog.Core;
 using ImageCatalog.Faces;
 using ImageCatalog.Formats;
@@ -246,6 +247,31 @@ internal static class PhotoCatalogTests
             assert(!ex.Message.Contains("Alice"), "Diagnose unpublished annotations without leaking the label");
         }
         indexer.CheckSemanticProjection(projection with { People = [new($"urn:uuid:{person:D}", "Alice")] });
+        var second = catalog.Search(new(Text: "beta")).Single().PhotographId;
+        var association = Guid.NewGuid();
+        await catalog.ConfirmAsync(new(association, second, person, null), default);
+        var cache = new XmpFaceCache();
+        var link = new XmpIdentity("Alice", null, person, association);
+        await cache.SyncNamesAsync(catalog.CatalogId, b, SourceStamp.Read(b), 1, null, [link], true, false,
+            new(), () => { }, default, publicIds: true);
+        var mixed = XDocument.Load(writer.GetPath(b));
+        XNamespace iptc = "http://iptc.org/std/Iptc4xmpExt/2008-02-29/", rdf = "http://www.w3.org/1999/02/22-rdf-syntax-ns#";
+        var bag = mixed.Descendants(iptc + "PersonInImageWDetails").Single().Element(rdf + "Bag")!;
+        var external = new XElement(bag.Elements().Single());
+        external.Descendants(iptc + "PersonName").Descendants(rdf + "li").Single().Value = "Autre";
+        external.Descendants(iptc + "PersonId").Descendants(rdf + "li").Single().Value = "urn:example:external";
+        bag.Add(external);
+        mixed.Save(writer.GetPath(b));
+        var exported = await cache.CaptureAsync(b, "test", default);
+        assert(exported.People.Length == 2 && exported.Exported.Length == 1, "Preserve external and catalog identities with separate provenance");
+        indexer.CheckSemanticProjection(exported);
+        catalog.Dissociate(association);
+        try { indexer.CheckSemanticProjection(exported); throw new Exception("Stale export accepted"); }
+        catch (InvalidDataException ex) { assert(ex.Message.Contains(b) && ex.Message.Contains("Synchroniser"), "Deleted exact association detected"); }
+        await cache.SyncNamesAsync(catalog.CatalogId, b, SourceStamp.Read(b), 1, null, [], true, false,
+            new(), () => { }, default, publicIds: true);
+        indexer.CheckSemanticProjection(await cache.CaptureAsync(b, "test", default));
+        File.Delete(writer.GetPath(b));
         var statePath = Path.Combine(temp, "catalog-state.json");
         var checkpoint = new StateStore(statePath);
         var ai = new RecordingIntelligence();

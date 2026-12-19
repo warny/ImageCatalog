@@ -40,8 +40,16 @@ internal static class PeopleXmpTests
         store.AddPersonName(owner, "Auto", primary: true);
         assert((await store.SyncPeopleAsync(scope, new())) is { Created: 0, Excluded: 2, ExitCode: 0 },
             "Automatic names are withheld by default");
-        var export = await store.SyncPeopleAsync(scope, new(Solid: PersonGroupingTests.Policy));
+        var export = await store.SyncPeopleAsync(scope, new(Solid: PersonGroupingTests.Policy, Identifiers: true, PublicIds: true));
         assert(export is { Created: 1, Excluded: 1, ExitCode: 0 }, "Only the validated solid match qualifies, not its founder");
+        string published = new[] { "one", "two" }.Select(name => Path.Combine(folder, name + ".jpg"))
+            .Single(path => File.Exists(Path.ChangeExtension(path, "xmp")));
+        var observation = await new XmpFaceCache().CaptureAsync(published, "semantic", default);
+        index.CheckSemanticProjection(observation);
+        assert(observation.Exported.Length == 1, "Validate a published solid decision using its recorded recognition policy");
+        store.InvalidateRecognitionProcessing(provider, 100);
+        try { index.CheckSemanticProjection(observation); throw new Exception("Obsolete automatic evidence accepted"); }
+        catch (InvalidDataException ex) { assert(ex.Message.Contains("Synchroniser"), "Provider invalidation retires exported automatic identity"); }
         assert((await store.SyncPeopleAsync(scope, new())).Removed == 2, "Turning off automatic export clears the previous name");
     }
 
@@ -225,7 +233,20 @@ internal static class PeopleXmpTests
         File.WriteAllText(file, before);
         assert((await Measure("rename")).Replaced == 2, "Rename applies to both occurrences");
         assert(await new XmpFaceCache().ReadAsync(first.Path, "fixture", default) != null, "Named regions preserve detection");
+        /// <summary>Checks an obsolete private association before the explicit export repairs it.</summary>
+        async Task RejectStale(string operation)
+        {
+            var bytes = File.ReadAllBytes(file);
+            var prior = await cache.CaptureAsync(first.Path, "test", default);
+            try { index.CheckSemanticProjection(prior); throw new Exception("Stale export accepted after " + operation); }
+            catch (InvalidDataException ex)
+            {
+                assert(ex.Message.Contains("Synchroniser") && bytes.SequenceEqual(File.ReadAllBytes(file)),
+                    "Reject obsolete publication without writing after " + operation);
+            }
+        }
         var merge = store.MergePeople(store.PreviewPersonMerge(person, extra), new(), default);
+        await RejectStale("merge");
         assert((await Measure("merge")).Replaced == 2, "Merge follows the destination");
         store.UndoPersonMerge(merge);
         assert((await Measure("undo")).Replaced == 2, "Undo restores the source");
@@ -238,9 +259,13 @@ internal static class PeopleXmpTests
         second.AddPersonName(alias, "Alex", primary: true);
         var association = (await store.ReadAsync(first.PhotographId, default)).First(a => a.PersonId == person);
         await store.ReassignAsync(person, alias, [association.PersonAssociationId], default);
+        await RejectStale("homonym reassignment");
         assert((await Measure("homonym")).Modified == 1 && File.ReadAllText(file).Contains(alias.ToString()),
             "Homonym reassignment changes private ownership while retaining one public name");
         store.Dissociate(association.PersonAssociationId);
+        await RejectStale("detach one occurrence");
+        store.SetFacesIgnored([Guid.Parse(association.FaceOccurrenceId!)], true);
+        await RejectStale("ignored occurrence");
         assert((await Measure("detach")).Removed == 1, "The remaining occurrence still justifies the IPTC name");
         store.DeletePerson(store.ReviewPersonState(person));
         assert((await Measure("delete")).Removed == 2 && !File.ReadAllText(file).Contains("Alex"), "Physical deletion needs no tombstone");

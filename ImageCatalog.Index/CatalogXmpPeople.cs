@@ -12,11 +12,17 @@ public sealed record PeopleExport(bool Human = true, PersonGroupingPolicy? Solid
 
 /// <summary>One applicable relationship, including reasons for withholding its name.</summary>
 public sealed record ProjectedLink(Guid Person, Guid Association, Guid? Face, string? Occurrence, string? Name,
-    bool Unknown, bool Absorbed, bool Ignored, bool Confirmed, bool Conflict, int? Decision, bool ValidSolid);
+    bool Unknown, bool Absorbed, bool Ignored, bool Confirmed, bool Conflict, int? Decision, bool ValidSolid)
+{
+    internal string? Policy { get; init; }
+}
 
 /// <summary>Consistent source and identity observation for one photograph.</summary>
 public sealed record PeopleProjection(Guid Catalog, RecognitionScopePhoto Photo, long Version, SourceStamp Stamp,
-    string? Hash, int Orientation, long? Width, long? Height, Guid? DetectionId, PhotoFaceDetection? Detection, ProjectedLink[] Links);
+    string? Hash, int Orientation, long? Width, long? Height, Guid? DetectionId, PhotoFaceDetection? Detection, ProjectedLink[] Links)
+{
+    internal long GroupingEpoch { get; init; }
+}
 
 /// <summary>Reports cumulative changes, separating private conflict values from shareable diagnostics.</summary>
 public sealed class PeopleSyncReport
@@ -40,7 +46,7 @@ public sealed class PeopleSyncReport
 public sealed partial class CatalogStore
 {
     /// <summary>Validates recursive recognition dependencies once per epoch, never using UI confidence labels.</summary>
-    private (long Epoch, HashSet<Guid> Faces) SolidFaces(PersonGroupingPolicy policy, CancellationToken token)
+    internal (long Epoch, HashSet<Guid> Faces) SolidFaces(PersonGroupingPolicy policy, CancellationToken token)
     {
         policy.Validate();
         GroupingState? captured = null;
@@ -60,7 +66,8 @@ public sealed partial class CatalogStore
     {
         using var db = Connect(readOnly: true);
         using var tx = db.BeginTransaction(deferred: true);
-        if (solid is { } s && Long(db, tx, "SELECT Epoch FROM GroupingEpoch WHERE Singleton=1") != s.Epoch) return null;
+        long epoch = Long(db, tx, "SELECT Epoch FROM GroupingEpoch WHERE Singleton=1");
+        if (solid is { } s && epoch != s.Epoch) return null;
         using var command = Command(db, tx, """
             SELECT p.FileLength,p.LastWriteUtc,p.ContentVersion,hex(p.ContentHash),coalesce(p.Orientation,1),
                 p.Width,p.Height,p.CurrentDetectionId,d.DetectorIdentity,r.RootPath,p.RelativePath,p.Availability,p.ContentVerificationPending
@@ -87,7 +94,7 @@ public sealed partial class CatalogStore
         using var links = Command(db, tx, $"""
             SELECT a.PersonId,a.PersonAssociationId,a.FaceOccurrenceId,f.XmpOccurrenceId,n.DisplayName,
                 l.PersonId IS NOT NULL,m.SourcePersonId IS NOT NULL,coalesce(f.IsIgnored,0),
-                a.ConfirmedUtc IS NOT NULL,({HumanGroupingConflict}),d.Kind
+                a.ConfirmedUtc IS NOT NULL,({HumanGroupingConflict}),d.Kind,d.Policy
             FROM ApplicablePersonAssociation v JOIN PersonAssociation a USING(PersonAssociationId)
             JOIN Person p ON p.PersonId=a.PersonId LEFT JOIN PersonName n ON n.PersonId=a.PersonId AND n.IsPrimary=1
             LEFT JOIN FaceOccurrence f ON f.FaceOccurrenceId=a.FaceOccurrenceId
@@ -102,9 +109,9 @@ public sealed partial class CatalogStore
             var face = OptionalId(rows, 2);
             result.Add(new(Id((byte[])rows[0]), Id((byte[])rows[1]), face, Text(rows, 3), Text(rows, 4), rows.GetBoolean(5),
                 rows.GetBoolean(6), rows.GetBoolean(7), rows.GetBoolean(8), rows.GetBoolean(9), rows.IsDBNull(10) ? null : rows.GetInt32(10),
-                face is Guid id && solid?.Faces.Contains(id) == true));
+                face is Guid id && solid?.Faces.Contains(id) == true) { Policy = Text(rows, 11) });
         }
-        return new(CatalogId, photo, version, stamp, hash, orientation, width, height, detectionId, detection, result.ToArray());
+        return new(CatalogId, photo, version, stamp, hash, orientation, width, height, detectionId, detection, result.ToArray()) { GroupingEpoch = epoch };
     }
 
     /// <summary>Replays the selected scope from current state, including photos whose last link was deleted.</summary>

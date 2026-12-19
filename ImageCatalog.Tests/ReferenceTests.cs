@@ -22,6 +22,9 @@ internal static class ReferenceTests
         assert(renamed.Resolve(direct.PersistResponse("Pierre et pierre")) == "Pierre et pierre" &&
             renamed.Resolve(direct.Persist("Pierre et [Pierre]")) == "Pierre et [Pierre]", "No implicit attribution in plain text or legacy templates");
         assert(context.Resolve(context.PersistResponse("[Alice & <Bob>]")) == "Alice & <Bob>", "Exact name with XML characters");
+        var olivier = new PersonReferences(100, 100, [new("urn:example:a", "Olivier Marty")], []);
+        var imperfect = olivier.PersistResponse("[Olivier Marty] à [Annecy], [Olivier] et [Marty]");
+        assert(renamed.Resolve(imperfect) == "Paul à Annecy, Olivier et Marty", "Partial designations stay literal through rename");
         var ambiguous = new PersonReferences(100, 100, [new("urn:example:a", "Jean"), new("urn:example:b", "Jean")], []);
         assert(renamed.Resolve(ambiguous.PersistResponse("[IC_P2]")) == "Marie", "Explicit alias resolves a homonym");
         assert(renamed.Resolve(direct.PersistResponse("[Pierre] sur [la Tournette]")) == "Paul sur la Tournette", "Only the known subject of the title follows a rename");

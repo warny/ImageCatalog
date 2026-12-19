@@ -21,6 +21,7 @@ public sealed class CatalogIndexer(CatalogStore store, StorageRoot root, bool ap
     private readonly XmpSidecarReader reader = new();
     private IReadOnlyList<StorageRoot>? roots;
     private readonly ConditionalWeakTable<PhotoFaceDetection, DeferredDetection> detectionObservations = new();
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, (long Epoch, HashSet<Guid> Faces)> exportProofs = new();
     private int xmpReads, directoryScans, inferences, portraits, headerOpens;
     private long portraitBytes;
 
@@ -118,10 +119,50 @@ public sealed class CatalogIndexer(CatalogStore store, StorageRoot root, bool ap
     public void CheckSemanticProjection(ReferenceInput input)
     {
         var (location, source) = FindSource(input.Path);
-        if (source == null) return;
+        bool owned = input.Exported.Length > 0 && input.PublicationOwner ==
+            Convert.ToHexString(SHA256.HashData(catalog.CatalogId.ToByteArray()));
+        InvalidDataException Stale() => new($"Association exportée devenue incompatible dans {input.Path}. Synchroniser les personnes avant de relancer l’analyse.");
+        if (source == null)
+        {
+            if (owned) throw Stale();
+            return;
+        }
         var current = catalog.ProjectPeople(new(source.PhotographId, location, input.Path), null)
             ?? throw new IOException("Projection SQLite indisponible.");
         if (input.Stamp != current.Stamp) throw new IOException($"Original modifié depuis l’indexation : {input.Path}");
+        if (owned)
+        {
+            var links = current.Links.Where(l => !l.Unknown && !l.Absorbed && !l.Ignored && !l.Conflict &&
+                (l.Face == null || l.Occurrence != null)).ToLookup(l => ($"urn:uuid:{l.Person:D}", l.Name, l.Occurrence));
+            var automatic = new Dictionary<string, List<ProjectedLink>>();
+            foreach (var exported in input.Exported)
+            {
+                var candidates = links[(exported.PersonUri, exported.Name, exported.Occurrence)]
+                    .Where(l => exported.Association == null || l.Association == exported.Association).ToArray();
+                if (candidates.Length != 1) throw Stale();
+                var link = candidates[0];
+                if (link.Occurrence != null && input.Faces.Any(f => f.PersonUri == exported.PersonUri &&
+                    f.Uri.EndsWith(":" + link.Occurrence, StringComparison.Ordinal) &&
+                    (current.Detection == null || f.Uri != $"urn:imagecatalog:face:{current.Detection.InferenceVersion:N}:{link.Occurrence}" ||
+                    !current.Detection.Occurrences.Any(o => o.Id == link.Occurrence && o.Face.Rectangle == f.Region)))) throw Stale();
+                if (link.Confirmed) continue;
+                if (link.Policy == null) throw Stale();
+                if (!automatic.TryGetValue(link.Policy, out var group)) automatic.Add(link.Policy, group = []);
+                group.Add(link);
+            }
+            foreach (var (policy, group) in automatic)
+            {
+                if (!exportProofs.TryGetValue(policy, out var proof) || proof.Epoch != current.GroupingEpoch)
+                {
+                    using var document = System.Text.Json.JsonDocument.Parse(policy);
+                    var settings = System.Text.Json.JsonSerializer.Deserialize<PersonGroupingPolicy>(document.RootElement.GetProperty("Policy")) ?? throw Stale();
+                    proof = catalog.SolidFaces(settings, default);
+                    if (proof.Epoch != current.GroupingEpoch) throw Stale();
+                    exportProofs[policy] = proof;
+                }
+                if (group.Any(l => l.Face == null || !proof.Faces.Contains(l.Face.Value))) throw Stale();
+            }
+        }
         foreach (var link in current.Links.Where(l => l.Confirmed && !l.Unknown && !l.Absorbed && !l.Ignored &&
             !l.Conflict && !string.IsNullOrWhiteSpace(l.Name)))
         {
