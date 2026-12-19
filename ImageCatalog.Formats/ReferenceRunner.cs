@@ -16,7 +16,8 @@ public static class ReferenceRunner
         Func<string, SidecarWriteResult, CancellationToken, Task>? reconcile = null, EnrichmentOptions? enrichment = null,
         Action<AggregateException>? parallelFailures = null, Action<ReferenceInput>? checkProjection = null,
         FaceDetectionService? detection = null, Action<IReadOnlyList<PhotoFaceDetection>>? detected = null,
-        Func<PhotoFaceDetection, CancellationToken, Task>? saveDetection = null)
+        Func<PhotoFaceDetection, CancellationToken, Task>? saveDetection = null,
+        Func<ReferenceInput, CancellationToken, Task<bool>>? prepareProjection = null)
     {
         var files = selection.Select(Path.GetFullPath).Order(StringComparer.Ordinal).ToArray();
         if (files.Length == 0) throw new InvalidDataException("Aucune photographie sélectionnée.");
@@ -44,7 +45,7 @@ public static class ReferenceRunner
         }
         enrichment ??= new();
         var campaign = new ReferenceCampaign(new XmpFaceCache(naming == "append") { Options = enrichment }, model, configuration,
-            session.State.ForceReferenceInference, report, reconcile) { Collective = enrichment.Collective, CheckProjection = checkProjection };
+            session.State.ForceReferenceInference, report, reconcile) { Collective = enrichment.Collective, CheckProjection = checkProjection, PrepareProjection = simulate ? null : prepareProjection };
         var pipeline = new CatalogPipeline(factory, null, diagnostic, detection, detected, saveDetection, sidecarPublished: published, references: campaign,
             parallelFailures: parallelFailures);
         var previous = XmpSidecarWriter.Metrics.Value;

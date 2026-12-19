@@ -115,8 +115,13 @@ public sealed partial class CatalogStore
     }
 
     /// <summary>Replays the selected scope from current state, including photos whose last link was deleted.</summary>
-    public async Task<PeopleSyncReport> SyncPeopleAsync(IReadOnlyList<RecognitionScopePhoto> photos, PeopleExport policy,
-        Action<PeopleSyncReport>? progress = null, IProgress<string>? written = null, CancellationToken token = default)
+    public Task<PeopleSyncReport> SyncPeopleAsync(IReadOnlyList<RecognitionScopePhoto> photos, PeopleExport policy,
+        Action<PeopleSyncReport>? progress = null, IProgress<string>? written = null, CancellationToken token = default) =>
+        SyncPeopleCoreAsync(photos, policy, progress, written, token, null, null);
+
+    /// <summary>Shares the guarded exporter with analysis preparation, retaining only revalidated automatic associations.</summary>
+    internal async Task<PeopleSyncReport> SyncPeopleCoreAsync(IReadOnlyList<RecognitionScopePhoto> photos, PeopleExport policy,
+        Action<PeopleSyncReport>? progress, IProgress<string>? written, CancellationToken token, HashSet<Guid>? retained, long? epoch)
     {
         var report = new PeopleSyncReport { Total = photos.Count, Simulation = policy.Simulate };
         if (!policy.Enabled) return report;
@@ -152,9 +157,10 @@ public sealed partial class CatalogStore
             {
                 token.ThrowIfCancellationRequested();
                 var current = Capture(photo);
+                if (epoch.HasValue && current.GroupingEpoch != epoch) throw new IOException("Associations modifiées avant synchronisation.");
                 var desired = current.Links.Where(l => !l.Unknown && !l.Absorbed && !l.Ignored && !l.Conflict &&
                     !string.IsNullOrWhiteSpace(l.Name) && (l.Face == null || l.Occurrence != null) &&
-                    (l.Confirmed ? policy.Human : l.ValidSolid))
+                    (l.Confirmed ? policy.Human : l.ValidSolid || retained?.Contains(l.Association) == true))
                     .Select(l => new XmpIdentity(l.Name!, l.Occurrence, l.Person, l.Association)).ToArray();
                 report.Excluded += current.Links.Length - desired.Length;
                 if (desired.Any(link => link.Occurrence != null) && current.Detection is { } geometry &&
@@ -164,7 +170,8 @@ public sealed partial class CatalogStore
                 /// <summary>Checks only the effective dependencies of this publication.</summary>
                 void Verify()
                 {
-                    if (JsonSerializer.Serialize(Capture(photo)) != observation) throw new IOException("Projection modifiée.");
+                    var latest = Capture(photo);
+                    if (epoch.HasValue && latest.GroupingEpoch != epoch || JsonSerializer.Serialize(latest) != observation) throw new IOException("Projection modifiée.");
                 }
                 var result = await cache.SyncNamesAsync(CatalogId, photo.Path, current.Stamp, current.Orientation,
                     current.Detection, desired, policy.Identifiers, policy.Simulate, changes, Verify, token, current.Hash, policy.PublicIds);

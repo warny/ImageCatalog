@@ -57,6 +57,7 @@ public sealed class ReferenceCampaign(IReferenceStore store, IReferenceModel mod
 {
     public bool Collective { get; init; } = true;
     internal ReferenceReport Report => report;
+    internal Func<ReferenceInput, CancellationToken, Task<bool>>? PrepareProjection { get; init; }
     internal Action<ReferenceInput>? CheckProjection { get; init; }
     internal IReferenceModel Model => model;
     internal Dictionary<string, string> ObservationPaths { get; } = new();
@@ -79,6 +80,8 @@ public sealed class ReferenceCampaign(IReferenceStore store, IReferenceModel mod
         foreach (string path in files.Order(StringComparer.Ordinal))
         {
             var input = await store.CaptureAsync(path, configuration, token);
+            if (PrepareProjection != null && await PrepareProjection(input, token))
+                input = await store.CaptureAsync(path, configuration, token);
             CheckProjection?.Invoke(input);
             inputs.Add(path, input);
             if (input.People.Length > 0) report.WithIdentities++;

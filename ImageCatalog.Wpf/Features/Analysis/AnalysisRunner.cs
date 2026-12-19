@@ -175,6 +175,7 @@ public sealed class AnalysisRunner(
                     preferences.PipelineSettings(request.Instruction), request.Force, preferences.DryRun, token,
                     stateOpened, progress, diagnostic, report: report, reconcile: Reconcile, enrichment: preferences.Enrichment,
                     parallelFailures: ReportParallelFailures, checkProjection: indexing is null ? null : indexing.CheckSemanticProjection,
+                prepareProjection: indexing is null ? null : indexing.PrepareSemanticProjectionAsync,
                     detection: faces, detected: results => publishFaces(results.Select(p => new FaceDetectionOutcome(p.Path, p, null)).ToArray()),
                     saveDetection: preferences.SaveFaceCache || indexing != null ? async (photo, ct) =>
                     {

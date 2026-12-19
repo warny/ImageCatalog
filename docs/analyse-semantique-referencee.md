@@ -258,7 +258,7 @@ Le profil de série references/6-unified/1 intervient dans la configuration, les
 
 ### Identités établies et contrôle des omissions
 
-La reconnaissance et la synchronisation R6a précèdent cette analyse. Une personne connue de SQLite mais absente des données publiques admissibles du compagnon ne rejoint pas implicitement la projection. Vérifier la publication des identifiants et les exclusions R6a avant de diagnostiquer Ollama. Une présence globale a une liste de visages vide.
+Avec un catalogue actif, Analyser ou reprendre et Forcer la réanalyse vérifient les identités de chaque photo. Avant le premier appel Ollama, les références confirmées manquantes sont publiées dans le compagnon avec leurs identifiants IPTC et leurs régions MWG. Une simulation conserve les fichiers en l’état. Les conflits et les associations révoquées restent signalés.
 
 En mode nominatif (`--send-reference-names`), chaque personne de la photo en analyse et en révision reçoit aussi un champ `name` exact, par exemple `Élise d’Or`. Le modèle doit écrire [Élise d’Or] sans compléter ni traduire. Le marqueur aliasRequired demande un alias unique en cas d’homonymie, de syntaxe réservée ou de crochets. Les identifications sont acquises. Les actions et les liens familiaux restent à justifier par la scène. Un personnage d’arrière-plan peut être omis.
 
@@ -284,7 +284,7 @@ Les commandes WPF **Analyser ou reprendre** et **Forcer la réanalyse**, la CLI 
 
 Le contexte historique ConfirmedContext apportait une liste de noms sans désigner leurs occurrences. R6b utilise le compagnon comme source des identifiants persistants. Avec un catalogue indexé, CatalogIndexer contrôle la projection au début et lors des vérifications de fraîcheur. Pour les liens confirmés admissibles, il vérifie le nom et l’URI IPTC. Un lien localisé exige aussi l’URI de l’occurrence correspondant à la version de détection et son rectangle. Une annotation sur la photo entière ne crée aucune région.
 
-Si une donnée attendue manque, l’analyse signale la photo et demande la synchronisation depuis Personnes avec les identifiants IPTC persistants et les régions MWG. L’utilisateur garde ainsi la maîtrise de la divulgation dans le XMP, y compris en simulation. Un fichier sans source indexée reste tributaire des seules données disponibles dans le compagnon. Les identités externes ne sont pas importées automatiquement dans SQLite.
+Avec un catalogue actif, Analyser ou reprendre et Forcer la réanalyse vérifient les identités de chaque photo. Avant le premier appel Ollama, les références confirmées manquantes sont publiées dans le compagnon avec leurs identifiants IPTC et leurs régions MWG. Une simulation conserve les fichiers en l’état. Les conflits et les associations révoquées restent signalés.
 
 ### Reprise et compatibilité
 

@@ -116,8 +116,28 @@ public sealed class CatalogIndexer(CatalogStore store, StorageRoot root, bool ap
     }
 
     /// <summary>Checks R6a authority without implicitly exporting private identifiers, including in simulation.</summary>
-    public void CheckSemanticProjection(ReferenceInput input)
+    public void CheckSemanticProjection(ReferenceInput input) => InspectSemanticProjection(input, true, out _, out _);
+
+    /// <summary>Upgrades missing catalog references before inference, retaining valid previously exported automatic links.</summary>
+    public async Task<bool> PrepareSemanticProjectionAsync(ReferenceInput input, CancellationToken token)
     {
+        if (InspectSemanticProjection(input, false, out var projection, out var retained)) return false;
+        var result = await catalog.SyncPeopleCoreAsync([projection!.Photo],
+            new(PublicIds: true, Append: append, Identifiers: input.Exported.Any(e => e.Association.HasValue)),
+            null, null, token, retained, projection.GroupingEpoch);
+        token.ThrowIfCancellationRequested();
+        if (result.ExitCode != 0)
+            throw new InvalidDataException($"Synchronisation des personnes impossible pour {input.Path}. {string.Join(" ", result.Diagnostics)}");
+        if (result.Published > 0) await SynchronizeAsync(input.Path, token);
+        // Even an unchanged export must be recaptured and validated after an observed mismatch.
+        return true;
+    }
+
+    /// <summary>Allows repair of missing confirmed references only during preparation.</summary>
+    private bool InspectSemanticProjection(ReferenceInput input, bool requireComplete, out PeopleProjection? projection, out HashSet<Guid> retained)
+    {
+        projection = null;
+        retained = [];
         var (location, source) = FindSource(input.Path);
         bool owned = input.Exported.Length > 0 && input.PublicationOwner ==
             Convert.ToHexString(SHA256.HashData(catalog.CatalogId.ToByteArray()));
@@ -125,10 +145,11 @@ public sealed class CatalogIndexer(CatalogStore store, StorageRoot root, bool ap
         if (source == null)
         {
             if (owned) throw Stale();
-            return;
+            return true;
         }
         var current = catalog.ProjectPeople(new(source.PhotographId, location, input.Path), null)
             ?? throw new IOException("Projection SQLite indisponible.");
+        projection = current;
         if (input.Stamp != current.Stamp) throw new IOException($"Original modifié depuis l’indexation : {input.Path}");
         if (owned)
         {
@@ -149,6 +170,7 @@ public sealed class CatalogIndexer(CatalogStore store, StorageRoot root, bool ap
                 if (link.Policy == null) throw Stale();
                 if (!automatic.TryGetValue(link.Policy, out var group)) automatic.Add(link.Policy, group = []);
                 group.Add(link);
+                retained.Add(link.Association);
             }
             foreach (var (policy, group) in automatic)
             {
@@ -172,8 +194,12 @@ public sealed class CatalogIndexer(CatalogStore store, StorageRoot root, bool ap
                     !input.Faces.Any(f => f.PersonUri == person &&
                         f.Uri == $"urn:imagecatalog:face:{current.Detection.InferenceVersion:N}:{link.Occurrence}" &&
                         current.Detection.Occurrences.Any(o => o.Id == link.Occurrence && o.Face.Rectangle == f.Region))))
+            {
+                if (!requireComplete) return false;
                 throw new InvalidDataException($"Identité ou région SQLite non synchronisée dans {input.Path}. Synchroniser les personnes avec les identifiants IPTC persistants et les régions MWG avant l’analyse.");
+            }
         }
+        return true;
     }
 
     /// <summary>Publishes only a previously captured analysis observation, never a new lookup at the same path.</summary>

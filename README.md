@@ -419,7 +419,7 @@ Après une nouvelle détection, relancer la synchronisation avec le catalogue pr
 
 **Analyser ou reprendre** et **Forcer la réanalyse** utilisent R6b, même pour un paysage sans identité. En CLI, lancer `ImageCatalog.Cli --directory Photos` et ajouter `--force` pour recalculer. Les options `--aliases-only`, `--send-reference-names`, `--metadata-mode preserve`, `--keywords-mode merge` et `--no-collective` sont aussi disponibles sur ce parcours. Les mots-clés générés ne sont plus limités à huit.
 
-Avec un catalogue, si une identité confirmée manque dans le compagnon, synchroniser les identifiants IPTC et, pour les occurrences localisées, les régions MWG. L’analyse ne déclenche pas d’export nominatif implicite.
+Avec un catalogue actif, Analyser ou reprendre et Forcer la réanalyse vérifient les identités de chaque photo. Avant le premier appel Ollama, les références confirmées manquantes sont publiées dans le compagnon avec leurs identifiants IPTC et leurs régions MWG. Une simulation conserve les fichiers en l’état. Les conflits et les associations révoquées restent signalés.
 
 Pour une photo ou un dossier, on peut encore utiliser `--analyze-references` pour produire puis réviser les textes, `--check-analysis-freshness` pour contrôler la sélection et `--resolve-people-references` pour actualiser les noms sans Ollama. Commencer sur une copie avec `--dry-run` pour les écritures. L’export IPTC explicite permet de relier plusieurs photographies. Voir le [guide et les mesures](docs/analyse-semantique-referencee.md).
 
@@ -449,6 +449,6 @@ Les légendes demandées à Ollama décrivent la scène visible sans répéter l
 
 ### Suivre Ollama et utiliser les identités établies
 
-Dans **Personnes**, synchronisez les identités avec **Identifiants IPTC persistants** avant l’analyse référencée. Les alias suffisent pour résoudre les noms localement. Sans préférence enregistrée, les noms sont transmis sur la boucle locale uniquement. Vérifiez **Analyse référencée nominative** dans les paramètres. En CLI, utilisez `--aliases-only` pour masquer les noms ou `--send-reference-names` pour autoriser leur transmission au serveur configuré, même distant.
+Les alias suffisent pour résoudre les noms localement. Sans préférence enregistrée, les noms sont transmis sur la boucle locale uniquement. Vérifiez **Analyse référencée nominative** dans les paramètres. En CLI, utilisez `--aliases-only` pour masquer les noms ou `--send-reference-names` pour autoriser leur transmission au serveur configuré, même distant.
 
 Cliquez sur la barre de progression pour suivre les tentatives et comparer la réponse brute, les références validées et le rendu local et les champs retenus après fusion dans **Résultats XMP**. Le vert indique la fin effective, l’orange un résultat incomplet ou un avertissement. Consultez les [limites de confidentialité](docs/confidentialite-ollama.md) avant de copier un échange.

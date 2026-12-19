@@ -154,6 +154,40 @@ internal static class ReferenceSeriesTests
         }
     }
 
+    /// <summary>Upgrades a legacy named MWG region before the first request and leaves a conforming replay unchanged.</summary>
+    private static async Task CheckAutomaticPreparationAsync(string root, Action<bool, string> assert)
+    {
+        string folder = Directory.CreateDirectory(Path.Combine(root, "legacy-people")).FullName;
+        string image = Path.Combine(folder, "photo.jpg");
+        using (var frame = new MagickImage(MagickColors.White, 80, 40)) frame.Write(image);
+        var store = CatalogStore.Create(Path.Combine(folder, "people.imc"));
+        var index = new CatalogIndexer(store, store.GetOrAddRoot(folder));
+        var photo = await index.SynchronizeAsync(image, default);
+        var face = store.ImportDetection(photo, PhotoFaceDetection.FromInference(image, SourceStamp.Read(image),
+            80, 40, "fixture", [new(new(.1f, .1f, .2f, .2f), .9f)])).Single();
+        var person = store.CreatePerson();
+        store.AddPersonName(person, "PrivateName", primary: true);
+        await store.ConfirmAsync(new(Guid.NewGuid(), photo, person, face.FaceOccurrenceId.ToString("N")), default);
+        var report = await store.SyncPeopleAsync(store.CaptureRecognitionScope(), new());
+        string sidecar = Path.ChangeExtension(image, "xmp");
+        assert(report.Created == 1 && !File.ReadAllText(sidecar).Contains("PublicV2"), "Fixture contains only the historical named region");
+        var handler = new Transport();
+        handler.DuringInitial = () => assert(File.ReadAllText(sidecar).Contains("PublicV2"), "Publish persistent identity before HTTP");
+        using var http = new HttpClient(handler) { BaseAddress = new Uri("http://localhost/") };
+        var client = new OllamaClient(http, "test");
+        async Task Run(bool simulate) => await ReferenceRunner.RunAsync(folder, [image], client, "test", http.BaseAddress,
+            16384, "stem", Path.Combine(folder, "state.json"), new(1, 1, 1), false, simulate, default,
+            checkProjection: index.CheckSemanticProjection, prepareProjection: index.PrepareSemanticProjectionAsync);
+        var original = File.ReadAllBytes(sidecar);
+        try { await Run(true); throw new Exception("Unexpected simulated publication"); }
+        catch (InvalidDataException) { assert(handler.Calls == 0 && original.SequenceEqual(File.ReadAllBytes(sidecar)), "Simulation leaves the original companion intact"); }
+        await Run(false);
+        var published = File.ReadAllBytes(sidecar);
+        assert(handler.Calls == 3 && handler.Localized == 1, "Use repaired occurrence through revision");
+        await Run(false);
+        assert(handler.Calls == 3 && published.SequenceEqual(File.ReadAllBytes(sidecar)), "Conforming replay requires no publication or inference");
+    }
+
     /// <summary>Builds repeated localized identities and homonyms without personal photos.</summary>
     private static async Task PopulateAsync(string[] files)
     {
@@ -329,6 +363,7 @@ internal static class ReferenceSeriesTests
     /// <summary>Creates synthetic homonyms, an empty projection and a new companion.</summary>
     internal static async Task RunAsync(string root, Action<bool, string> assert)
     {
+        await CheckAutomaticPreparationAsync(root, assert);
         await CheckRevocationAsync(root, assert);
         await CheckStampedHeadersAsync(root, assert);
         await CheckRecoveryPoliciesAsync(root, assert);

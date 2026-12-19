@@ -350,6 +350,7 @@ static async Task<int> Run(Options o)
             o.State, new(o.Readers, o.AiWorkers, o.QueueCapacity, o.ContextBatchChars, o.Instruction), o.Force, o.DryRun,
             stop.Token, diagnostic: Console.WriteLine, enrichment: o.Policy(),
             checkProjection: indexing is null ? null : indexing.CheckSemanticProjection,
+                prepareProjection: indexing is null ? null : indexing.PrepareSemanticProjectionAsync,
             reconcile: indexing is null ? null : async (path, result, ct) =>
             {
                 if (result.Changed || result.ContentHash != null && indexing.RequiresSynchronization(path, result.ContentHash))
