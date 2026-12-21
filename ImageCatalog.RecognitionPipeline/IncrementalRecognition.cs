@@ -34,6 +34,10 @@ public sealed class RecognitionRun
     public int ProviderErrors { get; internal set; }
 }
 
+/// <summary>Immutable progress as observed after one photograph.</summary>
+public sealed record RecognitionProgress(int Examined, int? Total, int ToProcess, int Reused, int Calculated,
+    int Persisted, int Errors);
+
 /// <summary>Processes at most one decoded original at a time and publishes each photograph independently.</summary>
 public sealed class IncrementalRecognition
 {
@@ -51,22 +55,37 @@ public sealed class IncrementalRecognition
         (this.catalog, this.provider, this.load) = (catalog, provider, load);
 
     /// <summary>Runs a bounded traversal and reports unavailable detections without triggering detection.</summary>
-    public async Task<RecognitionRun> RunAsync(CancellationToken token = default)
+    public Task<RecognitionRun> RunAsync(CancellationToken token = default) => RunAsync(null, null, token);
+
+    /// <summary>Runs a captured ordered selection, or the normal paged catalog traversal if no scope is supplied.</summary>
+    public async Task<RecognitionRun> RunAsync(IReadOnlyList<Guid>? photographs, IProgress<RecognitionProgress>? progress,
+        CancellationToken token = default)
     {
         var summary = new RecognitionRun { ProviderStatus = await provider.InitializeAsync(token).ConfigureAwait(false) };
         if (summary.ProviderStatus != ProviderStatus.Ready) return summary;
         var id = catalog.RegisterRecognitionProvider(provider.Descriptor, token).RecognitionProviderId;
+        if (photographs is not null)
+        {
+            foreach (var photograph in photographs) await Process(photograph).ConfigureAwait(false);
+            return summary;
+        }
         long cursor = 0;
         while (true)
         {
             token.ThrowIfCancellationRequested();
             var page = catalog.ListRecognitionPhotographs(cursor, 100, out cursor);
             if (page.Count == 0) return summary;
-            foreach (Guid photograph in page)
-            {
-                token.ThrowIfCancellationRequested();
-                await ProcessAsync(catalog.ReadRecognitionPhoto(id, photograph), summary, token).ConfigureAwait(false);
-            }
+            foreach (Guid photograph in page) await Process(photograph).ConfigureAwait(false);
+        }
+
+        // Publishers and callbacks observe only completed photograph boundaries.
+        async Task Process(Guid photograph)
+        {
+            token.ThrowIfCancellationRequested();
+            await ProcessAsync(catalog.ReadRecognitionPhoto(id, photograph), summary, token).ConfigureAwait(false);
+            progress?.Report(new(summary.Examined, photographs?.Count, summary.ToProcess, summary.Reused,
+                summary.Calculated, summary.Persisted, summary.ReadErrors + summary.DecodeErrors + summary.PreparationErrors +
+                summary.InferenceErrors + summary.ProviderErrors + summary.IncompatibleOutputs + summary.Refused));
         }
     }
 

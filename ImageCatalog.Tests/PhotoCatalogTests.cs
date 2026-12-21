@@ -1,3 +1,4 @@
+using System.Xml.Linq;
 using ImageCatalog.Core;
 using ImageCatalog.Faces;
 using ImageCatalog.Formats;
@@ -82,11 +83,15 @@ internal static class PhotoCatalogTests
 
         var detector = new UnexpectedDetector();
         var extractor = new FacePreviewExtractor();
+        List<CatalogPeopleChange> visualChanges = [];
+        catalog.PeopleChanged += visualChanges.Add;
         var imported = await new CatalogIndexer(catalog, root, detectorIdentity: "test-model", detector: detector,
             extractor: extractor).RunAsync([first], default);
         assert(imported is { Errors: 0, Inferences: 0, Portraits: 1 } && detector.Count == 0, "XMP import reuses detection and stores one real PNG");
         assert(originalXmp.SequenceEqual(File.ReadAllBytes(sidecar)), "Indexing never writes to the XMP");
         var portraitId = catalog.ListPortraits(result.PhotographId).Single();
+        assert(visualChanges.Any(change => change.Kind == CatalogPeopleChangeKind.Portrait &&
+            change.FaceOccurrenceIds.SequenceEqual([portraitId])), "A batch portrait publication identifies the exact committed occurrence");
         assert(catalog.GetPortrait(portraitId) is { Width: > 0 and <= 256, Height: > 0 and <= 256 }, "Portrait can be read from SQLite");
 
         var anna = catalog.CreatePerson();
@@ -174,7 +179,11 @@ internal static class PhotoCatalogTests
         File.Move(first, renamed);
         File.Move(sidecar, writer.GetPath(renamed));
         var indexer = new CatalogIndexer(catalog, root);
+        visualChanges.Clear();
         assert(indexer.ProbeAvailability(first) == PhotographAvailability.Missing, "A successful directory listing permits a confirmed absence");
+        assert(visualChanges.Single() is { Kind: CatalogPeopleChangeKind.Detection } technical &&
+            technical.PhotographPath == first, "A missing original retires only its own visual source");
+        catalog.PeopleChanged -= visualChanges.Add;
         catalog.MovePhotograph(result.PhotographId, root, "moved.jpg");
         await new CatalogIndexer(catalog, root).RunAsync([renamed], default);
         assert(catalog.Search(new(Text: "montagne")).Single().PhotographId == result.PhotographId, "An explicit move preserves business identity");
@@ -227,6 +236,42 @@ internal static class PhotoCatalogTests
         catalog.AddPersonName(person, "Alice", primary: true);
         await catalog.ConfirmAsync(new(Guid.NewGuid(), first, person, null), default);
 
+        var projection = await new XmpFaceCache().CaptureAsync(a, "test", default);
+        try
+        {
+            indexer.CheckSemanticProjection(projection);
+            throw new Exception("Missing catalog identity silently ignored");
+        }
+        catch (InvalidDataException ex) when (ex.Message.Contains("synchronisée"))
+        {
+            assert(!ex.Message.Contains("Alice"), "Diagnose unpublished annotations without leaking the label");
+        }
+        indexer.CheckSemanticProjection(projection with { People = [new($"urn:uuid:{person:D}", "Alice")] });
+        var second = catalog.Search(new(Text: "beta")).Single().PhotographId;
+        var association = Guid.NewGuid();
+        await catalog.ConfirmAsync(new(association, second, person, null), default);
+        var cache = new XmpFaceCache();
+        var link = new XmpIdentity("Alice", null, person, association);
+        await cache.SyncNamesAsync(catalog.CatalogId, b, SourceStamp.Read(b), 1, null, [link], true, false,
+            new(), () => { }, default, publicIds: true);
+        var mixed = XDocument.Load(writer.GetPath(b));
+        XNamespace iptc = "http://iptc.org/std/Iptc4xmpExt/2008-02-29/", rdf = "http://www.w3.org/1999/02/22-rdf-syntax-ns#";
+        var bag = mixed.Descendants(iptc + "PersonInImageWDetails").Single().Element(rdf + "Bag")!;
+        var external = new XElement(bag.Elements().Single());
+        external.Descendants(iptc + "PersonName").Descendants(rdf + "li").Single().Value = "Autre";
+        external.Descendants(iptc + "PersonId").Descendants(rdf + "li").Single().Value = "urn:example:external";
+        bag.Add(external);
+        mixed.Save(writer.GetPath(b));
+        var exported = await cache.CaptureAsync(b, "test", default);
+        assert(exported.People.Length == 2 && exported.Exported.Length == 1, "Preserve external and catalog identities with separate provenance");
+        indexer.CheckSemanticProjection(exported);
+        catalog.Dissociate(association);
+        try { indexer.CheckSemanticProjection(exported); throw new Exception("Stale export accepted"); }
+        catch (InvalidDataException ex) { assert(ex.Message.Contains(b) && ex.Message.Contains("Synchroniser"), "Deleted exact association detected"); }
+        await cache.SyncNamesAsync(catalog.CatalogId, b, SourceStamp.Read(b), 1, null, [], true, false,
+            new(), () => { }, default, publicIds: true);
+        indexer.CheckSemanticProjection(await cache.CaptureAsync(b, "test", default));
+        File.Delete(writer.GetPath(b));
         var statePath = Path.Combine(temp, "catalog-state.json");
         var checkpoint = new StateStore(statePath);
         var ai = new RecordingIntelligence();
@@ -348,7 +393,7 @@ internal static class PhotoCatalogTests
     }
 
     /// <summary>Records scoped Ollama inputs without a network dependency.</summary>
-    private sealed class RecordingIntelligence(Action? duringFirstAnalysis = null) : IPhotoIntelligence
+    private sealed class RecordingIntelligence(Action? duringFirstAnalysis = null) : ICheckpointFixture
     {
         public List<string> Inputs { get; } = [];
         public IReadOnlyList<string> Observations { get; private set; } = [];
@@ -379,7 +424,7 @@ internal static class PhotoCatalogTests
         string basePath = Path.Combine(temp, "official");
         var catalog = CatalogStore.Create(basePath);
         assert(catalog.Path == basePath + ".imc" && CatalogStore.Open(catalog.Path).CatalogId == catalog.CatalogId &&
-            CatalogStore.SchemaVersion == 10, "A new catalog defaults to .imc and retains its validated v10 identity");
+            CatalogStore.SchemaVersion == 11, "A new catalog defaults to .imc and retains its validated v11 identity");
         foreach (string extension in (string[])[".IMC", ".sqlite", ".SQLITE3", ".db"])
         {
             string copy = Path.Combine(temp, "legacy" + extension);

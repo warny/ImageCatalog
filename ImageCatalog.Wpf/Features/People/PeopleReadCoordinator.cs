@@ -9,6 +9,7 @@ internal sealed class PeopleReadCoordinator : IDisposable
     private long activeNavigation;
 
     internal long NavigationGeneration => requested;
+    internal bool IsReading => active is not null;
     internal bool SelectionIsCurrent => requested == published;
 
     /// <summary>Invalidates all selection-dependent commands before starting a new navigation.</summary>

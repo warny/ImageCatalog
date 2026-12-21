@@ -77,7 +77,7 @@ La lecture n'est pas récursive par défaut, comme dans le script. Utiliser `--r
 
 ## Fonctionnement
 
-1. Les lecteurs décodent l'image, appliquent l'orientation EXIF puis créent un aperçu PNG en mémoire, recadré au centre et redimensionné à exactement 512 × 512 pixels. Seule la première image d'un GIF est utilisée. Les petites images sont agrandies. Ce choix diffère du script initial qui conservait le ratio sans recadrage : les bords ne sont donc pas vus par le modèle.
+1. Le moteur oriente la première trame selon les EXIF et conserve le cadre entier dans un aperçu PNG de 512 pixels sur le plus grand côté. Les régions normalisées restent alignées.
 2. Une file bornée transmet les aperçus aux traitements IA. `--readers` et `--ai-workers` règlent séparément les accès disque et les appels HTTP. Il peut y avoir au plus la capacité de la file, les aperçus détenus par les lecteurs et ceux détenus par les consommateurs en mémoire ; chaque lecteur conserve aussi une image décodée. Pour de très gros fichiers, réduire `--readers`. Le décodage peut nécessiter une lecture complète du fichier sur le NAS.
 3. Quand toutes les analyses sont terminées, toutes leurs descriptions alimentent la synthèse du contexte. Au-delà de `--context-batch-chars` (12000 caractères), la synthèse est hiérarchique : synthèses par groupes, puis synthèse des synthèses. Ce sont des limites en caractères et non en tokens. `--context-window` (16384 tokens) doit correspondre aux capacités et à la mémoire disponibles pour le modèle ; augmenter la fenêtre ou réduire les lots en cas de troncature. Une observation trop longue fait échouer la phase explicitement, sans être tronquée silencieusement.
 4. Chaque texte initial est révisé avec ce contexte. Les consignes imposent de ne pas inventer de lieux, dates ou identités et de distinguer les hypothèses de la série des détails réellement observés. Cela ne remplace pas une relecture humaine.
@@ -199,7 +199,7 @@ ImageCatalog.Cli --catalog photos.imc --backup-catalog sauvegarde.imc
 ImageCatalog.Cli --catalog restaure.imc --restore-catalog sauvegarde.imc
 ```
 
-Les nouveaux catalogues utilisent l’extension `.imc` et le format SQLite v10.
+Les nouveaux catalogues utilisent l’extension `.imc` et le format SQLite v11.
 Le CLI complète l’extension pour les nouvelles destinations de création,
 de sauvegarde et de restauration. Les fichiers `.sqlite`, `.sqlite3` et
 `.db` restent ouvrables sous leur nom d’origine. WPF valide le chemin
@@ -215,7 +215,7 @@ n’ont pas changé. Utilisez `--rebuild-catalog-search` pour reconstruire FTS5.
 Les dossiers imbriqués réutilisent les identifiants déjà enregistrés.
 La commande `--estimate-detection-cleanup` estime l’historique supprimable
 avant l’action explicite `--prune-detections`. Une ouverture normale migre
-les catalogues SQLite v1 à v9 vers le schéma v10 en conservant leurs données.
+les catalogues SQLite v1 à v10 vers le schéma v11 en conservant leurs données.
 Les identifiants sont des UUID binaires de 16 octets en ordre réseau.
 Le type déclaré SQLite `UUID_BLOB` a l’affinité BLOB. Les nouveaux identifiants
 générés sont des UUIDv7 et les UUID existants conservent leurs octets.
@@ -282,7 +282,7 @@ originaux dont le stamp a été vérifié durant le passage.
 ### Similarité faciale sur un catalogue existant
 
 Exécuter avec l’identité technique exacte de `RecognitionProvider` et
-l’UUID d’une occurrence connue. La commande ouvre un catalogue v10 sans
+l’UUID d’une occurrence connue. La commande ouvre un catalogue v11 sans
 le migrer et fonctionne avec les représentations déjà calculées.
 
 ```bash
@@ -318,3 +318,145 @@ le même fichier. Les ambiguïtés et les liens automatiques fragiles
 sont indiqués dans la galerie de visages. La confiance de détection,
 le cosinus brut et la validation humaine sont affichés séparément. Le
 regroupement utilise les représentations existantes. [Politique et garanties](docs/catalogue-sqlite.md#regroupement-incrémental-r4b)
+
+### Reconnaissance faciale sous Windows
+
+Dans **Personnes → Traitements**, ouvrez **Paramètres de reconnaissance**
+pour sélectionner le modèle ONNX SFace officiel présent sur votre disque.
+Choisissez le périmètre et lancez **Reconnaissance complète** ou une étape
+individuelle. **Regrouper les personnes** peut réutiliser les embeddings
+existants même si le modèle est indisponible. [Protocole Windows et limites](docs/reconnaissance-wpf.md)
+
+### Valider une identité
+
+Sélectionnez une personne dans **Personnes → Visages**. La galerie propose
+les portraits élargis, les visages SQLite et les photos complètes, avec
+un cadrage et une taille indépendants. Le tri **À vérifier d’abord**
+affiche en priorité les problèmes d’association. Double-cliquez sur une
+occurrence pour retrouver sa région dans le visualiseur. Le portrait SQLite
+reste disponible hors ligne pour une sélection unique lorsque le catalogue
+le contient. Il peut aussi être préféré à un cadrage trop peu détaillé.
+Les mentions « Historique » et « Validation humaine » peuvent coexister.
+[Guide et validation Windows](docs/validation-identites.md)
+
+### Examiner les ambiguïtés et gérer les identités
+
+Dans **Personnes**, choisissez **Accueil → Visages ambigus**, puis sélectionnez
+un visage et cliquez sur **Examiner les candidatures**. Cliquez sur un portrait
+pour ouvrir l’occurrence exacte dans sa photo. Depuis une personne, **Visages
+candidats** retrouve les comparaisons où elle figure. Un rejet exclut la
+paire lors du prochain regroupement. Une confirmation crée un lien humain.
+
+**Associer à une personne** traite en une fois une sélection de visages libres
+et déjà attribués. Le filtre **Inconnues** retrouve les personnes masquées
+volontairement. **Remettre à identifier** conserve leurs éventuels noms.
+**Supprimer la personne** efface définitivement cette identité et ses
+sources absorbées. Les photographies, visages, portraits et embeddings
+restent disponibles. Pour simplement masquer la personne, utilisez
+**Déclarer comme inconnue**. [Garanties et migration v11](docs/catalogue-sqlite.md#migration-011-et-compatibilité)
+
+Après un rejet, la comparaison permet de confirmer manuellement un autre
+candidat. **Corriger un rejet** retire un veto sans attribuer le visage.
+Le fond blanc indique une décision humaine, le vert un lien solide documenté
+et le gris bleuté une échelle indisponible. Les liens fragiles passent du
+rouge au jaune-vert. Le libellé distingue les preuves à réexaminer.
+[Échelle et protocole Windows](docs/validation-identites.md#lecture-des-portraits-associés)
+
+Dans l’annuaire, sélectionnez une personne pour retrouver **Supprimer la
+personne** dans **Outils de personne** ou en fin de menu contextuel.
+Un clic droit sur un visage sélectionné conserve le groupe. La touche Menu
+ou Maj+F10 donne également accès aux [actions contextuelles](docs/validation-identites.md#actions-contextuelles-et-examen-après-suppression).
+Après une suppression, un examen manuel déjà commencé peut continuer
+avec les candidats admissibles. L’écart historique conserve son sens initial.
+
+Si aucun regroupement n’apparaît, dépliez **Dernier compte rendu du catalogue**
+dans **Personnes** et copiez le texte avec Ctrl+A puis Ctrl+C.
+[Interpréter les résultats de campagne](docs/reconnaissance-wpf.md#diagnostiquer-un-regroupement-sans-résultat)
+
+Dans la fiche photo, le menu d’un lien permet de le modifier même si le
+visage est hors de la page. **Afficher l’occurrence exacte** permet de le
+retrouver. Une actualisation des commandes conserve le menu tant que sa
+cible reste valide.
+
+Pour les décisions différées, dépliez **Identités bloquantes** dans le
+dernier compte rendu. Ce volet nominatif est distinct du résumé. Après une
+déconnexion, utilisez **Copier le dernier compte rendu du catalogue** dans
+le menu Catalogue de la fenêtre principale avant de vous reconnecter.
+[Diagnostic pas à pas](docs/reconnaissance-wpf.md#protocole-windows-sur-le-catalogue-existant)
+
+### Reconnaissance multi-ancrages R4c
+
+Dans **Personnes → Traitements**, **Regrouper les personnes** utilise les
+différentes apparences confirmées. **Réexaminer les liens** peut renforcer
+un lien automatique existant ou signaler une correction à valider.
+**Rechercher les rapprochements** compare les identités et propose une
+prévisualisation de fusion. Aucune fusion ni réaffectation automatique.
+Ces opérations utilisent le catalogue local, sans modèle ni originaux.
+
+```sh
+ImageCatalog.Cli --catalog photos.imc --group-people politique.json --group-action group
+ImageCatalog.Cli --catalog photos.imc --group-people politique.json --group-action review
+ImageCatalog.Cli --catalog photos.imc --group-people politique.json --group-action consolidate
+```
+
+La CLI porte sur tout le catalogue. Le paramètre facultatif `--group-action`
+vaut `group` par défaut. Utiliser la [politique existante](docs/catalogue-sqlite.md#regroupement-incrémental-r4b).
+[Choix de la stratégie, mesures et limites](docs/multi-ancrages.md).
+
+## Exporter les personnes dans les XMP
+
+Dans **Personnes → Traitements**, choisir le périmètre puis **Synchroniser les personnes dans les XMP**. La simulation est cochée à l’ouverture. Seules les confirmations humaines applicables sans conflit sont proposées par défaut. Vérifier le rapport avant de publier des noms dans les compagnons.
+
+```powershell
+dotnet run --project ImageCatalog.Cli -c Release -- --sync-people-xmp --catalog D:\Photos.imc --directory D:\Photos\2026 --recursive --dry-run
+```
+
+Retirer `--dry-run` pour écrire. Le [guide R6a](docs/synchronisation-identites-xmp.md) décrit les options, la confidentialité, les conflits de provenance et la reprise sans nouvelle reconnaissance.
+
+Après une nouvelle détection, relancer la synchronisation avec le catalogue propriétaire pour réconcilier les anciennes régions nommées. Un XMP conforme au catalogue ne garantit pas une nouvelle vérification intégrale du contenu de la photo. Une écriture prévue déclenche le contrôle SHA-256 si le catalogue possède cette empreinte.
+
+## Analyse référencée R6b
+
+**Analyser ou reprendre** et **Forcer la réanalyse** utilisent R6b, même pour un paysage sans identité. En CLI, lancer `ImageCatalog.Cli --directory Photos` et ajouter `--force` pour recalculer. Les options `--aliases-only`, `--send-reference-names`, `--metadata-mode preserve`, `--keywords-mode merge` et `--no-collective` sont aussi disponibles sur ce parcours. Les mots-clés générés ne sont plus limités à huit.
+
+Avec un catalogue actif, Analyser ou reprendre et Forcer la réanalyse vérifient les identités de chaque photo. Avant le premier appel Ollama, les références confirmées manquantes sont publiées dans le compagnon avec leurs identifiants IPTC et leurs régions MWG. Une simulation conserve les fichiers en l’état. Les conflits et les associations révoquées restent signalés.
+
+Pour une photo ou un dossier, on peut encore utiliser `--analyze-references` pour produire puis réviser les textes, `--check-analysis-freshness` pour contrôler la sélection et `--resolve-people-references` pour actualiser les noms sans Ollama. Commencer sur une copie avec `--dry-run` pour les écritures. L’export IPTC explicite permet de relier plusieurs photographies. Voir le [guide et les mesures](docs/analyse-semantique-referencee.md).
+
+Le diagnostic distingue la validité locale, la cohérence historique et la compatibilité avec la sélection. Par exemple, `--check-analysis-freshness photos --filter SelectionChanged` repère les analyses à recontextualiser. Une sélection différente peut conserver des résultats individuels valides.
+
+### Récupérer les métadonnées sans Ollama
+
+Simuler avec `ImageCatalog.Cli --restore-xmp Photos --dry-run`, puis retirer `--dry-run` pour compléter les compagnons. Dans WPF, utiliser **Métadonnées → Reconstituer les métadonnées XMP**. L'original reste en lecture seule.
+
+L'analyse référencée enrichit par défaut les textes existants. Pour les préserver et fusionner les mots-clés, utiliser `ImageCatalog.Cli --analyze-references Photos --metadata-mode preserve --keywords-mode merge`. Le nom de fichier et des métadonnées peuvent désormais faire partie du contexte envoyé au serveur. Consulter les [sources, réglages et limites de confidentialité](docs/fusion-metadonnees-xmp.md).
+
+Pour contrôler les sources sans Ollama, ajouter `--documentary` à `--check-analysis-freshness Photos`. Le contrôle rapide laisse la fraîcheur documentaire non vérifiée. Après une correction manuelle, simuler `ImageCatalog.Cli --analyze-references Photos --adopt-edits --title-mode preserve --dry-run` avant d'appliquer. Cette option suppose une ancienne publication vérifiable. Elle ne force pas l'écrasement d'un conflit. Voir le [rapport de consolidation](docs/consolidation-r6b.md).
+
+### Compléter un compagnon après analyse
+
+Sur une copie de la série, simuler puis compléter les champs absents, sans serveur Ollama ni catalogue.
+
+```sh
+ImageCatalog.Cli --restore-xmp Photos --restore-mode complete --dry-run
+ImageCatalog.Cli --restore-xmp Photos --restore-mode complete
+ImageCatalog.Cli --check-analysis-freshness Photos --documentary
+```
+
+Utiliser `--restore-mode reconstruct` pour réunir explicitement les mots-clés originaux et ceux du compagnon. Cette opération peut réintroduire des termes retirés à la main. Lire les [règles de récupération et de divulgation](docs/fusion-metadonnees-xmp.md) avant une nouvelle analyse. Dans WPF, cliquer sur l’erreur d’analyse ou sur **Dernière erreur** pour [consulter la pile et copier le diagnostic](docs/reconnaissance-wpf.md#consulter-une-exception).
+
+Les légendes demandées à Ollama décrivent la scène visible sans répéter la date ni le matériel EXIF. En [analyse référencée](docs/analyse-semantique-referencee.md#légendes-et-noms-écrits-en-clair-par-le-modèle), Ollama indique les personnes entre crochets, par exemple `[IC_P1]`. En mode nominatif, les mentions sans crochets sont contrôlées avant la synthèse et lors de la révision. Les anciens textes libres restent inchangés. Le titre et la description lisibles affichent le nom actuel.
+
+### Suivre Ollama et utiliser les identités établies
+
+Les alias suffisent pour résoudre les noms localement. Sans préférence enregistrée, les noms sont transmis sur la boucle locale uniquement. Vérifiez **Analyse référencée nominative** dans les paramètres. En CLI, utilisez `--aliases-only` pour masquer les noms ou `--send-reference-names` pour autoriser leur transmission au serveur configuré, même distant.
+
+Cliquez sur la barre de progression pour suivre les tentatives et comparer la réponse brute, les références validées et le rendu local et les champs retenus après fusion dans **Résultats XMP**. Le vert indique la fin effective, l’orange un résultat incomplet ou un avertissement. Consultez les [limites de confidentialité](docs/confidentialite-ollama.md) avant de copier un échange.
+
+Les mots-clés suivent la même convention que le titre et la description. Par exemple, « portrait de [IC_F1] » conserve une référence à l’occurrence et « [Annecy] » devient « Annecy » si ce nom est absent du contexte. La synthèse reçoit les alias de sa portée. Le compagnon XMP publie les termes lisibles. Un renommage hors ligne actualise les termes introduits par l’analyse dont la valeur est encore intacte.
+
+Dans le journal d’erreurs WPF, le détail copiable d’un échec Ollama inclut le texte de la demande de la tentative concernée et le texte reçu du modèle. Une interruption indique que la réponse est partielle. Ces textes utilisent les mêmes limites et le même masquage des secrets que la conversation. Les images encodées et les en-têtes HTTP en sont exclus.
+
+Le paramètre WPF « Limite de réponse » et l’option CLI `--num-predict` règlent le nombre maximal de tokens générés par appel Ollama. La valeur initiale est 2048. Une valeur positive fixe le plafond et -1 demande à Ollama de générer sans plafond de sortie explicite. La fenêtre de contexte, les délais et les limites de réception du client restent applicables. La valeur est capturée au démarrage et participe à la clé de reprise.
+
+Dans WPF, la consigne additionnelle appartient au dossier affiché. Elle est lue depuis `prompt.md` et ses modifications sont enregistrées en UTF-8 au lancement d’une analyse ou réanalyse, au changement de dossier et à la fermeture. Un dossier sans fichier présente une consigne vide. Effacer une consigne existante enregistre un fichier vide.

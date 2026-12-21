@@ -7,7 +7,7 @@ namespace ImageCatalog.Index;
 /// <summary>Opens short-lived, independently configured SQLite connections for a validated catalog.</summary>
 public sealed partial class CatalogStore : IPhotographCatalog
 {
-    public const int SchemaVersion = 10;
+    public const int SchemaVersion = 11;
     public const string FileExtension = ".imc";
     public const int ApplicationId = 0x494D4341;
     public string Path { get; }
@@ -53,6 +53,7 @@ public sealed partial class CatalogStore : IPhotographCatalog
             ApplyScript(db, tx, 8);
             ApplyScript(db, tx, 9);
             ApplyScript(db, tx, 10);
+            ApplyScript(db, tx, 11);
             Execute(db, tx, $"PRAGMA application_id={ApplicationId}; PRAGMA user_version={SchemaVersion};");
             Execute(db, tx, "INSERT INTO CatalogInfo VALUES($id,1,$name,$version,$utc,$utc,$prefix)",
                 ("$id", Bytes(store.CatalogId)), ("$name", name), ("$version", SchemaVersion), ("$utc", Now()), ("$prefix", store.CatalogPrefix));
@@ -120,6 +121,7 @@ public sealed partial class CatalogStore : IPhotographCatalog
         if (version < 8) ApplyScript(db, tx, 8);
         if (version < 9) ApplyScript(db, tx, 9);
         if (version < 10) ApplyScript(db, tx, 10);
+        if (version < 11) ApplyScript(db, tx, 11);
         Execute(db, tx, $"PRAGMA user_version={SchemaVersion}");
         if (ValidateSchema(db, tx) != (SchemaVersion, expectedId))
             throw new InvalidDataException("Informations de catalogue incohérentes après migration.");
@@ -235,6 +237,8 @@ public sealed partial class CatalogStore : IPhotographCatalog
         try
         {
             db.Open();
+            db.CreateFunction<string, string, byte[], byte[], byte[], byte[], long, double?, string, bool>(
+                "ValidDecision", ValidDecision, isDeterministic: true);
             if (Long(db, null, "PRAGMA foreign_keys") != 1)
                 throw new InvalidDataException("Clés étrangères SQLite indisponibles.");
             if (CatalogId != Guid.Empty &&

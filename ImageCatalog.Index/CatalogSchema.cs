@@ -13,6 +13,8 @@ public sealed partial class CatalogStore
         if (version is < 1 or > SchemaVersion)
             throw new InvalidDataException($"Version du catalogue non prise en charge : {version}.");
 
+        if (version == 11 && Long(db, tx, "SELECT count(*) FROM pragma_table_info('PersonLifecycle') WHERE name='State'") != 0)
+            throw new InvalidDataException("Catalogue v11 de développement incompatible. Conservez ce fichier et ouvrez une copie de la sauvegarde v10 avec cette version.");
         ValidateSchemaObjects(db, tx, (int)version);
         if (Long(db, tx, "SELECT count(*) FROM CatalogInfo") != 1 ||
             Scalar(db, tx, "SELECT CatalogId FROM CatalogInfo WHERE Singleton=1 AND SchemaVersion=$version",
@@ -51,6 +53,7 @@ public sealed partial class CatalogStore
             if (version >= 8) ApplyScript(db, tx, 8);
             if (version >= 9) ApplyScript(db, tx, 9);
             if (version >= 10) ApplyScript(db, tx, 10);
+            if (version >= 11) ApplyScript(db, tx, 11);
         }
         return ReadSchemaSnapshot(db, tx);
     }

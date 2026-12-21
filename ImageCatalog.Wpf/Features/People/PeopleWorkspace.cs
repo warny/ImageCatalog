@@ -17,6 +17,7 @@ internal sealed record PersonRow(CatalogPersonSummary Summary) : IPortraitRow
 {
     public Guid? PortraitId => Summary.RepresentativeFaceOccurrenceId;
     public string Label => (Summary.PrimaryName ?? $"Sans nom · {Summary.PersonId.ToString("N")[^6..]}") +
+        (Summary.State switch { PersonState.Unknown => " · Inconnue", _ => "" }) +
         (Summary.RequiresAssociationReview ? " · Liens signalés" : "");
 }
 
@@ -28,7 +29,8 @@ internal sealed record FaceRow(CatalogOccurrenceSummary Summary, string? Person)
         $"{(Summary.IsIgnored ? " · Ignoré" : "")} · Détection {Summary.Confidence:P0}" +
         (Summary.AutomaticStatus switch
         {
-            AutomaticFaceStatus.Founder or AutomaticFaceStatus.Solid => " · Automatique",
+            AutomaticFaceStatus.Founder => " · Fondateur automatique",
+            AutomaticFaceStatus.Solid => " · Dernière preuve automatique solide",
             AutomaticFaceStatus.Fragile => " · Automatique fragile",
             AutomaticFaceStatus.NeedsReview => " · Preuve automatique historique ou à réexaminer",
             AutomaticFaceStatus.Ambiguous => " · Dernière évaluation : attribution ambiguë",
@@ -77,6 +79,7 @@ internal sealed class PeopleWorkspace : ViewModel, IDisposable
 {
     private readonly ThumbnailLoader thumbnails = new();
     internal PeoplePortraitLoader Portraits { get; }
+    internal PeopleValidationImages ValidationImages { get; }
     private readonly CatalogWorkspaceViewModel catalog;
     private readonly FaceDetectionCache faces;
     private readonly FaceDetectionRestoreService restore;
@@ -93,6 +96,7 @@ internal sealed class PeopleWorkspace : ViewModel, IDisposable
         Store = store;
         thumbnails.OpenAcrossDirectories();
         Portraits = new(store);
+        ValidationImages = new(store, thumbnails, Portraits);
         this.catalog = catalog;
         this.faces = faces;
         this.restore = restore;
@@ -107,10 +111,10 @@ internal sealed class PeopleWorkspace : ViewModel, IDisposable
 
     /// <summary>Loads a bounded page without probing or decoding its photograph originals.</summary>
     internal PeoplePage ReadPage(string search, bool? named, int offset, Guid? person, bool personFaces,
-        CatalogOccurrenceQuery occurrences, long cursor, Guid? photo, int limit, bool includeHistorical, int tab, CancellationToken token)
+        CatalogOccurrenceQuery occurrences, long cursor, Guid? photo, int limit, bool includeHistorical, int tab, CancellationToken token, PersonState? state = PersonState.Active)
     {
         var result = Store.ReadPeopleProjection(new(search, named, offset, person, personFaces, occurrences,
-            cursor, photo, limit, includeHistorical, (PeopleProjectionView)tab), token);
+            cursor, photo, limit, includeHistorical, (PeopleProjectionView)tab, state), token);
         token.ThrowIfCancellationRequested();
         var location = result.Photograph;
         return new(result.Directory.Select(item => new PersonRow(item)).ToArray(),
@@ -140,7 +144,7 @@ internal sealed class PeopleWorkspace : ViewModel, IDisposable
         {
             "create" => () => Editor.CreatePersonWithFaces(text, []),
             "create-attach" => () => Store.CreatePersonWithFaces(text, faces, selected, token),
-            "attach" when owner is { } id => Wrap(() => Store.AssociateFaces(id, faces, selected, token)),
+            "attach" when owner is { } id => Wrap(() => Editor.AssignFaces(id, selected, token)),
             "rename" when owner is { } id && !string.IsNullOrWhiteSpace(text) =>
                 Wrap(() => Store.AddPersonName(id, text, primary: true, observedIdentity: observedIdentity, token: token)),
             "promote" or "remove-name" when name is not null =>
@@ -156,7 +160,7 @@ internal sealed class PeopleWorkspace : ViewModel, IDisposable
     {
         "merge" when owner is { } from && target is { } to && from != to => () => { Editor.MergePeople(from, to); return to; },
         "split" when owner is { } from => () => Store.SplitPerson(from, text, NewChange(links, null), token),
-        "reassign" or "photo-reassign" when target is { } to => Wrap(() => Store.ChangePeopleAssociations(NewChange(links, to), token)),
+        "photo-reassign" when target is { } to => Wrap(() => Store.ChangePeopleAssociations(NewChange(links, to), token)),
         "dissociate" or "photo-dissociate" => Wrap(() => Store.ChangePeopleAssociations(NewChange(links, null), token)),
         "clear-portrait" when owner is { } id => Wrap(() => Store.SetRepresentative(id, null, observedPortrait, true, token)),
         "representative" when selected is [{ PersonId: { } id } face] => Wrap(() => Store.SetRepresentative(id, face.FaceOccurrenceId, observedPortrait, true, token)),
@@ -176,6 +180,7 @@ internal sealed class PeopleWorkspace : ViewModel, IDisposable
     public void Dispose()
     {
         catalog.PropertyChanged -= OnCatalogStatus;
+        ValidationImages.Dispose();
         Portraits.Dispose();
         _ = thumbnails.CloseDirectoryAsync();
     }

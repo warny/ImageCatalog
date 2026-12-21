@@ -92,6 +92,7 @@ public sealed class XmpSidecarReader
                 else warnings.Add($"Structure XMP non prise en charge pour {Labels.GetValueOrDefault(Names[property.Name], Names[property.Name])}.");
             }
         }
+        XmpFaceCache.ReadNames(resource.ToArray(), fields, warnings);
         var languages = selectedLanguages.ToDictionary(entry => entry.Key,
             entry => new XmpLanguageVariant(entry.Value, defaultTexts.GetValueOrDefault(entry.Key)), StringComparer.Ordinal);
         return new(fields, warnings.Distinct().ToArray(), languages, keywords ?? []);
@@ -135,6 +136,7 @@ public sealed class XmpSidecarReader
     private static IReadOnlyDictionary<XName, string> PropertyNames()
     {
         var names = new Dictionary<XName, string>();
+        Map("http://iptc.org/std/Iptc4xmpExt/2008-02-29/", "PersonInImage:People");
         Map("http://purl.org/dc/elements/1.1/", "title:Title description:Description subject:Keywords creator:Author rights:Copyright");
         Map("http://ns.adobe.com/tiff/1.0/", "Make Model Orientation Software ImageWidth:DeclaredWidth ImageLength:DeclaredHeight Copyright");
         Map("http://ns.adobe.com/exif/1.0/", "DateTimeOriginal FocalLength FNumber:Aperture ExposureTime ISOSpeedRatings:Iso PhotographicSensitivity:Iso PixelXDimension:DeclaredWidth PixelYDimension:DeclaredHeight GPSLatitude GPSLatitudeRef GPSLongitude GPSLongitudeRef GPSAltitude GPSAltitudeRef ImageNumber:Sequence SequenceNumber:Sequence");

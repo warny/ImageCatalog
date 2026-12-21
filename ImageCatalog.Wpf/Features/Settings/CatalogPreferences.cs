@@ -18,6 +18,20 @@ public sealed record CatalogPreferences(
     string StatePath = AnalysisDefaults.State,
     bool DryRun = false, bool DetectFaces = false, bool SaveFaceCache = false, bool ForceFaceDetection = false, string? ActiveCatalogPath = null, string? ActiveStorageRoot = null, bool ShowFaceRegions = true)
 {
+    public int GenerationLimit { get; init; } = AnalysisDefaults.GenerationLimit;
+    public bool? SendReferenceNames { get; init; }
+    public string? AuthorizedNamesUrl { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool EffectiveNames => SendReferenceNames switch
+    {
+        null => AnalysisDefaults.LocalNames(Url),
+        false => false,
+        true => AuthorizedNamesUrl == null || AuthorizedNamesUrl == Url
+    };
+    public ImageCatalog.Formats.EnrichmentOptions Enrichment { get; init; } = new();
+    public PeopleGalleryPreferences PeopleGallery { get; init; } = new();
+    public RecognitionPreferences Recognition { get; init; } = new();
+
     /// <summary>Holds the validated store captured at command invocation, independently of saved preferences.</summary>
     [System.Text.Json.Serialization.JsonIgnore]
     public CatalogStore? ActiveCatalog { get; init; }
@@ -28,6 +42,8 @@ public sealed record CatalogPreferences(
     /// <summary>Validates preferences before they can be stored or used.</summary>
     public Uri Validate()
     {
+        AnalysisDefaults.ValidateGenerationLimit(GenerationLimit);
+        Recognition.Policy("validation").Validate();
         if (string.IsNullOrWhiteSpace(Model)) throw new ArgumentException("Saisissez le nom du modèle Ollama.");
         if (string.IsNullOrWhiteSpace(StatePath) || string.IsNullOrEmpty(Path.GetFileName(StatePath)))
             throw new ArgumentException("Saisissez le chemin d’un fichier d’état.");
@@ -35,4 +51,35 @@ public sealed record CatalogPreferences(
         AnalysisDefaults.ValidateWorkers(PipelineSettings(""));
         return AnalysisDefaults.ValidateEndpoint(Url, Naming, TimeoutSeconds, ContextWindow);
     }
+}
+
+
+/// <summary>Stores local model configuration and the editable fields of the shared grouping policy.</summary>
+public sealed record RecognitionPreferences(string? ModelPath = null,
+    double AdmissionThreshold = PersonGroupingPolicy.DefaultAdmission,
+    double ReliableReferenceThreshold = PersonGroupingPolicy.DefaultReliableReference,
+    double MinimumCandidateMargin = PersonGroupingPolicy.DefaultMargin,
+    bool AllowNewPeopleWithoutReferences = false)
+{
+    /// <summary>Builds the exact policy used by the catalog engine.</summary>
+    public PersonGroupingPolicy Policy(string identity) =>
+        new(identity, AdmissionThreshold, ReliableReferenceThreshold, MinimumCandidateMargin, AllowNewPeopleWithoutReferences);
+}
+
+
+/// <summary>Persists the gallery presentation independently of recognition and analysis settings.</summary>
+public sealed record PeopleGalleryPreferences(FaceValidationMode Mode = FaceValidationMode.Expanded,
+    int TileSize = 128, double CropFactor = FaceValidationCrop.DefaultFactor,
+    OccurrenceSort Sort = OccurrenceSort.Catalog)
+{
+    /// <summary>Replaces invalid persisted values with the default or the nearest supported bound.</summary>
+    public PeopleGalleryPreferences Normalize() => this with
+    {
+        Mode = Enum.IsDefined(Mode) ? Mode : FaceValidationMode.Expanded,
+        TileSize = int.Clamp(TileSize, 64, 256),
+        CropFactor = double.IsFinite(CropFactor)
+            ? double.Clamp(CropFactor, FaceValidationCrop.MinimumFactor, FaceValidationCrop.MaximumFactor)
+            : FaceValidationCrop.DefaultFactor,
+        Sort = Enum.IsDefined(Sort) ? Sort : OccurrenceSort.Catalog
+    };
 }

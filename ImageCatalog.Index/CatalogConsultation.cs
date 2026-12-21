@@ -48,8 +48,8 @@ public sealed partial class CatalogStore : ICatalogPeopleReader
         using var db = Connect(readOnly: true);
         using var command = Command(db, null, """
             SELECT
-              (SELECT count(*) FROM Person p WHERE NOT EXISTS(SELECT 1 FROM PersonMerge WHERE SourcePersonId=p.PersonId)),
-              (SELECT count(*) FROM Person p WHERE NOT EXISTS(SELECT 1 FROM PersonMerge WHERE SourcePersonId=p.PersonId)
+              (SELECT count(*) FROM Person p WHERE p.PersonId NOT IN (SELECT PersonId FROM PersonLifecycle) AND NOT EXISTS(SELECT 1 FROM PersonMerge WHERE SourcePersonId=p.PersonId)),
+              (SELECT count(*) FROM Person p WHERE p.PersonId NOT IN (SELECT PersonId FROM PersonLifecycle) AND NOT EXISTS(SELECT 1 FROM PersonMerge WHERE SourcePersonId=p.PersonId)
                  AND NOT EXISTS(SELECT 1 FROM PersonName n WHERE n.PersonId=p.PersonId AND n.IsPrimary=1)),
               (SELECT count(*) FROM Photograph p
                 CROSS JOIN FaceOccurrence f ON f.DetectionId=p.CurrentDetectionId AND f.PhotographId=p.PhotographId
@@ -69,11 +69,32 @@ public sealed partial class CatalogStore : ICatalogPeopleReader
         return SearchPeople(db, null, text, named, offset, limit);
     }
 
+    /// <summary>Counts hidden active identities without including absorbed sources.</summary>
+    public long UnknownPeopleCount()
+    {
+        using var db = Connect(readOnly: true);
+        return Long(db, null, "SELECT count(*) FROM PersonLifecycle l WHERE NOT EXISTS(SELECT 1 FROM PersonMerge WHERE SourcePersonId=l.PersonId)");
+    }
+
+    /// <summary>Pages a lifecycle category independently of name availability.</summary>
+    public IReadOnlyList<CatalogPersonSummary> SearchPeople(PersonState state, string? text, bool? named, int offset = 0, int limit = 100)
+    {
+        using var db = Connect(readOnly: true);
+        return SearchPeople(db, null, text, named, offset, limit, state);
+    }
+
     /// <summary>Reads SearchPeople within the supplied SQLite snapshot.</summary>
-    private IReadOnlyList<CatalogPersonSummary> SearchPeople(SqliteConnection db, SqliteTransaction? tx, string? text, bool? named, int offset, int limit)
+    private IReadOnlyList<CatalogPersonSummary> SearchPeople(SqliteConnection db, SqliteTransaction? tx, string? text, bool? named, int offset, int limit, PersonState? state = PersonState.Active)
     {
         ValidatePage(offset, limit);
         using var cmd = Command(db, tx, $"""
+            WITH candidacies AS MATERIALIZED (
+                SELECT coalesce(m.TargetPersonId,unhex(json_extract(ref.value,'$.Person'),'-')) AS owner,
+                       count(DISTINCT proof.FaceOccurrenceId) AS total
+                FROM GroupingAmbiguity proof JOIN json_each(proof.Evidence,'$.References') ref
+                LEFT JOIN PersonMerge m ON m.SourcePersonId=unhex(json_extract(ref.value,'$.Person'),'-')
+                JOIN FaceOccurrence f ON f.FaceOccurrenceId=proof.FaceOccurrenceId
+                GROUP BY owner)
             SELECT p.PersonId,n.DisplayName,coalesce(p.RepresentativeFaceOccurrenceId,(
                 SELECT a.FaceOccurrenceId FROM PersonAssociation a JOIN FacePortrait b USING(FaceOccurrenceId)
                 WHERE a.PersonId=p.PersonId ORDER BY a.CreatedUtc,a.FaceOccurrenceId LIMIT 1)),
@@ -82,27 +103,71 @@ public sealed partial class CatalogStore : ICatalogPeopleReader
                  SELECT 1 FROM ApplicablePersonAssociation current WHERE current.PersonId=p.PersonId AND current.PhotographId=a.PhotographId)),
               p.RepresentativeFaceOccurrenceId,
               (SELECT count(*) FROM PersonAssociation a WHERE a.PersonId=p.PersonId AND a.FaceOccurrenceId IS NOT NULL),
-              (SELECT count(*) FROM GroupingAssociationReview g WHERE g.PersonId=p.PersonId AND g.ReviewStatus=3),
-              (SELECT count(*) FROM GroupingAssociationReview g WHERE g.PersonId=p.PersonId AND g.ReviewStatus=4
+              (SELECT count(*) FROM {GroupingReview} g WHERE g.PersonId=p.PersonId AND g.ReviewStatus=3),
+              (SELECT count(*) FROM {GroupingReview} g WHERE g.PersonId=p.PersonId AND g.ReviewStatus=4
                   AND NOT EXISTS(SELECT 1 FROM AutomaticAssociationDecision decision JOIN FaceOccurrence o ON o.FaceOccurrenceId=g.FaceOccurrenceId
                     JOIN Photograph p USING(PhotographId)
                     WHERE decision.PersonAssociationId=g.PersonAssociationId AND ({CompatibleFounder}))),
-              (SELECT count(*) FROM PersonAssociation a WHERE a.PersonId=p.PersonId AND a.ConfirmedUtc IS NOT NULL AND ({HumanGroupingConflict}))
-            FROM Person p LEFT JOIN PersonName n ON n.PersonId=p.PersonId AND n.IsPrimary=1
+              (SELECT count(*) FROM PersonAssociation a WHERE a.PersonId=p.PersonId AND a.ConfirmedUtc IS NOT NULL AND ({HumanGroupingConflict})),
+              (life.PersonId IS NOT NULL),coalesce(c.total,0)
+            FROM Person p LEFT JOIN PersonLifecycle life USING(PersonId)
+            LEFT JOIN candidacies c ON c.owner=p.PersonId LEFT JOIN PersonName n ON n.PersonId=p.PersonId AND n.IsPrimary=1
             WHERE NOT EXISTS(SELECT 1 FROM PersonMerge WHERE SourcePersonId=p.PersonId)
+            AND ($state IS NULL OR (life.PersonId IS NOT NULL)=$state)
             AND ($named IS NULL OR (n.PersonNameId IS NOT NULL)=$named)
             AND ($text IS NULL OR EXISTS (SELECT 1 FROM PersonName alias
                 WHERE alias.PersonId=p.PersonId AND (instr(alias.NormalizedName,$text)>0
                   OR instr(upper(alias.FirstName),$text)>0 OR instr(upper(alias.LastName),$text)>0)))
             ORDER BY n.NormalizedName,p.PersonId LIMIT $limit OFFSET $offset
-            """, [("$limit", limit), ("$offset", offset), ("$named", Flag(named)),
+            """, [("$limit", limit), ("$offset", offset), ("$named", Flag(named)), ("$state", (int?)state),
                 ("$text", string.IsNullOrWhiteSpace(text) ? null : PersonKey(text))]);
         using var rows = cmd.ExecuteReader();
         var result = new List<CatalogPersonSummary>();
         while (rows.Read())
-            result.Add(new(Id((byte[])rows[0]), Text(rows, 1), rows.IsDBNull(2) ? null : Id((byte[])rows[2]), rows.GetInt64(3), rows.GetInt64(4), OptionalId(rows, 5), rows.GetInt64(6)) { FragileAssociations = rows.GetInt64(7), AssociationsToReview = rows.GetInt64(8), HumanConflicts = rows.GetInt64(9) });
+            result.Add(new(Id((byte[])rows[0]), Text(rows, 1), rows.IsDBNull(2) ? null : Id((byte[])rows[2]), rows.GetInt64(3), rows.GetInt64(4), OptionalId(rows, 5), rows.GetInt64(6)) { State = (PersonState)rows.GetInt32(10), Candidacies = rows.GetInt64(11), FragileAssociations = rows.GetInt64(7), AssociationsToReview = rows.GetInt64(8), HumanConflicts = rows.GetInt64(9) });
         return result;
     }
+
+    // A deleted upstream reference can invalidate a surviving link even across several hops.
+    private const string GroupingReview = """
+        (SELECT base.PersonAssociationId,base.PersonId,base.FaceOccurrenceId,
+            CASE WHEN base.ReviewStatus<>0 AND proof.Kind IS NOT NULL AND (
+                 proof.OriginalPersonId<>base.PersonId OR NOT ValidDecision(proof.Evidence,proof.Policy,proof.OriginalPersonId,
+                    proof.RecognitionProviderId,base.FaceOccurrenceId,proof.ProcessingVersionId,proof.Kind,proof.Similarity,
+                    (SELECT TechnicalIdentity FROM RecognitionProvider WHERE RecognitionProviderId=proof.RecognitionProviderId))
+                 OR proof.OccurrenceId<>base.FaceOccurrenceId
+                 OR NOT EXISTS(SELECT 1 FROM FaceOccurrence f JOIN Photograph photo USING(PhotographId)
+                     WHERE f.FaceOccurrenceId=base.FaceOccurrenceId
+                       AND f.PhotographId=unhex(json_extract(proof.Evidence,'$.Target.PhotographId'),'-')
+                       AND f.DetectionId=unhex(json_extract(proof.Evidence,'$.Target.DetectionId'),'-')
+                       AND photo.ContentVersion=json_extract(proof.Evidence,'$.Target.ContentVersion')
+                       AND coalesce(photo.Orientation,1)=json_extract(proof.Evidence,'$.Target.EffectiveOrientation'))
+                 OR json_extract(proof.Evidence,'$.Invalidated')=1
+                 OR coalesce(json_extract(proof.Policy,'$.Version'),0) NOT IN (2,3)
+                 OR (json_extract(proof.Policy,'$.Version')=3 AND (
+                     json_extract(proof.Evidence,'$.Format') IS NOT 1 OR (proof.Kind<>0 AND NOT EXISTS (
+                         SELECT 1 FROM json_each(proof.Evidence,'$.References') ref
+                         WHERE json_extract(ref.value,'$.Rank')=1 AND json_extract(ref.value,'$.SelectedAnchor')=1
+                           AND json_extract(ref.value,'$.Anchor')=1
+                           AND json_extract(ref.value,'$.Cosine')=json_extract(proof.Evidence,'$.AnchorScore')
+                           AND unhex(json_extract(ref.value,'$.Person'),'-')=base.PersonId))
+                     OR EXISTS (SELECT 1 FROM json_each(proof.Evidence,'$.References') ref
+                        WHERE NOT EXISTS (SELECT 1 FROM PersonAssociation link
+                            JOIN FaceOccurrence f USING(FaceOccurrenceId) JOIN Photograph photo ON photo.PhotographId=f.PhotographId
+                            LEFT JOIN AutomaticAssociationDecision dep USING(PersonAssociationId)
+                            WHERE link.FaceOccurrenceId=unhex(json_extract(ref.value,'$.Occurrence.FaceOccurrenceId'),'-')
+                              AND f.DetectionId=unhex(json_extract(ref.value,'$.Occurrence.DetectionId'),'-')
+                              AND photo.PhotographId=unhex(json_extract(ref.value,'$.Occurrence.PhotographId'),'-')
+                              AND photo.ContentVersion=json_extract(ref.value,'$.Occurrence.ContentVersion')
+                              AND coalesce(photo.Orientation,1)=json_extract(ref.value,'$.Occurrence.EffectiveOrientation')
+                              AND (link.ConfirmedUtc IS NOT NULL OR (json_extract(ref.value,'$.HumanAnchor')=0
+                                AND dep.Kind IN (0,1) AND dep.OriginalPersonId=link.PersonId
+                                AND (dep.Kind=0 OR dep.ProcessingVersionId=unhex(json_extract(ref.value,'$.Occurrence.ProcessingVersionId'),'-'))
+                                AND (json_extract(ref.value,'$.Anchor')=0 OR dep.Kind=0)
+                                AND dep.RecognitionProviderId=proof.RecognitionProviderId AND json_extract(dep.Evidence,'$.Invalidated') IS NOT 1)))))))
+                 THEN 4 ELSE base.ReviewStatus END AS ReviewStatus
+         FROM GroupingAssociationReview base LEFT JOIN AutomaticAssociationDecision proof USING(PersonAssociationId))
+        """;
 
     // A fresh explicit decision supersedes encounters recorded for an earlier confirmation.
     // The fallback covers redirects created before encounter information was recorded.
@@ -132,7 +197,9 @@ public sealed partial class CatalogStore : ICatalogPeopleReader
 
     // A founder has no scored dependency to invalidate when the same facial input is recalculated.
     private const string CompatibleFounder = """
-        decision.Kind=0 AND decision.OriginalPersonId=g.PersonId AND decision.OccurrenceId=o.FaceOccurrenceId
+        decision.Kind=0 AND ValidDecision(decision.Evidence,decision.Policy,decision.OriginalPersonId,
+            decision.RecognitionProviderId,o.FaceOccurrenceId,decision.ProcessingVersionId,decision.Kind,decision.Similarity,
+            (SELECT TechnicalIdentity FROM RecognitionProvider WHERE RecognitionProviderId=decision.RecognitionProviderId)) AND decision.OriginalPersonId=g.PersonId AND decision.OccurrenceId=o.FaceOccurrenceId
         AND p.CurrentDetectionId=o.DetectionId AND p.ContentVerificationPending=0 AND p.Availability=0 AND o.IsIgnored=0
         AND json_extract(decision.Evidence,'$.Target.ContentVersion')=p.ContentVersion
         AND json_extract(decision.Evidence,'$.Target.EffectiveOrientation')=coalesce(p.Orientation,1)
@@ -146,7 +213,9 @@ public sealed partial class CatalogStore : ICatalogPeopleReader
     // are evaluated by the campaign, outside the paged catalog projection.
     private const string CurrentAmbiguityEvidence = """
         p.CurrentDetectionId=o.DetectionId AND p.ContentVerificationPending=0 AND p.Availability=0 AND o.IsIgnored=0
-        AND json_extract(ambiguity.Policy,'$.Version')=2
+        AND (json_extract(ambiguity.Policy,'$.Version')=2 OR
+             (json_extract(ambiguity.Policy,'$.Version')=3 AND json_extract(ambiguity.Evidence,'$.Format') IS 1))
+        AND json_extract(ambiguity.Evidence,'$.Invalidated') IS NOT 1
         AND json_extract(ambiguity.Evidence,'$.Retired') IS NULL
         AND EXISTS(SELECT 1 FROM RecognitionProcessing r JOIN RecognitionProvider rp USING(RecognitionProviderId)
             WHERE r.FaceOccurrenceId=o.FaceOccurrenceId AND r.RecognitionProviderId=ambiguity.RecognitionProviderId
@@ -157,10 +226,14 @@ public sealed partial class CatalogStore : ICatalogPeopleReader
             WHERE rejection.FaceOccurrenceId=o.FaceOccurrenceId AND rejection.CreatedUtc>ambiguity.EvaluatedUtc)
         AND NOT EXISTS(SELECT 1 FROM json_each(ambiguity.Evidence,'$.References') reference
             WHERE NOT EXISTS(SELECT 1 FROM PersonAssociation candidate
+                LEFT JOIN AutomaticAssociationDecision dep USING(PersonAssociationId)
                 JOIN RecognitionProcessing r USING(FaceOccurrenceId) JOIN FaceOccurrence f USING(FaceOccurrenceId)
                 JOIN Photograph photo ON photo.PhotographId=f.PhotographId
-                WHERE lower(hex(candidate.FaceOccurrenceId))=replace(json_extract(reference.value,'$.Occurrence.FaceOccurrenceId'),'-','')
-                    AND lower(hex(candidate.PersonId))=replace(json_extract(reference.value,'$.Person'),'-','')
+                WHERE candidate.FaceOccurrenceId=unhex(json_extract(reference.value,'$.Occurrence.FaceOccurrenceId'),'-')
+                    AND (json_extract(ambiguity.Policy,'$.Version')=2 OR candidate.ConfirmedUtc IS NOT NULL OR
+                        (json_extract(reference.value,'$.HumanAnchor')=0 AND dep.Kind IN (0,1)
+                         AND json_extract(dep.Evidence,'$.Invalidated') IS NOT 1))
+                    AND candidate.PersonId=unhex(json_extract(reference.value,'$.Person'),'-')
                     AND r.RecognitionProviderId=ambiguity.RecognitionProviderId AND r.State=1 AND r.Representation IS NOT NULL
                     AND lower(hex(r.RecognitionProcessingVersionId))=replace(json_extract(reference.value,'$.Occurrence.ProcessingVersionId'),'-','')
                     AND r.ContentVersion=photo.ContentVersion AND r.EffectiveOrientation=coalesce(photo.Orientation,1)
@@ -183,6 +256,22 @@ public sealed partial class CatalogStore : ICatalogPeopleReader
         const string reviewQueue = "Photograph p CROSS JOIN FaceOccurrence o ON o.DetectionId=p.CurrentDetectionId AND o.PhotographId=p.PhotographId";
         string from = queue ? reviewQueue : ordinary;
         string order = queue ? "p.PhotographRowId,o.SortOrder" : "p.PhotographRowId,d.CreatedUtc,o.DetectionId,o.SortOrder";
+        const string captureDate = "CASE WHEN substr(p.CaptureDate,1,10)=date(p.CaptureDate,'+0 days') THEN julianday(p.CaptureDate) END";
+        order = query.Sort switch
+        {
+            OccurrenceSort.Chronological => $"(({captureDate}) IS NULL),({captureDate})," + order,
+            OccurrenceSort.Review => "(CASE WHEN HumanConflict=1 THEN 0 WHEN AutomaticStatus=4 THEN 1 WHEN AutomaticStatus=3 THEN 2 " +
+                "WHEN AutomaticStatus IN (5,6,7) THEN 3 WHEN AutomaticStatus=2 THEN 4 WHEN AutomaticStatus=1 THEN 5 ELSE 6 END)," + order,
+            _ => order
+        };
+        // Keep the occurrence key index usable for reverse lookup and single-reference reads.
+        string candidateFilter = query.CandidatePerson.HasValue ? """
+            AND (o.FaceOccurrenceId IN (
+                SELECT proof.FaceOccurrenceId FROM GroupingAmbiguity proof, json_each(proof.Evidence,'$.References') ref
+                LEFT JOIN PersonMerge m ON m.SourcePersonId=unhex(json_extract(ref.value,'$.Person'),'-')
+                WHERE coalesce(m.TargetPersonId,unhex(json_extract(ref.value,'$.Person'),'-'))=$candidate))
+            """ : "";
+        if (query.FocusedOccurrence.HasValue) order = "(o.FaceOccurrenceId IS NOT $focus)," + order;
         using var cmd = Command(db, tx, $"""
             SELECT o.FaceOccurrenceId,o.PhotographId,o.DetectionId,o.XmpOccurrenceId,p.CurrentDetectionId IS o.DetectionId,
                    o.IsIgnored,a.PersonId,b.FaceOccurrenceId IS NOT NULL,o.X,o.Y,o.Width,o.Height,o.Confidence,
@@ -192,20 +281,41 @@ public sealed partial class CatalogStore : ICatalogPeopleReader
                         WHEN p.Availability=0 AND p.ContentVerificationPending=0 THEN 1 ELSE 2 END,a.PersonAssociationId,p.RelativePath,
                    applicable.PersonAssociationId IS NOT NULL,p.ContentVersion,p.CurrentDetectionId,n.DisplayName,p.ContentVerificationPending,
                    CASE WHEN g.ReviewStatus=4 AND ({CompatibleFounder}) THEN 1
-                     ELSE coalesce(g.ReviewStatus, CASE WHEN ambiguity.FaceOccurrenceId IS NULL THEN 0
+                     ELSE coalesce(g.ReviewStatus, CASE WHEN a.PersonAssociationId IS NOT NULL OR ambiguity.FaceOccurrenceId IS NULL THEN 0
                         WHEN NOT ({CurrentAmbiguityEvidence}) THEN 6
-                        WHEN json_extract(ambiguity.Evidence,'$.Reason')='UnavailableReferences' THEN 7 ELSE 5 END) END,
-                   decision.Similarity, a.ConfirmedUtc IS NOT NULL, coalesce(a.Origin<>2,0), ({HumanGroupingConflict})
+                        WHEN json_extract(ambiguity.Evidence,'$.Reason')='UnavailableReferences' THEN 7 ELSE 5 END) END AS AutomaticStatus,
+                   decision.Similarity, a.ConfirmedUtc IS NOT NULL, coalesce(a.Origin<>2,0), ({HumanGroupingConflict}) AS HumanConflict,
+                   {ValidationSourceColumns},life.PersonId IS NOT NULL,ambiguity.FaceOccurrenceId IS NOT NULL,
+                   json_extract(decision.Policy,'$.Policy.AdmissionThreshold'),
+                   json_extract(decision.Policy,'$.Policy.ReliableReferenceThreshold'),
+                   json_extract(decision.Evidence,'$.AnchorScore'),a.ModifiedUtc,
+                   $candidate IS NOT NULL AND EXISTS(SELECT 1 FROM GroupingRejection veto
+                       LEFT JOIN PersonMerge m ON m.SourcePersonId=veto.PersonId
+                       WHERE veto.FaceOccurrenceId=o.FaceOccurrenceId AND coalesce(m.TargetPersonId,veto.PersonId)=$candidate),
+                   json_extract(decision.Evidence,'$.Reason') IS 'IncompleteCreation'
             FROM {from} JOIN Detection d ON d.DetectionId=o.DetectionId
+            JOIN StorageRoot r ON r.StorageRootId=p.StorageRootId
             LEFT JOIN PersonAssociation a ON a.FaceOccurrenceId=o.FaceOccurrenceId
-            LEFT JOIN GroupingAssociationReview g ON g.PersonAssociationId=a.PersonAssociationId
+            LEFT JOIN {GroupingReview} g ON g.PersonAssociationId=a.PersonAssociationId
             LEFT JOIN AutomaticAssociationDecision decision ON decision.PersonAssociationId=a.PersonAssociationId
-            LEFT JOIN GroupingAmbiguity ambiguity ON ambiguity.FaceOccurrenceId=o.FaceOccurrenceId AND a.PersonAssociationId IS NULL
+            LEFT JOIN PersonLifecycle life ON life.PersonId=a.PersonId
+            LEFT JOIN GroupingAmbiguity ambiguity ON ambiguity.FaceOccurrenceId=o.FaceOccurrenceId
             LEFT JOIN FacePortrait b ON b.FaceOccurrenceId=o.FaceOccurrenceId
             LEFT JOIN ApplicablePersonAssociation applicable ON applicable.PersonAssociationId=a.PersonAssociationId
             LEFT JOIN PersonName n ON n.PersonId=a.PersonId AND n.IsPrimary=1
-            WHERE ($photo IS NULL OR o.PhotographId=$photo) AND ($person IS NULL OR a.PersonId=$person)
-            AND ($current IS NULL OR (p.CurrentDetectionId IS o.DetectionId)=$current)
+            WHERE {(query.ExactOccurrence.HasValue ? "o.FaceOccurrenceId=$exact" : "$exact IS NULL")}
+            AND ($ambiguous=0 OR (a.PersonAssociationId IS NULL AND ambiguity.FaceOccurrenceId IS NOT NULL AND json_extract(ambiguity.Evidence,'$.Reason') IS NULL
+                AND (({CurrentAmbiguityEvidence}) OR (
+                    json_extract(ambiguity.Evidence,'$.ManualReview')=1 AND p.CurrentDetectionId=o.DetectionId
+                    AND p.ContentVerificationPending=0 AND o.IsIgnored=0
+                    AND EXISTS(SELECT 1 FROM json_each(ambiguity.Evidence,'$.References') ref
+                        JOIN Person candidate ON candidate.PersonId=unhex(json_extract(ref.value,'$.Person'),'-')
+                        WHERE NOT EXISTS(SELECT 1 FROM PersonMerge WHERE SourcePersonId=candidate.PersonId)
+                          AND NOT EXISTS(SELECT 1 FROM GroupingRejection veto LEFT JOIN PersonMerge m ON m.SourcePersonId=veto.PersonId
+                            WHERE veto.FaceOccurrenceId=o.FaceOccurrenceId AND coalesce(m.TargetPersonId,veto.PersonId)=candidate.PersonId))))))
+            {candidateFilter}
+            AND ($photo IS NULL OR o.PhotographId=$photo) AND ($person IS NULL OR a.PersonId=$person)
+            AND ($current IS NULL OR (p.CurrentDetectionId IS o.DetectionId)=$current OR o.FaceOccurrenceId=$focus)
             AND ($anonymous IS NULL OR (a.PersonId IS NULL)=$anonymous)
             AND ($ignored IS NULL OR o.IsIgnored=$ignored)
             AND ($pending IS NULL OR p.ContentVerificationPending=$pending)
@@ -218,7 +328,10 @@ public sealed partial class CatalogStore : ICatalogPeopleReader
                 ("$person", query.PersonId is { } person ? Bytes(person) : null), ("$current", Flag(query.Current)),
                 ("$anonymous", Flag(query.Anonymous)), ("$ignored", Flag(query.Ignored)), ("$pending", Flag(query.VerificationPending)),
                 ("$root", query.StorageRootId is { } root ? Bytes(root) : null), ("$file", query.FileName), ("$from", query.FromDate), ("$to", query.ToDate),
-                ("$limit", query.Limit), ("$offset", query.Offset), ("$version", PortraitVersion)]);
+                ("$limit", query.Limit), ("$offset", query.Offset), ("$version", PortraitVersion),
+                ("$ambiguous", query.AmbiguousOnly ? 1 : 0),
+                ("$exact", query.ExactOccurrence is { } exact ? Bytes(exact) : null), ("$candidate", query.CandidatePerson is { } candidate ? Bytes(candidate) : null),
+                ("$focus", query.FocusedOccurrence is { } focus ? Bytes(focus) : null)]);
         using var rows = cmd.ExecuteReader();
         var result = new List<CatalogOccurrenceSummary>();
         while (rows.Read())
@@ -231,10 +344,42 @@ public sealed partial class CatalogStore : ICatalogPeopleReader
                 new(rows.GetFloat(8), rows.GetFloat(9), rows.GetFloat(10), rows.GetFloat(11)), rows.GetFloat(12),
                 (PortraitAvailability)rows.GetInt32(13), OptionalId(rows, 14), rows.GetString(15), expectation, Text(rows, 19), rows.GetBoolean(20), rows.GetInt64(17)) { AutomaticStatus = (AutomaticFaceStatus)rows.GetInt32(21),
                 AssociationSimilarity = rows.IsDBNull(22) ? null : rows.GetDouble(22), IsHumanConfirmed = rows.GetBoolean(23),
-                IsHumanAssociation = rows.GetBoolean(24), HasHumanConflict = rows.GetBoolean(25) });
+                IsHumanAssociation = rows.GetBoolean(24), HasHumanConflict = rows.GetBoolean(25), ValidationSource = ReadValidationSource(rows, 26),
+                CatalogId = CatalogId, UnknownOwner = rows.GetBoolean(38), HasEvaluation = rows.GetBoolean(39),
+                Admission = rows.IsDBNull(40) ? null : rows.GetDouble(40), Reliable = rows.IsDBNull(41) ? null : rows.GetDouble(41),
+                AnchorSimilarity = rows.IsDBNull(42) ? null : rows.GetDouble(42), LinkModifiedUtc = rows.IsDBNull(43) ? null : rows.GetInt64(43),
+                IncompleteCreation = rows.GetBoolean(45), CandidateRejected = rows.GetBoolean(44), CandidateResolved = query.CandidatePerson.HasValue && !rows.IsDBNull(14) });
         }
         return result;
     }
+
+    private const string ValidationSourceColumns = """
+        p.PhotographId,d.DetectionId,r.RootPath,p.RelativePath,p.ContentVersion,p.FileLength,p.LastWriteUtc,
+        coalesce(p.Orientation,1),d.Width,d.Height,
+        p.CurrentDetectionId IS d.DetectionId AND p.ContentVerificationPending=0 AND p.Availability=0
+            AND d.SourceLength=p.FileLength AND d.SourceLastWriteUtc=p.LastWriteUtc,
+        p.Availability
+        """;
+
+    /// <summary>Revalidates the source of a realized tile after asynchronous pixel acquisition.</summary>
+    public FaceValidationSource? ReadFaceValidationSource(Guid occurrence)
+    {
+        using var db = Connect(readOnly: true);
+        using var command = Command(db, null, $"""
+            SELECT {ValidationSourceColumns}
+            FROM FaceOccurrence o JOIN Photograph p USING(PhotographId)
+            JOIN Detection d ON d.DetectionId=o.DetectionId
+            JOIN StorageRoot r ON r.StorageRootId=p.StorageRootId WHERE o.FaceOccurrenceId=$face
+            """, [("$face", Bytes(occurrence))]);
+        using var rows = command.ExecuteReader();
+        return rows.Read() ? ReadValidationSource(rows, 0) : null;
+    }
+
+    /// <summary>Copies source metadata without reading original pixels or portrait BLOBs.</summary>
+    private static FaceValidationSource ReadValidationSource(SqliteDataReader row, int i) =>
+        new(Id((byte[])row[i]), Id((byte[])row[i+1]), System.IO.Path.Combine(row.GetString(i+2), row.GetString(i+3)),
+            row.GetInt64(i+4), new(row.GetInt64(i+5), row.GetInt64(i+6)), row.GetInt32(i+7), row.GetInt32(i+8),
+            row.GetInt32(i+9), row.GetBoolean(i+10), (PhotographAvailability)row.GetInt32(i+11));
 
     /// <inheritdoc />
     public IReadOnlyList<IndexedPhotograph> PersonPhotographs(Guid personId, long afterRowId = 0, int limit = 100) =>

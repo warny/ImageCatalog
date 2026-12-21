@@ -32,9 +32,24 @@ public sealed class StatusBarViewModel : ViewModel, IDisposable
 
     public GalleryZoom Zoom => gallery.Zoom;
     public string ImageCount => gallery.IsLoading ? $"{ImageCountLabel} · Ouverture…" : ImageCountLabel;
-    public int Percent => analysis.Progress?.Percent ?? 0;
+    public ImageCatalog.Ollama.Conversation History => analysis.History;
+    public string RunColor => analysis.State switch
+    {
+        ExecutionState.Success => "#287A46", ExecutionState.Warning => "#B65E00",
+        ExecutionState.Failed => "#BD3232", ExecutionState.Cancelled => "#72777E",
+        ExecutionState.Idle => "#98A2AC", _ => "#3877B3"
+    };
+    public string RunLabel => (analysis.Simulation ? "Simulation · " : "") + (analysis.State switch
+    {
+        ExecutionState.Success => "Succès", ExecutionState.Warning => "Avec avertissements",
+        ExecutionState.Failed => "Échec", ExecutionState.Cancelled => "Annulé",
+        ExecutionState.Idle => "Inactif", ExecutionState.Finalizing => "Finalisation", _ => "En cours"
+    });
+    public int Percent => analysis.State == ExecutionState.Success ? 100 : analysis.Progress?.Percent ?? 0;
     public bool IsIndeterminate => analysis.IsRunning && (analysis.Progress?.IsIndeterminate ?? true);
     public string? StatePath => analysis.StatePath;
+    public bool HasFailure => analysis.Failure != null;
+    public FailureDetails? Failure => analysis.Failure;
     public string? Error => analysis.Error ?? settings.Error;
     public string? NavigationError => directory?.SelectionIssue?.Summary is { } selection
         ? directory.ExpansionIssue?.Summary is { } expansion ? selection + "\n" + expansion : selection
@@ -46,6 +61,7 @@ public sealed class StatusBarViewModel : ViewModel, IDisposable
     {
         get
         {
+            if (analysis.State == ExecutionState.Finalizing) return "Finalisation du traitement…";
             if (!analysis.IsRunning || analysis.Progress is not { } progress || !analysis.Cancel.CanExecute(null))
                 return analysis.Message;
             if (progress is { IsResuming: true, Phase: AnalysisPhase.Write })

@@ -16,12 +16,6 @@
    <Setter Property="ScrollViewer.CanContentScroll" Value="True"/>
    <Setter Property="ScrollViewer.HorizontalScrollBarVisibility" Value="Disabled"/>
   </Style>
-  <DataTemplate x:Key="GalleryPortrait">
-   <Grid Background="#E5EBF3">
-    <TextBlock Text="&#xE77B;" FontFamily="Segoe MDL2 Assets" Foreground="#64748B" HorizontalAlignment="Center" VerticalAlignment="Center"/>
-    <Image Stretch="UniformToFill" Loaded="LoadPortrait" Unloaded="UnloadPortrait" DataContextChanged="ChangePortrait"/>
-   </Grid>
-  </DataTemplate>
   <DataTemplate x:Key="Portrait"><Border Width="56" Height="56" Margin="4" Background="#E5EBF3" CornerRadius="6">
    <Grid><TextBlock Text="&#xE77B;" FontFamily="Segoe MDL2 Assets" Foreground="#64748B" HorizontalAlignment="Center" VerticalAlignment="Center"/>
     <Image Stretch="Uniform" Loaded="LoadPortrait" Unloaded="UnloadPortrait" DataContextChanged="ChangePortrait"/>
@@ -29,8 +23,53 @@
   </Border></DataTemplate>
  </Window.Resources>
  <DockPanel Margin="16">
-  <TextBlock DockPanel.Dock="Top" Text="{Binding IndexStatus}" Foreground="#475569" TextTrimming="CharacterEllipsis"/>
+  <TextBlock DockPanel.Dock="Top" Text="{Binding IndexStatus}" ToolTip="{Binding IndexStatus}" Foreground="#475569" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
   <ribbon:RibbonView x:Name="Actions" DockPanel.Dock="Top" Margin="0,0,0,10"/>
+  <StackPanel x:Name="CampaignControls" DockPanel.Dock="Top" Margin="0,0,0,8">
+   <WrapPanel>
+    <Label Content="Périmètre du traitement" Target="{Binding ElementName=ScopePicker}"/>
+    <ComboBox x:Name="ScopePicker" SelectedIndex="0" MinWidth="250" IsEnabled="{Binding CanRunRecognition}">
+     <ComboBoxItem Content="Dossier courant"/>
+     <ComboBoxItem Content="Dossier courant et sous-dossiers"/>
+     <ComboBoxItem Content="Catalogue entier (photographies indexées)"/>
+    </ComboBox>
+    <TextBlock Text="{Binding SelectedDirectory}" Margin="8,4,0,0" TextTrimming="CharacterEllipsis"/>
+   </WrapPanel>
+   <WrapPanel IsEnabled="{Binding CanRunRecognition}">
+    <TextBlock Text="Export XMP" Margin="4"/>
+    <CheckBox x:Name="SimulateExport" Content="Simulation sans écriture" IsChecked="True" Margin="6"/>
+    <CheckBox x:Name="ExportHuman" Content="Liens confirmés" IsChecked="True" Margin="6"/>
+    <CheckBox x:Name="ExportSolid" Content="Liens automatiques solides" Margin="6"/>
+    <CheckBox x:Name="ExportSelection" Content="Limiter aux photos sélectionnées dans ce périmètre" Margin="6"/>
+    <CheckBox x:Name="ExportIds" Content="Identifiants internes" Margin="6"/>
+    <CheckBox x:Name="PublicIds" Content="Identifiants IPTC persistants" ToolTip="Permet de relier les photos d’une même personne. La synchronisation maintiendra ces liens après activation." Margin="6"/>
+   </WrapPanel>
+   <Expander Header="Conflits XMP · données nominatives privées">
+    <TextBox IsReadOnly="True" Text="{Binding PrivateConflicts, Mode=OneWay}" TextWrapping="Wrap" MaxHeight="110" VerticalScrollBarVisibility="Auto"/>
+   </Expander>
+   <Expander Header="Dernier compte rendu du catalogue · sélectionner et copier avec Ctrl+A puis Ctrl+C">
+    <StackPanel>
+     <TextBox IsReadOnly="True" Text="{Binding LastCampaignReport, Mode=OneWay}" TextWrapping="Wrap" MaxHeight="128"
+             VerticalScrollBarVisibility="Auto" AutomationProperties.Name="Dernier compte rendu du catalogue"/>
+     <Expander Header="Identités bloquantes · données nominatives" IsEnabled="{Binding HasBlockers}">
+      <TextBox IsReadOnly="True" Text="{Binding BlockerDetails, Mode=OneWay}" TextWrapping="Wrap" MaxHeight="110"
+               VerticalScrollBarVisibility="Auto" AutomationProperties.Name="Identités bloquantes"/>
+     </Expander>
+    </StackPanel>
+   </Expander>
+   <ProgressBar Height="7" IsIndeterminate="{Binding Progress.IsIndeterminate, Mode=OneWay, FallbackValue=True}"
+                Maximum="{Binding Progress.Maximum, Mode=OneWay, FallbackValue=1}"
+                Value="{Binding Progress.Done, Mode=OneWay, FallbackValue=0}">
+    <ProgressBar.Style>
+     <Style TargetType="ProgressBar">
+      <Setter Property="Visibility" Value="Collapsed"/>
+      <Style.Triggers>
+       <DataTrigger Binding="{Binding IsIndexing}" Value="True"><Setter Property="Visibility" Value="Visible"/></DataTrigger>
+      </Style.Triggers>
+     </Style>
+    </ProgressBar.Style>
+   </ProgressBar>
+  </StackPanel>
   <StatusBar DockPanel.Dock="Bottom"><TextBlock x:Name="Status" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/></StatusBar>
   <Grid x:Name="Workspace">
    <Grid.ColumnDefinitions><ColumnDefinition Width="265" MinWidth="190"/><ColumnDefinition Width="10"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
@@ -40,6 +79,9 @@
       <TextBlock Text="Répertoire" FontSize="18" FontWeight="SemiBold"/>
       <TextBlock x:Name="CountPanel" Margin="2,6" Foreground="#475569"/>
       <TextBox x:Name="PersonSearch" TextChanged="OnSearchChanged" AutomationProperties.Name="Rechercher un nom ou un alias" KeyDown="SearchOnEnter" ToolTip="Rechercher un nom ou un alias"/>
+      <ComboBox x:Name="StateFilter" SelectedIndex="0" SelectionChanged="ChangeStateFilter" AutomationProperties.Name="État des personnes" Margin="0,4">
+       <ComboBoxItem Content="Personnes visibles"/><ComboBoxItem Content="Inconnues"/><ComboBoxItem Content="Toutes les personnes actives"/>
+      </ComboBox>
       <WrapPanel><ComboBox x:Name="NamesFilter" SelectedIndex="0" AutomationProperties.Name="Statut du nom">
        <ComboBoxItem Content="Toutes"/><ComboBoxItem Content="Nommées"/><ComboBoxItem Content="Sans nom"/>
       </ComboBox><Button Content="Rechercher" Click="Refresh"/></WrapPanel>
@@ -89,7 +131,7 @@
          <Button Content="‹ Précédents" Tag="faces-" Click="Page"/><Button Content="Suivants ›" Tag="faces+" Click="Page"/>
          <Button Content="Ouvrir la fiche photo" Tag="photo" Click="SwitchScope"/>
         </WrapPanel>
-        <people:FacePortraitGallery x:Name="Faces" PortraitTemplate="{StaticResource GalleryPortrait}"/>
+        <people:FacePortraitGallery x:Name="Faces"/>
        </DockPanel>
       </TabItem>
       <TabItem Header="Photographies associées">

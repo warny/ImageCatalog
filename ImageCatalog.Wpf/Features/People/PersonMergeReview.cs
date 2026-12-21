@@ -20,7 +20,7 @@ internal sealed class PersonMergeReview : Window
         Width = 620;
         Height = 585;
         var panel = new StackPanel { Margin = new Thickness(16) };
-        AddProfile(panel, "Personne conservée", preview.Target);
+        AddProfile(panel, preview.TargetState == PersonState.Unknown ? "Destination conservée comme inconnue" : "Destination conservée et visible", preview.Target);
         AddProfile(panel, "Personne absorbée", preview.Source);
         panel.Children.Add(new TextBlock
         {

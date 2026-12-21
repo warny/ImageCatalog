@@ -20,12 +20,33 @@ internal static class NativeInput
               new() { Type = 1, Data = new() { Key = new() { VirtualKey = code, Flags = flags | 2 } } }]);
     }
 
+    /// <summary>Injects one balanced Shift+F10 chord in a single batch into the focused workspace.</summary>
+    internal static void ShiftF10(Window window, FrameworkElement target)
+    {
+        CheckForeground(window);
+        if (!target.IsKeyboardFocused) throw new InvalidOperationException("The selected directory item lost focus.");
+        ushort shift = (ushort)KeyInterop.VirtualKeyFromKey(Key.LeftShift);
+        ushort f10 = (ushort)KeyInterop.VirtualKeyFromKey(Key.F10);
+        Send([new() { Type = 1, Data = new() { Key = new() { VirtualKey = shift } } },
+              new() { Type = 1, Data = new() { Key = new() { VirtualKey = f10 } } },
+              new() { Type = 1, Data = new() { Key = new() { VirtualKey = f10, Flags = 2 } } },
+              new() { Type = 1, Data = new() { Key = new() { VirtualKey = shift, Flags = 2 } } }]);
+    }
+
     /// <summary>Clicks the middle of a visible item in the test window or its popup.</summary>
     public static void Click(Window window, FrameworkElement target)
     {
         Move(window, target);
         Send([new() { Data = new() { Mouse = new() { Flags = 2 } } },
               new() { Data = new() { Mouse = new() { Flags = 4 } } }]);
+    }
+
+    /// <summary>Right-clicks only after checking focus, presentation source and occlusion.</summary>
+    internal static void RightClick(Window window, FrameworkElement target)
+    {
+        Move(window, target);
+        Send([new() { Data = new() { Mouse = new() { Flags = 8 } } },
+              new() { Data = new() { Mouse = new() { Flags = 16 } } }]);
     }
 
     /// <summary>Moves the pointer over a visible test control without clicking.</summary>

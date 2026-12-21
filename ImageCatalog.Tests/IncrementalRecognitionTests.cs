@@ -167,6 +167,7 @@ internal static class IncrementalRecognitionTests
         var latestPhoto = catalog.ReadRecognitionPhoto(id, photo);
         catalog.PublishRecognitionPhoto(latestPhoto, [new(finalFace.Observation.FaceOccurrenceId, [3, 0])]);
 
+        await CheckDirectoryScopeAsync(folder, assert);
         await CheckOccurrenceLimitAsync(catalog, photo, pipeline, provider, assert);
         CheckAlignment(assert);
         await CheckExifOrientationAsync(folder, assert);
@@ -181,6 +182,38 @@ internal static class IncrementalRecognitionTests
                 new RecognitionPrepared(face.Observation.FaceOccurrenceId, null, RecognitionFailure.OperationFailed)).ToArray())
                 .Values.All(x => x == RecognitionWriteResult.Obsolete),
             "A different effective orientation invalidates freshness and an outstanding publication.");
+    }
+
+    /// <summary>Checks captured folder boundaries and immutable recognition updates across storage roots.</summary>
+    private static async Task CheckDirectoryScopeAsync(string folder, Action<bool, string> assert)
+    {
+        var scope = Path.Combine(folder, "Photos", "2009");
+        var nested = Path.Combine(scope, "sub");
+        var sibling = Path.Combine(folder, "Photos", "20090");
+        var elsewhere = Path.Combine(folder, "other-root");
+        var store = CatalogStore.Create(Path.Combine(folder, "scope.imc"));
+        var firstRoot = store.GetOrAddRoot(Path.GetDirectoryName(scope)!);
+        var secondRoot = store.GetOrAddRoot(elsewhere);
+        foreach (var path in new[] { scope, nested, sibling, elsewhere })
+        {
+            Directory.CreateDirectory(path);
+            string imagePath = Path.Combine(path, "a.png");
+            using (var picture = new MagickImage(MagickColors.Red, 112, 112)) picture.Write(imagePath);
+            await new CatalogIndexer(store, path == elsewhere ? secondRoot : firstRoot).RunAsync([imagePath], default);
+        }
+        var selection = store.CaptureRecognitionScope(scope);
+        var recursive = store.CaptureRecognitionScope(scope, recursive: true);
+        assert(selection.Count == 1 && recursive.Count == 2 && store.CaptureRecognitionScope().Count == 4 &&
+            store.CaptureRecognitionScope(scope, recursive: true, root: secondRoot).Count == 0,
+            "The snapshot respects directory boundaries, recursion and explicit root identity.");
+        var updates = new CapturedProgress<RecognitionProgress>();
+        await using var provider = new SyntheticProvider();
+        var run = await new IncrementalRecognition(store, provider)
+            .RunAsync(recursive.Select(photo => photo.PhotographId).ToArray(), updates);
+        assert(run is { Examined: 2, NoDetection: 2, Calculated: 0 } &&
+            updates.Values.Select(value => value.Examined).SequenceEqual([1, 2]) &&
+            updates.Values.All(value => value.Total == 2 && value.Calculated == 0),
+            "Only captured photos are examined, with immutable progress and no implicit detection.");
     }
 
     /// <summary>Checks defensive admission before any inference on an inconsistent imported detection.</summary>

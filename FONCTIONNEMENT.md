@@ -75,24 +75,23 @@ Le service partagé par le CLI et WPF vérifie que le chemin de l’état et cel
 Pour chaque fichier qui n'a pas d'analyse initiale réutilisable :
 
 1. Lire une empreinte `SourceStamp` formée de la **taille** et de la **date de dernière modification UTC**.
-2. Extraire les métadonnées EXIF. Sur les JPEG, `JpegExifReader` parcourt nativement les marqueurs JPEG et les segments APP1 EXIF, puis les répertoires TIFF (IFD0, EXIF, GPS, interopérabilité), avec gestion little/big endian, bornes d'offset et protection contre les cycles. Sur les PNG, Magick.NET extrait le profil EXIF et le parseur TIFF commun l'interprète. GIF/BMP renvoient actuellement des EXIF vides.
-3. Mapper les champs utiles dans `ExifData` : date d'origine, séquence dérivée de `ImageDescription`, appareil, focale, ouverture, vitesse, ISO et informations d'objectif. Une erreur EXIF de type `InvalidDataException` ou `EndOfStreamException` est journalisée et conduit à des EXIF vides ; une autre erreur peut interrompre l'exécution.
-4. Décoder la première trame avec Magick.NET, appliquer l'orientation automatique, agrandir/redimensionner puis **recadrer au centre en 512 × 512 pixels** et encoder l'aperçu en PNG en mémoire. Ce recadrage peut masquer les bords de l'original.
-5. Contrôler à nouveau l'empreinte avant de remettre l'aperçu et les EXIF à une file bornée.
+2. Capturer les indices documentaires autorisés et les identités persistantes de la photo. Vérifier la concordance avec les annotations confirmées du catalogue actif.
+3. Décoder et orienter la première trame, vérifier ses dimensions et ajuster son champ entier dans 512 × 512 pixels sans recadrage.
+4. Transmettre le PNG et ses dimensions à la file bornée. Vérifier les dépendances avant publication.
 
 Les originaux peuvent être volumineux, notamment sur NAS ; le parallélisme des lecteurs augmente l'utilisation mémoire.
 
 ### 3.3 Analyse IA
 
-Le client appelle `POST /api/chat` d'Ollama avec `stream=false`, `format=json`, `think=false`, `temperature=0`, une fenêtre `num_ctx` paramétrable et `num_predict=2048`. L'aperçu est envoyé sous forme Base64, avec les EXIF sérialisés séparément de la consigne.
+Le client appelle `POST /api/chat` d'Ollama avec `stream=true`, `format=json`, `think=false`, `temperature=0`, une fenêtre `num_ctx` et une limite de réponse `num_predict` paramétrables (2 048 tokens de sortie par défaut). L'aperçu est envoyé sous forme Base64, avec la projection locale et le contexte documentaire. Les fragments sont réunis avant validation.
 
 Les réponses sont structurées en `PhotoText` :
 - **Title** : obligatoire et non blanc. Le prompt demande un titre factuel et concis sans fixer de longueur. La longueur seule ne déclenche aucun réessai. Le titre complet est conservé dans les checkpoints JSON et le XMP, et la fiche WPF l’affiche avec retour à la ligne. Les checkpoints déjà compatibles restent réutilisables ;
 - **Description** : non vide, destinée notamment à la recherche et à l'identification du type d'image ;
-- **Keywords** : entre 3 et 8 chaînes non vides ;
-- **ExifData** : données extraites, associées à l'analyse initiale sauvegardée.
+- **Keywords** : au moins une chaîne non vide après normalisation, sans plafond de nombre ;
+- Les références entre crochets deviennent des pointeurs TEI après validation.
 
-Une réponse qui ne respecte pas les contraintes métier est redemandée jusqu'à **5 essais**. Le client HTTP retente au maximum deux fois supplémentaires les erreurs réseau admissibles et les réponses HTTP 429/5xx. Une réponse Ollama JSON invalide, vide ou explicitement tronquée fait échouer le traitement. Les prompts interdisent d'inventer une localisation, une date ou une identité.
+Une réponse qui ne respecte pas les contraintes métier est redemandée jusqu'à **3 essais sémantiques**. Le client HTTP retente au maximum deux fois supplémentaires les erreurs réseau admissibles et les réponses HTTP 429/5xx. Une réponse Ollama JSON invalide, vide ou explicitement tronquée fait échouer le traitement. Les prompts interdisent d'inventer une localisation, une date ou une identité.
 
 Chaque analyse validée produit immédiatement un **checkpoint JSON**.
 
@@ -117,7 +116,7 @@ Une collision entre sidecars de plusieurs images (ex. `photo.jpg` et `photo.png`
 
 **Nouveau XMP :** création d'un document RDF/XMP avec `dc:title` et `dc:description` en `rdf:Alt / x-default`, les mots-clés en `dc:subject / rdf:Bag` (sans doublons insensibles à la casse), et les informations EXIF disponibles dans les espaces de noms EXIF/TIFF/CIPA.
 
-**XMP existant :** modification de `dc:title` et `dc:description` pour `x-default`, et fusion des mots-clés IA révisés dans `dc:subject/rdf:Bag`. Les mots-clés antérieurs (manuels ou générés) sont conservés, avec déduplication insensible à la casse ; la première graphie et l'ordre des entrées conservées sont préservés. Un sujet absent ou vide est créé ou complété. Les structures de sujet ambiguës ou non prises en charge sont rejetées avant écriture. Les autres langues et propriétés sont préservées et les EXIF ne sont pas actualisés : `AddInitialMetadata` n'est invoqué que pour la création d'un sidecar. Le pipeline fournit toujours 3 à 8 mots-clés validés ; un appel direct au writer avec une liste vide sur un XMP existant conserve ses mots-clés sans modification.
+**XMP existant :** modification de `dc:title` et `dc:description` pour `x-default`, et fusion des mots-clés IA révisés dans `dc:subject/rdf:Bag`. Les mots-clés antérieurs (manuels ou générés) sont conservés, avec déduplication insensible à la casse ; la première graphie et l'ordre des entrées conservées sont préservés. Un sujet absent ou vide est créé ou complété. Les structures de sujet ambiguës ou non prises en charge sont rejetées avant écriture. Les autres langues et propriétés sont préservées et les EXIF ne sont pas actualisés : `AddInitialMetadata` n'est invoqué que pour la création d'un sidecar. Le moteur fournit des mots-clés validés sans plafond de nombre ; un appel direct au writer avec une liste vide sur un XMP existant conserve ses mots-clés sans modification.
 
 Le writer prépare un fichier temporaire dans le même répertoire. Pour un sidecar existant, il vérifie qu'il n'a pas été modifié pendant la préparation, puis utilise `File.Replace` avec sauvegarde `*.bak` horodatée. Les remplacements s'effectuent **séquentiellement**, mais **sans transaction globale** : si une écriture échoue en fin de lot, des XMP précédents peuvent déjà avoir été remplacés. Aucune exclusion mutuelle n'est assurée avec un logiciel de catalogage externe.
 
@@ -725,7 +724,7 @@ accompagnent le [script SQL versionné](ImageCatalog.Index/Migrations/001.sql).
 La création explicite réserve un nouveau fichier et installe le schéma initial
 dans une transaction. La base contient une seule ligne `CatalogInfo` avec
 `CatalogId` permanent. `application_id` identifie ImageCatalog et `user_version` correspond à la
-version enregistrée dans `CatalogInfo`. Le schéma courant est la version 10.
+version enregistrée dans `CatalogInfo`. Le schéma courant est la version 11.
 La [migration 002](ImageCatalog.Index/Migrations/002.sql) ajoute la révision
 relationnelle, l’état technique et la dépendance au compagnon. La
 [migration 003](ImageCatalog.Index/Migrations/003.sql) ajoute l’empreinte du
@@ -757,7 +756,7 @@ concordance des versions avant toute migration, puis vérifie la structure cible
 et l’intégrité dans la transaction avant de la valider. Les contrôles incluent
 `quick_check` et les clés étrangères.
 
-L’extension officielle est `.imc` et le contenu est SQLite v10. WPF
+L’extension officielle est `.imc` et le contenu est SQLite v11. WPF
 complète l’extension dans le dialogue de création. Le CLI la complète pour
 une nouvelle destination de création, de sauvegarde ou de restauration.
 L’ouverture accepte aussi `.sqlite`, `.sqlite3` et `.db`, sans tenir compte
@@ -1052,7 +1051,10 @@ peut être promu. Retirer une association corrige une confirmation erronée.
 La migration 007 ajoute les redirections permanentes et le journal des
 fusions et scissions. La fusion conserve l’identité de destination, ses noms et
 ses liens existants. L’ancienne identité reste résoluble depuis le journal.
-La prévisualisation capture un instantané transactionnel. L’annulation d’une
+La prévisualisation capture un instantané transactionnel. Après confirmation,
+le thread WPF lit les choix de fusion et transmet les valeurs immuables au
+traitement SQLite en arrière-plan. Le test natif couvre les fusions avec
+et sans conflits, y compris en mode `--background`. L’annulation d’une
 fusion compare son état résultant avant de restaurer les lignes d’origine.
 Elle transfère les autres liens, supprime les doublons de présence sur photo
 entière et privilégie la confirmation applicable à l’original courant.
@@ -1084,22 +1086,20 @@ personnes dans FTS5 et les filtres par personne utilisent la même règle que le
 contexte Ollama. Les listes de consultation conservent les associations et les
 occurrences historiques. `--rebuild-catalog-search` reconstruit FTS5 depuis les relations.
 
-Avant Ollama, le pipeline peut lire les noms principaux confirmés de la photo,
-en utilisant les associations applicables à son contenu courant. Un bloc
-JSON distinct de la consigne transporte ces valeurs comme données, avec la
-restriction à la seule photographie annotée. Un hash déterministe par photographie
-englobe les identifiants des associations et des noms, leurs valeurs et la
-version de contenu des confirmations portant sur la photo entière.
-Une transaction de lecture capture ensemble l’identité, la révision, le
-rattachement, la détection courante et les noms confirmés. L’empreinte source
-est vérifiée hors transaction avant la lecture de l’image. Les noms capturés restent stables pendant les appels Ollama. Le
-pipeline revalide les dépendances avant la barrière sémantique, pour chaque
-écriture et après la séquence. Un conflit signale la reprise et préserve les
-checkpoints. Une modification pendant des écritures séquentielles peut
-intervenir après une publication déjà effectuée. SQLite et les fichiers XMP
-ont des transactions séparées. La reprise recalcule les analyses individuelles
-concernées et les phases de synthèse ou de révision qui en dépendent. Les
-checkpoints historiques sans contexte restent compatibles.
+La requête historique ConfirmedContext reste disponible pour consulter les
+dépendances des annotations. Le client Ollama ne reçoit plus ce bloc de noms.
+Avec le catalogue, les confirmations applicables sont confrontées à la
+projection persistante du compagnon. Le contrôle porte sur l’original, les
+identifiants, les noms et, pour une occurrence, la version de détection et
+la région. Une divergence demande une synchronisation explicite. Le mode
+à alias reste applicable. Un changement de nom synchronisé peut être
+résolu localement sans recalculer la légende.
+
+Les contrôles avant et après publication ne rendent pas SQLite et les
+compagnons transactionnels ensemble. Une modification concurrente peut
+intervenir après une première écriture. Les checkpoints permettent alors
+de reprendre le travail. Les anciens états de texte libre sont isolés par
+la clé de génération et ne deviennent jamais implicitement des modèles TEI.
 
 L’indexation après publication relit le compagnon réellement produit,
 y compris les mots-clés conservés par la fusion XMP. Un échec SQLite
@@ -1534,3 +1534,331 @@ report est présenté comme un résultat du dernier regroupement. Il
 affiche séparément la confiance de détection, le cosinus brut et la
 confirmation humaine.
 Voir la [migration, la politique et le protocole de validation](docs/catalogue-sqlite.md#regroupement-incrémental-r4b).
+
+## Reconnaissance faciale dans WPF
+
+L’espace **Personnes → Traitements** donne accès à quatre commandes.
+**Détecter et indexer les visages** utilise l’indexeur YuNet et enregistre
+les occurrences et les portraits. **Calculer les embeddings** utilise le
+même moteur incrémental SFace que la CLI. **Regrouper les personnes** utilise
+les représentations inscrites dans le catalogue et demande un choix
+explicite si plusieurs fournisseurs sont inscrits. Cette commande
+fonctionne sans charger le modèle SFace. **Reconnaissance complète**
+valide le modèle local (dont l’empreinte et le contrat), puis enchaîne
+indexation, calcul et regroupement.
+
+Le périmètre est affiché avant l’exécution. Les traitements de dossier
+utilisent la sélection capturée et les identifiants SQLite. Le traitement
+récursif inclut les sous-dossiers. Les commandes de détection peuvent
+découvrir les fichiers du dossier choisi. Sur le catalogue entier, elles
+reprennent exclusivement les chemins déjà indexés dans les racines
+enregistrées. La restriction des nouvelles décisions conserve les
+références admissibles dans les autres dossiers. L’ordre de campagnes par
+dossier peut donc produire un ordre de constitution différent d’une
+campagne unique.
+
+Les préférences enregistrent le chemin facultatif du modèle ONNX dans
+le même fichier atomique que les réglages Ollama. Les seuils de départ
+sont 0,35, 0,40 et 0,02. Le réglage qui autorise la création quand des
+références manquent est désactivé par défaut. Les champs acceptent la
+virgule décimale et le fichier contient des nombres. Les éditeurs
+repartent de la préférence complète et les écritures concurrentes depuis
+le même espace de préférences sont exclues.
+
+L’indexation du ruban principal, les six traitements de Personnes et
+l’analyse s’excluent dans l’application. Les transactions SQLite par
+photographie et les protections contre un autre processus restent
+actives. La progression publie des instantanés aux frontières des
+photographies et l’affichage est limité à environ dix mises à jour par
+seconde par étape. Fermer Personnes laisse le traitement visible dans le
+catalogue de la fenêtre principale. **Arrêter** attend les frontières
+coopératives et la libération du fournisseur. La fermeture principale
+annule puis attend le traitement. Les publications déjà réussies sont
+conservées, et la consultation des personnes se rafraîchit après les
+publications sans recharger tous les portraits par photographie.
+
+Les erreurs de modèle sont signalées avec leur état technique. Les
+erreurs individuelles sont comptées dans le bilan. Après une erreur
+individuelle, les représentations encore admissibles peuvent être
+regroupées. Une erreur globale, une annulation ou un refus de
+publication pendant la reconnaissance empêche le passage à l’étape
+suivante. Les conflits du regroupement sont signalés dans son bilan.
+Voir le [protocole Windows](docs/reconnaissance-wpf.md).
+
+## Galerie de validation des identités
+
+La galerie Personnes conserve ses rangées virtualisées, ses raccourcis
+et sa sélection par occurrence. Elle propose **Portraits élargis**,
+**Visages** et **Photos complètes**. Le cadrage par défaut multiplie le
+rectangle facial par 1,8 et le translate aux bords de l’image, dans le
+repère orienté, avant de l’arrondir en pixels. Le cadrage, la taille des
+tuiles et le zoom du visualiseur constituent des réglages indépendants.
+
+Les images détaillées sont produites uniquement à partir d’originaux
+dont l’empreinte, la version et l’orientation sont compatibles avec la
+détection. Les miniatures externes restent des aperçus et les portraits
+SQLite servent de repli explicite. Une cellule recyclée annule son
+abonnement et un décodage partagé reste actif pour ses autres
+consommateurs. Le cache de rasters détaillés ajoute 32 Mio au workspace
+et réutilise les créneaux locaux et distants des miniatures.
+
+Le tri chronologique ou par statut précède la pagination. Le visualiseur
+conserve l’identifiant de l’occurrence ouverte depuis la galerie.
+Les préférences d’affichage sont persistées avec celles de l’application.
+Voir les [contrats de présentation et le protocole Windows](docs/validation-identites.md).
+
+La demande d’ouverture ne sert qu’à la navigation initiale. Lors des
+actualisations, l’occurrence sélectionnée reste prioritaire dans la requête
+du visualiseur, y compris si elle est devenue historique. Un lecteur
+annulable distinct suit la sélection unique et retire immédiatement le
+portrait précédent en cas de changement. Une modification technique
+signalée par le catalogue retire les régions et les cadrages concernés dès
+le passage sur le Dispatcher. Le renouvellement des listes peut attendre
+la fin de l’indexation. Une relocalisation de racine invalide tous les
+chemins. La régénération d’un portrait renouvelle la lecture par occurrence.
+
+La galerie distingue les contraintes techniques des décisions humaines.
+Si le cadrage borné manque de pixels, elle peut conserver le visage SQLite
+plus détaillé, explicitement identifié. Les flèches pilotent le contrôle
+qui a le focus. La visibilité des régions et les préférences de galerie
+sont sauvegardées en série. Un nouvel enregistrement réussi de la galerie
+retire son seul diagnostic. Les tests portables contrôlent la concurrence,
+les badges et la résolution utile. Les tests Windows ajoutent le clavier,
+le zoom et la sélection de deux portraits hors ligne après actualisation.
+
+## Gestion des identités et des candidatures R5a bis
+
+En v11, PersonLifecycle ne mémorise que les personnes classées inconnues.
+Elles restent utilisables par la reconnaissance. La fusion vérifie le
+classement des deux personnes et conserve celui de la destination.
+La première v11 expérimentale est refusée sans modification. Conserver
+ce catalogue et repartir d’une copie de la sauvegarde v10 pour migrer.
+
+La suppression est physique et irréversible. Après confirmation, DeletePerson
+revalide la prévisualisation, parcourt les sources absorbées, nettoie les
+journaux et les preuves dépendantes, libère les liens, supprime les identités
+et actualise FTS5 dans une transaction. Une campagne antérieure ne peut pas
+publier son ancien résultat. Les dépendances nominatives suivent les liens
+restants. Les données photographiques et embeddings sont préservés.
+[Audit et règles de nettoyage](docs/catalogue-sqlite.md#suppression-physique-définitive)
+
+Un rejet rend la preuve historique. L’examen manuel se poursuit dans le
+même dialogue et la même file tant qu’une candidature reste disponible.
+La confirmation explicite lève les veto directs et redirigés de la seule
+destination. Une correction isolée est notifiée sans réindexation FTS.
+R5a bis a conservé la stratégie R4b. R4c conserve ses seuils et change la sélection des ancrages.
+
+Le blanc désigne une décision humaine et le gris bleuté une échelle
+indisponible. Le rouge signale aussi les preuves à réexaminer. Pour les
+liens fragiles, la plus faible similarité entre meilleur score et ancrage
+est interpolée entre rouge, jaune et jaune-vert selon les seuils historiques.
+Le vert est réservé aux liens solides documentés. Les libellés, le cadrage
+et la sélection restent indépendants. Les tests couvrent les bornes, les
+données incomplètes, les rejets, la concurrence, les journaux historiques,
+les dépendances indirectes et le rollback d’une suppression.
+[Échelle et contrôles Windows](docs/validation-identites.md#lecture-des-portraits-associés)
+
+## Regroupement et actions contextuelles de Personnes (R5a bis)
+
+Le regroupement réutilise les preuves v10 dont la sérialisation ancienne
+correspond exactement à la décision courante. L’absence de champs
+d’affichage ne déclenche plus de publication isolée. Les critères de
+reconnaissance et la transaction par photographie restent inchangés.
+Le rapport conserve les compteurs du périmètre et les références globales
+observées dans le même instantané. Le panneau dépliable **Dernier compte
+rendu du catalogue** permet de copier le résultat. La fin de campagne
+relit aussi les projections sans écriture. Voir la [comparaison entre
+révisions et le diagnostic Windows](docs/reconnaissance-wpf.md#diagnostiquer-un-regroupement-sans-résultat).
+
+La suppression physique peut effacer la provenance automatique initiale
+d’un lien transféré humainement. La confirmation, l’identifiant du lien,
+le fond blanc et son admissibilité comme référence humaine sont préservés.
+La perte d’une dépendance invalide la preuve, sans abandonner un examen
+manuel encore possible. Les marges affichées restent celles de la comparaison
+initiale. [Détails du nettoyage](docs/catalogue-sqlite.md#provenance-et-examen-manuel-après-suppression).
+
+Le dernier espace manipulé détermine les outils contextuels du ruban.
+Le registre de la fenêtre fournit les commandes aux menus détachés de
+l’arbre WPF. La sélection, la génération du menu et la disponibilité du
+catalogue sont contrôlées avant exécution sur le Dispatcher. Les écritures
+conservent leurs observations transactionnelles. La galerie résout la
+tuile au moment du clic. Les cadres vérifiés désignent l’UUID exact de
+l’occurrence. Le dialogue de comparaison partage ses commandes entre
+boutons et menus. [Actions, sélections et vérifications Windows](docs/validation-identites.md#actions-contextuelles-et-examen-après-suppression).
+
+Les tests couvrent notamment le rejeu migré, la disparition des deux rangs
+de candidature, une dépendance indirecte, la correction d’un veto suivie
+d’une fusion et d’une suppression, les sélections mixtes et les six couples
+traitement/périmètre du regroupement et de la reconnaissance complète.
+La compilation native sous Linux ne valide pas les entrées Windows.
+
+## Stabilisation des menus et du diagnostic R5a bis
+
+Une actualisation de disponibilité conserve le menu si le catalogue,
+la navigation et les identifiants de sa surface restent valides. Une
+nouvelle intention supplante la précédente pendant la lecture de la personne.
+Les commandes recontrôlent le contexte puis les transactions vérifient les
+observations. Les liens de la fiche photo se modifient sans dépendre de la
+page des régions. Seule la consultation visuelle demande le chargement de
+l’occurrence exacte. [Cycle de vie et associations historiques](docs/validation-identites.md#durée-de-validité-dun-menu).
+
+Le dernier compte rendu appartient à une tentative en mémoire. Les sorties
+anticipées, annulations, erreurs et échecs de réouverture conservent le
+contexte initial et les transactions validées sur l’instance. Les notifications
+tardives sont ignorées. La fenêtre principale permet de copier le rapport
+après une déconnexion. Les références du catalogue entier et les occurrences
+du périmètre sont distinguées. Un volet séparé expose les personnes qui ont
+effectivement bloqué au moins une création après application des rejets.
+Il ne change ni les seuils ni le choix des ancrages.
+[Compteurs et protocole Windows](docs/reconnaissance-wpf.md#dernière-tentative-et-décisions-différées).
+
+Les tests couvrent les dépendances des preuves v10, les liens historiques
+absents de la projection, les décisions différées et les états de campagne.
+Les contrôles natifs des ouvertures concurrentes, menus et pertes de connexion
+nécessitent Windows. Le [rejeu historique](docs/catalogue-sqlite.md#rejeu-des-anciennes-comparaisons)
+conserve les scores absents sans enrichissement artificiel.
+
+## Reconnaissance multi-ancrages R4c
+
+Le modèle, le contrat des représentations et SQLite v11 restent inchangés.
+La stratégie 3 sélectionne par cosinus le meilleur ancrage humain, à défaut
+le meilleur fondateur compatible. Le classement et la marge comparent les
+maxima bruts de personnes distinctes. Les liens fragiles ne propagent pas
+une reconnaissance. Les preuves v2 compatibles restent utilisables.
+Les photos portant des liens solides sont réexaminées avant celles ne portant
+que des liens fragiles pour retirer les appuis devenus ambigus dès ce passage.
+La création dérogatoire reste facultative et signale les comparaisons incomplètes.
+
+Les commandes CLI et WPF de réexamen et de rapprochement sont explicites.
+Le réexamen classe les références solides et les ancrages indépendants,
+après exclusion de la cible et de sa descendance. Il peut raccourcir une
+preuve en remplaçant une chaîne automatique par des appuis humains directs.
+Une invalidation se propage aux descendants et ambiguïtés dans la même
+transaction. Les racines humaines coupent ce parcours. Il publie par photographie les promotions à
+propriétaire constant et les invalidations. Les visages libres, y compris
+les reports et ambiguïtés, restent traités par le regroupement incrémental.
+La recherche de doublons exige des ancrages directement similaires et un
+choix réciproque. Elle n’écrit rien. Les suggestions restent en mémoire.
+La validation reprend les transactions d’association et de fusion existantes.
+Une suggestion de fusion reste liée à l’époque de la recherche jusqu’à la
+validation SQLite. Les conflits sont consultables à part sans action de fusion.
+Le bilan des rapprochements distingue les créations encore en attente,
+comparables et concernées par une proposition. La validation humaine
+résout l’incertitude sans effacer le motif initial.
+
+Les tests couvrent les apparences multiples, la compatibilité v2, les
+corrections, le rejeu, la non-transitivité et les trois périmètres hors ligne.
+Voir [l’audit et les mesures](docs/multi-ancrages.md) et
+[le parcours WPF](docs/reconnaissance-wpf.md#réexamen-et-rapprochements-r4c).
+
+### Cohérence transactionnelle du réexamen R4c
+
+Une promotion qui perd son appui dans la même photographie est abandonnée
+avant écriture. Les compteurs distinguent promotions effectives, abandons,
+invalidations directes et propagées, y compris hors sélection. Un indicateur
+signale les campagnes pouvant bénéficier d’un autre passage explicite.
+Après modification du catalogue, les transferts proposés sont revérifiés
+sur l’état final avant présentation. L’annulation d’une fusion contrôle les
+onze champs des preuves et refuse les changements techniques non classables.
+Les tests couvrent notamment les décisions simultanées, le rejeu, la
+propagation et les altérations isolées du journal de preuves.
+Voir [les garanties de lot](docs/multi-ancrages.md#cohérence-du-lot-de-réexamen).
+
+## R6a — Projection explicite des identités
+
+`CatalogStore.SyncPeopleAsync` pilote le CLI et le traitement de la fenêtre Personnes. Il capture les associations applicables dans SQLite v11 puis libère la lecture avant tout accès au compagnon. Les confirmations humaines sans conflit sont retenues par défaut. L’option des liens solides valide récursivement les références. Les personnes inconnues ou anonymes sont exclues. Une présence globale alimente IPTC sans région artificielle. Les noms MWG sont liés aux occurrences persistantes et contrôlés géométriquement. La détection reste anonyme.
+
+La commande explicite peut initialiser des régions absentes à partir d’une détection autonome vérifiée. La simple consultation ou la restauration passive ne les écrit toujours pas. Le writer partagé vérifie la provenance et la fraîcheur, puis publie uniquement les différences. La simulation ne crée ni fichier ni sauvegarde. La commande relit même les photos sans lien pour nettoyer les noms gérés après suppression. Une annotation externe incompatible bloque la photo. Les notifications WPF d’écriture sont réservées aux publications réelles.
+
+Voir le [contrat R6a](docs/synchronisation-identites-xmp.md) pour les options, exemples XML, garanties de concurrence, limites, mesures et vérifications ExifTool. Les tests PeopleXmpTests et FaceCacheTests couvrent le cycle de vie, les conflits, l’idempotence, les orientations et les protections du writer. Les tests WPF vérifient les libellés de consultation et les réglages initiaux.
+
+### Stabilisation R6a — autorité nominative et coût de vérification
+
+Une sauvegarde de détection, avec ou sans catalogue, laisse en place les régions nommées et leur registre. La prochaine synchronisation explicite du propriétaire traite ensemble les anciens noms MWG, les valeurs IPTC et Publication. Le contrôle strict du JSON et l’empreinte Geometry protègent aussi un retrait après suppression physique. Une région déjà absente peut être oubliée. La consultation signale un registre invalide sans masquer le texte éditorial.
+
+Un rejeu conforme vérifie les observations et le compagnon sans relire intégralement l’original. Si le document change, le SHA-256 disponible est contrôlé après préparation, y compris en simulation. Le rapport reprend la taille renvoyée par le writer et distingue absence, attente de vérification, modification concurrente et conflit documentaire. PublicationTests couvre ces transitions, la conservation de la date après substitution et le cas RDF sans cible. Les [mesures de lectures locales](docs/synchronisation-identites-xmp.md) complètent les essais de volume du catalogue.
+
+### R6a — contrôles communs de simulation et de publication
+
+Pour un changement préparé, le writer vérifie la projection et la source avant et après l’unique calcul SHA-256 éventuel. Il contrôle à nouveau le compagnon existant et l’annulation avant d’accepter la simulation ou de publier. Le rejeu conforme reste sans lecture du contenu de l’original. La simulation travaille en mémoire et ne teste pas les droits de remplacement du NAS.
+
+Les descriptions RDF portant un autre sujet ne servent pas de cible. Le contrôle de Publication, Detection, Regions et PersonInImage y examine éléments et attributs, y compris les versions inconnues de Publication. La consultation compare la géométrie MWG à l’empreinte déclarée dans le compagnon. Les tests PublicationTests couvrent ces contrôles, les anciennes publications et les changements concurrents à la fin du calcul de l’empreinte.
+
+## Analyse référencée R6b
+
+ReferenceRunner ouvre la session et confie la stratégie référencée à CatalogPipeline. Les observations locales validées, les lots de synthèse et les révisions sont sauvegardés dans le JSON atomique. Le compagnon Analysis v2 permet le rejeu après finalisation. La portée de la série est contrôlée avant publication puis à la fin. L’atomicité concerne chaque fichier séparément. Les noms sont résolus à la publication. Voir le [guide et les mesures](docs/analyse-semantique-referencee.md).
+
+Le profil collectif IC-aliases/5 sépare la scène commune des observations issues des lots initiaux. Le checkpoint LocalFacts les groupe par image. Chaque révision consomme uniquement ses indications locales validées. Sa clé dépend de la projection, du texte initial, du profil individuel et du contexte réellement transmis. Analysis v2 conserve uniquement les faits de sa photo et deux empreintes distinctes de portée et d’appartenance. Les anciennes synthèses incompatibles sont recalculées en conservant les observations individuelles compatibles.
+
+Le moteur contrôle les dépendances en sortie d’inférence, aux frontières collectives et à intervalles bornés pendant les écritures. En cas d’interruption, conserver les compagnons déjà publiés et relancer la même sélection sans forçage. ReferenceSeriesTests couvre les homonymes, les occurrences, les réductions, les accès concurrents et la reprise. StateStore mesure les écritures logiques JSON sans journal supplémentaire.
+
+### Contexte documentaire et écriture R6b
+
+ReferenceRunner capture les options et XmpFaceCache mémorise les candidats OriginalMetadata par photo pour la campagne. Les en-têtes sont relus lors d'une nouvelle analyse, même en cas de réutilisation sans décodage. La clé documentaire porte sur les entrées filtrées. Le checkpoint référencé v2 distingue cette clé des dépendances collectives. Les textes sources et termes générés sont séparés dans l'extension éditoriale de Analysis v2. La vérification finale porte sur la provenance attendue de chaque publication, en tolérant un nouveau rendu nominatif compatible. Les identifiants sont vérifiés dans les valeurs JSON décodées.
+
+XmpMerge modifie des propriétés du sujet RDF principal dans la transaction fichier du rédacteur partagé. La reconstitution autonome ne fait aucune requête d'inférence. Le catalogue est réconcilié après publication et peut nécessiter un rattrapage. Voir les [règles de fusion, correspondances et mesures](docs/fusion-metadonnees-xmp.md).
+
+### Consolidation documentaire T1 à T12
+
+La capture applique en mémoire le plan de récupération au sujet RDF principal avant de construire les alias. Un même plan est appliqué au remplacement atomique. Preserve dans les politiques IA laisse agir Complete dans la récupération. Les identifiants durables IPTC embarqués compatibles sont exploitables sans synchronisation intermédiaire. Les références gérées gardent la priorité. Les axes et altitudes communs sont comparés après normalisation. Les profils EXIF de secours utilisent le parseur TIFF existant.
+
+La synthèse reçoit les indices filtrés avec chaque observation et mutualise les documents identiques d'un lot. Le profil de configuration individuel et la clé collective évoluent. Les nouvelles propriétés facultatives de la source v2 suivent les termes externes, originaux, générés et écartés. L'adoption explicite exige la vérification de l'ancienne publication avant emploi du texte corrigé. Les contrôles hors ligne distinguent la lecture rapide du contrôle documentaire. Les options et limites sont décrites dans le [rapport de consolidation](docs/consolidation-r6b.md).
+
+Au rejeu, la comparaison des octets exacts permet de réutiliser une observation validée. La préparation du remplacement peut employer les octets déjà capturés et conserve la vérification finale. Une publication identique sans récupération en attente évite le rédacteur. ReferenceSeriesTests vérifie notamment le rejeu sans publication intermédiaire, le GPS et les corrections manuelles.
+
+## R6b — Récupération tardive et diagnostic
+
+Le lecteur vérifie le registre contre les champs physiques avant de préparer la vue enrichie. Après une récupération autonome, il actualise le sceau des champs fixes modifiés sans valider une autre scène, une autre série ou un nouveau contexte documentaire. Les références persistantes restent résolubles hors ligne si la projection humaine reste compatible. Une modification de contexte peut nécessiter une nouvelle analyse distincte. La fusion des mots-clés distingue les sources, les propositions et les ajouts effectifs. La [procédure détaillée](docs/fusion-metadonnees-xmp.md) décrit les conflits, les suppressions et le GPS.
+
+L’extraction des profils pendant une campagne est partagée par chemin et timbre de source. Le premier lecteur vérifie le timbre après extraction. Un échec évince précisément la tentative fautive. Un autre timbre impose une nouvelle lecture. Une reconstitution autonome relit son propre en-tête. Les vérifications du compagnon et de l’original précèdent le remplacement atomique de chaque fichier. Ni une modification à taille et date identiques de l’original, ni une course externe dans le dernier intervalle entre vérification et remplacement ne sont exclues. Aucune transaction globale de série.
+
+Dans WPF, la [consultation des erreurs](docs/reconnaissance-wpf.md#consulter-une-exception) reste disponible pendant la progression. Les gestionnaires capturent l’exception avant de la réduire à un message. La notification des échecs parallèles conserve les branches de Task.WhenAll tout en laissant remonter l’exception initiale. Il n’y a ni fichier de trace supplémentaire ni envoi automatique.
+
+### Rédaction centrée sur la photographie
+
+Les consignes Ollama des trois phases utilisent les indices pour préciser le contenu visible et excluent la répétition de la date, de l’appareil et des réglages dans le texte généré. En analyse référencée, PersonReferences convertit les mentions explicites entre crochets en pointeurs TEI de personne ou de visage. Ollama reçoit les alias, avec les noms en mode nominatif. Une désignation exacte et unique entre crochets est aussi acceptée. Seules les nouvelles réponses nominatives passent par le contrôle des noms sans crochets. Le profil de série passe à references/6-unified/1 et le profil autonome à 5. La résolution hors ligne conserve les anciens modèles. Les champs XMP lisibles affichent toujours le nom résolu. Les [règles de désambiguïsation](docs/analyse-semantique-referencee.md#légendes-et-noms-écrits-en-clair-par-le-modèle) décrivent les limites. Les tests simulent les trois requêtes HTTP, une désignation entre crochets puis son renommage hors ligne, les homonymes, les crochets invalides et le maintien des mots ordinaires. Les scripts de contrôle couvrent en complément le GPS, la reprise et les transitions de mots-clés.
+
+### Échanges Ollama et fin effective du traitement
+
+Le [contrat des identités](docs/analyse-semantique-referencee.md#identités-établies-et-contrôle-des-omissions) s’applique après synchronisation XMP. La transmission nominative est automatique en boucle locale en l’absence de choix et requiert une autorisation ailleurs. Le profil de génération inclut ce choix, sans faire du nom une clé de calcul. Le [guide de confidentialité](docs/confidentialite-ollama.md) distingue demande, rendu local et publication.
+
+Le client commun utilise [chat](https://docs.ollama.com/api/chat) avec stream activé et think désactivé. ResponseHeadersRead et le jeton temporisé couvrent la lecture du [flux NDJSON](https://docs.ollama.com/api/streaming) après les en-têtes. Chaque tentative a son propre tampon. Limites de 4 Mio par flux, 512 Kio par ligne et 65 536 caractères de réponse. Une [erreur en cours de flux](https://docs.ollama.com/api/errors), une fin par limite de longueur ou l’absence de done=true interdit la validation. Une réponse en un seul objet final est acceptée. Seule la réponse reconstituée et validée peut alimenter le pipeline. Les erreurs HTTP transitoires ont jusqu’à trois essais réseau par tentative de contenu.
+
+La barre [ouvre la conversation](docs/reconnaissance-wpf.md#suivi-du-traitement). AnalysisViewModel conserve la session et ignore les progressions tardives. Complete peut annoncer la finalisation. Le succès attend le retour du traitement, les écritures, le bilan du checkpoint et les actualisations demandées. Une notification de compagnon déjà écrit peut encore actualiser sa présence dans la même session sans changer l’état terminal.
+
+Contrôles R6b sous Linux, .NET 10. Les tests ConversationTests couvrent le découpage UTF-8, le blocage après en-têtes, les refus et les flux concurrents. EnrichmentTests compare les arbres XMP produits en une ou plusieurs trames. Le serveur local de tools/verify-reference-recovery.py vérifie aussi le passage au mode nominatif avec deux homonymes, suivi d’un rejeu silencieux.
+
+Sur 500 photographies synthétiques sans identités, le rejeu Release a pris 1,602 s avec 500 compagnons inchangés, aucun appel modèle et aucun décodage. Observation séparée de ConversationTests en Release, médianes de trois passages après chauffe sur 500 réponses HTTP courtes en mémoire, sans interface graphique. Le client seul prend 49 ms, avec suivi séquentiel 337 ms et avec suivi sur quatre travailleurs 268 ms. Les 64 entrées conservées représentent 121 984 octets UTF-16 cumulés pour les demandes, réponses et validations, hors objets, tampons et diagnostics. Ce comptage ne mesure ni la mémoire totale du processus ni le coût du rendu WPF. Ces simulations ne mesurent pas la qualité du modèle. Suivre le [protocole Windows](docs/reconnaissance-wpf.md#contrôle-sur-poste-windows-avec-modèle-local) pour compléter ces contrôles.
+
+### Consolidation R6b
+
+La [règle de divulgation](docs/confidentialite-ollama.md#choix-initial-et-migration) compare localement l’adresse configurée à la boucle locale et respecte les refus enregistrés. En mode nominatif, les [mentions non balisées](docs/analyse-semantique-referencee.md#contrôle-des-nouvelles-mentions-nominatives) sont contrôlées avant persistance et avant révision. Seul un sujet composé exact et non ambigu dans un contexte restreint peut être converti automatiquement. Les autres cas suspects déclenchent un essai correctif. L’allocation locale et collective réserve les désignations avant de numéroter les alias. La règle des 12 % reste complémentaire.
+
+Le rédacteur référencé transmet le résultat éditorial issu du même arbre RDF après le retour de l’écriture gardée. Le diagnostic reste hors des checkpoints. La session mémorise les 64 derniers résultats par chemin complet, y compris simulations identifiées et résolutions locales. [Résultats XMP et finalisation](docs/reconnaissance-wpf.md#résultats-xmp-et-finalisation) décrit les limites. MetadataDirectory associe une révision à chaque demande, capture la borne couverte au départ de la lecture et libère les attentes après application. Les tests couvrent les passes supplémentaires et remplacées, les échecs, la navigation et l’annulation, ainsi que l’indépendance des publications, la fusion et la confidentialité des synthèses.
+
+Le diagnostic décrit le résultat de la fusion. Une erreur de l’observateur ne modifie ni les compteurs ni le résultat de la réconciliation. Le contrôle CLI de tools/verify-reference-recovery.py associe des noms réservés à des personnes sans région, inspecte la synthèse, puis renomme hors ligne un sujet initialement fourni sans crochets. Le serveur vérifie stream=true et think=false à chaque requête.
+
+
+### Analyse unifiée dans WPF et en ligne de commande
+
+Les deux entrées passent par ReferenceRunner puis CatalogPipeline et ReferenceCampaign. La détection facultative précède la capture des dépendances. Une projection vide suit exactement les mêmes étapes. Les commandes de résolution, de restauration et de détection seules restent indépendantes. Les commandes de détection attendent la révision des métadonnées du dossier visible si un compagnon a changé. Voir les [contrôles et la compatibilité des anciens états](docs/analyse-semantique-referencee.md#parcours-unique).
+
+Dans le titre comme dans la description, Ollama encadre les identités fournies de crochets. Un nom propre hors projection encadré par erreur est conservé comme texte ordinaire après retrait des crochets. Seules les références résolues suivent les renommages.
+
+Une campagne avec catalogue contrôle aussi les associations précédemment exportées par ce catalogue. Une dissociation, une réaffectation ou une preuve automatique devenue inadmissible peut ainsi imposer une synchronisation avant analyse. Les détails de provenance et les limites des anciens exports sont décrits dans [le catalogue SQLite](docs/catalogue-sqlite.md). Le [projet d’édition manuelle](docs/fusion-metadonnees-xmp.md#feuille-de-route-pour-la-correction-manuelle-du-titre-et-de-la-description) précise comment conserver les références lors d’une correction de légende.
+
+En analyse réelle avec catalogue, la préparation vérifie chaque compagnon après la détection et avant Ollama. Une projection confirmée incomplète passe par le synchroniseur IPTC/MWG, puis le moteur relit et valide le résultat. Cette étape respecte les annotations externes et la convention de nommage du compagnon. Les contrôles pendant la campagne restent en lecture seule. La simulation ne publie aucune identité.
+
+Les mots-clés suivent la même convention que le titre et la description. Par exemple, « portrait de [IC_F1] » conserve une référence à l’occurrence et « [Annecy] » devient « Annecy » si ce nom est absent du contexte. La synthèse reçoit les alias de sa portée. Le compagnon XMP publie les termes lisibles. Un renommage hors ligne actualise les termes introduits par l’analyse dont la valeur est encore intacte.
+
+La synthèse accepte une chaîne ou une liste de chaînes pour les lieux, activités, objets et incertitudes. Les valeurs d’une liste sont réunies dans leur ordre avant les contrôles de portée et la sauvegarde. Une liste vide omet le champ facultatif.
+
+Dans le journal d’erreurs WPF, le détail copiable d’un échec Ollama inclut le texte de la demande de la tentative concernée et le texte reçu du modèle. Une interruption indique que la réponse est partielle. Ces textes utilisent les mêmes limites et le même masquage des secrets que la conversation. Les images encodées et les en-têtes HTTP en sont exclus.
+
+Si Ollama signale la limite de génération pendant la synthèse, le journal conserve le dernier fragment reçu. Le moteur demande une synthèse plus courte au prochain essai, dans la limite existante de trois tentatives. Seule une réponse complète et validée peut alimenter le checkpoint.
+
+Le paramètre WPF « Limite de réponse » et l’option CLI `--num-predict` règlent le nombre maximal de tokens générés par appel Ollama. La valeur initiale est 2048. Une valeur positive fixe le plafond et -1 demande à Ollama de générer sans plafond de sortie explicite. La fenêtre de contexte, les délais et les limites de réception du client restent applicables. La valeur est capturée au démarrage et participe à la clé de reprise.
+
+Dans WPF, la consigne additionnelle appartient au dossier affiché. Elle est lue depuis `prompt.md` et ses modifications sont enregistrées en UTF-8 au lancement d’une analyse ou réanalyse, au changement de dossier et à la fermeture. Un dossier sans fichier présente une consigne vide. Effacer une consigne existante enregistre un fichier vide.
+
+La synthèse peut conserver un fait de scène rattaché à une photo sans personne ni visage. Dans le texte d’un fait identifié, les alias entre crochets doivent correspondre à sa personne ou à son occurrence. Une réserve citant des personnes du lot est écartée du contexte commun pour éviter sa diffusion aux autres photos.

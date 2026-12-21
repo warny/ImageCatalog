@@ -83,7 +83,31 @@ public partial class App : Application
         };
         using var analysis = new AnalysisViewModel(directory, () => catalog.Connection.CapturePreferences(catalog.PermanentRoot),
             () => prompt.Instruction, new AnalysisRunner(), errors, faces);
+        directory.Changed += (_, _) =>
+        {
+            if (!directory.IsLoading)
+                UiTasks.Start(() => prompt.SelectAsync(directory.Virtual == null ? directory.Current?.Path : null), errors);
+        };
+        analysis.PromptReady = () => prompt.CanEdit;
+        analysis.SavePrompt = prompt.SaveAsync;
+        prompt.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(prompt.CanEdit)) analysis.RefreshCommands();
+        };
+        analysis.AwaitMetadata = metadata.WaitForCurrentAsync;
+        catalog.DisplayOperation = analysis.UpdateCatalog;
+        catalog.IsAnalysisRunning = () => analysis.IsRunning;
+        analysis.CanStartCatalogOperation = () => !catalog.IsIndexing && !catalog.IsPeopleEditing;
+        analysis.PropertyChanged += (_, args) =>
+        {
+            if (args.PropertyName == nameof(AnalysisViewModel.IsRunning)) catalog.Refresh();
+        };
+        catalog.PropertyChanged += (_, args) =>
+        {
+            if (args.PropertyName == nameof(CatalogWorkspaceViewModel.IsIndexing)) analysis.RefreshCommands();
+        };
         analysis.CatalogUnavailable += catalog.Connection.ReportUnavailable;
+        catalog.CompanionWritten += metadata.CompanionWritten;
         analysis.CompanionWritten += metadata.CompanionWritten;
         PeopleWindow? people = null;
         var openPeople = new Command(() => OpenPeople(null), () => catalog.Connection.IsConnected, errors);
@@ -96,7 +120,33 @@ public partial class App : Application
         };
         var toolbar = new ToolbarViewModel(path.Browse, path.Reload, analysis.Analyze, analysis.Reanalyze,
             analysis.DetectFaces, analysis.Cancel, settings.Edit, faces, catalog,
-            new Command(settings.ToggleFaceRegionsAsync, errors: errors), openPeople);
+            new Command(settings.ToggleFaceRegionsAsync, errors: errors), openPeople, analysis.Resolve,
+            new Command(() =>
+            {
+                if (directory.Current is { } current)
+                    new ReferenceStatusWindow(current, catalog.Connection.CapturePreferences(catalog.PermanentRoot)).ShowDialog();
+            }, errors: errors), new Command(async () =>
+            {
+                if (directory.Current is not { } current) return;
+                var dialog = new RestoreMetadataWindow(current, settings.Current.DryRun) { Owner = MainWindow };
+                if (dialog.ShowDialog() != true) return;
+                var files = dialog.Recursive
+                    ? await Task.Run(() => ImageCatalog.Formats.ImageSelection.Enumerate(current.Path, default, true))
+                    : dialog.Files;
+                List<string> details = [];
+                await analysis.RestoreAsync(current.Path, files, dialog.Mode, dialog.Simulate, details.Add);
+                new Window
+                {
+                    Owner = MainWindow, Title = "Rapport de reconstitution XMP", Width = 780, Height = 520,
+                    WindowStartupLocation = WindowStartupLocation.CenterOwner,
+                    Content = new System.Windows.Controls.TextBox
+                    {
+                        IsReadOnly = true, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(12),
+                        VerticalScrollBarVisibility = System.Windows.Controls.ScrollBarVisibility.Auto,
+                        Text = analysis.Message + Environment.NewLine + analysis.Error + Environment.NewLine + string.Join(Environment.NewLine, details)
+                    }
+                }.ShowDialog();
+            }, () => !analysis.IsRunning && !catalog.IsIndexing, errors));
 
         /// <summary>Opens the catalog workspace, optionally scoped to a photograph in the main gallery.</summary>
         async Task OpenPeople(string? photo)
@@ -129,6 +179,7 @@ public partial class App : Application
         UiTasks.Start(catalog.Connection.InitializeAsync, errors);
         UiTasks.Start(tree.InitializeAsync, errors);
         await closed.Task;
+        await settings.SavePeopleGalleryAsync();
         window.Closing -= CloseAfterAnalysis;
         if (subscribedCatalog is not null) subscribedCatalog.Store.FaceRegionsChanged -= catalogChanged;
         Shutdown();
@@ -136,7 +187,7 @@ public partial class App : Application
         /// <summary>Waits for the pipeline to release files and preserve completed checkpoints before closing.</summary>
         void CloseAfterAnalysis(object? sender, CancelEventArgs args)
         {
-            if (allowClose || (!analysis.IsRunning && !catalog.IsIndexing)) return;
+            if (allowClose) return;
             args.Cancel = true;
             if (closing) return;
             closing = true;
@@ -151,13 +202,18 @@ public partial class App : Application
             {
                 await Task.Yield();
                 await Task.WhenAll(analysis.StopAsync(), catalog.StopAsync());
+                await prompt.SelectAsync(null);
                 allowClose = true;
                 window.Close();
             }
             finally
             {
                 closing = false;
-                if (!allowClose) window.IsEnabled = true;
+                if (!allowClose)
+                {
+                    window.IsEnabled = true;
+                    await prompt.SelectAsync(directory.Virtual == null ? directory.Current?.Path : null);
+                }
             }
         }
     }

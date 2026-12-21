@@ -15,7 +15,10 @@ public sealed record ThumbnailRequest(string Path, SourceStamp Stamp);
 /// <summary>Describes a detached raster, its dimensions, provenance and observed external version.</summary>
 public sealed record ThumbnailResult<T>(ThumbnailRequest Request, T Pixels, int Width, int Height, long Bytes,
     ThumbnailSource Source, ThumbnailQuality Quality, SourceStamp? ExternalStamp = null, bool LowQuality = false,
-    string? ExternalPath = null, long ExternalRevision = 0) where T : class;
+    string? ExternalPath = null, long ExternalRevision = 0) where T : class
+{
+    public int? OriginalOrientation { get; init; }
+}
 
 /// <summary>Provides a raster for an original, or returns null when no usable raster is available.</summary>
 public interface IThumbnailProvider<T> where T : class

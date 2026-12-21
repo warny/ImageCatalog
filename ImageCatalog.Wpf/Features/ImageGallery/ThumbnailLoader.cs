@@ -32,6 +32,16 @@ public sealed class ThumbnailLoader(ThumbnailProvidersConfiguration? configurati
     /// <inheritdoc />
     public void InvalidateOriginals(Predicate<string> affected) => service.InvalidateOriginals(affected);
 
+    /// <summary>Probes a source through the shared local or network metadata lane.</summary>
+    internal Task<SourceStamp> ProbeAsync(string path, CancellationToken token) => service.ProbeAsync(path, token);
+
+    /// <summary>Returns a verified progressive original already retained for this version.</summary>
+    internal ThumbnailResult<BitmapSource>? FindOriginal(ThumbnailRequest request) => service.FindOriginal(request);
+
+    /// <summary>Uses the shared original lanes for a bounded, higher resolution raster.</summary>
+    internal Task<ThumbnailResult<BitmapSource>> ReadDetailAsync(ThumbnailRequest request, int longEdge, CancellationToken token) =>
+        service.ReadDetailAsync(request, () => BitmapThumbnailDecoder.ReadOriginal(request, token, longEdge, boundOriginal: true), token);
+
     /// <summary>Closes the directory and waits for its watchers to be disposed off the dispatcher.</summary>
     public Task CloseDirectoryAsync() => service.SetSubDirectoryProviders([]);
 

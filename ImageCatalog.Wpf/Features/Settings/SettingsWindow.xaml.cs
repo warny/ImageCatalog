@@ -18,6 +18,13 @@ public partial class SettingsWindow : Window
         editor.Saved += OnSaved;
     }
 
+    /// <summary>Selects a local ONNX path without opening an inference session.</summary>
+    private void BrowseSFaceModel(object sender, RoutedEventArgs e)
+    {
+        var dialog = new Microsoft.Win32.OpenFileDialog { Filter = "Modèle ONNX (*.onnx)|*.onnx", CheckFileExists = true };
+        if (dialog.ShowDialog(this) == true) editor.SelectSFaceModel(dialog.FileName);
+    }
+
     /// <summary>Keeps the dialog open until an active preference write finishes.</summary>
     protected override void OnClosing(CancelEventArgs e)
     {

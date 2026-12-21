@@ -8,11 +8,12 @@ namespace ImageCatalog.Core;
 /// Pipeline for processing image files with AI analysis.
 /// Reads images, analyzes them with an AI model, and writes metadata to XMP sidecar files.
 /// </summary>
-public sealed class CatalogPipeline(IImageFileFactory factory, IPhotoIntelligence ai, Action<string>? log = null,
+internal sealed class CatalogPipeline(IImageFileFactory factory, ICheckpointFixture? fixture, Action<string>? log = null,
     FaceDetectionService? faceDetection = null, Action<IReadOnlyList<PhotoFaceDetection>>? facesDetected = null,
     Func<PhotoFaceDetection, CancellationToken, Task>? saveFace = null,
     Func<string, ConfirmedPhotographContext?>? confirmedContext = null,
-    Func<string, CancellationToken, Task>? sidecarPublished = null)
+    Func<string, CancellationToken, Task>? sidecarPublished = null, ReferenceCampaign? references = null,
+    Action<AggregateException>? parallelFailures = null)
 {
     /// <summary>
     /// Runs the complete image analysis pipeline.
@@ -38,7 +39,7 @@ public sealed class CatalogPipeline(IImageFileFactory factory, IPhotoIntelligenc
             throw new InvalidOperationException("Plusieurs images partagent le même XMP. Utiliser --sidecar-naming append.");
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         var ct = linked.Token;
-        var queue = Channel.CreateBounded<(string Path, SourceStamp Stamp, byte[] Preview, ExifData Exif)>(settings.QueueCapacity);
+        var queue = Channel.CreateBounded<(string Path, SourceStamp Stamp, byte[] Preview, ExifData Exif, ReferencePreview? Frame)>(settings.QueueCapacity);
         // State mutations and snapshots share a lock; only small text records are retained.
         using var stateGate = new SemaphoreSlim(1);
         var reportingGate = new object();
@@ -93,6 +94,13 @@ public sealed class CatalogPipeline(IImageFileFactory factory, IPhotoIntelligenc
                 throw new IOException($"Contexte nominatif modifié pour {path}. Reprendre l’analyse.");
         }
 
+        if (references != null)
+        {
+            if (confirmedContext != null) throw new InvalidOperationException("Modes nominatifs incompatibles.");
+            var capture = System.Diagnostics.Stopwatch.StartNew();
+            await references.PrepareAsync(files, state, ct);
+            references.Report.CaptureMs = capture.Elapsed.TotalMilliseconds;
+        }
         var isResuming = state.Photos.Count > 0;
         var reusedWrites = 0;
 
@@ -152,16 +160,24 @@ public sealed class CatalogPipeline(IImageFileFactory factory, IPhotoIntelligenc
                         throw new IOException($"Image modifiée depuis la détection : {path}");
                     await stateGate.WaitAsync(token);
                     bool cached;
-                    try { cached = state.Photos.TryGetValue(path, out var value) && value.Stamp == stamp && value.ConfirmedContextKey == contexts.GetValueOrDefault(path)?.DependencyKey && value.Initial?.ExifData is not null && IsUsable(value.Initial); }
+                    try { cached = state.Photos.TryGetValue(path, out var value) && value.Stamp == stamp && value.ConfirmedContextKey == contexts.GetValueOrDefault(path)?.DependencyKey && (references == null ? value.References == null && value.Initial?.ExifData is not null : value.References != null) && IsUsable(value.Initial); }
                     finally { stateGate.Release(); }
                     if (cached)
                     {
+                        if (references != null) Interlocked.Increment(ref references.Report.ReusedInitial);
                         Report(AnalysisPhase.Analyze, 0, files.Count, path, advance: true);
                         return;
                     }
                     await BeginWorkAsync(token);
                     log?.Invoke($"Lecture : {path}");
                     
+                    if (references != null)
+                    {
+                        var frame = await references.PreviewAsync(path, token);
+                        VerifySource(path, stamp);
+                        await queue.Writer.WriteAsync((path, stamp, frame.Bytes, new(), frame), token);
+                        return;
+                    }
                     // Read EXIF metadata before generating preview
                     var image = factory.Open(path);
                     ExifData exif;
@@ -179,7 +195,7 @@ public sealed class CatalogPipeline(IImageFileFactory factory, IPhotoIntelligenc
                     // Generate preview and store EXIF for AI analysis
                     var bytes = await image.OpenPreviewAsync(token);
                     if (SourceStamp.Read(path) != stamp) throw new IOException($"Image modifiée pendant la lecture : {path}");
-                    await queue.Writer.WriteAsync((path, stamp, bytes, exif), token);
+                    await queue.Writer.WriteAsync((path, stamp, bytes, exif, null), token);
                 });
                 queue.Writer.TryComplete();
             }
@@ -193,17 +209,16 @@ public sealed class CatalogPipeline(IImageFileFactory factory, IPhotoIntelligenc
                 await foreach (var item in queue.Reader.ReadAllAsync(ct))
                 {
                     log?.Invoke($"Analyse : {item.Path}");
+                    ConversationScope.Current.Value = new(item.Path);
 
-                    PhotoText photoText = new();
-                    bool validated = false;
-                    string lastError = "";
-                    for (int tries = 0; tries < 5 && !validated; tries++)
+                    if (references != null)
                     {
-                        photoText = await ai.AnalyzeAsync(item.Preview, settings.Instruction, item.Exif, annotations.GetValueOrDefault(item.Path), ct);
-                        validated = photoText.Validate(out lastError);
+                        await Checkpoint(item.Path, await references.AnalyzeAsync(item.Path, item.Frame!, settings.Instruction, ct));
+                        Report(AnalysisPhase.Analyze, 0, files.Count, item.Path, advance: true);
+                        continue;
                     }
-                    if (!validated) throw new InvalidDataException (lastError);
-                    
+                    var photoText = await fixture!.AnalyzeAsync(item.Preview, settings.Instruction + annotations.GetValueOrDefault(item.Path), ct);
+                    if (!photoText.Validate(out var problem)) throw new InvalidDataException(problem);
                     // Store EXIF data in the checkpoint
                     photoText.ExifData = item.Exif;
                     var cachedPhoto = new CachedPhoto(item.Stamp, photoText, null, string.Empty, ConfirmedContextKey: contexts.GetValueOrDefault(item.Path)?.DependencyKey);
@@ -216,17 +231,47 @@ public sealed class CatalogPipeline(IImageFileFactory factory, IPhotoIntelligenc
                 linked.Cancel(); throw;
             }
         }, ct)).ToArray();
-        await Task.WhenAll(consumers.Append(producer));
+        var workers = Task.WhenAll(consumers.Append(producer));
+        try { await workers; }
+        catch
+        {
+            // Await propagates only one failure. Preserve its type and stack for existing callers.
+            if (workers.Exception is { InnerExceptions.Count: > 1 } failures)
+                parallelFailures?.Invoke(failures);
+            throw;
+        }
         // Barrier: every image has been read and analyzed before context/revision/writes.
-        var observations = files.Select(f => annotations.TryGetValue(f, out var names)
+        var timing = System.Diagnostics.Stopwatch.StartNew();
+        if (references != null && references.Report.Analyzed != 0) await references.BarrierAsync(ct);
+        var observations = files.Select(f => references != null ? references.Observation(f, state.Photos[f]) : annotations.TryGetValue(f, out var names)
             ? JsonSerializer.Serialize(new { observation = state.Photos[f].Initial, confirmed_names = JsonSerializer.Deserialize<string[]>(names) })
             : JsonSerializer.Serialize(state.Photos[f].Initial)).ToList();
+        if (references != null) references.Report.ObservationsMs = timing.Elapsed.TotalMilliseconds;
+        timing.Restart();
         var contextKey = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(string.Join("\n", observations))));
         if (annotations.Count > 0)
             contextKey += Hash(JsonSerializer.Serialize(files.Select(path => contexts.GetValueOrDefault(path)?.DependencyKey)));
+        if (references != null)
+        {
+            contextKey += Hash(JsonSerializer.Serialize(new
+            {
+                profile = "IC-aliases/5-leaf-facts/1-documentary/1", references.Collective, settings.ContextBatchChars, scope = files.Select(f => new { Path = f, state.Photos[f].References })
+            }));
+            if (state.ContextInputKey != contextKey && references.RestoreSummary(contextKey, state) is { } restored)
+            {
+                state.Context = restored;
+                state.ContextInputKey = contextKey;
+            }
+            if (state.ContextInputKey == contextKey && state.Context != null)
+            {
+                state.Context = ReferenceSummary.Validate(state.Context, [], true);
+                references.CheckLinks(state.Context);
+            }
+        }
         log?.Invoke("Synthèse du contexte de la série");
         completed = 0;
         var cachedContext = state.ContextInputKey == contextKey && state.Context is not null;
+        if (cachedContext && references != null) references.Report.ReusedSummaries++;
         Report(AnalysisPhase.Summarize, 1, 0, indeterminate: !cachedContext);
         if (!cachedContext) await BeginWorkAsync(ct);
         if (!cachedContext && state.SummaryInputKey != contextKey)
@@ -234,8 +279,10 @@ public sealed class CatalogPipeline(IImageFileFactory factory, IPhotoIntelligenc
             state.SummaryInputKey = contextKey;
             state.SummaryBatches.Clear();
         }
+        if (!cachedContext && references != null) state.LocalFacts = new();
         var context = cachedContext
-            ? state.Context! : await SummarizeTree(observations, settings, state, store, ct);
+            ? state.Context! : references is { Collective: false } ? """{"context":"Observation locale uniquement"}""" : await SummarizeTree(observations, settings, state, store, ct);
+        if (references != null && !cachedContext) await references.BarrierAsync(ct);
         if (!cachedContext)
         {
             state.ContextInputKey = contextKey;
@@ -243,31 +290,39 @@ public sealed class CatalogPipeline(IImageFileFactory factory, IPhotoIntelligenc
             state.SummaryBatches.Clear();
             await store.SaveAsync(state, ct);
         }
+        if (references != null) references.Report.SummaryMs = timing.Elapsed.TotalMilliseconds;
         // Include actual synthesis output so cached revisions are reused only for the same context.
         contextKey += Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(context)));
+        // The global summary key fences the reduction. Each revision consumes only its own inputs.
+        var localContexts = references == null ? null : files.Select((path, i) =>
+            (path, text: references.Local(path, state, observations[i]),
+             key: Hash(observations[i]) + Hash(JsonSerializer.Serialize(state.Photos[path].References))))
+            .ToDictionary(x => x.path);
         Report(AnalysisPhase.Revise, 2, files.Count);
         await Parallel.ForEachAsync(files, new ParallelOptions { MaxDegreeOfParallelism = settings.AiWorkers, CancellationToken = ct }, async (path, token) =>
         {
             CachedPhoto item;
             await stateGate.WaitAsync(token);
             try { item = state.Photos[path]; } finally { stateGate.Release(); }
-            if (item.ContextKey == contextKey && IsUsable(item.Revised))
+            var revisionKey = localContexts == null ? contextKey : localContexts[path].key + Hash(localContexts[path].text);
+            if (item.ContextKey == revisionKey && IsUsable(item.Revised))
             {
+                if (references != null) Interlocked.Increment(ref references.Report.ReusedRevisions);
                 Report(AnalysisPhase.Revise, 2, files.Count, path, advance: true);
                 return;
             }
             await BeginWorkAsync(token);
             log?.Invoke($"Révision : {path}");
-            PhotoText revised = new PhotoText();
-            bool validated = false;
-            string errors = "";
-            for (int i = 0; i < 5 && !validated; i++)
+            ConversationScope.Current.Value = new(path);
+            if (references != null)
             {
-                revised = await ai.ReviseAsync(item.Initial, context, settings.Instruction + "\n" + errors, annotations.GetValueOrDefault(path), token);
-                validated = revised.Validate(out errors);
+                var result = await references.ReviseAsync(path, item, localContexts![path].text, settings.Instruction, token);
+                await Checkpoint(path, item with { Revised = result, ContextKey = revisionKey, Sidecar = null });
+                Report(AnalysisPhase.Revise, 2, files.Count, path, advance: true);
+                return;
             }
-            if(!validated) throw new InvalidDataException (errors);
-
+            var revised = await fixture!.ReviseAsync(item.Initial, context, settings.Instruction, token);
+            if (!revised.Validate(out var problem)) throw new InvalidDataException(problem);
             await Checkpoint(path, item with { Revised = revised, ContextKey = contextKey, Sidecar = null });
             Report(AnalysisPhase.Revise, 2, files.Count, path, advance: true);
         });
@@ -278,6 +333,11 @@ public sealed class CatalogPipeline(IImageFileFactory factory, IPhotoIntelligenc
         {
             ct.ThrowIfCancellationRequested();
             VerifySource(path, state.Photos[path].Stamp);
+            if (references != null)
+            {
+                await references.VerifyAsync(path, ct);
+                if (dryRun) await references.PublishAsync(path, state.Photos[path], state, true, ct);
+            }
             if (!dryRun) VerifyContext(path);
             Report(AnalysisPhase.Verify, 3, files.Count, path, advance: true);
         }
@@ -288,17 +348,24 @@ public sealed class CatalogPipeline(IImageFileFactory factory, IPhotoIntelligenc
         else
         {
             completed = 0;
+            timing.Restart();
+            int publicationIndex = 0;
             Report(AnalysisPhase.Write, 4, files.Count);
             foreach (var path in files)
             {
                 ct.ThrowIfCancellationRequested();
+                if (references != null && publicationIndex > 0 && publicationIndex % ((files.Count + 3) / 4) == 0 &&
+                    (references.Report.Analyzed + references.Report.Summaries + references.Report.Revised +
+                     references.Report.Created + references.Report.Modified > 0))
+                    await references.BarrierAsync(ct);
+                publicationIndex++;
                 var photo = state.Photos[path];
                 var sidecar = Path.GetFullPath(factory.SidecarPath(path));
                 var revisionHash = Hash(JsonSerializer.Serialize(photo.Revised));
 
                 VerifySource(path, photo.Stamp);
                 VerifyContext(path);
-                if (photo.Sidecar is { } saved && saved.Path == sidecar && saved.RevisionHash == revisionHash &&
+                if (references == null && photo.Sidecar is { } saved && saved.Path == sidecar && saved.RevisionHash == revisionHash &&
                     await MatchesSidecarAsync(sidecar, saved.ContentHash, ct))
                 {
                     VerifySource(path, photo.Stamp);
@@ -311,19 +378,24 @@ public sealed class CatalogPipeline(IImageFileFactory factory, IPhotoIntelligenc
                 log?.Invoke($"XMP : {sidecar}");
                 VerifySource(path, photo.Stamp);
                 VerifyContext(path);
-                var result = await factory.Open(path).EnsureMetadataAsync(photo.Revised!, photo.Initial.ExifData, ct);
+                var result = references != null ? await references.PublishAsync(path, photo, state, false, ct)
+                    : await factory.Open(path).EnsureMetadataAsync(photo.Revised!, photo.Initial.ExifData, ct);
                 if (!result.Changed) reusedWrites++;
                 Report(AnalysisPhase.Write, 4, files.Count, path, advance: true, fileChanged: result.Changed);
                 VerifySource(path, photo.Stamp);
                 if (result.ContentHash is { } hash)
                 {
+                    if (references != null && !result.Changed && photo.Sidecar == null && references.Report.Analyzed == 0 &&
+                        references.Report.Revised == 0 && references.Report.Summaries == 0) continue;
                     state.Photos[path] = photo with { Sidecar = new(sidecar, revisionHash, hash) };
                     await store.SaveAsync(state, ct);
                 }
-                if (sidecarPublished is not null)
+                if (sidecarPublished is not null && (references == null || result.Changed))
                     await sidecarPublished(path, ct);
+                if (references != null && result.Changed) await references.VerifyAsync(path, ct);
             }
 
+            if (references != null) references.Report.PublicationMs = timing.Elapsed.TotalMilliseconds;
             // Recheck earlier sources after later sidecars have been published.
             completed = 0;
             Report(AnalysisPhase.VerifyFinal, 5, files.Count);
@@ -332,16 +404,27 @@ public sealed class CatalogPipeline(IImageFileFactory factory, IPhotoIntelligenc
                 ct.ThrowIfCancellationRequested();
                 VerifySource(path, state.Photos[path].Stamp);
                 VerifyContext(path);
+                if (references != null) await references.VerifyAsync(path, ct);
                 Report(AnalysisPhase.VerifyFinal, 5, files.Count, path, advance: true);
             }
         }
         ct.ThrowIfCancellationRequested();
+        if (references != null)
+        {
+            references.Report.SerializedBytes = references.Report.WrittenBytes = store.Bytes;
+            references.Report.MaxBytes = store.MaxBytes;
+            references.Report.SerializationMs = store.SerializationMs;
+            references.Report.WriteMs = store.WriteMs;
+            references.Report.LockMs = store.LockMs;
+            references.Report.Checkpoints = store.Saves;
+            references.Report.CheckpointMs = store.SaveMilliseconds;
+        }
         completed = files.Count;
         if (reportCompletion) Report(AnalysisPhase.Complete, plannedStages, files.Count);
     }
     /// <summary>Validates cached results without mutating records while a checkpoint may serialize them.</summary>
     private static bool IsUsable(PhotoText? text) =>
-        text is { Keywords.Length: >= 3 and <= 8 } && text.Validate(out _, requireKeywords: false) &&
+        text is { Keywords.Length: > 0 } && text.Validate(out _, requireKeywords: false) &&
         text.Keywords.All(keyword => !string.IsNullOrWhiteSpace(keyword));
 
     /// <summary>Verifies the source again immediately before or after a sidecar operation.</summary>
@@ -376,6 +459,7 @@ public sealed class CatalogPipeline(IImageFileFactory factory, IPhotoIntelligenc
     /// <exception cref="InvalidDataException">When observations exceed context limits or summaries don't shrink</exception>
     private async Task<string> SummarizeTree(List<string> items, RunSettings settings, RunState state, StateStore store, CancellationToken ct)
     {
+        var filesByObservation = references?.ObservationPaths;
         // Each generation must shrink both count and text. Bound each individual observation.
         for (var depth = 0; depth < 16; depth++)
         {
@@ -397,13 +481,32 @@ public sealed class CatalogPipeline(IImageFileFactory factory, IPhotoIntelligenc
                 var key = Hash(JsonSerializer.Serialize(group));
                 if (!state.SummaryBatches.TryGetValue(key, out var summary))
                 {
-                    summary = await ai.SummarizeAsync(group, settings.Instruction, ct);
+                    if (references != null) references.Report.Summaries++;
+                    ConversationScope.Current.Value = new($"Lot {depth + 1}.{summaries.Count + 1} · {group.Count} éléments");
+                    summary = references == null ? await fixture!.SummarizeAsync(group, settings.Instruction, ct)
+                        : await references.Model.SummarizeReferencesAsync(group, settings.Instruction, false, ct);
+                    if (references != null)
+                    {
+                        summary = ReferenceSummary.Validate(summary, group, false);
+                        references.CheckLinks(summary);
+                        if (depth == 0)
+                            foreach (var item in group)
+                                await references.VerifyAsync(filesByObservation![item], ct);
+                    }
                     if (batches.Count > 1 && summary.Length <= settings.ContextBatchChars &&
                         state.SummaryBatches.Count < 1024)
                     {
                         state.SummaryBatches[key] = summary;
                         await store.SaveAsync(state, ct);
                     }
+                }
+                else if (references != null) references.Report.ReusedSummaries++;
+                if (references != null)
+                {
+                    summary = ReferenceSummary.Validate(summary, group, false);
+                    references.CheckLinks(summary);
+                    if (depth == 0) ReferenceSummary.Collect(summary, state.LocalFacts!);
+                    if (batches.Count == 1) summary = ReferenceSummary.Validate(summary, group, true);
                 }
                 summaries.Add(summary);
             }

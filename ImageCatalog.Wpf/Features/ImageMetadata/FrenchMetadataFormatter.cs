@@ -15,7 +15,8 @@ public static class FrenchMetadataFormatter
     private static readonly CultureInfo French = CultureInfo.GetCultureInfo("fr-FR");
     private static readonly (string Title, (string Key, string Label)[] Fields)[] Groups =
     [
-        ("Identification", [("Title", "Titre"), ("Description", "Description"), ("Keywords", "Mots-clés"), ("Caption", "Légende")]),
+        ("Identification", [("Title", "Titre"), ("Description", "Description"), ("Keywords", "Mots-clés"), ("Caption", "Légende"),
+            ("People", "Personnes dans l’image"), ("NamedRegions", "Régions faciales nommées")]),
         ("Prise de vue", [("DateTimeOriginal", "Date de prise de vue"), ("Make", "Fabricant"), ("Model", "Appareil photo"),
             ("LensModel", "Objectif"), ("LensSerialNumber", "Numéro de série de l’objectif"), ("FocalLength", "Distance focale"),
             ("Aperture", "Ouverture"), ("ExposureTime", "Vitesse d’obturation"), ("Iso", "Sensibilité ISO"), ("Sequence", "Séquence")]),

@@ -120,13 +120,14 @@ public sealed class CatalogConnectionViewModel(ICatalogLocation location, Settin
             Settings.DetectFaces = true;
             IndexFaces = true;
             UseInAnalysis = true;
-            SetState(CatalogConnectionState.Connected, "Catalogue connecté");
+            SetState(CatalogConnectionState.Connected, $"Catalogue connecté · SQLite v{CatalogStore.SchemaVersion}");
         }
         catch (Exception ex) when (IsConnectionError(ex))
         {
             if (!IsConnected) configuredPath = startup ? candidate : configuredPath;
             var state = IsConnected ? CatalogConnectionState.Connected :
                 startup || configuredPath is not null ? CatalogConnectionState.Unavailable : previous;
+            ImageCatalog.Wpf.Infrastructure.FailureHistory.Shared.Report(ex, "Connexion SQLite", candidate);
             SetState(state, $"Catalogue {(IsConnected ? "sélectionné refusé" : "indisponible")} : {ex.Message}");
         }
     }

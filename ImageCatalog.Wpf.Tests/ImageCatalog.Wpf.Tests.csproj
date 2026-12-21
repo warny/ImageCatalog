@@ -3,16 +3,20 @@
     <OutputType>Exe</OutputType>
   </PropertyGroup>
   <ItemGroup>
+    <ProjectReference Include="../ImageCatalog.RecognitionPipeline/ImageCatalog.RecognitionPipeline.csproj" />
+    <Compile Include="../ImageCatalog.Wpf/Features/PhotoCatalog/CatalogRecognitionWorkflow.cs" Link="Desktop/CatalogRecognitionWorkflow.cs" />
     <ProjectReference Include="../ImageCatalog.Formats/ImageCatalog.Formats.csproj" />
     <ProjectReference Include="../ImageCatalog.Ollama/ImageCatalog.Ollama.csproj" />
     <Compile Include="../ImageCatalog.Wpf/Features/FaceRegions/FaceDetectionCache.cs" Link="Desktop/FaceDetectionCache.cs" />
     <Compile Include="../ImageCatalog.Wpf/Features/FaceRegions/FaceDetectionRestoreService.cs" Link="Desktop/FaceDetectionRestoreService.cs" />
     <Compile Include="../ImageCatalog.Wpf/Features/FaceRegions/FaceOverlayLayout.cs" Link="Desktop/FaceOverlayLayout.cs" />
     <Compile Include="../ImageCatalog.Wpf/Infrastructure/Presentation.cs" Link="Desktop/Presentation.cs" />
+    <Compile Include="../ImageCatalog.Wpf/Infrastructure/FailureDetails.cs" Link="Desktop/FailureDetails.cs" />
     <Compile Include="../ImageCatalog.Wpf/Features/DirectoryNavigation/DirectoryPathViewModel.cs" Link="Desktop/DirectoryPathViewModel.cs" />
     <Compile Include="../ImageCatalog.Wpf/Features/DirectoryNavigation/Autocomplete/*.cs" Exclude="../ImageCatalog.Wpf/Features/DirectoryNavigation/Autocomplete/*.xaml.cs" Link="Desktop/%(Filename)%(Extension)" />
     <Compile Include="../ImageCatalog.Wpf/Features/DirectoryNavigation/Network/Discovery/*.cs" Link="Desktop/%(Filename)%(Extension)" />
     <Compile Include="../ImageCatalog.Wpf/Features/DirectoryNavigation/Network/*.cs" Link="Desktop/%(Filename)%(Extension)" />
+    <Compile Include="../ImageCatalog.Wpf/Features/PromptEditor/PromptEditorViewModel.cs" Link="Desktop/PromptEditorViewModel.cs" />
     <Compile Include="../ImageCatalog.Wpf/Features/DirectoryNavigation/DirectorySession.cs" Link="Desktop/DirectorySession.cs" />
     <Compile Include="../ImageCatalog.Wpf/Features/DirectoryNavigation/DirectoryTreeViewModel.cs" Link="Desktop/DirectoryTreeViewModel.cs" />
     <Compile Include="../ImageCatalog.Wpf/Features/ImageGallery/GalleryScrollAnchor.cs" Link="Desktop/GalleryScrollAnchor.cs" />
@@ -21,6 +25,7 @@
     <Compile Include="../ImageCatalog.Wpf/Features/ImageGallery/GalleryZoom.cs" Link="Desktop/GalleryZoom.cs" />
     <Compile Include="../ImageCatalog.Wpf/Features/People/PeopleCountsService.cs" Link="Desktop/PeopleCountsService.cs" />
     <Compile Include="../ImageCatalog.Wpf/Features/People/PortraitReadCache.cs" Link="Desktop/PortraitReadCache.cs" />
+    <Compile Include="../ImageCatalog.Wpf/Features/People/ValidationPresentation.cs" Link="Desktop/ValidationPresentation.cs" />
     <Compile Include="../ImageCatalog.Wpf/Features/People/PeopleNavigation.cs" Link="Desktop/PeopleNavigation.cs" />
     <Compile Include="../ImageCatalog.Wpf/Features/Ribbon/RibbonIcon.cs" Link="Desktop/RibbonIcon.cs" />
     <Compile Include="../ImageCatalog.Wpf/Features/People/PeopleReadCoordinator.cs" Link="Desktop/PeopleReadCoordinator.cs" />

@@ -272,6 +272,8 @@ public sealed partial class CatalogStore
                     ("$h", item.Size.Height), ("$now", Now()), ("$version", PortraitVersion));
             return true;
         });
+        if (prepared.Length != 0)
+            NotifyPeopleChanged(new(CatalogPeopleChangeKind.Portrait, [], [], prepared.Select(item => item.FaceOccurrenceId).ToArray()));
     }
 
     /// <summary>Reads the dimensions in the PNG IHDR chunk without decoding the crop.</summary>
