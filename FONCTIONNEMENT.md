@@ -83,7 +83,7 @@ Les originaux peuvent être volumineux, notamment sur NAS ; le parallélisme des
 
 ### 3.3 Analyse IA
 
-Le client appelle `POST /api/chat` d'Ollama avec `stream=true`, `format=json`, `think=false`, `temperature=0`, une fenêtre `num_ctx` paramétrable et `num_predict=2048`. L'aperçu est envoyé sous forme Base64, avec la projection locale et le contexte documentaire. Les fragments sont réunis avant validation.
+Le client appelle `POST /api/chat` d'Ollama avec `stream=true`, `format=json`, `think=false`, `temperature=0`, une fenêtre `num_ctx` et une limite de réponse `num_predict` paramétrables (2 048 tokens de sortie par défaut). L'aperçu est envoyé sous forme Base64, avec la projection locale et le contexte documentaire. Les fragments sont réunis avant validation.
 
 Les réponses sont structurées en `PhotoText` :
 - **Title** : obligatoire et non blanc. Le prompt demande un titre factuel et concis sans fixer de longueur. La longueur seule ne déclenche aucun réessai. Le titre complet est conservé dans les checkpoints JSON et le XMP, et la fiche WPF l’affiche avec retour à la ligne. Les checkpoints déjà compatibles restent réutilisables ;
@@ -1856,3 +1856,5 @@ La synthèse accepte une chaîne ou une liste de chaînes pour les lieux, activi
 Dans le journal d’erreurs WPF, le détail copiable d’un échec Ollama inclut le texte de la demande de la tentative concernée et le texte reçu du modèle. Une interruption indique que la réponse est partielle. Ces textes utilisent les mêmes limites et le même masquage des secrets que la conversation. Les images encodées et les en-têtes HTTP en sont exclus.
 
 Si Ollama signale la limite de génération pendant la synthèse, le journal conserve le dernier fragment reçu. Le moteur demande une synthèse plus courte au prochain essai, dans la limite existante de trois tentatives. Seule une réponse complète et validée peut alimenter le checkpoint.
+
+Le paramètre WPF « Limite de réponse » et l’option CLI `--num-predict` règlent le nombre maximal de tokens générés par appel Ollama. La valeur initiale est 2048. Une valeur positive fixe le plafond et -1 demande à Ollama de générer sans plafond de sortie explicite. La fenêtre de contexte, les délais et les limites de réception du client restent applicables. La valeur est capturée au démarrage et participe à la clé de reprise.

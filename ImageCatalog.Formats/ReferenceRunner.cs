@@ -25,7 +25,7 @@ public static class ReferenceRunner
         string configuration = Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new
         {
             mode = "references/6-unified/2", model.SendNames, preview = "oriented-fit-512/1", tag, endpoint = endpoint.AbsoluteUri,
-            window, settings.Instruction, temperature = 0, prediction = 2048
+            window, settings.Instruction, temperature = 0, prediction = model.GenerationLimit
         })));
         string key = Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new
         {

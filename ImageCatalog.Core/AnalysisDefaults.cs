@@ -9,6 +9,7 @@ public static class AnalysisDefaults
     public const int AiWorkers = 1;
     public const int QueueCapacity = 4;
     public const int ContextBatchChars = 12000;
+    public const int GenerationLimit = 2048;
     public const int ContextWindow = 16384;
     public const int TimeoutSeconds = 300;
     public const string State = "imagecatalog-state.json";
@@ -19,6 +20,10 @@ public static class AnalysisDefaults
         Uri.TryCreate(url, UriKind.Absolute, out var uri) && uri.Scheme is "http" or "https" &&
         uri.UserInfo.Length == 0 && (uri.Host == "localhost" ||
         System.Net.IPAddress.TryParse(uri.IdnHost, out var ip) && System.Net.IPAddress.IsLoopback(ip));
+
+    /// <summary>Accepts a positive generation budget or Ollama's unbounded sentinel.</summary>
+    public static int ValidateGenerationLimit(int value) => value == -1 || value > 0 ? value :
+        throw new ArgumentOutOfRangeException(nameof(value), "La limite de réponse doit être positive ou égale à -1.");
 
     /// <summary>Validates service settings and normalizes the endpoint's trailing slash.</summary>
     public static Uri ValidateEndpoint(string url, string naming, int timeout, int contextWindow)

@@ -322,6 +322,7 @@ public sealed record ReferencedText(string Title, string Description, string[] K
 /// <summary>Analyzes a full-frame PNG using only aliases of this photograph.</summary>
 public interface IReferencedIntelligence
 {
+    int GenerationLimit => AnalysisDefaults.GenerationLimit;
     bool SendNames => false;
     /// <summary>Validates the model response before returning persistent references.</summary>
     Task<ReferencedText> AnalyzeReferencedAsync(byte[] png, PersonReferences references, string instruction, CancellationToken token);

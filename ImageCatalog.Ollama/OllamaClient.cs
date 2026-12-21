@@ -10,7 +10,8 @@ namespace ImageCatalog.Ollama;
 /// Client for the Ollama API, enabling image analysis and context generation.
 /// Streams and validates referenced captions and collective observations.
 /// </summary>
-public sealed class OllamaClient(HttpClient http, string model, int contextWindow = 16384, Conversation? history = null, bool sendNames = false) : IReferenceModel
+public sealed class OllamaClient(HttpClient http, string model, int contextWindow = 16384, Conversation? history = null, bool sendNames = false,
+    int generationLimit = AnalysisDefaults.GenerationLimit) : IReferenceModel
 {
     /// <summary>
     /// JSON options used for object serialization/deserialization.
@@ -48,6 +49,8 @@ public sealed class OllamaClient(HttpClient http, string model, int contextWindo
     /// Required JSON format for structured Ollama responses.
     /// </summary>
     private const string Shape = "Adapte le nombre de mots-clés à la richesse de la scène, sans répétition. Réponds avec un objet JSON : {\"title\":\"titre factuel et concis\",\"description\":\"légende naturelle et précise centrée sur les sujets visibles, leurs actions et le décor\",\"keywords\":[\"mots-clés pertinents et distincts\"]}. ";
+
+    public int GenerationLimit { get; } = AnalysisDefaults.ValidateGenerationLimit(generationLimit);
 
     private const string TruncatedResponse = "Réponse tronquée par Ollama.";
 
@@ -150,7 +153,7 @@ public sealed class OllamaClient(HttpClient http, string model, int contextWindo
                     Content = JsonContent.Create(new
                     {
                         model, stream = true, format = "json", think = false,
-                        options = new { temperature = 0, num_ctx = contextWindow, num_predict = 2048 },
+                        options = new { temperature = 0, num_ctx = contextWindow, num_predict = GenerationLimit },
                         messages = new[] { new { role = "user", content = prompt, images } }
                     })
                 };

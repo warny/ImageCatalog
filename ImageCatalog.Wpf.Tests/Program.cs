@@ -590,7 +590,8 @@ internal static partial class Program
         var defaults = await store.LoadAsync();
         Assert(defaults == new CatalogPreferences() && defaults.Readers == new RunSettings().Readers,
             "Missing settings use CLI and pipeline defaults");
-        var changed = defaults with { DryRun = true, ContextWindow = 8192, Naming = "append" };
+        Assert(defaults.GenerationLimit == 2048, "Historical output token budget by default");
+        var changed = defaults with { DryRun = true, GenerationLimit = 4096, ContextWindow = 8192, Naming = "append" };
         await store.SaveAsync(changed);
         Assert(await store.LoadAsync() == changed, "User preferences round trip");
         try
@@ -600,6 +601,11 @@ internal static partial class Program
         }
         catch (ArgumentOutOfRangeException) { }
         Assert(await store.LoadAsync() == changed, "Invalid edits preserve the previous settings file");
+        foreach (var invalid in new[] { 0, -2 })
+        {
+            try { (changed with { GenerationLimit = invalid }).Validate(); throw new Exception("Invalid generation budget accepted"); }
+            catch (ArgumentOutOfRangeException) { Assert(true, "Invalid generation budget rejected"); }
+        }
         var cancelled = new SettingsViewModel(store, new SettingsDialogStub(editor =>
         {
             editor.Model = "annulé";
@@ -613,12 +619,13 @@ internal static partial class Program
         var accepted = new SettingsViewModel(memory, new SettingsDialogStub(editor =>
         {
             editor.Model = "modèle-test";
+            editor.GenerationLimit = "-1";
             editor.Save.Execute(null);
             return true;
         }));
         await accepted.InitializeAsync();
         await accepted.Edit.ExecuteAsync();
-        Assert(accepted.Current.Model == "modèle-test" && (await memory.LoadAsync()) == accepted.Current,
+        Assert(accepted.Current.Model == "modèle-test" && accepted.Current.GenerationLimit == -1 && (await memory.LoadAsync()) == accepted.Current,
             "The ViewModel applies the persisted settings returned through the dialog contract");
 
     }

@@ -120,8 +120,12 @@ public sealed class Options : SemanticOptions
     public int ContextBatchChars { get; set; }
 
     /// <summary>
-    /// AI context window size in tokens.
+    /// Maximum generated tokens per Ollama response, or -1 for no explicit output limit.
     /// </summary>
+    [Option("num-predict", Default = AnalysisDefaults.GenerationLimit, HelpText = "Limite de réponse Ollama en tokens (-1 pour désactiver ce plafond).")]
+    public int GenerationLimit { get; set; }
+
+    /// <summary>AI context window size in tokens.</summary>
     [Option("context-window", Default = AnalysisDefaults.ContextWindow)]
     public int ContextWindow { get; set; }
 
@@ -258,6 +262,9 @@ public sealed class ReferenceOptions : SemanticOptions
     [Option("readers")] public int Readers { get; set; } = AnalysisDefaults.Readers;
     [Option("ai-workers")] public int Workers { get; set; } = AnalysisDefaults.AiWorkers;
     [Option("queue-capacity")] public int Capacity { get; set; } = AnalysisDefaults.QueueCapacity;
+    [Option("num-predict", Default = AnalysisDefaults.GenerationLimit, HelpText = "Limite de réponse Ollama en tokens (-1 pour désactiver ce plafond).")]
+    public int GenerationLimit { get; set; }
+
     [Option("context-window")] public int Window { get; set; } = AnalysisDefaults.ContextWindow;
     [Option("context-batch-chars")] public int Batch { get; set; } = AnalysisDefaults.ContextBatchChars;
     [Option("timeout")] public int Timeout { get; set; } = AnalysisDefaults.TimeoutSeconds;

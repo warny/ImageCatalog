@@ -31,6 +31,7 @@
                     <RowDefinition Height="Auto"/>
                     <RowDefinition Height="Auto"/>
                     <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
                 </Grid.RowDefinitions>
                 <Label Grid.Row="0" Content="Adresse du serveur Ollama" Target="{Binding ElementName=UrlBox}" Margin="0,3,8,3"/>
                 <TextBox Grid.Row="0" Grid.Column="1" x:Name="UrlBox" Text="{Binding Url, UpdateSourceTrigger=PropertyChanged}" Margin="0,3" Padding="4"/>
@@ -44,27 +45,29 @@
                 <TextBox Grid.Row="4" Grid.Column="1" x:Name="QueueCapacityBox" Text="{Binding QueueCapacity, UpdateSourceTrigger=PropertyChanged}" Margin="0,3" Padding="4"/>
                 <Label Grid.Row="5" Content="Fenêtre de contexte (tokens)" Target="{Binding ElementName=ContextWindowBox}" Margin="0,3,8,3"/>
                 <TextBox Grid.Row="5" Grid.Column="1" x:Name="ContextWindowBox" Text="{Binding ContextWindow, UpdateSourceTrigger=PropertyChanged}" Margin="0,3" Padding="4"/>
-                <Label Grid.Row="6" Content="Taille des lots (caractères)" Target="{Binding ElementName=ContextBatchCharsBox}" Margin="0,3,8,3"/>
-                <TextBox Grid.Row="6" Grid.Column="1" x:Name="ContextBatchCharsBox" Text="{Binding ContextBatchChars, UpdateSourceTrigger=PropertyChanged}" Margin="0,3" Padding="4"/>
-                <Label Grid.Row="7" Content="Délai HTTP (secondes)" Target="{Binding ElementName=TimeoutSecondsBox}" Margin="0,3,8,3"/>
-                <TextBox Grid.Row="7" Grid.Column="1" x:Name="TimeoutSecondsBox" Text="{Binding TimeoutSeconds, UpdateSourceTrigger=PropertyChanged}" Margin="0,3" Padding="4"/>
-                <Label Grid.Row="8" Content="Nommage XMP" Target="{Binding ElementName=NamingBox}" Margin="0,3,8,3"/>
-                <ComboBox Grid.Row="8" Grid.Column="1" x:Name="NamingBox" SelectedValuePath="Tag"
+                <Label Grid.Row="6" Content="Limite de réponse (tokens, -1 = sans limite)" Target="{Binding ElementName=GenerationLimitBox}" Margin="0,3,8,3"/>
+                <TextBox Grid.Row="6" Grid.Column="1" x:Name="GenerationLimitBox" Text="{Binding GenerationLimit, UpdateSourceTrigger=PropertyChanged}" Margin="0,3" Padding="4"/>
+                <Label Grid.Row="7" Content="Taille des lots (caractères)" Target="{Binding ElementName=ContextBatchCharsBox}" Margin="0,3,8,3"/>
+                <TextBox Grid.Row="7" Grid.Column="1" x:Name="ContextBatchCharsBox" Text="{Binding ContextBatchChars, UpdateSourceTrigger=PropertyChanged}" Margin="0,3" Padding="4"/>
+                <Label Grid.Row="8" Content="Délai HTTP (secondes)" Target="{Binding ElementName=TimeoutSecondsBox}" Margin="0,3,8,3"/>
+                <TextBox Grid.Row="8" Grid.Column="1" x:Name="TimeoutSecondsBox" Text="{Binding TimeoutSeconds, UpdateSourceTrigger=PropertyChanged}" Margin="0,3" Padding="4"/>
+                <Label Grid.Row="9" Content="Nommage XMP" Target="{Binding ElementName=NamingBox}" Margin="0,3,8,3"/>
+                <ComboBox Grid.Row="9" Grid.Column="1" x:Name="NamingBox" SelectedValuePath="Tag"
                           SelectedValue="{Binding Naming}" Margin="0,3">
                     <ComboBoxItem Tag="stem">photo.xmp</ComboBoxItem>
                     <ComboBoxItem Tag="append">photo.jpg.xmp</ComboBoxItem>
                 </ComboBox>
-                <Label Grid.Row="9" Content="Fichier d’état (relatif au dossier ou absolu)" Target="{Binding ElementName=StatePathBox}" Margin="0,3,8,3"/>
-                <TextBox Grid.Row="9" Grid.Column="1" x:Name="StatePathBox" Text="{Binding StatePath, UpdateSourceTrigger=PropertyChanged}" Margin="0,3" Padding="4"/>
-                <CheckBox Grid.Row="10" Grid.ColumnSpan="2" Content="Simulation (aucune écriture XMP)"
+                <Label Grid.Row="10" Content="Fichier d’état (relatif au dossier ou absolu)" Target="{Binding ElementName=StatePathBox}" Margin="0,3,8,3"/>
+                <TextBox Grid.Row="10" Grid.Column="1" x:Name="StatePathBox" Text="{Binding StatePath, UpdateSourceTrigger=PropertyChanged}" Margin="0,3" Padding="4"/>
+                <CheckBox Grid.Row="11" Grid.ColumnSpan="2" Content="Simulation (aucune écriture XMP)"
                           IsChecked="{Binding DryRun}" Margin="5,8,0,0"/>
-                <CheckBox Grid.Row="11" Grid.ColumnSpan="2" Content="Détecter les visages avant l’analyse"
+                <CheckBox Grid.Row="12" Grid.ColumnSpan="2" Content="Détecter les visages avant l’analyse"
                           IsChecked="{Binding DetectFaces}" Margin="5,8,0,0"/>
-                <CheckBox Grid.Row="12" Grid.ColumnSpan="2" Content="Enregistrer les régions de visage dans les XMP"
+                <CheckBox Grid.Row="13" Grid.ColumnSpan="2" Content="Enregistrer les régions de visage dans les XMP"
                           IsChecked="{Binding SaveFaceCache}" Margin="5,8,0,0"/>
-                <CheckBox Grid.Row="13" Grid.ColumnSpan="2" Content="Forcer une nouvelle détection des visages"
+                <CheckBox Grid.Row="14" Grid.ColumnSpan="2" Content="Forcer une nouvelle détection des visages"
                           IsChecked="{Binding ForceFaceDetection}" Margin="5,8,0,0"/>
-                <GroupBox Grid.Row="14" Grid.ColumnSpan="2" Header="Reconnaissance faciale SFace" Margin="0,14,0,0">
+                <GroupBox Grid.Row="15" Grid.ColumnSpan="2" Header="Reconnaissance faciale SFace" Margin="0,14,0,0">
                     <StackPanel Margin="6">
                         <Label Content="Modèle SFace (.onnx)" Target="{Binding ElementName=SFaceModelBox}"/>
                         <DockPanel>
@@ -81,7 +84,7 @@
                                   IsChecked="{Binding AllowNewPeopleWithoutReferences}"/>
                     </StackPanel>
                 </GroupBox>
-                <Expander Grid.Row="15" Grid.ColumnSpan="2" Header="Analyse référencée et métadonnées XMP" Margin="4,12">
+                <Expander Grid.Row="16" Grid.ColumnSpan="2" Header="Analyse référencée et métadonnées XMP" Margin="4,12">
                     <StackPanel Margin="8">
                         <TextBlock Text="Sources transmises au modèle" FontWeight="SemiBold"/>
                         <TextBlock Text="{Binding Disclosure}" FontWeight="SemiBold"/>

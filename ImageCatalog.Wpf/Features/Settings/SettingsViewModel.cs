@@ -197,6 +197,7 @@ public sealed class SettingsEditor : ViewModel
         Readers = preferences.Readers.ToString();
         AiWorkers = preferences.AiWorkers.ToString();
         QueueCapacity = preferences.QueueCapacity.ToString();
+        GenerationLimit = preferences.GenerationLimit.ToString();
         ContextWindow = preferences.ContextWindow.ToString();
         ContextBatchChars = preferences.ContextBatchChars.ToString();
         TimeoutSeconds = preferences.TimeoutSeconds.ToString();
@@ -257,6 +258,7 @@ public sealed class SettingsEditor : ViewModel
     public string Readers { get; set; }
     public string AiWorkers { get; set; }
     public string QueueCapacity { get; set; }
+    public string GenerationLimit { get; set; }
     public string ContextWindow { get; set; }
     public string ContextBatchChars { get; set; }
     public string TimeoutSeconds { get; set; }
@@ -309,6 +311,7 @@ public sealed class SettingsEditor : ViewModel
     {
         Url = Url.Trim(), Model = Model.Trim(), Readers = Parse(Readers, "Lecteurs parallèles"),
         AiWorkers = Parse(AiWorkers, "Traitements IA parallèles"), QueueCapacity = Parse(QueueCapacity, "Capacité de la file"),
+        GenerationLimit = Parse(GenerationLimit, "Limite de réponse"),
         ContextWindow = Parse(ContextWindow, "Fenêtre de contexte"), ContextBatchChars = Parse(ContextBatchChars, "Taille des lots"),
         TimeoutSeconds = Parse(TimeoutSeconds, "Délai HTTP"), Naming = Naming, StatePath = StatePath.Trim(), DryRun = DryRun,
         DetectFaces = DetectFaces, SaveFaceCache = SaveFaceCache, ForceFaceDetection = ForceFaceDetection,

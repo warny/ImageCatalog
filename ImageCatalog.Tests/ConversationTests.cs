@@ -11,7 +11,7 @@ namespace ImageCatalog.Tests;
 internal static class ConversationTests
 {
     /// <summary>Returns a fresh, potentially incomplete response stream per request.</summary>
-    private sealed class Transport(Func<int, string, Stream> response, HttpStatusCode status = HttpStatusCode.OK) : HttpMessageHandler
+    private sealed class Transport(Func<int, string, Stream> response, HttpStatusCode status = HttpStatusCode.OK, int prediction = 2048) : HttpMessageHandler
     {
         private int attempts;
 
@@ -19,6 +19,8 @@ internal static class ConversationTests
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
         {
             using var doc = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(token));
+            if (doc.RootElement.GetProperty("options").GetProperty("num_predict").GetInt32() != prediction)
+                throw new Exception("Incorrect output token limit");
             if (!doc.RootElement.GetProperty("stream").GetBoolean() || doc.RootElement.GetProperty("think").GetBoolean())
                 throw new Exception("Invalid generation options");
             string prompt = doc.RootElement.GetProperty("messages")[0].GetProperty("content").GetString()!;
@@ -63,6 +65,13 @@ internal static class ConversationTests
     {
         var history = new Conversation();
         var empty = new PersonReferences(1, 1, [], []);
+        foreach (var budget in new[] { 4096, -1 })
+        {
+            using var server = new HttpClient(new Transport((_, _) => Body(Line(Caption("Lac"))), prediction: budget))
+                { BaseAddress = new("http://localhost/") };
+            await new OllamaClient(server, "test", generationLimit: budget).AnalyzeReferencedAsync([1], empty, "", default);
+            assert(true, "Configured generation limit sent to Ollama: " + budget);
+        }
         var split = new SplitStream(Line("{\"title\":\"Été", false), Line("\",\"description\":\"Lac\",\"keywords\":[\"eau\",\"lac\",\"été\"]}"));
         using var http = Http((n, _) => n == 1 ? split : Body(Line(Caption("Autre"))));
         var client = new OllamaClient(http, "test", history: history);
