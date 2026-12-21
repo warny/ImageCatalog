@@ -36,8 +36,8 @@ public sealed class AnalysisViewModel : ViewModel, IDisposable
         this.instruction = instruction;
         this.runner = runner;
         this.faceCache = faceCache;
-        Analyze = new(() => Start(false), CanStart, errors);
-        Reanalyze = new(() => Start(true), CanStart, errors);
+        Analyze = new(() => Start(false), CanAnalyze, errors);
+        Reanalyze = new(() => Start(true), CanAnalyze, errors);
         Resolve = new(() => Start(false, resolve: true), CanStart, errors);
         DetectFaces = new(() => Start(false, facesOnly: true), CanStart, errors);
         Cancel = new(RequestCancel, () => active is not null && !cancelling, errors);
@@ -96,6 +96,12 @@ public sealed class AnalysisViewModel : ViewModel, IDisposable
         directory.Changed -= OnDirectoryChanged;
         RequestCancel();
     }
+
+    internal Func<bool>? PromptReady { get; set; }
+    internal Func<string, string, Task>? SavePrompt { get; set; }
+
+    /// <summary>Allows semantic analysis once the selected directory's instruction is available.</summary>
+    private bool CanAnalyze() => CanStart() && PromptReady?.Invoke() != false;
 
     /// <summary>Checks that the current selection can start a new run.</summary>
     private bool CanStart() => CanStartCatalogOperation?.Invoke() != false && !IsRunning && !directory.IsLoading && directory.Current is { Files.Count: > 0 };
@@ -167,6 +173,9 @@ public sealed class AnalysisViewModel : ViewModel, IDisposable
             IProgress<string>? written = request.Preferences.DryRun ? null :
                 new Progress<string>(path => { if (ReferenceEquals(History, request.History)) CompanionWritten?.Invoke(path); });
             var displayProgress = new DisplayProgress(progress, written);
+            if (!request.ResolveOnly && !request.FacesOnly && SavePrompt != null)
+                await SavePrompt(request.Directory, request.Instruction);
+            source.Token.ThrowIfCancellationRequested();
             await runner.RunWithFacesAsync(request, displayProgress, ((IProgress<string>)checkpoints).Report,
                 message => { Trace.WriteLine(message); diagnostics?.Invoke(message); }, batch =>
                 {

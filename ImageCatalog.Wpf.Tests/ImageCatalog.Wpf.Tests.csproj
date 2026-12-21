@@ -16,6 +16,7 @@
     <Compile Include="../ImageCatalog.Wpf/Features/DirectoryNavigation/Autocomplete/*.cs" Exclude="../ImageCatalog.Wpf/Features/DirectoryNavigation/Autocomplete/*.xaml.cs" Link="Desktop/%(Filename)%(Extension)" />
     <Compile Include="../ImageCatalog.Wpf/Features/DirectoryNavigation/Network/Discovery/*.cs" Link="Desktop/%(Filename)%(Extension)" />
     <Compile Include="../ImageCatalog.Wpf/Features/DirectoryNavigation/Network/*.cs" Link="Desktop/%(Filename)%(Extension)" />
+    <Compile Include="../ImageCatalog.Wpf/Features/PromptEditor/PromptEditorViewModel.cs" Link="Desktop/PromptEditorViewModel.cs" />
     <Compile Include="../ImageCatalog.Wpf/Features/DirectoryNavigation/DirectorySession.cs" Link="Desktop/DirectorySession.cs" />
     <Compile Include="../ImageCatalog.Wpf/Features/DirectoryNavigation/DirectoryTreeViewModel.cs" Link="Desktop/DirectoryTreeViewModel.cs" />
     <Compile Include="../ImageCatalog.Wpf/Features/ImageGallery/GalleryScrollAnchor.cs" Link="Desktop/GalleryScrollAnchor.cs" />

@@ -1858,3 +1858,5 @@ Dans le journal d’erreurs WPF, le détail copiable d’un échec Ollama inclut
 Si Ollama signale la limite de génération pendant la synthèse, le journal conserve le dernier fragment reçu. Le moteur demande une synthèse plus courte au prochain essai, dans la limite existante de trois tentatives. Seule une réponse complète et validée peut alimenter le checkpoint.
 
 Le paramètre WPF « Limite de réponse » et l’option CLI `--num-predict` règlent le nombre maximal de tokens générés par appel Ollama. La valeur initiale est 2048. Une valeur positive fixe le plafond et -1 demande à Ollama de générer sans plafond de sortie explicite. La fenêtre de contexte, les délais et les limites de réception du client restent applicables. La valeur est capturée au démarrage et participe à la clé de reprise.
+
+Dans WPF, la consigne additionnelle appartient au dossier affiché. Elle est lue depuis `prompt.md` et ses modifications sont enregistrées en UTF-8 au lancement d’une analyse ou réanalyse, au changement de dossier et à la fermeture. Un dossier sans fichier présente une consigne vide. Effacer une consigne existante enregistre un fichier vide.

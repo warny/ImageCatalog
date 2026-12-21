@@ -83,6 +83,17 @@ public partial class App : Application
         };
         using var analysis = new AnalysisViewModel(directory, () => catalog.Connection.CapturePreferences(catalog.PermanentRoot),
             () => prompt.Instruction, new AnalysisRunner(), errors, faces);
+        directory.Changed += (_, _) =>
+        {
+            if (!directory.IsLoading)
+                UiTasks.Start(() => prompt.SelectAsync(directory.Virtual == null ? directory.Current?.Path : null), errors);
+        };
+        analysis.PromptReady = () => prompt.CanEdit;
+        analysis.SavePrompt = prompt.SaveAsync;
+        prompt.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(prompt.CanEdit)) analysis.RefreshCommands();
+        };
         analysis.AwaitMetadata = metadata.WaitForCurrentAsync;
         catalog.DisplayOperation = analysis.UpdateCatalog;
         catalog.IsAnalysisRunning = () => analysis.IsRunning;
@@ -176,7 +187,7 @@ public partial class App : Application
         /// <summary>Waits for the pipeline to release files and preserve completed checkpoints before closing.</summary>
         void CloseAfterAnalysis(object? sender, CancelEventArgs args)
         {
-            if (allowClose || (!analysis.IsRunning && !catalog.IsIndexing)) return;
+            if (allowClose) return;
             args.Cancel = true;
             if (closing) return;
             closing = true;
@@ -191,13 +202,18 @@ public partial class App : Application
             {
                 await Task.Yield();
                 await Task.WhenAll(analysis.StopAsync(), catalog.StopAsync());
+                await prompt.SelectAsync(null);
                 allowClose = true;
                 window.Close();
             }
             finally
             {
                 closing = false;
-                if (!allowClose) window.IsEnabled = true;
+                if (!allowClose)
+                {
+                    window.IsEnabled = true;
+                    await prompt.SelectAsync(directory.Virtual == null ? directory.Current?.Path : null);
+                }
             }
         }
     }

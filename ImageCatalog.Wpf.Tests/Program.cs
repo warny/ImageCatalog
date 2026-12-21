@@ -50,6 +50,7 @@ internal static partial class Program
             CheckGalleryReflow();
             await CancelObsoleteThumbnailAsync();
             await CheckPreferencesAsync(root.FullName);
+            await CheckDirectoryPromptsAsync(root.FullName);
             await CheckRecognitionWorkflowAsync(root.FullName);
             await CheckCatalogConnectionAsync(root.FullName);
             await CheckCommandSnapshotAsync();
@@ -581,6 +582,31 @@ internal static partial class Program
         await corrupt.LoadAsync();
         Assert(corrupt.Preview is null && corrupt.Hint.Contains("Codec", StringComparison.Ordinal),
             "Corrupt images retain the placeholder and display the decode error");
+    }
+
+    /// <summary>Exercises folder isolation, reload, explicit clearing and the pre-analysis save.</summary>
+    private static async Task CheckDirectoryPromptsAsync(string root)
+    {
+        string a = Directory.CreateDirectory(Path.Combine(root, "prompt-a")).FullName;
+        string b = Directory.CreateDirectory(Path.Combine(root, "prompt-b")).FullName;
+        var editor = new ImageCatalog.Wpf.Features.PromptEditor.PromptEditorViewModel();
+        const string text = "Randonnée à vélo\nDeuxième ligne";
+        await editor.SelectAsync(a);
+        editor.Instruction = text;
+        await editor.SelectAsync(b);
+        Assert(File.ReadAllText(Path.Combine(a, "prompt.md")) == text && editor.Instruction == "", "Leaving a folder saves its exact multiline prompt");
+        await editor.SelectAsync(a);
+        Assert(editor.Instruction == text && !File.Exists(Path.Combine(b, "prompt.md")), "Returning loads the prompt without creating an untouched empty file");
+        editor.Instruction = "";
+        using var session = new DirectorySession(new BrowserStub((path, _) =>
+            Task.FromResult(new DirectorySelection(path, ["photo.jpg"]))));
+        await session.SelectAsync(a);
+        using var analysis = new AnalysisViewModel(session, () => new CatalogPreferences(), () => editor.Instruction, new CleanupWarningRunner("test"));
+        analysis.SavePrompt = editor.SaveAsync;
+        await analysis.Analyze.ExecuteAsync();
+        Assert(File.ReadAllText(Path.Combine(a, "prompt.md")) == "", "Analysis saves an explicitly cleared prompt");
+        await Task.WhenAll(editor.SelectAsync(b), editor.SelectAsync(null));
+        Assert(!editor.CanEdit && editor.Instruction == "", "Late reads cannot restore a previous folder prompt");
     }
 
     /// <summary>Checks settings defaults, round-trip persistence and rejection of an invalid edit.</summary>
