@@ -403,6 +403,16 @@ internal static class ReferenceSeriesTests
         var batch = JsonSerializer.Serialize(new { image = "IC_I3", projection = JsonSerializer.Deserialize<JsonElement>(refs.Json) });
         string summary = """{"context":"Parc","facts":[{"image":"IC_I3","person":"IC_P2","face":"IC_I3IC_F1","observation":"Près du lac"}]}""";
         var reduced = ReferenceSummary.Validate(summary, [batch], false);
+        const string mixed = """{"context":"Parc","uncertain":"Autres que [IC_P2]","facts":[{"image":"IC_I3","person":"[IC_P2]","face":"[IC_I3IC_F1]","observation":"[IC_P2] marche."},{"image":"IC_I3","observation":"Un sentier."}]}""";
+        var localFacts = ReferenceSummary.Validate(mixed, [batch], false);
+        assert(!localFacts.Contains("uncertain") && localFacts.Contains("[IC_P2] marche.") && localFacts.Contains("Un sentier.") &&
+            ReferenceSummary.Validate(localFacts, [localFacts], false) == localFacts, "Mixed anonymous and identified facts survive scoped reduction");
+        foreach (var invalid in new[] { mixed.Replace("[IC_P2] marche", "[IC_P9] marche"),
+            mixed.Replace("Un sentier.", "[IC_P2] marche."), mixed.Replace("Autres que [IC_P2]", "[IC_P9]") })
+        {
+            try { ReferenceSummary.Validate(invalid, [batch], false); throw new Exception("Foreign reference accepted"); }
+            catch (InvalidDataException) { assert(true, "References remain scoped to the fact or batch"); }
+        }
         var listed = ReferenceSummary.Validate("""{"context":"Randonnée","places":["lac","sommet"],"objects":[]}""", [], true);
         assert(listed == ReferenceSummary.Validate("""{"context":"Randonnée","places":"lac, sommet"}""", [], true),
             "List-valued summary descriptors preserve order and use the canonical checkpoint form");

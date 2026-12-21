@@ -7,7 +7,9 @@ namespace ImageCatalog.Core;
 public static class ReferenceSummary
 {
     /// <summary>A scoped observation that may flow through intermediate reductions only.</summary>
-    private sealed record Fact(string Image, string Person, [property: JsonIgnore(Condition = JsonIgnoreCondition.Never)] string? Face, string Observation);
+    private sealed record Fact(string Image, string? Person = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.Never)] string? Face = null,
+        [property: JsonRequired] string Observation = "");
 
     /// <summary>Separates uncertain information from the common scene and isolated observations.</summary>
     private sealed record Summary(string Context,
@@ -83,17 +85,18 @@ public static class ReferenceSummary
         var result = JsonSerializer.Deserialize<Summary>(json, Options);
         if (result == null || string.IsNullOrWhiteSpace(result.Context) || result.Facts?.Length > 128)
             throw new InvalidDataException("Synthèse invalide.");
-        foreach (var value in new[] { result.Context, result.Places, result.Activities, result.Objects, result.Uncertain })
+        foreach (var value in new[] { result.Context, result.Places, result.Activities, result.Objects })
             if (value != null) PersonReferences.ValidatePlain(value);
-        if (result.Facts is { Length: > 0 } facts)
+        if (result.Facts is { Length: > 0 } || result.Uncertain?.Contains("[IC_", StringComparison.Ordinal) == true)
         {
-            var allowed = new HashSet<(string, string, string?)>();
+            var allowed = new HashSet<(string Image, string? Person, string? Face)>();
             foreach (var item in batch)
             {
                 using var document = JsonDocument.Parse(item);
                 var root = document.RootElement;
                 if (root.TryGetProperty("image", out var image))
                 {
+                    allowed.Add((image.GetString()!, null, null));
                     foreach (var person in root.GetProperty("projection").GetProperty("persons").EnumerateArray())
                     {
                         string id = person.GetProperty("id").GetString()!;
@@ -106,18 +109,32 @@ public static class ReferenceSummary
                     foreach (var fact in JsonSerializer.Deserialize<Summary>(item, Options)!.Facts ?? [])
                         allowed.Add((fact.Image, fact.Person, fact.Face));
             }
+            // Identity-specific uncertainty cannot be distributed as common series context.
+            if (result.Uncertain is { } uncertainty && uncertainty.Contains("[IC_", StringComparison.Ordinal))
+            {
+                string remaining = uncertainty;
+                foreach (var alias in allowed.Select(item => item.Person).Where(id => id != null).Distinct())
+                    remaining = remaining.Replace("[" + alias + "]", "", StringComparison.Ordinal);
+                PersonReferences.ValidatePlain(remaining);
+                if (remaining != uncertainty) result = result with { Uncertain = null };
+            }
+            var facts = result.Facts ?? [];
             for (int i = 0; i < facts.Length; i++)
             {
                 var value = facts[i] ?? throw new InvalidDataException("Observation absente.");
-                var fact = value with { Image = Unwrap(value.Image), Person = Unwrap(value.Person),
+                var fact = value with { Image = Unwrap(value.Image), Person = value.Person == null ? null : Unwrap(value.Person),
                     Face = value.Face == null ? null : Unwrap(value.Face) };
                 if (!allowed.Contains((fact.Image, fact.Person, fact.Face)) ||
                     string.IsNullOrWhiteSpace(fact.Observation))
                     throw new InvalidDataException("Observation hors du lot de synthèse.");
-                PersonReferences.ValidatePlain(fact.Observation);
+                string literal = fact.Observation;
+                if (fact.Person != null) literal = literal.Replace("[" + fact.Person + "]", "", StringComparison.Ordinal);
+                if (fact.Face != null) literal = literal.Replace("[" + fact.Face + "]", "", StringComparison.Ordinal);
+                PersonReferences.ValidatePlain(literal);
                 facts[i] = fact;
             }
         }
+        if (result.Uncertain != null) PersonReferences.ValidatePlain(result.Uncertain);
         return JsonSerializer.Serialize(final ? result with { Facts = null } : result, Options);
     }
 }
