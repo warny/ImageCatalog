@@ -7,7 +7,7 @@ namespace ImageCatalog.Cli;
 /// Command-line options for the image catalog application.
 /// Manages input/output paths, model configuration, and processing parameters.
 /// </summary>
-public sealed class Options
+public sealed class Options : SemanticOptions
 {
     [Option("catalog", HelpText = "Local ImageCatalog (.imc; legacy .sqlite, .sqlite3 and .db are supported).")]
     public string? Catalog { get; set; }
@@ -120,8 +120,12 @@ public sealed class Options
     public int ContextBatchChars { get; set; }
 
     /// <summary>
-    /// AI context window size in tokens.
+    /// Maximum generated tokens per Ollama response, or -1 for no explicit output limit.
     /// </summary>
+    [Option("num-predict", Default = AnalysisDefaults.GenerationLimit, HelpText = "Limite de réponse Ollama en tokens (-1 pour désactiver ce plafond).")]
+    public int GenerationLimit { get; set; }
+
+    /// <summary>AI context window size in tokens.</summary>
     [Option("context-window", Default = AnalysisDefaults.ContextWindow)]
     public int ContextWindow { get; set; }
 
@@ -227,6 +231,77 @@ internal sealed class PeopleSyncOptions
     [Option("exclude-human")] public bool ExcludeHuman { get; set; }
     [Option("include-solid", HelpText = "Grouping policy JSON file.")] public string? Policy { get; set; }
     [Option("include-ids")] public bool Identifiers { get; set; }
+    [Option("public-person-ids")] public bool PublicIds { get; set; }
     [Option("sidecar-naming", Default = "stem")] public string Naming { get; set; } = "stem";
     [Option("private-conflicts")] public bool Private { get; set; }
+}
+
+/// <summary>Explicit file and directory operations with independent offline modes.</summary>
+public sealed class ReferenceOptions : SemanticOptions
+{
+    [Option("restore-xmp", HelpText = "Reconstituer les métadonnées d’un fichier ou dossier sans Ollama.")]
+    public string? Restore { get; set; }
+    [Option("restore-mode", Default = "complete", HelpText = "complete, repair-technical ou reconstruct.")]
+    public string RestoreMode { get; set; } = "complete";
+    [Option("property", HelpText = "Propriété ciblée sous forme {URI}nom. Séparer plusieurs propriétés par un point-virgule.")]
+    public string? Property { get; set; }
+    [Option("documentary", HelpText = "Vérifier aussi les dépendances documentaires des analyses.")]
+    public bool Documentary { get; set; }
+    [Option("analyze-references")] public string? Analyze { get; set; }
+    [Option("resolve-people-references")] public string? Resolve { get; set; }
+    [Option("instruction")] public string Instruction { get; set; } = "";
+    [Option("model")] public string Model { get; set; } = AnalysisDefaults.Model;
+    [Option("ollama-url")] public string Url { get; set; } = AnalysisDefaults.Url;
+    [Option("naming")] public string Naming { get; set; } = "stem";
+    [Option("dry-run")] public bool Simulation { get; set; }
+    [Option("check-analysis-freshness")] public string? Check { get; set; }
+    [Option("filter")] public string? Filter { get; set; }
+    [Option("force")] public bool Force { get; set; }
+    [Option("recursive")] public bool Recursive { get; set; }
+    [Option("state")] public string State { get; set; } = AnalysisDefaults.State;
+    [Option("readers")] public int Readers { get; set; } = AnalysisDefaults.Readers;
+    [Option("ai-workers")] public int Workers { get; set; } = AnalysisDefaults.AiWorkers;
+    [Option("queue-capacity")] public int Capacity { get; set; } = AnalysisDefaults.QueueCapacity;
+    [Option("num-predict", Default = AnalysisDefaults.GenerationLimit, HelpText = "Limite de réponse Ollama en tokens (-1 pour désactiver ce plafond).")]
+    public int GenerationLimit { get; set; }
+
+    [Option("context-window")] public int Window { get; set; } = AnalysisDefaults.ContextWindow;
+    [Option("context-batch-chars")] public int Batch { get; set; } = AnalysisDefaults.ContextBatchChars;
+    [Option("timeout")] public int Timeout { get; set; } = AnalysisDefaults.TimeoutSeconds;
+    [Option("include-extensions")] public string Extensions { get; set; } = ImageSelection.SupportedExtensions;
+    [Option("exclude-extensions")] public string ExcludeExtensions { get; set; } = "";
+    [Option("include-pattern")] public string Include { get; set; } = "*";
+    [Option("exclude-pattern")] public string Exclude { get; set; } = "";
+}
+
+/// <summary>Shares the disclosure and editorial policy of both CLI spellings.</summary>
+public abstract class SemanticOptions
+{
+    [Option("send-reference-names", HelpText = "Transmettre les noms de la projection au serveur Ollama configuré, même distant.")]
+    public bool SendNames { get; set; }
+    [Option("aliases-only", HelpText = "Utiliser uniquement les alias, même en boucle locale.")]
+    public bool AliasesOnly { get; set; }
+    [Option("metadata-mode", Default = "enrich", HelpText = "preserve, complete, enrich ou replace.")]
+    public string MetadataMode { get; set; } = "enrich";
+    [Option("title-mode")] public string? TitleMode { get; set; }
+    [Option("description-mode")] public string? DescriptionMode { get; set; }
+    [Option("keywords-mode", Default = "merge", HelpText = "preserve, complete, merge ou replace.")]
+    public string KeywordsMode { get; set; } = "merge";
+    [Option("folder-depth", Default = 0)] public int FolderDepth { get; set; }
+    [Option("no-filename")] public bool NoFile { get; set; }
+    [Option("adopt-edits", HelpText = "Adopter les corrections éditoriales vérifiables avant analyse.")]
+    public bool AdoptEdits { get; set; }
+    [Option("no-collective")] public bool NoCollective { get; set; }
+
+    /// <summary>Allows only named policies, never numeric enum values.</summary>
+    public EnrichmentOptions Policy( ImageCatalog.Formats.Metadata.RestoreMode technical = ImageCatalog.Formats.Metadata.RestoreMode.Complete)
+    {
+        if (SendNames && AliasesOnly || FolderDepth is < 0 or > 5 ||
+            KeywordsMode is not ("merge" or "complete" or "replace" or "preserve") ||
+            new[] { MetadataMode, TitleMode, DescriptionMode }.Any(v => v is not (null or "preserve" or "complete" or "replace" or "enrich")))
+            throw new ArgumentException("Options d’analyse incompatibles ou invalides.");
+        return new(Enum.Parse<EditorialMode>(TitleMode ?? MetadataMode, true),
+            Enum.Parse<EditorialMode>(DescriptionMode ?? MetadataMode, true), Enum.Parse<EditorialMode>(KeywordsMode, true),
+            technical, FileName: !NoFile, FolderDepth: FolderDepth, Collective: !NoCollective, AdoptEdits: AdoptEdits);
+    }
 }

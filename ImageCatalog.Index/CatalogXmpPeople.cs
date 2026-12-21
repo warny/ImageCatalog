@@ -8,22 +8,28 @@ namespace ImageCatalog.Index;
 
 /// <summary>Explicit export settings. A supplied recognition policy enables validated solid links.</summary>
 public sealed record PeopleExport(bool Human = true, PersonGroupingPolicy? Solid = null, bool Identifiers = false,
-    bool Simulate = false, bool Append = false, bool Enabled = true);
+    bool Simulate = false, bool Append = false, bool Enabled = true, bool PublicIds = false);
 
 /// <summary>One applicable relationship, including reasons for withholding its name.</summary>
 public sealed record ProjectedLink(Guid Person, Guid Association, Guid? Face, string? Occurrence, string? Name,
-    bool Unknown, bool Absorbed, bool Ignored, bool Confirmed, bool Conflict, int? Decision, bool ValidSolid);
+    bool Unknown, bool Absorbed, bool Ignored, bool Confirmed, bool Conflict, int? Decision, bool ValidSolid)
+{
+    internal string? Policy { get; init; }
+}
 
 /// <summary>Consistent source and identity observation for one photograph.</summary>
 public sealed record PeopleProjection(Guid Catalog, RecognitionScopePhoto Photo, long Version, SourceStamp Stamp,
-    string? Hash, int Orientation, long? Width, long? Height, Guid? DetectionId, PhotoFaceDetection? Detection, ProjectedLink[] Links);
+    string? Hash, int Orientation, long? Width, long? Height, Guid? DetectionId, PhotoFaceDetection? Detection, ProjectedLink[] Links)
+{
+    internal long GroupingEpoch { get; init; }
+}
 
 /// <summary>Reports cumulative changes, separating private conflict values from shareable diagnostics.</summary>
 public sealed class PeopleSyncReport
 {
     public required int Total { get; init; }
     public required bool Simulation { get; init; }
-    public int Done, Created, Modified, Unchanged, Conflicts, Unavailable, Failed, Deferred, Excluded, Added, Removed, Replaced;
+    public int ReanalysisRequired, Done, Created, Modified, Unchanged, Conflicts, Unavailable, Failed, Deferred, Excluded, Added, Removed, Replaced;
     public bool Cancelled;
     public int Transactions, Scans, Reads, Originals;
     public long Bytes, HashBytes;
@@ -34,13 +40,13 @@ public sealed class PeopleSyncReport
     public int Published => Simulation ? 0 : Created + Modified;
     public int Backups => Simulation ? 0 : Modified;
     public int ExitCode => Cancelled ? 130 : Failed + Unavailable + Conflicts + Deferred > 0 ? 2 : 0;
-    public string Summary => $"{(Simulation ? "Simulation" : "Publication")} · {Done}/{Total} · créations {Created}, modifications {Modified}, conformes {Unchanged}, conflits {Conflicts}, échecs {Failed}, indisponibles {Unavailable}, différées {Deferred} · noms +{Added} / remplacés {Replaced} / retirés {Removed}, liens exclus {Excluded}";
+    public string Summary => $"{(Simulation ? "Simulation" : "Publication")} · {Done}/{Total} · créations {Created}, modifications {Modified}, conformes {Unchanged}, conflits {Conflicts}, échecs {Failed}, indisponibles {Unavailable}, différées {Deferred} · noms +{Added} / remplacés {Replaced} / retirés {Removed}, liens exclus {Excluded}, analyses à refaire {ReanalysisRequired}";
 }
 
 public sealed partial class CatalogStore
 {
     /// <summary>Validates recursive recognition dependencies once per epoch, never using UI confidence labels.</summary>
-    private (long Epoch, HashSet<Guid> Faces) SolidFaces(PersonGroupingPolicy policy, CancellationToken token)
+    internal (long Epoch, HashSet<Guid> Faces) SolidFaces(PersonGroupingPolicy policy, CancellationToken token)
     {
         policy.Validate();
         GroupingState? captured = null;
@@ -56,11 +62,12 @@ public sealed partial class CatalogStore
     private sealed class IndexedAbsence() : IOException("Original indisponible dans le catalogue.");
 
     /// <summary>Reads one immutable observation without accessing a file server.</summary>
-    private PeopleProjection? ProjectPeople(RecognitionScopePhoto photo, (long Epoch, HashSet<Guid> Faces)? solid)
+    internal PeopleProjection? ProjectPeople(RecognitionScopePhoto photo, (long Epoch, HashSet<Guid> Faces)? solid)
     {
         using var db = Connect(readOnly: true);
         using var tx = db.BeginTransaction(deferred: true);
-        if (solid is { } s && Long(db, tx, "SELECT Epoch FROM GroupingEpoch WHERE Singleton=1") != s.Epoch) return null;
+        long epoch = Long(db, tx, "SELECT Epoch FROM GroupingEpoch WHERE Singleton=1");
+        if (solid is { } s && epoch != s.Epoch) return null;
         using var command = Command(db, tx, """
             SELECT p.FileLength,p.LastWriteUtc,p.ContentVersion,hex(p.ContentHash),coalesce(p.Orientation,1),
                 p.Width,p.Height,p.CurrentDetectionId,d.DetectorIdentity,r.RootPath,p.RelativePath,p.Availability,p.ContentVerificationPending
@@ -87,7 +94,7 @@ public sealed partial class CatalogStore
         using var links = Command(db, tx, $"""
             SELECT a.PersonId,a.PersonAssociationId,a.FaceOccurrenceId,f.XmpOccurrenceId,n.DisplayName,
                 l.PersonId IS NOT NULL,m.SourcePersonId IS NOT NULL,coalesce(f.IsIgnored,0),
-                a.ConfirmedUtc IS NOT NULL,({HumanGroupingConflict}),d.Kind
+                a.ConfirmedUtc IS NOT NULL,({HumanGroupingConflict}),d.Kind,d.Policy
             FROM ApplicablePersonAssociation v JOIN PersonAssociation a USING(PersonAssociationId)
             JOIN Person p ON p.PersonId=a.PersonId LEFT JOIN PersonName n ON n.PersonId=a.PersonId AND n.IsPrimary=1
             LEFT JOIN FaceOccurrence f ON f.FaceOccurrenceId=a.FaceOccurrenceId
@@ -102,14 +109,19 @@ public sealed partial class CatalogStore
             var face = OptionalId(rows, 2);
             result.Add(new(Id((byte[])rows[0]), Id((byte[])rows[1]), face, Text(rows, 3), Text(rows, 4), rows.GetBoolean(5),
                 rows.GetBoolean(6), rows.GetBoolean(7), rows.GetBoolean(8), rows.GetBoolean(9), rows.IsDBNull(10) ? null : rows.GetInt32(10),
-                face is Guid id && solid?.Faces.Contains(id) == true));
+                face is Guid id && solid?.Faces.Contains(id) == true) { Policy = Text(rows, 11) });
         }
-        return new(CatalogId, photo, version, stamp, hash, orientation, width, height, detectionId, detection, result.ToArray());
+        return new(CatalogId, photo, version, stamp, hash, orientation, width, height, detectionId, detection, result.ToArray()) { GroupingEpoch = epoch };
     }
 
     /// <summary>Replays the selected scope from current state, including photos whose last link was deleted.</summary>
-    public async Task<PeopleSyncReport> SyncPeopleAsync(IReadOnlyList<RecognitionScopePhoto> photos, PeopleExport policy,
-        Action<PeopleSyncReport>? progress = null, IProgress<string>? written = null, CancellationToken token = default)
+    public Task<PeopleSyncReport> SyncPeopleAsync(IReadOnlyList<RecognitionScopePhoto> photos, PeopleExport policy,
+        Action<PeopleSyncReport>? progress = null, IProgress<string>? written = null, CancellationToken token = default) =>
+        SyncPeopleCoreAsync(photos, policy, progress, written, token, null, null);
+
+    /// <summary>Shares the guarded exporter with analysis preparation, retaining only revalidated automatic associations.</summary>
+    internal async Task<PeopleSyncReport> SyncPeopleCoreAsync(IReadOnlyList<RecognitionScopePhoto> photos, PeopleExport policy,
+        Action<PeopleSyncReport>? progress, IProgress<string>? written, CancellationToken token, HashSet<Guid>? retained, long? epoch)
     {
         var report = new PeopleSyncReport { Total = photos.Count, Simulation = policy.Simulate };
         if (!policy.Enabled) return report;
@@ -145,9 +157,10 @@ public sealed partial class CatalogStore
             {
                 token.ThrowIfCancellationRequested();
                 var current = Capture(photo);
+                if (epoch.HasValue && current.GroupingEpoch != epoch) throw new IOException("Associations modifiées avant synchronisation.");
                 var desired = current.Links.Where(l => !l.Unknown && !l.Absorbed && !l.Ignored && !l.Conflict &&
                     !string.IsNullOrWhiteSpace(l.Name) && (l.Face == null || l.Occurrence != null) &&
-                    (l.Confirmed ? policy.Human : l.ValidSolid))
+                    (l.Confirmed ? policy.Human : l.ValidSolid || retained?.Contains(l.Association) == true))
                     .Select(l => new XmpIdentity(l.Name!, l.Occurrence, l.Person, l.Association)).ToArray();
                 report.Excluded += current.Links.Length - desired.Length;
                 if (desired.Any(link => link.Occurrence != null) && current.Detection is { } geometry &&
@@ -157,13 +170,15 @@ public sealed partial class CatalogStore
                 /// <summary>Checks only the effective dependencies of this publication.</summary>
                 void Verify()
                 {
-                    if (JsonSerializer.Serialize(Capture(photo)) != observation) throw new IOException("Projection modifiée.");
+                    var latest = Capture(photo);
+                    if (epoch.HasValue && latest.GroupingEpoch != epoch || JsonSerializer.Serialize(latest) != observation) throw new IOException("Projection modifiée.");
                 }
                 var result = await cache.SyncNamesAsync(CatalogId, photo.Path, current.Stamp, current.Orientation,
-                    current.Detection, desired, policy.Identifiers, policy.Simulate, changes, Verify, token, current.Hash);
+                    current.Detection, desired, policy.Identifiers, policy.Simulate, changes, Verify, token, current.Hash, policy.PublicIds);
                 if (result.Changed)
                 {
                     if (changes.Exists) report.Modified++; else report.Created++;
+                    if (changes.ReanalysisRequired) report.ReanalysisRequired++;
                     report.Added += changes.Added;
                     report.Replaced += changes.Replaced;
                     report.Removed += changes.Removed;

@@ -15,7 +15,7 @@ public sealed record XmpNameConflict(string Photo, string? Occurrence, string? R
 public sealed class XmpNameChanges
 {
     public int Added, Removed, Replaced;
-    public bool Exists;
+    public bool Exists, ReanalysisRequired;
     public long HashBytes;
     public double HashMilliseconds;
     public List<XmpNameConflict> Conflicts { get; } = [];
@@ -28,7 +28,9 @@ public sealed partial class XmpFaceCache
 
     /// <summary>Records only values added by this catalog, never borrowed external annotations.</summary>
     private sealed record Publication(string Owner, string[] Names, Dictionary<string, string> Regions, XmpIdentity[]? Links,
-        Dictionary<string, string>? Geometry = null);
+        Dictionary<string, string>? Geometry = null,
+        [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        PublicProjection? PublicV2 = null);
 
     private static readonly JsonSerializerOptions Strict = new()
     {
@@ -80,7 +82,7 @@ public sealed partial class XmpFaceCache
             ("ic", Ic), ("icp", Ledger.Namespace), ("Iptc4xmpExt", People.Namespace)];
         foreach (var resource in resources)
         {
-            var fields = resource.Elements().Where(e => e.Name == People || e.Name == Ledger ||
+            var fields = resource.Elements().Where(e => e.Name == People || e.Name == Details || e.Name == Ledger ||
                 e.Name == Mwg + "Regions" || e.Name == Ic + "Detection").DescendantsAndSelf().ToArray();
             foreach (var (prefix, ns) in bindings)
             {
@@ -186,7 +188,7 @@ public sealed partial class XmpFaceCache
     /// <summary>Projects identities under the shared writer lock, without touching the original image.</summary>
     public async Task<SidecarWriteResult> SyncNamesAsync(Guid catalog, string image, SourceStamp stamp, int orientation,
         PhotoFaceDetection? detection, XmpIdentity[] names, bool identifiers, bool simulate,
-        XmpNameChanges changes, Action verify, CancellationToken token, string? contentHash = null)
+        XmpNameChanges changes, Action verify, CancellationToken token, string? contentHash = null, bool publicIds = false)
     {
         token.ThrowIfCancellationRequested();
         if (!IsOriginal(image) || !Path.IsPathFullyQualified(image)) throw new InvalidDataException("Original non pris en charge.");
@@ -224,7 +226,7 @@ public sealed partial class XmpFaceCache
         return await XmpSidecarWriter.UpdateAsync(path, (resources, target, found) =>
         {
             if (target.Parent!.Elements(Rdf + "Description").Except(resources).SelectMany(PropertyNames)
-                .Any(name => name == People || IsPublication(name) || name == Mwg + "Regions" || name == Ic + "Detection"))
+                .Any(name => name == People || name == Details || IsPublication(name) || name == Mwg + "Regions" || name == Ic + "Detection"))
                 throw new InvalidDataException("Plusieurs sujets RDF possibles pour la projection.");
             if (found != exists) throw new IOException("Compagnon modifié.");
             changes.Exists = found;
@@ -263,8 +265,8 @@ public sealed partial class XmpFaceCache
                     ValidateProjection(detection, orientation, detection.Occurrences.Select(WriteFace).ToArray(), GetProperty(resources, Mwg + "Regions"));
                 }
             }
-            Reconcile(resources, target, image, old, owner, names, identifiers, changes);
-            if (changes.Added + changes.Removed + changes.Replaced > 0) PrefixProperties(resources);
+            Reconcile(resources, target, image, old, owner, names, identifiers, changes, publicIds);
+            if (publicIds || changes.Added + changes.Removed + changes.Replaced > 0) PrefixProperties(resources);
         }, () =>
         {
             verify();
@@ -318,7 +320,7 @@ public sealed partial class XmpFaceCache
 
     /// <summary>Reconciles owned literals and leaves external values (even equal ones) unclaimed.</summary>
     private static void Reconcile(IReadOnlyList<XElement> resources, XElement target, string image, Publication? old,
-        string owner, XmpIdentity[] names, bool identifiers, XmpNameChanges changes)
+        string owner, XmpIdentity[] names, bool identifiers, XmpNameChanges changes, bool publicIds)
     {
         var property = GetProperty(resources, People);
         XElement? bag = null;
@@ -408,10 +410,12 @@ public sealed partial class XmpFaceCache
             if (obsolete && next == null && IsReplaceable(item)) item.Remove();
         }
         if (changes.Conflicts.Count != 0) throw new InvalidDataException("Annotation externe modifiée.");
+        var projection = UpdateDetails(resources, target, old, publicIds, names, managed, owned, index);
+        if (old?.PublicV2 is { } prior) RefreshEditorial(resources, target, prior, projection, changes);
         var entry = GetProperty(resources, Ledger);
         if (managed.Count == 0 && owned.Count == 0) { entry?.Remove(); return; }
         var json = JsonSerializer.Serialize(new Publication(owner, managed.Order(StringComparer.Ordinal).ToArray(), owned,
-            identifiers ? names.Where(n => managed.Contains(n.Name) || n.Occurrence != null && owned.ContainsKey(n.Occurrence)).ToArray() : null, geometry));
+            identifiers ? names.Where(n => managed.Contains(n.Name) || n.Occurrence != null && owned.ContainsKey(n.Occurrence)).ToArray() : null, geometry, projection));
         if (entry == null) target.Add(new XElement(Ledger, json));
         else if (entry.Value != json) entry.Value = json;
     }

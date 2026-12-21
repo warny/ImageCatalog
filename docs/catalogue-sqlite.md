@@ -188,6 +188,10 @@ aurait conservé à la fois la longueur et la date du fichier.
 Le contexte nominatif lit dans une même transaction l’identité, la révision
 et les associations confirmées. La vérification de l’original a lieu après la
 lecture SQL. Les clés des noms restent fondées sur leur contenu sémantique.
+Depuis l’unification R6b, la CLI et WPF utilisent la projection IPTC/MWG
+pour les prompts. Le contrôle de concordance avec le catalogue signale les
+confirmations non synchronisées. Aucune liste de noms issue de cette
+requête historique n’est ajoutée séparément au prompt.
 
 
 La migration 004 ajoute une version du contenu et un indicateur de vérification
@@ -1455,3 +1459,15 @@ ni modification du format des journaux v9 à v11.
 La [synchronisation R6a](synchronisation-identites-xmp.md) conserve le schéma v11. Chaque photographie est relue avec ApplicablePersonAssociation, le nom principal, PersonLifecycle, les redirections et le contrôle de conflit humain. La validation des liens solides réutilise le graphe de reconnaissance à époque constante. Les notifications locales après transaction ne donnent aucune garantie de livraison. Le rejeu du périmètre inclut les photographies sans propriétaire et nettoie les noms gérés même après suppression physique. Aucun import de personne depuis les XMP.
 
 La stabilisation R6a ne crée aucune table. L’absence connue dans Photograph est distinguée de la disparition après capture. Une racine déplacée, un contenu en attente de vérification ou un changement du catalogue interrompent la publication concernée. Le SHA-256 disponible reste vérifié hors transaction pour une écriture préparée. La provenance et l’empreinte de géométrie résident dans le compagnon.
+
+## Analyse référencée R6b
+
+Le schéma v11 reste inchangé. La CLI référencée travaille directement avec les compagnons. WPF compare le timbre et l’empreinte au catalogue actif pour rattraper une indexation manquée même sur un rejeu sans écriture. Une erreur SQLite après publication laisse le compagnon sur disque. Relancer la résolution ou réindexer le dossier. Voir le [guide et les mesures](analyse-semantique-referencee.md).
+
+### Vérification des associations exportées pendant R6b
+
+Le registre privé de synchronisation contient une empreinte du catalogue propriétaire, les valeurs gérées, les régions et, selon les options choisies, les liens d’association et la projection publique persistante. Le lecteur valide les structures IPTC et MWG contre ce registre. Un URI IPTC extérieur au registre ne suffit pas à imputer une association au catalogue. Le contrôle inverse ne porte que sur les assertions dont le propriétaire correspond au catalogue connecté.
+
+Les associations applicables sont lues en une projection par photo. Pour un lien privé, la personne, le nom, l’association et l’occurrence doivent concorder. Si seuls les identifiants publics ont été exportés, le contrôle se limite aux personnes et occurrences attestées. Ce format ne permet pas de distinguer deux associations successives ayant exactement la même projection. Un export sans identifiants persistants ne constitue pas un contexte nominatif durable.
+
+La projection applique les règles du contenu courant et exclut les propriétaires absorbés, inconnus, les visages ignorés et les conflits. Un lien automatique doit encore appartenir aux références solides selon sa politique enregistrée et les dépendances du regroupement. La vérification réutilise le calcul d’export et son époque SQLite. Les preuves sont partagées entre les occurrences ayant la même politique. Ce calcul peut lire des représentations SQLite. Il n’ouvre pas les images et ne lance pas de reconnaissance.

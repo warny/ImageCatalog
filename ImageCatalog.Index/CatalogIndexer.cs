@@ -21,6 +21,7 @@ public sealed class CatalogIndexer(CatalogStore store, StorageRoot root, bool ap
     private readonly XmpSidecarReader reader = new();
     private IReadOnlyList<StorageRoot>? roots;
     private readonly ConditionalWeakTable<PhotoFaceDetection, DeferredDetection> detectionObservations = new();
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, (long Epoch, HashSet<Guid> Faces)> exportProofs = new();
     private int xmpReads, directoryScans, inferences, portraits, headerOpens;
     private long portraitBytes;
 
@@ -88,6 +89,14 @@ public sealed class CatalogIndexer(CatalogStore store, StorageRoot root, bool ap
         return new(created, updated, reused, errors, xmpReads, directoryScans, inferences, portraits, portraitBytes, headerOpens);
     }
 
+    /// <summary>Compares the verified companion digest with the last indexed bytes without reopening the original.</summary>
+    public bool RequiresSynchronization(string path, string contentHash)
+    {
+        var (_, previous) = FindSource(path);
+        return previous?.XmpHash == null || Convert.ToHexString(previous.XmpHash) != contentHash ||
+            previous.Stamp != SourceStamp.Read(path);
+    }
+
     /// <summary>Imports the actual sidecar after publication, discarding the earlier filename snapshot.</summary>
     public async Task<Guid> SynchronizeAsync(string path, CancellationToken token)
     {
@@ -104,6 +113,93 @@ public sealed class CatalogIndexer(CatalogStore store, StorageRoot root, bool ap
         if (context is not null && SourceStamp.Read(path) != context.SourceStamp)
             throw new IOException($"Original modifié depuis l’indexation : {path}");
         return context;
+    }
+
+    /// <summary>Checks R6a authority without implicitly exporting private identifiers, including in simulation.</summary>
+    public void CheckSemanticProjection(ReferenceInput input) => InspectSemanticProjection(input, true, out _, out _);
+
+    /// <summary>Upgrades missing catalog references before inference, retaining valid previously exported automatic links.</summary>
+    public async Task<bool> PrepareSemanticProjectionAsync(ReferenceInput input, CancellationToken token)
+    {
+        if (InspectSemanticProjection(input, false, out var projection, out var retained)) return false;
+        var result = await catalog.SyncPeopleCoreAsync([projection!.Photo],
+            new(PublicIds: true, Append: append, Identifiers: input.Exported.Any(e => e.Association.HasValue)),
+            null, null, token, retained, projection.GroupingEpoch);
+        token.ThrowIfCancellationRequested();
+        if (result.ExitCode != 0)
+            throw new InvalidDataException($"Synchronisation des personnes impossible pour {input.Path}. {string.Join(" ", result.Diagnostics)}");
+        if (result.Published > 0) await SynchronizeAsync(input.Path, token);
+        // Even an unchanged export must be recaptured and validated after an observed mismatch.
+        return true;
+    }
+
+    /// <summary>Allows repair of missing confirmed references only during preparation.</summary>
+    private bool InspectSemanticProjection(ReferenceInput input, bool requireComplete, out PeopleProjection? projection, out HashSet<Guid> retained)
+    {
+        projection = null;
+        retained = [];
+        var (location, source) = FindSource(input.Path);
+        bool owned = input.Exported.Length > 0 && input.PublicationOwner ==
+            Convert.ToHexString(SHA256.HashData(catalog.CatalogId.ToByteArray()));
+        InvalidDataException Stale() => new($"Association exportée devenue incompatible dans {input.Path}. Synchroniser les personnes avant de relancer l’analyse.");
+        if (source == null)
+        {
+            if (owned) throw Stale();
+            return true;
+        }
+        var current = catalog.ProjectPeople(new(source.PhotographId, location, input.Path), null)
+            ?? throw new IOException("Projection SQLite indisponible.");
+        projection = current;
+        if (input.Stamp != current.Stamp) throw new IOException($"Original modifié depuis l’indexation : {input.Path}");
+        if (owned)
+        {
+            var links = current.Links.Where(l => !l.Unknown && !l.Absorbed && !l.Ignored && !l.Conflict &&
+                (l.Face == null || l.Occurrence != null)).ToLookup(l => ($"urn:uuid:{l.Person:D}", l.Name, l.Occurrence));
+            var automatic = new Dictionary<string, List<ProjectedLink>>();
+            foreach (var exported in input.Exported)
+            {
+                var candidates = links[(exported.PersonUri, exported.Name, exported.Occurrence)]
+                    .Where(l => exported.Association == null || l.Association == exported.Association).ToArray();
+                if (candidates.Length != 1) throw Stale();
+                var link = candidates[0];
+                if (link.Occurrence != null && input.Faces.Any(f => f.PersonUri == exported.PersonUri &&
+                    f.Uri.EndsWith(":" + link.Occurrence, StringComparison.Ordinal) &&
+                    (current.Detection == null || f.Uri != $"urn:imagecatalog:face:{current.Detection.InferenceVersion:N}:{link.Occurrence}" ||
+                    !current.Detection.Occurrences.Any(o => o.Id == link.Occurrence && o.Face.Rectangle == f.Region)))) throw Stale();
+                if (link.Confirmed) continue;
+                if (link.Policy == null) throw Stale();
+                if (!automatic.TryGetValue(link.Policy, out var group)) automatic.Add(link.Policy, group = []);
+                group.Add(link);
+                retained.Add(link.Association);
+            }
+            foreach (var (policy, group) in automatic)
+            {
+                if (!exportProofs.TryGetValue(policy, out var proof) || proof.Epoch != current.GroupingEpoch)
+                {
+                    using var document = System.Text.Json.JsonDocument.Parse(policy);
+                    var settings = System.Text.Json.JsonSerializer.Deserialize<PersonGroupingPolicy>(document.RootElement.GetProperty("Policy")) ?? throw Stale();
+                    proof = catalog.SolidFaces(settings, default);
+                    if (proof.Epoch != current.GroupingEpoch) throw Stale();
+                    exportProofs[policy] = proof;
+                }
+                if (group.Any(l => l.Face == null || !proof.Faces.Contains(l.Face.Value))) throw Stale();
+            }
+        }
+        foreach (var link in current.Links.Where(l => l.Confirmed && !l.Unknown && !l.Absorbed && !l.Ignored &&
+            !l.Conflict && !string.IsNullOrWhiteSpace(l.Name)))
+        {
+            string person = $"urn:uuid:{link.Person:D}";
+            if (!input.People.Any(p => p.Uri == person && p.Name == link.Name) ||
+                link.Face != null && (link.Occurrence == null || current.Detection == null ||
+                    !input.Faces.Any(f => f.PersonUri == person &&
+                        f.Uri == $"urn:imagecatalog:face:{current.Detection.InferenceVersion:N}:{link.Occurrence}" &&
+                        current.Detection.Occurrences.Any(o => o.Id == link.Occurrence && o.Face.Rectangle == f.Region))))
+            {
+                if (!requireComplete) return false;
+                throw new InvalidDataException($"Identité ou région SQLite non synchronisée dans {input.Path}. Synchroniser les personnes avec les identifiants IPTC persistants et les régions MWG avant l’analyse.");
+            }
+        }
+        return true;
     }
 
     /// <summary>Publishes only a previously captured analysis observation, never a new lookup at the same path.</summary>

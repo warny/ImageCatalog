@@ -18,6 +18,17 @@ public sealed record CatalogPreferences(
     string StatePath = AnalysisDefaults.State,
     bool DryRun = false, bool DetectFaces = false, bool SaveFaceCache = false, bool ForceFaceDetection = false, string? ActiveCatalogPath = null, string? ActiveStorageRoot = null, bool ShowFaceRegions = true)
 {
+    public int GenerationLimit { get; init; } = AnalysisDefaults.GenerationLimit;
+    public bool? SendReferenceNames { get; init; }
+    public string? AuthorizedNamesUrl { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool EffectiveNames => SendReferenceNames switch
+    {
+        null => AnalysisDefaults.LocalNames(Url),
+        false => false,
+        true => AuthorizedNamesUrl == null || AuthorizedNamesUrl == Url
+    };
+    public ImageCatalog.Formats.EnrichmentOptions Enrichment { get; init; } = new();
     public PeopleGalleryPreferences PeopleGallery { get; init; } = new();
     public RecognitionPreferences Recognition { get; init; } = new();
 
@@ -31,6 +42,7 @@ public sealed record CatalogPreferences(
     /// <summary>Validates preferences before they can be stored or used.</summary>
     public Uri Validate()
     {
+        AnalysisDefaults.ValidateGenerationLimit(GenerationLimit);
         Recognition.Policy("validation").Validate();
         if (string.IsNullOrWhiteSpace(Model)) throw new ArgumentException("Saisissez le nom du modèle Ollama.");
         if (string.IsNullOrWhiteSpace(StatePath) || string.IsNullOrEmpty(Path.GetFileName(StatePath)))

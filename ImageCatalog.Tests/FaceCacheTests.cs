@@ -58,6 +58,16 @@ internal static class FaceCacheTests
             assert(namedRegion.Descendants(mwg + "Name").Single().Value == "Ada" &&
                 (await cache.ReadAsync(photo, "test-model", default))?.Occurrences.Single().Id == link.Occurrence,
                 $"Named region matches persistent identity and geometry for orientation {orientation}");
+            var prior = File.ReadAllBytes(sidecar);
+            await cache.SyncNamesAsync(catalog, photo, detection.Stamp, orientation, detection, [link], false, false,
+                new(), () => { }, default, publicIds: true);
+            var input = await cache.CaptureAsync(photo, "fixture", default);
+            var preview = await cache.PreviewAsync(input, default);
+            using (var raster = new MagickImage(preview.Bytes))
+                assert(raster.Width == preview.Width && raster.Height == preview.Height &&
+                    preview.Width == (orientation >= 5 ? 256 : 512) && preview.Height == (orientation >= 5 ? 512 : 256) &&
+                    input.Faces.Single().Region == face.Rectangle, $"Complete oriented reference preview {orientation}");
+            File.WriteAllBytes(sidecar, prior);
             if (orientation != 1)
             {
                 await cache.SaveAsync(PhotoFaceDetection.FromInference(photo, detection.Stamp, detection.Width, detection.Height, "test-model", [face]), default);

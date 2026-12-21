@@ -9,7 +9,11 @@ using ImageCatalog.Wpf.Features.DirectoryNavigation;
 using ImageCatalog.Wpf.Features.Settings;
 using ImageCatalog.Wpf.Infrastructure;
 
+using ImageCatalog.Ollama;
 namespace ImageCatalog.Wpf.Features.Analysis;
+
+/// <summary>Terminal success is owned by the UI operation, independently of pipeline counters.</summary>
+public enum ExecutionState { Idle, Running, Finalizing, Success, Warning, Cancelled, Failed }
 
 /// <summary>Manages commands, the active run lifetime, and the status reported by the pipeline.</summary>
 public sealed class AnalysisViewModel : ViewModel, IDisposable
@@ -32,8 +36,9 @@ public sealed class AnalysisViewModel : ViewModel, IDisposable
         this.instruction = instruction;
         this.runner = runner;
         this.faceCache = faceCache;
-        Analyze = new(() => Start(false), CanStart, errors);
-        Reanalyze = new(() => Start(true), CanStart, errors);
+        Analyze = new(() => Start(false), CanAnalyze, errors);
+        Reanalyze = new(() => Start(true), CanAnalyze, errors);
+        Resolve = new(() => Start(false, resolve: true), CanStart, errors);
         DetectFaces = new(() => Start(false, facesOnly: true), CanStart, errors);
         Cancel = new(RequestCancel, () => active is not null && !cancelling, errors);
         directory.Changed += OnDirectoryChanged;
@@ -41,16 +46,41 @@ public sealed class AnalysisViewModel : ViewModel, IDisposable
 
     public Command Analyze { get; }
     public Command Reanalyze { get; }
+    public Command Resolve { get; }
     public Command DetectFaces { get; }
     public Command Cancel { get; }
     public bool IsRunning => active is not null;
     internal Func<bool>? CanStartCatalogOperation { get; set; }
     public event Action<string>? CompanionWritten;
     internal event Action<CatalogConnectionException>? CatalogUnavailable;
+    internal Func<Task<bool>>? AwaitMetadata { get; set; }
+
+    /// <summary>Shares the terminal display with the mutually exclusive catalog worker.</summary>
+    internal void UpdateCatalog(ExecutionState state, string message, int? percent, bool simulate)
+    {
+        if (active != null) return;
+        if (state == ExecutionState.Running && percent == null)
+        {
+            History = new();
+            Failure = null;
+            Error = StatePath = RunDirectory = null;
+            Progress = null;
+        }
+        State = state;
+        Simulation = simulate;
+        Message = message;
+        if (percent is int value) Progress = new(AnalysisPhase.Analyze, 0, 0, 0, null, value);
+        NotifyRun();
+    }
+
+    public Conversation History { get; private set; } = new();
+    public ExecutionState State { get; private set; }
+    public bool Simulation { get; private set; }
     public AnalysisProgress? Progress { get; private set; }
     public string? StatePath { get; private set; }
     public string? RunDirectory { get; private set; }
     public string? Message { get; private set; }
+    public FailureDetails? Failure { get; private set; }
     public string? Error { get; private set; }
 
     /// <summary>Cancels a run and waits for cooperative shutdown.</summary>
@@ -67,25 +97,46 @@ public sealed class AnalysisViewModel : ViewModel, IDisposable
         RequestCancel();
     }
 
+    internal Func<bool>? PromptReady { get; set; }
+    internal Func<string, string, Task>? SavePrompt { get; set; }
+
+    /// <summary>Allows semantic analysis once the selected directory's instruction is available.</summary>
+    private bool CanAnalyze() => CanStart() && PromptReady?.Invoke() != false;
+
     /// <summary>Checks that the current selection can start a new run.</summary>
     private bool CanStart() => CanStartCatalogOperation?.Invoke() != false && !IsRunning && !directory.IsLoading && directory.Current is { Files.Count: > 0 };
 
+    /// <summary>Uses the shared execution lifetime, notifications and cancellation for offline restoration.</summary>
+    public Task RestoreAsync(string folder, string[] paths, ImageCatalog.Formats.Metadata.RestoreMode mode,
+        bool simulate, Action<string> diagnostics)
+    {
+        if (IsRunning || CanStartCatalogOperation?.Invoke() == false || directory.Current?.Path != folder || paths.Length == 0)
+            throw new InvalidOperationException("Sélection indisponible ou traitement en cours.");
+        return running = RunAsync(new(folder, paths, "", preferences() with { DryRun = simulate }, false,
+            ResolveOnly: true, Report: new(), Restoration: mode), diagnostics);
+    }
+
     /// <summary>Captures settings, instruction and images before starting an asynchronous run.</summary>
-    private Task Start(bool force, bool facesOnly = false)
+    private Task Start(bool force, bool facesOnly = false, bool resolve = false)
     {
         var current = directory.Current!;
-        var request = new AnalysisRequest(current.Path, Array.AsReadOnly(current.Files.ToArray()), instruction(), preferences(), force, facesOnly);
+        var request = new AnalysisRequest(current.Path, Array.AsReadOnly(current.Files.ToArray()), instruction(), preferences(), force, facesOnly, resolve);
         return running = RunAsync(request);
     }
 
     /// <summary>Executes the run and reports completion, cancellation or structured exception details.</summary>
-    private async Task RunAsync(AnalysisRequest request)
+    private async Task RunAsync(AnalysisRequest request, Action<string>? diagnostics = null)
     {
         using var source = new CancellationTokenSource();
         active = source;
+        State = ExecutionState.Running;
+        Simulation = request.Preferences.DryRun;
+        History = new() { CaptureError = (ex, phase, subject) => FailureDetails.Capture(ex, "Ollama", subject, phase) };
+        request = request with { History = History, Report = !request.FacesOnly ? new ReferenceReport { OnResult = History.RecordResult } : null };
         cancelling = false;
         Progress = null;
         Error = null;
+        Failure = null;
         StatePath = null;
         RunDirectory = request.Directory;
         Message = request.FacesOnly ? "Préparation de la détection des visages…" : request.Force ? "Préparation de la réanalyse…" : "Préparation de l’analyse…";
@@ -93,6 +144,13 @@ public sealed class AnalysisViewModel : ViewModel, IDisposable
         var progress = new Progress<AnalysisProgress>(update =>
         {
             if (!ReferenceEquals(active, source)) return;
+            if (State != ExecutionState.Running) return;
+            if (update.Phase == AnalysisPhase.Complete)
+            {
+                State = ExecutionState.Finalizing;
+                Notify(nameof(State));
+                return;
+            }
             Progress = update;
             Notify(nameof(Progress));
         });
@@ -102,7 +160,7 @@ public sealed class AnalysisViewModel : ViewModel, IDisposable
             StatePath = path;
             Notify(nameof(StatePath));
         });
-        long? faceTicket = request.FacesOnly || request.Preferences.DetectFaces ? faceCache?.Begin(request.Directory, request.Preferences.ActiveCatalogPath is not null) : null;
+        long? faceTicket = request.FacesOnly || !request.ResolveOnly && request.Preferences.DetectFaces ? faceCache?.Begin(request.Directory, request.Preferences.ActiveCatalogPath is not null) : null;
         bool hasUiContext = SynchronizationContext.Current is not null;
         var faces = new Progress<IReadOnlyList<FaceDetectionOutcome>>(batch =>
         {
@@ -113,46 +171,70 @@ public sealed class AnalysisViewModel : ViewModel, IDisposable
         try
         {
             IProgress<string>? written = request.Preferences.DryRun ? null :
-                new Progress<string>(path => CompanionWritten?.Invoke(path));
+                new Progress<string>(path => { if (ReferenceEquals(History, request.History)) CompanionWritten?.Invoke(path); });
             var displayProgress = new DisplayProgress(progress, written);
+            if (!request.ResolveOnly && !request.FacesOnly && SavePrompt != null)
+                await SavePrompt(request.Directory, request.Instruction);
+            source.Token.ThrowIfCancellationRequested();
             await runner.RunWithFacesAsync(request, displayProgress, ((IProgress<string>)checkpoints).Report,
-                message => Trace.WriteLine(message), batch =>
+                message => { Trace.WriteLine(message); diagnostics?.Invoke(message); }, batch =>
                 {
                     faceResults = batch;
                     if (hasUiContext) ((IProgress<IReadOnlyList<FaceDetectionOutcome>>)faces).Report(batch);
                 }, source.Token);
+            State = ExecutionState.Finalizing;
+            Notify(nameof(State));
+            source.Token.ThrowIfCancellationRequested();
             var outcome = displayProgress.Outcome;
             if (request.FacesOnly && displayProgress.FaceSummary is { } summary)
             {
+                if (faceTicket is { } ticket && faceResults is { } batch) faceCache?.Publish(ticket, batch);
+                bool incomplete = displayProgress.FaceWritten && !request.Preferences.DryRun &&
+                    directory.Current?.Path == request.Directory && AwaitMetadata != null &&
+                    !await AwaitMetadata().WaitAsync(source.Token);
+                source.Token.ThrowIfCancellationRequested();
+                State = incomplete || summary.FaceErrors + summary.FaceSaveErrors > 0 ? ExecutionState.Warning : ExecutionState.Success;
                 Progress = summary;
                 Error = summary.FirstFaceError ?? summary.FirstFaceSaveError;
                 Message = $"Détection terminée · {summary.Completed - summary.FaceErrors}/{summary.ImageCount} photos · {summary.Faces} visages · {summary.FaceErrors} échecs de détection · {summary.FaceSaveErrors} échecs de sauvegarde";
                 return;
             }
+            bool refreshWarning = false;
             if (!request.Preferences.DryRun && !request.FacesOnly)
+            {
                 await directory.RefreshAfterAnalysisAsync(request.Directory, source.Token);
+                if (directory.Current?.Path == request.Directory && AwaitMetadata != null)
+                    refreshWarning = !await AwaitMetadata().WaitAsync(source.Token);
+            }
+            source.Token.ThrowIfCancellationRequested();
+            if (faceTicket is { } finalTicket && faceResults is { } finalBatch) faceCache?.Publish(finalTicket, finalBatch);
+            State = refreshWarning || outcome?.CleanupWarning != null || request.Report is { Errors: > 0 } or { IndexPending: true } ||
+                directory.SelectionIssue?.Path == request.Directory ? ExecutionState.Warning : ExecutionState.Success;
             Progress = new(AnalysisPhase.Complete, request.Files.Count, request.Files.Count, request.Files.Count, null, 100);
-            Message = outcome?.CleanupWarning ??
+            Message = refreshWarning ? "Traitement terminé, actualisation des métadonnées incomplète." : outcome?.CleanupWarning ?? (!request.FacesOnly ? (request.Preferences.DryRun ? "Simulation · " : "Terminé · ") + (request.Report?.ToString() ?? "Résolution des noms") : null) ??
                 (request.Preferences.DryRun ? "Simulation terminée. État de reprise conservé." :
                     outcome?.StateDeleted == true ? "Analyse terminée. État de reprise supprimé." : "Analyse terminée");
         }
         catch (OperationCanceledException) when (source.IsCancellationRequested)
         {
+            State = ExecutionState.Cancelled;
             Message = request.FacesOnly ? "Détection annulée." : "Analyse annulée. Les points de reprise sont conservés.";
         }
         catch (Exception ex)
         {
+            State = request.Report is { } report && (report.Partial || report.Errors > 0 && report.Errors < request.Files.Count)
+                ? ExecutionState.Warning : ExecutionState.Failed;
             Trace.TraceError(ex.ToString());
             if (ex is CatalogConnectionException unavailable) CatalogUnavailable?.Invoke(unavailable);
-            Error = Describe(ex);
+            Failure = FailureHistory.Shared.Report(ex, request.FacesOnly ? "Détection des visages" :
+                request.Restoration != null ? "Reconstitution XMP" : request.ResolveOnly ? "Résolution des références" :
+                "Analyse photographique", Progress?.File ?? request.Directory, Progress?.Phase.ToString());
+            Error = Describe(ex, Failure.Summary);
             Message = request.FacesOnly ? "Échec de la détection." : StatePath is not null
                 ? "Échec de l’analyse. État de reprise conservé." : "Échec de l’analyse";
         }
         finally
         {
-            if (!source.IsCancellationRequested && ReferenceEquals(active, source) &&
-                faceTicket is { } ticket && faceResults is { } batch)
-                faceCache?.Publish(ticket, batch);
             active = null;
             cancelling = false;
             NotifyRun();
@@ -164,6 +246,7 @@ public sealed class AnalysisViewModel : ViewModel, IDisposable
     {
         private AnalysisPhase? phase;
         private long updatedAt;
+        public bool FaceWritten { get; private set; }
         public AnalysisProgress? FaceSummary { get; private set; }
         public RunCompletion? Outcome { get; private set; }
 
@@ -172,6 +255,7 @@ public sealed class AnalysisViewModel : ViewModel, IDisposable
         {
             if (update is { Phase: AnalysisPhase.WriteFaceCache, File: { } faceFile, FileChanged: true })
             {
+                FaceWritten = true;
                 written?.Report(faceFile);
                 return;
             }
@@ -188,14 +272,14 @@ public sealed class AnalysisViewModel : ViewModel, IDisposable
     }
 
     /// <summary>Translates exception categories while preserving actionable error details.</summary>
-    private static string Describe(Exception error) => error switch
+    private static string Describe(Exception error, string summary) => error switch
     {
-        HttpRequestException => $"Communication avec Ollama impossible. {error.Message}",
+        HttpRequestException => $"Communication avec Ollama impossible. {summary}",
         OperationCanceledException => "La requête Ollama a dépassé le délai configuré.",
-        JsonException => $"JSON invalide dans l’état de reprise ou la réponse Ollama. {error.Message}",
-        InvalidDataException => $"Données invalides. {error.Message}",
-        UnauthorizedAccessException or IOException => $"Erreur d’accès aux fichiers. {error.Message}",
-        _ => error.Message
+        JsonException => $"JSON invalide dans l’état de reprise ou la réponse Ollama. {summary}",
+        InvalidDataException => $"Données invalides. {summary}",
+        UnauthorizedAccessException or IOException => $"Erreur d’accès aux fichiers. {summary}",
+        _ => summary
     };
 
     /// <summary>Requests cancellation once while the pipeline is active.</summary>
@@ -217,6 +301,7 @@ public sealed class AnalysisViewModel : ViewModel, IDisposable
     {
         Analyze.Refresh();
         Reanalyze.Refresh();
+        Resolve.Refresh();
         DetectFaces.Refresh();
         Cancel.Refresh();
     }
@@ -224,12 +309,15 @@ public sealed class AnalysisViewModel : ViewModel, IDisposable
     /// <summary>Publishes the current run's presentation state.</summary>
     private void NotifyRun()
     {
+        Notify(nameof(State));
+        Notify(nameof(History));
         Notify(nameof(IsRunning));
         Notify(nameof(Progress));
         Notify(nameof(StatePath));
         Notify(nameof(RunDirectory));
         Notify(nameof(Message));
         Notify(nameof(Error));
+        Notify(nameof(Failure));
         RefreshCommands();
     }
 }

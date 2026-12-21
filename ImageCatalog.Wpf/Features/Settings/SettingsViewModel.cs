@@ -118,6 +118,7 @@ public sealed class SettingsViewModel : ViewModel
         catch (Exception ex) when (DirectorySession.IsFileError(ex))
         {
             galleryDirty = true;
+            ImageCatalog.Wpf.Infrastructure.FailureHistory.Shared.Report(ex, "Enregistrement de la galerie");
             galleryError = $"Préférences de galerie non enregistrées. {ex.Message}";
             Notify(nameof(Error));
         }
@@ -140,6 +141,7 @@ public sealed class SettingsViewModel : ViewModel
         try { SetCurrent(await store.LoadAsync()); }
         catch (Exception ex) when (DirectorySession.IsFileError(ex) || ex is JsonException)
         {
+            ImageCatalog.Wpf.Infrastructure.FailureHistory.Shared.Report(ex, "Lecture des préférences");
             settingsError = $"Préférences indisponibles. {ex.Message}";
             Notify(nameof(Error));
         }
@@ -190,11 +192,12 @@ public sealed class SettingsEditor : ViewModel
         ReliableReferenceThreshold = preferences.Recognition.ReliableReferenceThreshold.ToString(NumericCulture);
         MinimumCandidateMargin = preferences.Recognition.MinimumCandidateMargin.ToString(NumericCulture);
         AllowNewPeopleWithoutReferences = preferences.Recognition.AllowNewPeopleWithoutReferences;
-        Url = preferences.Url;
+        url = preferences.Url;
         Model = preferences.Model;
         Readers = preferences.Readers.ToString();
         AiWorkers = preferences.AiWorkers.ToString();
         QueueCapacity = preferences.QueueCapacity.ToString();
+        GenerationLimit = preferences.GenerationLimit.ToString();
         ContextWindow = preferences.ContextWindow.ToString();
         ContextBatchChars = preferences.ContextBatchChars.ToString();
         TimeoutSeconds = preferences.TimeoutSeconds.ToString();
@@ -202,6 +205,23 @@ public sealed class SettingsEditor : ViewModel
         StatePath = preferences.StatePath;
         DryRun = preferences.DryRun;
         DetectFaces = preferences.DetectFaces;
+        nameChoice = preferences.SendReferenceNames == true ? preferences.EffectiveNames : preferences.SendReferenceNames;
+        var enrichment = preferences.Enrichment;
+        TitleMode = (int)enrichment.Title;
+        DescriptionMode = (int)enrichment.Description;
+        KeywordsMode = enrichment.Keywords == ImageCatalog.Formats.EditorialMode.Merge ? 2 : (int)enrichment.Keywords;
+        TechnicalMode = (int)enrichment.Technical;
+        FolderDepth = enrichment.FolderDepth;
+        UseTitle = enrichment.UseTitle;
+        UseDescription = enrichment.UseDescription;
+        UseKeywords = enrichment.UseKeywords;
+        FileName = enrichment.FileName;
+        Exif = enrichment.Exif;
+        Iptc = enrichment.Iptc;
+        Embedded = enrichment.Embedded;
+        Location = enrichment.Location;
+        Collective = enrichment.Collective;
+        AdoptEdits = enrichment.AdoptEdits;
         SaveFaceCache = preferences.SaveFaceCache;
         ForceFaceDetection = preferences.ForceFaceDetection;
         Save = new(SaveAsync, () => !saving, errors);
@@ -220,11 +240,25 @@ public sealed class SettingsEditor : ViewModel
         Notify(nameof(SFaceModelPath));
     }
 
-    public string Url { get; set; }
+    private string url;
+    private bool? nameChoice;
+    public string Url
+    {
+        get => url;
+        set
+        {
+            if (url == value) return;
+            url = value;
+            if (nameChoice == true) nameChoice = null;
+            Notify(nameof(SendReferenceNames));
+            Notify(nameof(Disclosure));
+        }
+    }
     public string Model { get; set; }
     public string Readers { get; set; }
     public string AiWorkers { get; set; }
     public string QueueCapacity { get; set; }
+    public string GenerationLimit { get; set; }
     public string ContextWindow { get; set; }
     public string ContextBatchChars { get; set; }
     public string TimeoutSeconds { get; set; }
@@ -232,6 +266,28 @@ public sealed class SettingsEditor : ViewModel
     public string StatePath { get; set; }
     private bool detectFaces, saveFaceCache, forceFaceDetection, dryRun;
     public bool DetectFaces { get => detectFaces; set => SetFlag(ref detectFaces, value); }
+    public int TitleMode { get; set; }
+    public int DescriptionMode { get; set; }
+    public int KeywordsMode { get; set; }
+    public int TechnicalMode { get; set; }
+    public int FolderDepth { get; set; }
+    public bool SendReferenceNames
+    {
+        get => nameChoice ?? ImageCatalog.Core.AnalysisDefaults.LocalNames(Url);
+        set { nameChoice = value; Notify(nameof(Disclosure)); }
+    }
+    public string Disclosure => (SendReferenceNames ? "Noms transmis" : "Alias seuls") +
+        (nameChoice == null ? " · automatique selon l’adresse" : " · choix enregistré");
+    public bool UseTitle { get; set; }
+    public bool UseDescription { get; set; }
+    public bool UseKeywords { get; set; }
+    public bool FileName { get; set; }
+    public bool Exif { get; set; }
+    public bool Iptc { get; set; }
+    public bool Embedded { get; set; }
+    public bool Location { get; set; }
+    public bool Collective { get; set; }
+    public bool AdoptEdits { get; set; }
     public bool SaveFaceCache { get => saveFaceCache; set => SetFlag(ref saveFaceCache, value); }
     public bool ForceFaceDetection { get => forceFaceDetection; set => SetFlag(ref forceFaceDetection, value); }
     public bool DryRun { get => dryRun; set => SetFlag(ref dryRun, value); }
@@ -255,9 +311,15 @@ public sealed class SettingsEditor : ViewModel
     {
         Url = Url.Trim(), Model = Model.Trim(), Readers = Parse(Readers, "Lecteurs parallèles"),
         AiWorkers = Parse(AiWorkers, "Traitements IA parallèles"), QueueCapacity = Parse(QueueCapacity, "Capacité de la file"),
+        GenerationLimit = Parse(GenerationLimit, "Limite de réponse"),
         ContextWindow = Parse(ContextWindow, "Fenêtre de contexte"), ContextBatchChars = Parse(ContextBatchChars, "Taille des lots"),
         TimeoutSeconds = Parse(TimeoutSeconds, "Délai HTTP"), Naming = Naming, StatePath = StatePath.Trim(), DryRun = DryRun,
         DetectFaces = DetectFaces, SaveFaceCache = SaveFaceCache, ForceFaceDetection = ForceFaceDetection,
+        SendReferenceNames = nameChoice, AuthorizedNamesUrl = nameChoice == true ? Url.Trim() : null,
+        Enrichment = new((ImageCatalog.Formats.EditorialMode)TitleMode, (ImageCatalog.Formats.EditorialMode)DescriptionMode,
+            KeywordsMode == 2 ? ImageCatalog.Formats.EditorialMode.Merge : (ImageCatalog.Formats.EditorialMode)KeywordsMode,
+            (ImageCatalog.Formats.Metadata.RestoreMode)TechnicalMode, UseTitle, UseDescription, UseKeywords, FileName,
+            FolderDepth, Exif, Iptc, Embedded, Location, Collective, AdoptEdits),
         Recognition = new(string.IsNullOrWhiteSpace(SFaceModelPath) ? null : SFaceModelPath.Trim(),
             ParseThreshold(AdmissionThreshold, "Admission"), ParseThreshold(ReliableReferenceThreshold, "Référence fiable"),
             ParseThreshold(MinimumCandidateMargin, "Marge minimale"), AllowNewPeopleWithoutReferences)
@@ -289,6 +351,7 @@ public sealed class SettingsEditor : ViewModel
         }
         catch (Exception ex) when (ex is ArgumentException || DirectorySession.IsFileError(ex))
         {
+            ImageCatalog.Wpf.Infrastructure.FailureHistory.Shared.Report(ex, "Paramètres");
             Error = ex.Message;
             Notify(nameof(Error));
         }

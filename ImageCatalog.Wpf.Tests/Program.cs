@@ -35,6 +35,7 @@ internal static partial class Program
                 RunFaceRestoreBenchmark(root.FullName);
                 return;
             }
+            await CheckFailuresAsync();
             await ValidateDirectoryAsync(root.FullName);
             await RejectObsoleteNavigationAsync();
             await LoadTreeLazilyAsync();
@@ -49,12 +50,14 @@ internal static partial class Program
             CheckGalleryReflow();
             await CancelObsoleteThumbnailAsync();
             await CheckPreferencesAsync(root.FullName);
+            await CheckDirectoryPromptsAsync(root.FullName);
             await CheckRecognitionWorkflowAsync(root.FullName);
             await CheckCatalogConnectionAsync(root.FullName);
             await CheckCommandSnapshotAsync();
             await CheckStandaloneFacesAsync(root.FullName);
             await CheckFaceRegionsAsync(root.FullName);
             await CheckCleanupWarningAsync();
+            await CheckExecutionAsync();
             await CheckAnalysisAsync(root.FullName);
             await CheckStatePathsAsync(root.FullName);
             await CheckAddressCompletionAsync();
@@ -581,6 +584,31 @@ internal static partial class Program
             "Corrupt images retain the placeholder and display the decode error");
     }
 
+    /// <summary>Exercises folder isolation, reload, explicit clearing and the pre-analysis save.</summary>
+    private static async Task CheckDirectoryPromptsAsync(string root)
+    {
+        string a = Directory.CreateDirectory(Path.Combine(root, "prompt-a")).FullName;
+        string b = Directory.CreateDirectory(Path.Combine(root, "prompt-b")).FullName;
+        var editor = new ImageCatalog.Wpf.Features.PromptEditor.PromptEditorViewModel();
+        const string text = "Randonnée à vélo\nDeuxième ligne";
+        await editor.SelectAsync(a);
+        editor.Instruction = text;
+        await editor.SelectAsync(b);
+        Assert(File.ReadAllText(Path.Combine(a, "prompt.md")) == text && editor.Instruction == "", "Leaving a folder saves its exact multiline prompt");
+        await editor.SelectAsync(a);
+        Assert(editor.Instruction == text && !File.Exists(Path.Combine(b, "prompt.md")), "Returning loads the prompt without creating an untouched empty file");
+        editor.Instruction = "";
+        using var session = new DirectorySession(new BrowserStub((path, _) =>
+            Task.FromResult(new DirectorySelection(path, ["photo.jpg"]))));
+        await session.SelectAsync(a);
+        using var analysis = new AnalysisViewModel(session, () => new CatalogPreferences(), () => editor.Instruction, new CleanupWarningRunner("test"));
+        analysis.SavePrompt = editor.SaveAsync;
+        await analysis.Analyze.ExecuteAsync();
+        Assert(File.ReadAllText(Path.Combine(a, "prompt.md")) == "", "Analysis saves an explicitly cleared prompt");
+        await Task.WhenAll(editor.SelectAsync(b), editor.SelectAsync(null));
+        Assert(!editor.CanEdit && editor.Instruction == "", "Late reads cannot restore a previous folder prompt");
+    }
+
     /// <summary>Checks settings defaults, round-trip persistence and rejection of an invalid edit.</summary>
     private static async Task CheckPreferencesAsync(string root)
     {
@@ -588,7 +616,8 @@ internal static partial class Program
         var defaults = await store.LoadAsync();
         Assert(defaults == new CatalogPreferences() && defaults.Readers == new RunSettings().Readers,
             "Missing settings use CLI and pipeline defaults");
-        var changed = defaults with { DryRun = true, ContextWindow = 8192, Naming = "append" };
+        Assert(defaults.GenerationLimit == 2048, "Historical output token budget by default");
+        var changed = defaults with { DryRun = true, GenerationLimit = 4096, ContextWindow = 8192, Naming = "append" };
         await store.SaveAsync(changed);
         Assert(await store.LoadAsync() == changed, "User preferences round trip");
         try
@@ -598,6 +627,11 @@ internal static partial class Program
         }
         catch (ArgumentOutOfRangeException) { }
         Assert(await store.LoadAsync() == changed, "Invalid edits preserve the previous settings file");
+        foreach (var invalid in new[] { 0, -2 })
+        {
+            try { (changed with { GenerationLimit = invalid }).Validate(); throw new Exception("Invalid generation budget accepted"); }
+            catch (ArgumentOutOfRangeException) { Assert(true, "Invalid generation budget rejected"); }
+        }
         var cancelled = new SettingsViewModel(store, new SettingsDialogStub(editor =>
         {
             editor.Model = "annulé";
@@ -611,12 +645,13 @@ internal static partial class Program
         var accepted = new SettingsViewModel(memory, new SettingsDialogStub(editor =>
         {
             editor.Model = "modèle-test";
+            editor.GenerationLimit = "-1";
             editor.Save.Execute(null);
             return true;
         }));
         await accepted.InitializeAsync();
         await accepted.Edit.ExecuteAsync();
-        Assert(accepted.Current.Model == "modèle-test" && (await memory.LoadAsync()) == accepted.Current,
+        Assert(accepted.Current.Model == "modèle-test" && accepted.Current.GenerationLimit == -1 && (await memory.LoadAsync()) == accepted.Current,
             "The ViewModel applies the persisted settings returned through the dialog contract");
 
     }
@@ -675,7 +710,7 @@ internal static partial class Program
             new CleanupWarningRunner(warning));
         await model.Analyze.ExecuteAsync();
         Assert(model.Message == warning && model.Error is null &&
-            model.Progress is { Phase: AnalysisPhase.Complete, Percent: 100 },
+            model.State == ExecutionState.Warning && model.Progress is { Phase: AnalysisPhase.Complete, Percent: 100 },
             "A cleanup warning does not turn successful XMP writes into an analysis failure");
     }
 
@@ -698,7 +733,7 @@ internal static partial class Program
         await File.WriteAllTextAsync(path, "original");
         var image = new TestImage(path);
         var ai = new TestIntelligence();
-        var runner = new AnalysisRunner(_ => image, (_, _) => ai);
+        var runner = new LegacyFixture(image, ai);
         var prefs = new CatalogPreferences(StatePath: Path.Combine(root, "run.json"), DryRun: true);
         var request = new AnalysisRequest(root, [path], "Consigne", prefs, false);
         var progress = new ProgressLog();
@@ -763,7 +798,7 @@ internal static partial class Program
             "Cancellation leaves checkpoints and never reports completion or writes XMP");
 
         var interrupted = stateFile;
-        var restarted = new AnalysisRunner(_ => image, (_, _) => ai);
+        var restarted = new LegacyFixture(image, ai);
         var analysesBeforeResume = ai.Analyses;
         await restarted.RunAsync(writing, new ProgressLog(), state => stateFile = state, _ => { }, default);
         Assert(stateFile == interrupted && ai.Analyses == analysesBeforeResume && image.Writes == 3,
@@ -786,6 +821,27 @@ internal static partial class Program
         Assert(stateFile == legacy && ai.Analyses == beforeLegacy, "A compatible reanalysis from before the update is resumed");
 
 
+    }
+
+    /// <summary>Exercises the historical lease format with synthetic providers, never a production command.</summary>
+    private sealed class LegacyFixture(IImageFileFactory factory, ICheckpointFixture ai)
+    {
+        /// <summary>Creates historical checkpoints for compatibility and file lifetime assertions.</summary>
+        public async Task RunAsync(AnalysisRequest request, IProgress<AnalysisProgress> progress, Action<string> opened,
+            Action<string> diagnostic, CancellationToken token)
+        {
+            var preferences = request.Preferences;
+            var url = preferences.Validate();
+            var key = RunConfigurationKey.Create(request.Directory, preferences.Model, url, request.Instruction,
+                preferences.ContextBatchChars, preferences.ContextWindow, preferences.Naming, ImageSelection.SupportedExtensions);
+            var path = StateSession.Resolve(preferences.StatePath, request.Directory, ImageSelection.ExtensionsForStateValidation);
+            using var session = await StateSession.OpenActiveAsync(path, key, request.Force, factory, request.Files,
+                ImageSelection.ExtensionsForStateValidation, token);
+            opened(session.Path);
+            var completion = await session.ExecuteAsync(new CatalogPipeline(factory, ai, diagnostic), request.Files,
+                preferences.PipelineSettings(request.Instruction), preferences.DryRun, token, progress);
+            progress.Report(new(AnalysisPhase.Complete, 1, 1, 1, null, 100, Outcome: completion));
+        }
     }
 
     /// <summary>Checks protected artifact paths, configuration validation, and lock release.</summary>
@@ -951,7 +1007,7 @@ internal static partial class Program
     }
 
     /// <summary>Produces valid workflow responses without accessing Ollama.</summary>
-    private sealed class TestIntelligence : IPhotoIntelligence
+    private sealed class TestIntelligence : ICheckpointFixture
     {
         public string? Instruction { get; private set; }
         public int Analyses { get; private set; }

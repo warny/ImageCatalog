@@ -4,11 +4,121 @@ using CommandLine;
 using ImageCatalog.Cli;
 using ImageCatalog.Core;
 using ImageCatalog.Formats;
+using ImageCatalog.Formats.Metadata;
 using ImageCatalog.Ollama;
 using ImageCatalog.Index;
 using ImageCatalog.FaceRecognition;
 using ImageCatalog.FaceRecognition.SFace;
 using ImageCatalog.RecognitionPipeline;
+
+var switches = args.Select(a => a.Split('=')[0]).ToHashSet(StringComparer.Ordinal);
+if (switches.Overlaps(["--restore-xmp", "--analyze-references", "--resolve-people-references", "--check-analysis-freshness"]))
+{
+    if (!switches.Contains("--analyze-references") && switches.Overlaps(["--instruction", "--model", "--ollama-url",
+        "--force", "--state", "--readers", "--ai-workers", "--queue-capacity", "--context-window", "--num-predict", "--context-batch-chars", "--timeout"]) ||
+        switches.Contains("--filter") && !switches.Contains("--check-analysis-freshness")) return 2;
+    return await Parser.Default.ParseArguments<ReferenceOptions>(args).MapResult(References, _ => Task.FromResult(2));
+}
+
+/// <summary>Shares the campaign engine with WPF and keeps inspection and resolution offline.</summary>
+static async Task<int> References(ReferenceOptions options)
+{
+    if (new[] { options.Analyze, options.Resolve, options.Check, options.Restore }.Count(x => x != null) != 1 ||
+        options.Naming is not ("append" or "stem") || options.Check != null && options.Simulation) return 2;
+    using var stop = new CancellationTokenSource();
+    ConsoleCancelEventHandler cancel = (_, e) => { e.Cancel = true; stop.Cancel(); };
+    Console.CancelKeyPress += cancel;
+    var report = new ReferenceReport { Simulated = options.Simulation };
+    try
+    {
+        if (options.AdoptEdits && options.Analyze == null || options.Documentary && options.Check == null || options.FolderDepth is < 0 or > 5 || options.Property != null && options.Restore == null ||
+            options.RestoreMode is not ("complete" or "repair-technical" or "reconstruct" or "preserve") ||
+            options.Restore != null && options.RestoreMode == "preserve" ||
+            options.KeywordsMode is not ("merge" or "complete" or "replace" or "preserve") ||
+            new[] { options.MetadataMode, options.TitleMode, options.DescriptionMode }.Any(v =>
+                v is not (null or "preserve" or "complete" or "replace" or "enrich"))) return 2;
+        var mode = Enum.Parse<RestoreMode>(options.RestoreMode.Replace("-", ""), true);
+        var policy = options.Policy(mode);
+        string selected = Path.GetFullPath(options.Analyze ?? options.Resolve ?? options.Restore ?? options.Check!);
+        bool folder = Directory.Exists(selected);
+        if (!folder && (options.Recursive || options.Include != "*" || options.Exclude != "" ||
+            options.Extensions != ImageSelection.SupportedExtensions || options.ExcludeExtensions != "")) return 2;
+        string directory = folder ? selected : Path.GetDirectoryName(selected)!;
+        string[] files = folder ? ImageSelection.Enumerate(directory, stop.Token, options.Recursive, options.Extensions,
+            options.ExcludeExtensions, options.Include, options.Exclude) : [selected];
+        report.Selected = files.Length;
+        if (options.Analyze != null)
+        {
+            if (options.SendNames && options.AliasesOnly) return 2;
+            using var http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false })
+            {
+                BaseAddress = AnalysisDefaults.ValidateEndpoint(options.Url, options.Naming, options.Timeout, options.Window),
+                Timeout = TimeSpan.FromSeconds(options.Timeout)
+            };
+            await ReferenceRunner.RunAsync(directory, files, new OllamaClient(http, options.Model, options.Window, sendNames: options.SendNames || !options.AliasesOnly && AnalysisDefaults.LocalNames(options.Url), generationLimit: options.GenerationLimit),
+                options.Model, http.BaseAddress, options.Window, options.Naming, options.State,
+                new(options.Readers, options.Workers, options.Capacity, options.Batch, options.Instruction),
+                options.Force, options.Simulation, stop.Token, report: report, enrichment: policy);
+        }
+        else
+        {
+            var cache = new XmpFaceCache(options.Naming == "append");
+            if (options.Check != null)
+            {
+                if (options.Filter != null && !Enum.GetNames<ReferenceStatus>().Append("CollectiveStale")
+                    .Concat(["RevisionStale", "SelectionChanged", "Incomplete", "Unknown", "DocumentaryStale", "Unchecked", "Publish", "Inference"]).Contains(options.Filter, StringComparer.OrdinalIgnoreCase)) return 2;
+                foreach (var row in await cache.InspectSeriesAsync(files, stop.Token, options.Documentary, policy))
+                {
+                    if (options.Filter == null || row.Status.ToString().Equals(options.Filter, StringComparison.OrdinalIgnoreCase) ||
+                        row.Documentary == "Stale" && options.Filter.Equals("DocumentaryStale", StringComparison.OrdinalIgnoreCase) ||
+                        row.Documentary is "Unchecked" or "Publish" && options.Filter.Equals(row.Documentary, StringComparison.OrdinalIgnoreCase) ||
+                        row.NeedsInference && options.Filter.Equals("Inference", StringComparison.OrdinalIgnoreCase) ||
+                        row.History != "Current" && options.Filter.Equals(row.History, StringComparison.OrdinalIgnoreCase) ||
+                        row.SelectionChanged && options.Filter.Equals("SelectionChanged", StringComparison.OrdinalIgnoreCase) ||
+                        row.CollectiveStale && options.Filter.Equals("CollectiveStale", StringComparison.OrdinalIgnoreCase) ||
+                        row.RevisionStale && options.Filter.Equals("RevisionStale", StringComparison.OrdinalIgnoreCase))
+                        Console.WriteLine(JsonSerializer.Serialize(new { row.Path, row.Documentary, row.NeedsInference, status = row.Status.ToString(), row.History, row.ScopeCompatible, row.SelectionChanged, row.CollectiveStale, row.RevisionStale }));
+                    else report.Excluded++;
+                }
+                report.Completed = true;
+                return 0;
+            }
+            foreach (var path in files)
+            {
+                stop.Token.ThrowIfCancellationRequested();
+                try
+                {
+                    if (options.Restore != null)
+                    {
+                        var restored = await cache.RestoreAsync(path, mode, options.Simulation, stop.Token,
+                            options.Property?.Split(';', StringSplitOptions.RemoveEmptyEntries).ToHashSet());
+                        Console.WriteLine(JsonSerializer.Serialize(restored));
+                        if (!restored.Result.Changed) report.Unchanged++;
+                        else if (restored.Outcome == "Créé") report.Created++;
+                        else report.Modified++;
+                        continue;
+                    }
+                    var result = await cache.ProcessReferencesAsync(path, null, "", "", stop.Token, options.Simulation);
+                    if (result.Changed) report.Modified++; else report.Unchanged++;
+                }
+                catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or System.Xml.XmlException or ImageMagick.MagickException)
+                {
+                    report.Errors++;
+                    Console.Error.WriteLine($"{path} — {ex.Message}");
+                }
+            }
+        }
+        report.Completed = report.Errors == 0;
+        return report.Errors == 0 ? 0 : 1;
+    }
+    catch (OperationCanceledException) when (stop.IsCancellationRequested) { report.Cancelled = true; return 130; }
+    catch (Exception ex) { report.Errors++; Console.Error.WriteLine(ex.Message); return 1; }
+    finally
+    {
+        Console.CancelKeyPress -= cancel;
+        Console.WriteLine(JsonSerializer.Serialize(new { options.Simulation, report }, new JsonSerializerOptions { IncludeFields = true }));
+    }
+}
 
 if (args.Contains("--sync-people-xmp"))
     return await Parser.Default.ParseArguments<PeopleSyncOptions>(args).MapResult(Synchronize, ParseFailure);
@@ -27,7 +137,7 @@ static async Task<int> Synchronize(PeopleSyncOptions o)
         var catalog = CatalogStore.Open(o.Catalog, migrate: false);
         var scope = catalog.CaptureRecognitionScope(o.Directory, o.Recursive, token: stop.Token);
         var policy = new PeopleExport(!o.ExcludeHuman, o.Policy == null ? null : PersonGroupingPolicy.Load(o.Policy),
-            o.Identifiers, o.Simulation, o.Naming == "append");
+            o.Identifiers, o.Simulation, o.Naming == "append", PublicIds: o.PublicIds);
         var report = await catalog.SyncPeopleAsync(scope, policy, token: stop.Token);
         Console.WriteLine(JsonSerializer.Serialize(report, new JsonSerializerOptions { IncludeFields = true }));
         if (o.Private) Console.Error.WriteLine(JsonSerializer.Serialize(report.Details));
@@ -147,6 +257,7 @@ static async Task<int> Run(Options o)
         if (o.Naming is not ("stem" or "append"))
             throw new ArgumentException("--sidecar-naming doit être stem ou append.");
 
+        AnalysisDefaults.ValidateGenerationLimit(o.GenerationLimit);
         var url = o.FacesOnly || o.IndexOnly ? null : AnalysisDefaults.ValidateEndpoint(o.Url, o.Naming, o.Timeout, o.ContextWindow);
         var files = ImageSelection.Enumerate(o.Directory, stop.Token, o.Recursive,
             o.IncludeExtensions, o.ExcludeExtensions, o.IncludePattern, o.ExcludePattern, thumbnails);
@@ -195,7 +306,7 @@ static async Task<int> Run(Options o)
                         if ((await cache.SaveAsync(photo, stop.Token)).Changed) saved++;
                         else unchanged++;
                     }
-                    catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or System.Xml.XmlException)
+                    catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or System.Xml.XmlException or ImageMagick.MagickException)
                     {
                         saveErrors++;
                         Console.Error.WriteLine($"{item.Path} : sauvegarde du cache XMP : {ex.Message}");
@@ -232,36 +343,28 @@ static async Task<int> Run(Options o)
         // Exit if no files matched the criteria
         if (files.Length == 0) return 0;
 
-        // Create ImageFileFactory with naming strategy for sidecar management
-        var factory = new ImageFileFactory(new XmpSidecarWriter(o.Naming == "append"));
-
-        var key = RunConfigurationKey.Create(o.Directory, o.Model, url!, o.Instruction, o.ContextBatchChars,
-            o.ContextWindow, o.Naming, o.IncludeExtensions, o.ExcludeExtensions, o.IncludePattern, o.ExcludePattern, o.Recursive);
-
-        var extensions = ImageSelection.ExtensionsForStateValidation;
-        var statePath = StateSession.Resolve(o.State, o.Directory, extensions);
-        using var session = await StateSession.OpenActiveAsync(statePath, key, o.Force, factory, files, extensions, stop.Token);
-
-        // Create HttpClient for Ollama API communication with configured timeout
-        using var http = new HttpClient { BaseAddress = url, Timeout = TimeSpan.FromSeconds(o.Timeout) };
-
-        // Initialize CatalogPipeline with factory, Ollama client, and console logger
-        var pipeline = new CatalogPipeline(factory, new OllamaClient(http, o.Model, o.ContextWindow), Console.WriteLine,
-            detector is null ? null : new FaceDetectionService(indexing is null || o.DryRun ? detector : indexing.ForAnalysis(Console.Error.WriteLine, o.ForceFaceDetection ? detector : null)),
-            results => Console.WriteLine($"Détection locale : {results.Count} photos, {results.Sum(item => item.Faces.Count)} visages."),
-            o.SaveFaceCache || indexing is not null ? async (photo, ct) =>
+        using var http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false })
+            { BaseAddress = url, Timeout = TimeSpan.FromSeconds(o.Timeout) };
+        var client = new OllamaClient(http, o.Model, o.ContextWindow,
+            sendNames: o.SendNames || !o.AliasesOnly && AnalysisDefaults.LocalNames(o.Url), generationLimit: o.GenerationLimit);
+        var outcome = await ReferenceRunner.RunAsync(o.Directory, files, client, o.Model, url!, o.ContextWindow, o.Naming,
+            o.State, new(o.Readers, o.AiWorkers, o.QueueCapacity, o.ContextBatchChars, o.Instruction), o.Force, o.DryRun,
+            stop.Token, diagnostic: Console.WriteLine, enrichment: o.Policy(),
+            checkProjection: indexing is null ? null : indexing.CheckSemanticProjection,
+                prepareProjection: indexing is null ? null : indexing.PrepareSemanticProjectionAsync,
+            reconcile: indexing is null ? null : async (path, result, ct) =>
+            {
+                if (result.Changed || result.ContentHash != null && indexing.RequiresSynchronization(path, result.ContentHash))
+                    await indexing.SynchronizeAsync(path, ct);
+            },
+            detection: detector is null ? null : new FaceDetectionService(indexing is null || o.DryRun ? detector :
+                indexing.ForAnalysis(Console.Error.WriteLine, o.ForceFaceDetection ? detector : null)),
+            saveDetection: o.SaveFaceCache || indexing is not null ? async (photo, ct) =>
             {
                 if (indexing is not null) await indexing.PersistAnalysisDetectionAsync(photo, ct);
                 if (o.SaveFaceCache && (await cache.SaveAsync(photo, ct)).Changed && indexing is not null)
                     await indexing.SynchronizeAsync(photo.Path, ct);
-            } : null,
-            indexing is null ? null : indexing.ConfirmedContext,
-            indexing is null ? null : async (path, ct) => { await indexing.SynchronizeAsync(path, ct); });
-
-        // Execute the main catalog processing pipeline
-        if (session.State.Photos.Count > 0) Console.WriteLine($"Reprise du traitement précédent : {session.Path}");
-        var outcome = await session.ExecuteAsync(pipeline, files,
-            new(o.Readers, o.AiWorkers, o.QueueCapacity, o.ContextBatchChars, o.Instruction), o.DryRun, stop.Token);
+            } : null);
         if (outcome.CleanupWarning is { } warning) Console.Error.WriteLine(warning);
         if (outcome.StateDeleted) Console.WriteLine("État de reprise supprimé.");
 

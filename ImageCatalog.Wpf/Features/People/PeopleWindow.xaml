@@ -42,6 +42,7 @@
     <CheckBox x:Name="ExportSolid" Content="Liens automatiques solides" Margin="6"/>
     <CheckBox x:Name="ExportSelection" Content="Limiter aux photos sélectionnées dans ce périmètre" Margin="6"/>
     <CheckBox x:Name="ExportIds" Content="Identifiants internes" Margin="6"/>
+    <CheckBox x:Name="PublicIds" Content="Identifiants IPTC persistants" ToolTip="Permet de relier les photos d’une même personne. La synchronisation maintiendra ces liens après activation." Margin="6"/>
    </WrapPanel>
    <Expander Header="Conflits XMP · données nominatives privées">
     <TextBox IsReadOnly="True" Text="{Binding PrivateConflicts, Mode=OneWay}" TextWrapping="Wrap" MaxHeight="110" VerticalScrollBarVisibility="Auto"/>

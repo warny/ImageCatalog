@@ -483,3 +483,7 @@ du fondateur résout le signalement courant. Aucun classement inconnu implicite.
 ## Publication des noms
 
 Une confirmation applicable sans contradiction peut être publiée par la [commande XMP](synchronisation-identites-xmp.md). Une personne inconnue, une candidature, un lien fragile ou à réexaminer ne le peuvent pas. Le choix des associations automatiques solides est explicite. Après reclassement, correction, fusion, annulation ou suppression, rejouer la commande sur toutes les photos concernées. Les sauvegardes antérieures peuvent encore contenir les anciens noms.
+
+## Analyse référencée R6b
+
+Après correction, synchroniser les identités avant de contrôler la fraîcheur. Un changement de nom seul permet une résolution locale. Une fusion ou dissociation modifiant les URI ou leurs liens nécessite une analyse. La synthèse ne confirme aucune identité. Voir le [guide et les mesures](analyse-semantique-referencee.md).

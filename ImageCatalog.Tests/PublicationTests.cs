@@ -153,6 +153,8 @@ internal static class PublicationTests
             cache.SyncNamesAsync(caller, photo, stamp, 1, detection, links, true, preview, new(), () => { }, default);
         await Sync(owner, [face, global]);
         var baseline = File.ReadAllText(file);
+        await ReferenceTests.RunAsync(photo, owner, detection, face, global, assert);
+        File.WriteAllText(file, baseline);
         await CheckFencesAsync(folder, source, assert);
         await CheckSubjectsAsync(photo, owner, detection, face, global, baseline, assert);
         XNamespace mwg = "http://www.metadataworkinggroup.com/schemas/regions/";

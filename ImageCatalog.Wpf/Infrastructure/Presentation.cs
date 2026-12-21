@@ -41,6 +41,7 @@ public static class UiTasks
         catch (Exception ex)
         {
             Trace.TraceError(ex.ToString());
+            FailureHistory.Shared.Report(ex, "Commande WPF");
             try { errors?.Show(ex); }
             catch (Exception presenterError) { Trace.TraceError(presenterError.ToString()); }
         }

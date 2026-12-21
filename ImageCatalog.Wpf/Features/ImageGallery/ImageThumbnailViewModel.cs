@@ -75,6 +75,7 @@ public sealed class ImageThumbnailViewModel<TThumbnail>(string path, IThumbnailL
         catch (Exception ex) when (DirectorySession.IsFileError(ex) || ex is COMException or InvalidOperationException)
         {
             if (request.IsCancellationRequested || Preview is not null) return;
+            ImageCatalog.Wpf.Infrastructure.FailureHistory.Shared.Report(ex, "Chargement de la miniature", fullPath);
             Hint = $"Aperçu indisponible. {ex.Message}";
             Notify(nameof(Hint));
         }

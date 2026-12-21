@@ -742,7 +742,7 @@ public partial class PeopleWindow : Window
         await catalog.RunRecognitionAsync(workspace.Store, treatment,
             (RecognitionScope)ScopePicker.SelectedIndex, PickProvider, ExportHuman.IsChecked == true,
             treatment == CatalogTreatment.SyncPeople && ExportSolid.IsChecked == true, ExportIds.IsChecked == true,
-            SimulateExport.IsChecked == true, selected);
+            SimulateExport.IsChecked == true, selected, PublicIds.IsChecked == true);
         if (!lifetime.IsCancellationRequested && catalog.LastAnalysis is { Suggestions.Count: > 0 } result &&
             !ReferenceEquals(result, previous) && result.Catalog == workspace.Store.CatalogId)
             await ShowProposalsAsync(result);
