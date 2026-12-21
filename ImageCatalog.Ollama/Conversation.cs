@@ -108,7 +108,15 @@ public sealed class Conversation
             object? detail = null;
             if (error != null)
             {
-                try { detail = owner.CaptureError?.Invoke(error, data.Phase, data.Subject); }
+                try
+                {
+                    var exchange = Read();
+                    error.Data["Demande Ollama"] = exchange.Prompt;
+                    string label = error is HttpRequestException { StatusCode: not null } ? "Réponse HTTP Ollama" :
+                        exchange.State == ExchangeState.Validating ? "Réponse Ollama" : "Réponse Ollama partielle";
+                    error.Data[label] = exchange.Raw.Length == 0 ? "(aucun texte reçu)" : exchange.Raw;
+                    detail = owner.CaptureError?.Invoke(error, exchange.Phase, exchange.Subject);
+                }
                 catch (Exception) { /* Observers must not change the result of an inference. */ }
             }
             lock (buffer)

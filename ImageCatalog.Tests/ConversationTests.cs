@@ -11,7 +11,7 @@ namespace ImageCatalog.Tests;
 internal static class ConversationTests
 {
     /// <summary>Returns a fresh, potentially incomplete response stream per request.</summary>
-    private sealed class Transport(Func<int, string, Stream> response) : HttpMessageHandler
+    private sealed class Transport(Func<int, string, Stream> response, HttpStatusCode status = HttpStatusCode.OK) : HttpMessageHandler
     {
         private int attempts;
 
@@ -22,7 +22,7 @@ internal static class ConversationTests
             if (!doc.RootElement.GetProperty("stream").GetBoolean() || doc.RootElement.GetProperty("think").GetBoolean())
                 throw new Exception("Invalid generation options");
             string prompt = doc.RootElement.GetProperty("messages")[0].GetProperty("content").GetString()!;
-            return new(HttpStatusCode.OK) { Content = new StreamContent(response(Interlocked.Increment(ref attempts), prompt)) };
+            return new(status) { Content = new StreamContent(response(Interlocked.Increment(ref attempts), prompt)) };
         }
     }
 
@@ -76,6 +76,46 @@ internal static class ConversationTests
         var rows = history.Snapshot().Select(e => e.Read()).ToArray();
         assert(empty.Resolve(completed.Title) == "Été" && empty.Resolve(second.Title) == "Autre" && rows[0].Id != rows[1].Id &&
             rows.All(e => e.State == ExchangeState.Accepted) && !rows[0].Raw.Contains("Autre"), "Independent concurrent replies");
+        var invalidHistory = new Conversation();
+        string? sent = null;
+        using var invalidReply = Http((_, prompt) =>
+        {
+            sent = prompt;
+            return Body(Line("{incorrect"));
+        });
+        try
+        {
+            await new OllamaClient(invalidReply, "test", history: invalidHistory).AnalyzeReferencedAsync([1, 2, 3], empty, "journal", default);
+            throw new Exception("Invalid response accepted");
+        }
+        catch (JsonException ex)
+        {
+            assert(sent != null && Equals(ex.Data["Demande Ollama"], sent) && Equals(ex.Data["Réponse Ollama"], "{incorrect") &&
+                !sent.Contains("AQID"), "Failure captures the exact final request and rejected model response without image bytes");
+        }
+        using var missing = new HttpClient(new Transport((_, _) => Body("""{"error":"Modèle absent"}"""), HttpStatusCode.NotFound))
+            { BaseAddress = new("http://localhost/") };
+        try
+        {
+            await new OllamaClient(missing, "test", history: invalidHistory).AnalyzeReferencedAsync([1], empty, "journal", default);
+            throw new Exception("HTTP failure ignored");
+        }
+        catch (HttpRequestException ex)
+        {
+            assert(ex.StatusCode == HttpStatusCode.NotFound && Equals(ex.Data["Réponse HTTP Ollama"], "Modèle absent"),
+                "HTTP diagnostic retains the Ollama error body and status");
+        }
+        var summaries = new Conversation();
+        using var truncated = Http((n, prompt) =>
+        {
+            if (n == 1) return Body("""{"done":true,"done_reason":"length","message":{"content":"fin partielle"}}""");
+            if (!prompt.Contains("Condense les observations")) throw new Exception("Repeated truncated prompt");
+            return Body(Line("""{"context":"Randonnée"}"""));
+        });
+        var summary = await new OllamaClient(truncated, "test", history: summaries).SummarizeReferencesAsync([], "", true, default);
+        assert(summary.Contains("context") && summaries.Snapshot().Length == 2 &&
+            summaries.Snapshot()[0].Read() is { Raw: "fin partielle", State: ExchangeState.Rejected },
+            "Truncated summary retains its final fragment and retries with a shorter requested output");
         foreach (var broken in new[] { Line(Caption("A"), false), Line("a", false) + "{\"error\":\"failure\"}\n",
             "{bad", Line(new string('x', 65537)), "{\"done\":true,\"done_reason\":\"length\"}", Line("invalid") })
         {
@@ -93,8 +133,9 @@ internal static class ConversationTests
             await stalled.Blocked.Task.WaitAsync(TimeSpan.FromSeconds(5));
             if (cancel) stop.Cancel();
             try { await task.WaitAsync(TimeSpan.FromSeconds(3)); throw new Exception("Blocked response accepted"); }
-            catch (OperationCanceledException)
+            catch (OperationCanceledException ex)
             {
+                assert(Equals(ex.Data["Réponse Ollama partielle"], "partial"), "Interrupted stream retains partial reply in failure details");
                 assert(history.Snapshot().Last().Read().State == (cancel ? ExchangeState.Cancelled : ExchangeState.Failed), "Timeout distinct from user cancellation");
             }
         }

@@ -45,6 +45,11 @@ public sealed record FailureDetails(DateTimeOffset Time, string Operation, strin
                 foreach (DictionaryEntry pair in item.Data)
                 {
                     string key = Safe(() => pair.Key);
+                    if (key is "Demande Ollama" or "Réponse Ollama" or "Réponse Ollama partielle" or "Réponse HTTP Ollama")
+                    {
+                        text.AppendLine().AppendLine(key).AppendLine(Safe(() => pair.Value));
+                        continue;
+                    }
                     string line = Safe(() => key + "=" + pair.Value);
                     text.AppendLine(line);
                 }

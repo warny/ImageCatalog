@@ -49,6 +49,8 @@ public sealed class OllamaClient(HttpClient http, string model, int contextWindo
     /// </summary>
     private const string Shape = "Adapte le nombre de mots-clés à la richesse de la scène, sans répétition. Réponds avec un objet JSON : {\"title\":\"titre factuel et concis\",\"description\":\"légende naturelle et précise centrée sur les sujets visibles, leurs actions et le décor\",\"keywords\":[\"mots-clés pertinents et distincts\"]}. ";
 
+    private const string TruncatedResponse = "Réponse tronquée par Ollama.";
+
     /// <summary>Decodes a bounded sequence of UTF-8 JSON records. A complete final record is mandatory.</summary>
     private static async Task<string> ReceiveAsync(Stream body, Conversation.Entry? entry, CancellationToken token)
     {
@@ -78,8 +80,7 @@ public sealed class OllamaClient(HttpClient http, string model, int contextWindo
                     var root = doc.RootElement;
                     if (root.TryGetProperty("error", out var error))
                         throw new InvalidDataException("Ollama : " + error.GetString());
-                    if (root.TryGetProperty("done_reason", out var reason) && reason.GetString() == "length")
-                        throw new InvalidDataException("Réponse tronquée par Ollama.");
+
                     if (!root.TryGetProperty("done", out var end) || end.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
                         throw new InvalidDataException("Marqueur done absent ou invalide.");
                     done = end.GetBoolean();
@@ -91,6 +92,8 @@ public sealed class OllamaClient(HttpClient http, string model, int contextWindo
                         entry?.Append(fragment);
                     }
                     else if (!done) throw new InvalidDataException("Fragment Ollama invalide.");
+                    if (root.TryGetProperty("done_reason", out var reason) && reason.GetString() == "length")
+                        throw new InvalidDataException(TruncatedResponse);
                 }
                 if (done || read == 0) break;
             }
@@ -105,6 +108,28 @@ public sealed class OllamaClient(HttpClient http, string model, int contextWindo
         if (image == null) return "0 image";
         if (image.Length < 24 || image[0] != 137) return "1 image";
         return $"1 image · {System.Buffers.Binary.BinaryPrimitives.ReadInt32BigEndian(image.AsSpan(16))} × {System.Buffers.Binary.BinaryPrimitives.ReadInt32BigEndian(image.AsSpan(20))}";
+    }
+
+    /// <summary>Reads a bounded Ollama error message without retaining headers, binary payloads or proxy pages.</summary>
+    private static async Task ReadErrorAsync(HttpContent content, Conversation.Entry entry, CancellationToken timeout, CancellationToken cancellation)
+    {
+        const int limit = 16384;
+        try
+        {
+            using var stream = await content.ReadAsStreamAsync(timeout);
+            var bytes = new byte[limit + 1];
+            int count = await stream.ReadAtLeastAsync(bytes, bytes.Length, false, timeout);
+            if (count == 0 || count > limit) return;
+            using var json = JsonDocument.Parse(bytes.AsMemory(0, count));
+            if (json.RootElement.ValueKind == JsonValueKind.Object &&
+                json.RootElement.TryGetProperty("error", out var message) && message.ValueKind == JsonValueKind.String)
+                entry.Append(message.GetString()!);
+        }
+        catch (Exception ex) when (ex is IOException or JsonException or HttpRequestException ||
+            ex is OperationCanceledException && !cancellation.IsCancellationRequested)
+        {
+            // Diagnostics must not replace the status code that determines transport retries.
+        }
     }
 
     /// <summary>Observes the full HTTP and validation lifecycle, including retries, for every semantic stage.</summary>
@@ -134,6 +159,8 @@ public sealed class OllamaClient(HttpClient http, string model, int contextWindo
                 entry?.Set(ExchangeState.Waiting);
                 using var response = await pending;
                 delay = response.Headers.RetryAfter?.Delta ?? delay;
+                if (!response.IsSuccessStatusCode && entry != null)
+                    await ReadErrorAsync(response.Content, entry, timeout.Token, ct);
                 response.EnsureSuccessStatusCode();
                 using var body = await response.Content.ReadAsStreamAsync(timeout.Token);
                 var content = await ReceiveAsync(body, entry, timeout.Token);
@@ -206,11 +233,19 @@ public sealed class OllamaClient(HttpClient http, string model, int contextWindo
             """;
         if (prompt.Length > long.Min(65536, 2L * contextWindow))
             throw new InvalidDataException("Lot de synthèse trop volumineux. Réduire la taille des lots.");
+        string correction = "";
         for (int attempt = 1; ; attempt++)
         {
-            try { return await Chat(prompt, null, token, "Synthèse", value => ReferenceSummary.Validate(value, group, final), attempt, retryValidation: attempt < 3); }
+            try { return await Chat(correction + prompt, null, token, "Synthèse", value => ReferenceSummary.Validate(value, group, final), attempt, retryValidation: attempt < 3); }
             catch (Exception ex) when (attempt < 3 && ex is InvalidDataException or JsonException)
-            { token.ThrowIfCancellationRequested(); }
+            {
+                token.ThrowIfCancellationRequested();
+                if (ex.Message == TruncatedResponse)
+                    correction = "La synthèse précédente a été interrompue à la limite de génération. " +
+                        (attempt == 1 ? "Condense les observations en quelques faits essentiels." :
+                            "Donne une seule phrase de contexte et uniquement les faits indispensables.") +
+                        " Évite les répétitions et termine l’objet JSON.\n";
+            }
         }
     }
 

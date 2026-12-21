@@ -23,6 +23,8 @@ internal static partial class Program
         catch (IOException error) { original = error; }
         original!.Data["identifiant"] = 42;
         original.Data["Authorization"] = "Bearer secret-value";
+        original.Data["Demande Ollama"] = "Décris le lac";
+        original.Data["Réponse Ollama"] = "Le lac\npassword=secret-d";
         original.Data["objet"] = new BrokenValue();
         var group = new AggregateException(new InvalidDataException("parent", original), new ArgumentException("seconde"));
         var entry = history.Report(group, "Analyse", "photo.jpg", "Lecture");
@@ -30,6 +32,9 @@ internal static partial class Program
             entry.Details.Contains("identifiant=42") && entry.Details.Contains("photo.jpg") &&
             entry.Details.Contains("TargetSite") && entry.Details.Contains("Source") &&
             entry.Details.Contains("HResult") && !entry.Details.Contains("secret-value"), "Capture full async failure and redact credentials");
+        Assert(entry.Details.Contains("Demande Ollama" + Environment.NewLine + "Décris le lac") &&
+            entry.Details.Contains("Réponse Ollama" + Environment.NewLine + "Le lac") && !entry.Details.Contains("secret-d"),
+            "Copied aggregate failure includes the request and redacted model reply in distinct sections");
         Assert(entry.Details.Contains("(illisible)") && entry.Details.Contains("(indisponible)"), "Missing stack and broken data remain readable");
         using var stop = new CancellationTokenSource();
         stop.Cancel();
