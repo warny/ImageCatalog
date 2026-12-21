@@ -1850,3 +1850,5 @@ Une campagne avec catalogue contrôle aussi les associations précédemment expo
 En analyse réelle avec catalogue, la préparation vérifie chaque compagnon après la détection et avant Ollama. Une projection confirmée incomplète passe par le synchroniseur IPTC/MWG, puis le moteur relit et valide le résultat. Cette étape respecte les annotations externes et la convention de nommage du compagnon. Les contrôles pendant la campagne restent en lecture seule. La simulation ne publie aucune identité.
 
 Les mots-clés suivent la même convention que le titre et la description. Par exemple, « portrait de [IC_F1] » conserve une référence à l’occurrence et « [Annecy] » devient « Annecy » si ce nom est absent du contexte. La synthèse reçoit les alias de sa portée. Le compagnon XMP publie les termes lisibles. Un renommage hors ligne actualise les termes introduits par l’analyse dont la valeur est encore intacte.
+
+La synthèse accepte une chaîne ou une liste de chaînes pour les lieux, activités, objets et incertitudes. Les valeurs d’une liste sont réunies dans leur ordre avant les contrôles de portée et la sauvegarde. Une liste vide omet le champ facultatif.

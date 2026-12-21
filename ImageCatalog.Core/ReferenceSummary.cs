@@ -10,8 +10,36 @@ public static class ReferenceSummary
     private sealed record Fact(string Image, string Person, [property: JsonIgnore(Condition = JsonIgnoreCondition.Never)] string? Face, string Observation);
 
     /// <summary>Separates uncertain information from the common scene and isolated observations.</summary>
-    private sealed record Summary(string Context, string? Places = null, string? Activities = null,
-        string? Objects = null, string? Uncertain = null, Fact[]? Facts = null);
+    private sealed record Summary(string Context,
+        [property: JsonConverter(typeof(DescriptorConverter))] string? Places = null,
+        [property: JsonConverter(typeof(DescriptorConverter))] string? Activities = null,
+        [property: JsonConverter(typeof(DescriptorConverter))] string? Objects = null,
+        [property: JsonConverter(typeof(DescriptorConverter))] string? Uncertain = null, Fact[]? Facts = null);
+
+    /// <summary>Accepts a list of descriptors from the model while keeping a single string in stored summaries.</summary>
+    private sealed class DescriptorConverter : JsonConverter<string>
+    {
+        /// <summary>Reads one literal or a flat array of literals within the summary size limit.</summary>
+        public override string? Read(ref Utf8JsonReader reader, Type type, JsonSerializerOptions options)
+        {
+            if (reader.TokenType == JsonTokenType.String) return reader.GetString();
+            if (reader.TokenType != JsonTokenType.StartArray) throw new JsonException("Texte ou liste de textes attendu.");
+            var values = new List<string>();
+            while (reader.Read())
+            {
+                if (reader.TokenType == JsonTokenType.EndArray)
+                    return values.Count == 0 ? null : string.Join(", ", values);
+                if (reader.TokenType != JsonTokenType.String) throw new JsonException("La liste doit contenir uniquement du texte.");
+                var value = reader.GetString()!.Trim();
+                if (value.Length > 0) values.Add(value);
+            }
+            throw new JsonException("Liste de textes incomplète.");
+        }
+
+        /// <summary>Retains the canonical representation used by checkpoints and XMP.</summary>
+        public override void Write(Utf8JsonWriter writer, string value, JsonSerializerOptions options) =>
+            writer.WriteStringValue(value);
+    }
 
     private static readonly JsonSerializerOptions Options = new(JsonSerializerDefaults.Web)
     {

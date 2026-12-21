@@ -309,3 +309,5 @@ La préparation et les points de vérification de la campagne contrôlent les ex
 Les mots-clés suivent la même convention que le titre et la description. Par exemple, « portrait de [IC_F1] » conserve une référence à l’occurrence et « [Annecy] » devient « Annecy » si ce nom est absent du contexte. La synthèse reçoit les alias de sa portée. Le compagnon XMP publie les termes lisibles. Un renommage hors ligne actualise les termes introduits par l’analyse dont la valeur est encore intacte.
 
 Dans les faits de synthèse, les champs structurés image, personne et occurrence acceptent aussi un alias entouré de crochets. Le triplet complet doit correspondre à une observation du lot.
+
+La synthèse accepte une chaîne ou une liste de chaînes pour les lieux, activités, objets et incertitudes. Les valeurs d’une liste sont réunies dans leur ordre avant les contrôles de portée et la sauvegarde. Une liste vide omet le champ facultatif.

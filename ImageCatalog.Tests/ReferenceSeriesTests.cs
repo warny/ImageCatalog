@@ -403,6 +403,14 @@ internal static class ReferenceSeriesTests
         var batch = JsonSerializer.Serialize(new { image = "IC_I3", projection = JsonSerializer.Deserialize<JsonElement>(refs.Json) });
         string summary = """{"context":"Parc","facts":[{"image":"IC_I3","person":"IC_P2","face":"IC_I3IC_F1","observation":"Près du lac"}]}""";
         var reduced = ReferenceSummary.Validate(summary, [batch], false);
+        var listed = ReferenceSummary.Validate("""{"context":"Randonnée","places":["lac","sommet"],"objects":[]}""", [], true);
+        assert(listed == ReferenceSummary.Validate("""{"context":"Randonnée","places":"lac, sommet"}""", [], true),
+            "List-valued summary descriptors preserve order and use the canonical checkpoint form");
+        foreach (var invalidTerms in new[] { "[42]", "[[\"lac\"]]", "[\"IC_P1\"]" })
+        {
+            try { ReferenceSummary.Validate($$"""{"context":"Parc","places":{{invalidTerms}}}""", [], true); throw new Exception("Invalid descriptor accepted"); }
+            catch (Exception ex) when (ex is JsonException or InvalidDataException) { assert(true, "Malformed or identifying descriptor rejected"); }
+        }
         var bracketed = summary.Replace("\"IC_P2\"", "\"[IC_P2]\"").Replace("\"IC_I3IC_F1\"", "\"[IC_I3IC_F1]\"");
         assert(ReferenceSummary.Validate(bracketed, [batch], false) == reduced, "Bracketed structured references retain the exact batch scope");
         assert(!ReferenceSummary.Validate(summary, [reduced], true).Contains("IC_I3IC_F1"), "Scoped facts do not escape into common context");
