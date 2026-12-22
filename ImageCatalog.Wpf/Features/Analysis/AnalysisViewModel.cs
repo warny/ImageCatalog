@@ -37,6 +37,7 @@ public sealed class AnalysisViewModel : ViewModel, IDisposable
         this.runner = runner;
         this.faceCache = faceCache;
         Analyze = new(() => Start(false), CanAnalyze, errors);
+        Consolidate = new(() => Start(false, consolidate: true), CanAnalyze, errors);
         Reanalyze = new(() => Start(true), CanAnalyze, errors);
         Resolve = new(() => Start(false, resolve: true), CanStart, errors);
         DetectFaces = new(() => Start(false, facesOnly: true), CanStart, errors);
@@ -45,6 +46,7 @@ public sealed class AnalysisViewModel : ViewModel, IDisposable
     }
 
     public Command Analyze { get; }
+    public Command Consolidate { get; }
     public Command Reanalyze { get; }
     public Command Resolve { get; }
     public Command DetectFaces { get; }
@@ -117,10 +119,10 @@ public sealed class AnalysisViewModel : ViewModel, IDisposable
     }
 
     /// <summary>Captures settings, instruction and images before starting an asynchronous run.</summary>
-    private Task Start(bool force, bool facesOnly = false, bool resolve = false)
+    private Task Start(bool force, bool facesOnly = false, bool resolve = false, bool consolidate = false)
     {
         var current = directory.Current!;
-        var request = new AnalysisRequest(current.Path, Array.AsReadOnly(current.Files.ToArray()), instruction(), preferences(), force, facesOnly, resolve);
+        var request = new AnalysisRequest(current.Path, Array.AsReadOnly(current.Files.ToArray()), instruction(), preferences(), force, facesOnly, resolve, ConsolidateOnly: consolidate);
         return running = RunAsync(request);
     }
 
@@ -139,7 +141,7 @@ public sealed class AnalysisViewModel : ViewModel, IDisposable
         Failure = null;
         StatePath = null;
         RunDirectory = request.Directory;
-        Message = request.FacesOnly ? "Préparation de la détection des visages…" : request.Force ? "Préparation de la réanalyse…" : "Préparation de l’analyse…";
+        Message = request.ConsolidateOnly ? "Préparation de la consolidation…" : request.FacesOnly ? "Préparation de la détection des visages…" : request.Force ? "Préparation de la réanalyse…" : "Préparation de l’analyse…";
         NotifyRun();
         var progress = new Progress<AnalysisProgress>(update =>
         {
@@ -160,7 +162,7 @@ public sealed class AnalysisViewModel : ViewModel, IDisposable
             StatePath = path;
             Notify(nameof(StatePath));
         });
-        long? faceTicket = request.FacesOnly || !request.ResolveOnly && request.Preferences.DetectFaces ? faceCache?.Begin(request.Directory, request.Preferences.ActiveCatalogPath is not null) : null;
+        long? faceTicket = request.FacesOnly || !request.ResolveOnly && !request.ConsolidateOnly && request.Preferences.DetectFaces ? faceCache?.Begin(request.Directory, request.Preferences.ActiveCatalogPath is not null) : null;
         bool hasUiContext = SynchronizationContext.Current is not null;
         var faces = new Progress<IReadOnlyList<FaceDetectionOutcome>>(batch =>
         {
@@ -300,6 +302,7 @@ public sealed class AnalysisViewModel : ViewModel, IDisposable
     internal void RefreshCommands()
     {
         Analyze.Refresh();
+        Consolidate.Refresh();
         Reanalyze.Refresh();
         Resolve.Refresh();
         DetectFaces.Refresh();

@@ -21,6 +21,8 @@ public partial class SettingsWindow : Window
         DataContext = editor;
         editor.Saved += OnSaved;
         DisplayLevels(ThinkingCapabilities.Unknown);
+        DisplayReduction(ThinkingCapabilities.Unknown);
+        ReductionModel.AddHandler(TextBox.TextChangedEvent, new TextChangedEventHandler(ModelChanged));
         Loaded += RefreshModels;
         ModelBox.SelectionChanged += (_, _) => { if (IsLoaded && !listing) Probe(false); };
         ModelBox.AddHandler(TextBox.TextChangedEvent, new TextChangedEventHandler(ModelChanged));
@@ -30,6 +32,7 @@ public partial class SettingsWindow : Window
     private CancellationTokenSource? loading;
     private static readonly ThinkingCatalog Catalog = new();
     private CancellationTokenSource? probing;
+    private CancellationTokenSource? reductionProbe;
     private bool listing;
     private bool filling;
     private ThinkingCapabilities levels = ThinkingCapabilities.Unknown;
@@ -66,23 +69,49 @@ public partial class SettingsWindow : Window
         ThinkStatus.Text = note.Trim();
     }
 
+    /// <summary>Preserves the independent level even when a server cannot advertise it.</summary>
+    private void DisplayReduction(ThinkingCapabilities supported)
+    {
+        filling = true;
+        ReductionThink.ItemsSource = supported.Values.Select(v => new KeyValuePair<string, string>(v, Thinking.Label(v)))
+            .Prepend(new("", "Comme pour l’analyse")).ToArray();
+        ReductionThink.SelectedValue = editor.ConsolidationThink;
+        filling = false;
+        ReductionStatus.Text = ReductionThink.SelectedIndex < 0
+            ? $"Niveau conservé ({Thinking.Label(editor.ConsolidationThink)}) non proposé par ce modèle." : "";
+    }
+
+    /// <summary>Changes only the text model's requested level.</summary>
+    private void SelectReduction(object sender, SelectionChangedEventArgs args)
+    {
+        if (filling || ReductionThink.SelectedValue is not string value) return;
+        editor.ConsolidationThink = value;
+        ReductionStatus.Text = "";
+    }
+
     /// <summary>Debounces edits of the model name.</summary>
     private void ModelChanged(object sender, TextChangedEventArgs args)
     {
-        if (IsLoaded && !listing) Probe(false);
+        if (IsLoaded && !listing) Probe(false, ReferenceEquals(sender, ReductionModel));
     }
 
     /// <summary>Discards out-of-date discoveries when the endpoint, model or dialog changes.</summary>
-    private async void Probe(bool refresh)
+    private async void Probe(bool refresh, bool reduction = false)
     {
-        probing?.Cancel();
+        if (reduction) reductionProbe?.Cancel();
+        else
+        {
+            probing?.Cancel();
+            Probe(refresh, true);
+        }
         using var request = new CancellationTokenSource();
-        probing = request;
-        DisplayLevels(ThinkingCapabilities.Unknown);
+        if (reduction) { reductionProbe = request; DisplayReduction(ThinkingCapabilities.Unknown); }
+        else { probing = request; DisplayLevels(ThinkingCapabilities.Unknown); }
         try
         {
             await Task.Delay(350, request.Token);
-            string tag = ModelBox.Text.Trim();
+            string tag = (reduction ? ReductionModel : ModelBox).Text.Trim();
+            if (reduction && tag.Length == 0) { DisplayReduction(levels); return; }
             if (tag.Length == 0) return;
             using var client = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false })
             {
@@ -91,7 +120,13 @@ public partial class SettingsWindow : Window
                 Timeout = TimeSpan.FromSeconds(10)
             };
             var result = await Catalog.GetAsync(client, tag, refresh, request.Token);
-            if (!request.IsCancellationRequested && ModelBox.Text.Trim() == tag) DisplayLevels(result);
+            if (request.IsCancellationRequested) return;
+            if (reduction) DisplayReduction(result);
+            else
+            {
+                DisplayLevels(result);
+                if (string.IsNullOrWhiteSpace(ReductionModel.Text)) DisplayReduction(result);
+            }
         }
         catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or
             System.Text.Json.JsonException or ArgumentException or NotSupportedException or System.IO.IOException)
@@ -100,6 +135,7 @@ public partial class SettingsWindow : Window
         }
         finally
         {
+            if (reductionProbe == request) reductionProbe = null;
             if (probing == request) probing = null;
         }
     }
@@ -110,6 +146,8 @@ public partial class SettingsWindow : Window
         loading?.Cancel();
         probing?.Cancel();
         listing = true;
+        reductionProbe?.Cancel();
+        DisplayReduction(ThinkingCapabilities.Unknown);
         SetModels([]);
         listing = false;
         DisplayLevels(ThinkingCapabilities.Unknown);
@@ -119,6 +157,9 @@ public partial class SettingsWindow : Window
     /// <summary>Preserves the draft even when WPF clears the previous selection.</summary>
     private void SetModels(string[] tags)
     {
+        string other = ReductionModel.Text;
+        ReductionModel.ItemsSource = tags;
+        ReductionModel.SetCurrentValue(ComboBox.TextProperty, other);
         string draft = ModelBox.Text;
         ModelBox.ItemsSource = tags;
         ModelBox.SetCurrentValue(ComboBox.TextProperty, draft);
@@ -189,6 +230,7 @@ public partial class SettingsWindow : Window
     {
         loading?.Cancel();
         probing?.Cancel();
+        reductionProbe?.Cancel();
         editor.Saved -= OnSaved;
         base.OnClosed(e);
     }

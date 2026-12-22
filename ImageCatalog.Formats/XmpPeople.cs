@@ -219,7 +219,7 @@ public sealed partial class XmpFaceCache
                 throw new IOException("Empreinte de la source modifiée.");
         }
         ExifData? exif = null;
-        if (!exists)
+        if (!exists && edit == null)
         {
             if (Path.GetExtension(image).ToLowerInvariant() is ".jpg" or ".jpeg" or ".png")
                 Interlocked.Increment(ref originalOpensForSave);
@@ -234,6 +234,9 @@ public sealed partial class XmpFaceCache
                 throw new InvalidDataException("Plusieurs sujets RDF possibles pour la projection.");
             if (found != exists) throw new IOException("Compagnon modifié.");
             changes.Exists = found;
+            if (!found && edit != null)
+                Original(image, stamp).Merge(resources, target, Metadata.RestoreMode.Complete, []);
+            var corrections = edit == null ? ReadCorrections(resources, stamp) : null;
             var old = Previous(resources);
             if (edit is { PublishPeople: false } || names.Length == 0 && old == null)
             {
@@ -279,7 +282,7 @@ public sealed partial class XmpFaceCache
             }
             Reconcile(resources, target, image, old, owner, names, identifiers, changes, publicIds);
             if (edit != null) ApplyManual(resources, target, edit, contentHash!);
-            else RefreshManual(resources, target, stamp);
+            else if (corrections != null) RefreshManual(resources, target, stamp, corrections);
             if (publicIds || changes.Added + changes.Removed + changes.Replaced > 0) PrefixProperties(resources);
         }, () =>
         {

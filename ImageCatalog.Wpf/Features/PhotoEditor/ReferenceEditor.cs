@@ -79,7 +79,7 @@ internal sealed class ReferenceEditor
             if (command == ApplicationCommands.Paste)
             {
                 if (ticket != null && Clipboard.GetData(format) as string == ticket)
-                    Write(copied.Select(p => p.Target != null && !session.Associated(p.Target) ? new EditorialPart(p.Text) : p));
+                    Write(copied.Select(p => p.Target != null && !session.CanReference(p.Target, p.Type) ? new EditorialPart(p.Text) : p));
                 else if (Clipboard.ContainsText()) Write([new(Clipboard.GetText())]);
                 return;
             }

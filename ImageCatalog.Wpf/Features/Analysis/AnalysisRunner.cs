@@ -14,7 +14,7 @@ namespace ImageCatalog.Wpf.Features.Analysis;
 
 /// <summary>Captures a run's inputs before control is returned to the user.</summary>
 public sealed record AnalysisRequest(string Directory, IReadOnlyList<string> Files, string Instruction,
-    CatalogPreferences Preferences, bool Force, bool FacesOnly = false, bool ResolveOnly = false, ReferenceReport? Report = null, ImageCatalog.Formats.Metadata.RestoreMode? Restoration = null, Conversation? History = null);
+    CatalogPreferences Preferences, bool Force, bool FacesOnly = false, bool ResolveOnly = false, ReferenceReport? Report = null, ImageCatalog.Formats.Metadata.RestoreMode? Restoration = null, Conversation? History = null, bool ConsolidateOnly = false);
 
 /// <summary>Executes an independent run with its own cancellation and reporting.</summary>
 public interface IAnalysisRunner
@@ -49,7 +49,7 @@ public sealed class AnalysisRunner(
     {
         var preferences = request.Preferences;
         var cache = new XmpFaceCache(preferences.Naming == "append");
-        using var detector = !request.ResolveOnly && preferences.DetectFaces || request.FacesOnly
+        using var detector = !request.ResolveOnly && !request.ConsolidateOnly && preferences.DetectFaces || request.FacesOnly
             ? new CachedFaceDetector<YuNetFaceDetector>(cache, YuNetFaceDetector.Identity(), () => new(),
                 preferences.ForceFaceDetection, diagnostic) : null;
         var faces = detector is null ? null : new FaceDetectionService(detector);
@@ -82,7 +82,7 @@ public sealed class AnalysisRunner(
                 if (!preferences.DryRun && !request.ResolveOnly)
                     await new CatalogIndexer(catalog, root, preferences.Naming == "append")
                         .RunAsync(request.Files, token, diagnostic);
-                bool detect = !request.ResolveOnly && preferences.DetectFaces || request.FacesOnly;
+                bool detect = !request.ResolveOnly && !request.ConsolidateOnly && preferences.DetectFaces || request.FacesOnly;
                 indexing = new CatalogIndexer(catalog, root, preferences.Naming == "append",
                     detect ? YuNetFaceDetector.Identity() : null, detect ? lazyModel : null, new FacePreviewExtractor());
                 if (detect && !preferences.DryRun)
@@ -174,6 +174,8 @@ public sealed class AnalysisRunner(
                     transport!.BaseAddress!, preferences.ContextWindow, preferences.Naming, preferences.StatePath,
                     preferences.PipelineSettings(request.Instruction), request.Force, preferences.DryRun, token,
                     stateOpened, progress, diagnostic, report: report, reconcile: Reconcile, enrichment: preferences.Enrichment,
+                    consolidation: client.Consolidation(preferences.AutoConsolidate || request.ConsolidateOnly,
+                        request.ConsolidateOnly, preferences.ConsolidationModel, preferences.ConsolidationThink),
                     parallelFailures: ReportParallelFailures, checkProjection: indexing is null ? null : indexing.CheckSemanticProjection,
                 prepareProjection: indexing is null ? null : indexing.PrepareSemanticProjectionAsync,
                     detection: faces, detected: results => publishFaces(results.Select(p => new FaceDetectionOutcome(p.Path, p, null)).ToArray()),

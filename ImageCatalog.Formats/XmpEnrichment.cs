@@ -36,7 +36,8 @@ public sealed partial class XmpFaceCache
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string[]? OriginalTerms = null,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string[]? Suppressed = null,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string[]? ExternalTerms = null,
-        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string[]? Introduced = null);
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string[]? Introduced = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string[]? RetainedTemplates = null);
 
     /// <summary>Restores only allowed properties from the original in a single guarded update.</summary>
     public async Task<Restoration> RestoreAsync(string image, RestoreMode mode, bool simulate,

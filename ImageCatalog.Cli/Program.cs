@@ -55,11 +55,12 @@ static async Task<int> References(ReferenceOptions options)
                 BaseAddress = AnalysisDefaults.ValidateEndpoint(options.Url, options.Naming, options.Timeout, options.Window),
                 Timeout = TimeSpan.FromSeconds(options.Timeout)
             };
-            await ReferenceRunner.RunAsync(directory, files, new OllamaClient(http, options.Model, options.Window, sendNames: options.SendNames || !options.AliasesOnly && AnalysisDefaults.LocalNames(options.Url), generationLimit: options.GenerationLimit,
-            think: options.Think, thinkingDiagnostic: options.ShowThinking ? Console.Error.WriteLine : null),
-                options.Model, http.BaseAddress, options.Window, options.Naming, options.State,
+            var visual = new OllamaClient(http, options.Model, options.Window, sendNames: options.SendNames || !options.AliasesOnly && AnalysisDefaults.LocalNames(options.Url), generationLimit: options.GenerationLimit,
+            think: options.Think, thinkingDiagnostic: options.ShowThinking ? Console.Error.WriteLine : null);
+            await ReferenceRunner.RunAsync(directory, files, visual, options.Model, http.BaseAddress, options.Window, options.Naming, options.State,
                 new(options.Readers, options.Workers, options.Capacity, options.Batch, options.Instruction),
-                options.Force, options.Simulation, stop.Token, report: report, enrichment: policy);
+                options.Force, options.Simulation, stop.Token, report: report, enrichment: policy,
+                consolidation: visual.Consolidation(!options.NoConsolidation, options.ConsolidateOnly, options.ConsolidationModel, options.ConsolidationThink));
         }
         else
         {
@@ -230,6 +231,8 @@ static async Task<int> Run(Options o)
 
         var catalogCommand = RunCatalogCommand(o);
         if (catalogCommand is not null) return catalogCommand.Value;
+        if (o.ConsolidateOnly && (o.IndexOnly || o.FacesOnly || o.DetectFaces || o.Force || o.NoConsolidation))
+            throw new ArgumentException("Options incompatibles avec --consolidate-only.");
         if (o.IndexOnly && (o.Catalog is null || o.FacesOnly || o.SaveFaceCache || o.Force || o.DryRun || o.ForceFaceDetection))
             throw new ArgumentException("--index-only exige --catalog et fonctionne sans écriture XMP, sans --force ni simulation.");
         if ((o.ImportFaceCache || o.RefreshIndex) && !o.IndexOnly)
@@ -352,6 +355,7 @@ static async Task<int> Run(Options o)
         var outcome = await ReferenceRunner.RunAsync(o.Directory, files, client, o.Model, url!, o.ContextWindow, o.Naming,
             o.State, new(o.Readers, o.AiWorkers, o.QueueCapacity, o.ContextBatchChars, o.Instruction), o.Force, o.DryRun,
             stop.Token, diagnostic: Console.WriteLine, enrichment: o.Policy(),
+            consolidation: client.Consolidation(!o.NoConsolidation, o.ConsolidateOnly, o.ConsolidationModel, o.ConsolidationThink),
             checkProjection: indexing is null ? null : indexing.CheckSemanticProjection,
                 prepareProjection: indexing is null ? null : indexing.PrepareSemanticProjectionAsync,
             reconcile: indexing is null ? null : async (path, result, ct) =>

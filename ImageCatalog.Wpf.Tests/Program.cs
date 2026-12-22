@@ -54,6 +54,7 @@ internal static partial class Program
             await CheckRecognitionWorkflowAsync(root.FullName);
             await CheckCatalogConnectionAsync(root.FullName);
             await CheckCommandSnapshotAsync();
+            await CheckDeferredConsolidationAsync(root.FullName);
             await CheckStandaloneFacesAsync(root.FullName);
             await CheckFaceRegionsAsync(root.FullName);
             await CheckCleanupWarningAsync();
@@ -613,13 +614,16 @@ internal static partial class Program
     private sealed class PromptHandler : HttpMessageHandler
     {
         public List<string> Messages { get; } = [];
+        public List<(string Model, string Think, bool Image)> Calls { get; } = [];
 
         /// <inheritdoc />
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
         {
             using var json = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(token));
             Messages.Add(json.RootElement.GetProperty("messages")[0].GetProperty("content").GetString()!);
-            var content = Messages.Count == 2 ? """{"context":"Montagne"}""" :
+            Calls.Add((json.RootElement.GetProperty("model").GetString()!, json.RootElement.GetProperty("think").GetRawText(),
+                json.RootElement.GetProperty("messages")[0].GetProperty("images").ValueKind == JsonValueKind.Array));
+            var content = Messages[^1].Contains("OBSERVATIONS JSON") ? """{"context":"Montagne"}""" :
                 """{"title":"Sommet","description":"Une montagne enneigée.","keywords":["sommet","neige","montagne"]}""";
             return new HttpResponseMessage
             {
@@ -670,6 +674,12 @@ internal static partial class Program
         Assert(defaults.GenerationLimit == 2048, "Historical output token budget by default");
         using var http = new HttpClient(new TagsHandler()) { BaseAddress = new Uri("http://localhost/proxy/") };
         Assert(defaults.Think == "false" && !defaults.ShowThinking, "Legacy settings disable thinking and display");
+        Assert(defaults.AutoConsolidate && defaults.ConsolidationModel == "" && defaults.ConsolidationThink == "",
+            "Legacy settings reuse the visual model for consolidation");
+        var separate = new SettingsEditor(defaults, store) { AutoConsolidate = false, ConsolidationModel = "texte", ConsolidationThink = "high" };
+        await store.SaveAsync(separate.CreatePreferences());
+        Assert(await store.LoadAsync() == (defaults with { AutoConsolidate = false, ConsolidationModel = "texte", ConsolidationThink = "high" }),
+            "The text model, its level and automatic mode survive restart independently");
         var levelEditor = new SettingsEditor(defaults, store) { Think = "high", ShowThinking = true };
         await store.SaveAsync(levelEditor.CreatePreferences());
         var visibility = new SettingsViewModel(store, new SettingsDialogStub(_ => false));
@@ -761,6 +771,32 @@ internal static partial class Program
         await model.StopAsync();
         Assert(runner.Token.IsCancellationRequested && model.Message?.Contains("annulée", StringComparison.Ordinal) == true &&
             !model.Cancel.CanExecute(null), "Propagate cancellation and release the run");
+    }
+
+    /// <summary>Runs the desktop commands with separate visual and text-only wire settings.</summary>
+    private static async Task CheckDeferredConsolidationAsync(string root)
+    {
+        var folder = Directory.CreateDirectory(Path.Combine(root, "deferred")).FullName;
+        using (var image = new MagickImage(MagickColors.Gray, 128, 128))
+            await image.WriteAsync(Path.Combine(folder, "blank.png"));
+        using var directory = new DirectorySession(new DirectoryBrowser());
+        await directory.SelectAsync(folder);
+        var settings = new CatalogPreferences(Model: "vision") { AutoConsolidate = false,
+            ConsolidationModel = "texte", ConsolidationThink = "high" };
+        List<PromptHandler> handlers = [];
+        using var model = new AnalysisViewModel(directory, () => settings, () => "", new AnalysisRunner(() =>
+        {
+            var handler = new PromptHandler();
+            handlers.Add(handler);
+            return handler;
+        }));
+        await model.Analyze.ExecuteAsync();
+        Assert(model.Error == null && handlers.Single().Calls.SequenceEqual([("vision", "false", true)]),
+            "Desktop analysis can stop before consolidation");
+        settings = settings with { DetectFaces = true, ForceFaceDetection = true };
+        await model.Consolidate.ExecuteAsync();
+        Assert(model.Error == null && handlers.Count == 2 && handlers.Last().Calls.Count == 2 &&
+            handlers.Last().Calls.All(c => c == ("texte", "\"high\"", false)), $"Standalone consolidation uses the text profile. {model.Error}");
     }
 
     /// <summary>Runs standalone desktop detection with deliberately unusable semantic preferences.</summary>

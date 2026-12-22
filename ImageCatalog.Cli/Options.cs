@@ -297,12 +297,20 @@ public abstract class SemanticOptions
     [Option("no-filename")] public bool NoFile { get; set; }
     [Option("adopt-edits", HelpText = "Adopter les corrections éditoriales vérifiables avant analyse.")]
     public bool AdoptEdits { get; set; }
+    [Option("no-consolidation", HelpText = "Publier les observations sans synthèse ni révision.")]
+    public bool NoConsolidation { get; set; }
+    [Option("consolidate-only", HelpText = "Consolider les observations XMP compatibles sans nouvelle analyse visuelle.")]
+    public bool ConsolidateOnly { get; set; }
+    [Option("consolidation-model", HelpText = "Modèle Ollama pour la synthèse et la révision.")]
+    public string? ConsolidationModel { get; set; }
+    [Option("consolidation-think", HelpText = "Réflexion Ollama pour la synthèse et la révision.")]
+    public string? ConsolidationThink { get; set; }
     [Option("no-collective")] public bool NoCollective { get; set; }
 
     /// <summary>Allows only named policies, never numeric enum values.</summary>
     public EnrichmentOptions Policy( ImageCatalog.Formats.Metadata.RestoreMode technical = ImageCatalog.Formats.Metadata.RestoreMode.Complete)
     {
-        if (SendNames && AliasesOnly || FolderDepth is < 0 or > 5 ||
+        if (NoConsolidation && ConsolidateOnly || SendNames && AliasesOnly || FolderDepth is < 0 or > 5 ||
             KeywordsMode is not ("merge" or "complete" or "replace" or "preserve") ||
             new[] { MetadataMode, TitleMode, DescriptionMode }.Any(v => v is not (null or "preserve" or "complete" or "replace" or "enrich")))
             throw new ArgumentException("Options d’analyse incompatibles ou invalides.");

@@ -14,6 +14,17 @@ public sealed class OllamaClient(HttpClient http, string model, int contextWindo
     int generationLimit = AnalysisDefaults.GenerationLimit, OllamaPrompts? prompts = null,
     string think = "false", Action<string>? thinkingDiagnostic = null) : IReferenceModel
 {
+    /// <summary>Shares the transport, disclosure policy and conversation across visual and text-only stages.</summary>
+    public ConsolidationOptions Consolidation(bool enabled, bool only, string? tag, string? level)
+    {
+        if (!enabled) return new(false, only);
+        string selected = string.IsNullOrWhiteSpace(tag) ? model : tag.Trim();
+        string reflection = string.IsNullOrWhiteSpace(level) ? Think : level.Trim();
+        if (selected == model && reflection == Think) return new(true, only);
+        return new(true, only, new OllamaClient(http, selected, contextWindow, conversation, sendNames,
+            generationLimit, instructions, reflection, thinkingDiagnostic), selected);
+    }
+
     /// <summary>Immutable choice for all phases and retries of this campaign.</summary>
     public string Think { get; } = Thinking.Validate(think);
     private readonly Conversation? conversation = history ?? (thinkingDiagnostic == null ? null : new Conversation());

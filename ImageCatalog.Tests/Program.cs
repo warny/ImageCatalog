@@ -157,6 +157,7 @@ void Assert(bool ok, string message) { if (!ok) throw new Exception(message); ch
 try
 {
     await ImageCatalog.Tests.ManualEditorTests.RunAsync(root, Assert);
+    await ImageCatalog.Tests.EditorialReviewTests.RunAsync(root, Assert);
     if (args is ["--r7"]) { Console.WriteLine($"PASS R7 {checks}"); return; }
     await ImageCatalog.Tests.EnrichmentTests.RunAsync(root, Assert);
     await ImageCatalog.Tests.ConversationTests.RunAsync(Assert);

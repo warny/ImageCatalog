@@ -173,6 +173,16 @@ public sealed class PhotoEditSession
 
     public bool Dirty => Changes().Changed;
 
+    /// <summary>Checks an exact occurrence URI and its owner, or a person in the current draft.</summary>
+    public bool CanReference(string? target, string? type)
+    {
+        if (target == null) return false;
+        if (type == "person") return Associated(target);
+        return type == "face" && Snapshot.Faces.Any(face => face.Uri == target &&
+            Boxes.Any(b => b.Occurrence != null && face.Uri.EndsWith(":" + b.Occurrence, StringComparison.Ordinal) &&
+                b.Person == face.PersonUri));
+    }
+
     /// <summary>Prevents an existing face pointer from silently switching its subject.</summary>
     internal void ValidatePointers()
     {
@@ -181,10 +191,7 @@ public sealed class PhotoEditSession
             foreach (var node in System.Xml.Linq.XElement.Parse(template).Elements())
             {
                 string? target = (string?)node.Attribute("target");
-                var face = Snapshot.Faces.FirstOrDefault(f => f.Uri == target);
-                if (target != null && (face == null ? Associated(target) :
-                    Boxes.Any(b => b.Occurrence != null && face.Uri.EndsWith(":" + b.Occurrence, StringComparison.Ordinal) &&
-                        b.Person == face.PersonUri))) continue;
+                if (CanReference(target, (string?)node.Attribute("type"))) continue;
                 throw new InvalidDataException("Mention sans association valide. Sélectionnez-la pour la remplacer, la convertir en texte ou la supprimer.");
             }
         }

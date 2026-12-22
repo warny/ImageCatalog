@@ -93,7 +93,7 @@ public sealed partial class XmpFaceCache
     /// <summary>Opens the same verified public projection used by offline resolution.</summary>
     public async Task<ManualSnapshot> OpenManualAsync(string path, CancellationToken token)
     {
-        var observation = await ObserveAsync(path, "", token, inspect: true);
+        var observation = await ObserveAsync(path, "", token, inspect: true, manualPreview: true);
         var input = observation.Input;
         var nodes = observation.Bytes == null ? [] : XmpSidecarWriter.Parse(observation.Bytes, observation.Path)
             .Descendants(Rdf + "RDF").Single().Elements(Rdf + "Description")
@@ -168,7 +168,7 @@ public sealed partial class XmpFaceCache
         var description = Editorial(nodes.ToArray(), "description");
         var property = GetProperty(nodes, Analysis);
         var old = property == null ? null : ReadAnalysis(property, title, description);
-        var people = GetProperty(nodes, Details) is { } details ? ExternalPeople(details).Persons : [];
+        var people = ExternalPeople(GetProperty(nodes, Details)).Persons;
         var projection = Previous(nodes)?.PublicV2;
         var faces = snap.Faces.Where(f => projection?.Faces.Any(pair => f.Uri.EndsWith(":" + pair.Key, StringComparison.Ordinal)
             && f.PersonUri == pair.Value) == true).ToArray();
@@ -177,24 +177,23 @@ public sealed partial class XmpFaceCache
             edit.Description != snap.Description ? edit.Description : prior?.Description,
             prior?.Keywords == true || !edit.Keywords.SequenceEqual(snap.Keywords), edit.Regions,
             edit.RegionOnly, snap.Stamp, snap.Header.Orientation ?? 1, hash);
-        if (old != null && (edit.PublishPeople || old.Source == null))
-        {
-            // Retain existing pointers when invalidating a model observation after a topology change.
-            next = next with
-            {
-                Title = next.Title ?? (old.Source?.OwnTitle != false ? snap.Title : null),
-                Description = next.Description ?? (old.Source?.OwnDescription != false ? snap.Description : null)
-            };
-            property!.Remove();
-            old = null;
-        }
+        // Keep the original visual fingerprint. A changed projection makes the inference stale,
+        // while its templates, generated terms and French rendering remain independently owned.
         if (next.Title != null) PutText(nodes, target, "title", refs.ResolveManual(next.Title));
         if (next.Description != null) PutText(nodes, target, "description", refs.ResolveManual(next.Description));
         if (!edit.Keywords.SequenceEqual(snap.Keywords)) PutTerms(nodes, target, edit.Keywords);
         if (!snap.Regions.SequenceEqual(edit.Regions) || edit.PublishPeople)
             WriteRegions(nodes, target, snap.Header, next, people);
+        if (old != null)
+        {
+            if (edit.PublishPeople && old.ManagedTerms != null)
+            {
+                var targets = people.Keys.Concat(faces.Select(f => f.Uri)).ToHashSet();
+                old = RefreshTerms(old, nodes, refs, targets);
+            }
+            UpdateOwnership(nodes, property!, old, next);
+        }
         StoreCorrections(nodes, target, next);
-        if (old != null) UpdateOwnership(nodes, property!, old, next);
     }
 
     /// <summary>Maintains the actual inference and its digest while relinquishing corrected properties.</summary>
@@ -202,7 +201,8 @@ public sealed partial class XmpFaceCache
     {
         var title = Editorial(nodes.ToArray(), "title");
         var description = Editorial(nodes.ToArray(), "description");
-        if (old.Source is not { } baseline) throw new InvalidDataException("Provenance incompatible.");
+        var baseline = old.Source ?? new EditorialSource(null, null, [], old.Text.Keywords, "", new(),
+            true, true, [], null, null);
         var source = baseline with
         {
             Title = next.Title != null ? title : baseline.Title,
@@ -212,15 +212,21 @@ public sealed partial class XmpFaceCache
             FixedTitle = next.Title != null ? title : baseline.FixedTitle,
             FixedDescription = next.Description != null ? description : baseline.FixedDescription
         };
-        var updated = old with { Source = source, ManagedTerms = next.Keywords ? null : old.ManagedTerms };
+        var terms = XmpMerge.Values(XmpMerge.Find(nodes, Dublin + "subject"));
+        var managed = old.ManagedTerms?.Where(pair => terms.Contains(pair.Value)).ToDictionary();
+        var updated = old with
+        {
+            Source = old.Source == null && next.Title == null && next.Description == null ? null : source,
+            ManagedTerms = managed is { Count: > 0 } ? managed : null
+        };
         property.Value = JsonSerializer.Serialize(updated with { Published = PublicationKey(updated, title, description) });
     }
 
     /// <summary>Re-resolves user templates and manual MWG names during an offline identity export.</summary>
-    private static void RefreshManual(IReadOnlyList<XElement> nodes, XElement target, SourceStamp stamp)
+    private static void RefreshManual(IReadOnlyList<XElement> nodes, XElement target, SourceStamp stamp, Corrections? verified = null)
     {
-        if (ReadCorrections(nodes, stamp) is not { } edits) return;
-        var people = GetProperty(nodes, Details) is { } details ? ExternalPeople(details).Persons : [];
+        if ((verified ?? ReadCorrections(nodes, stamp)) is not { } edits) return;
+        var people = ExternalPeople(GetProperty(nodes, Details)).Persons;
         var faces = Previous(nodes)?.PublicV2?.Faces ?? [];
         var cache = ReadPayload(GetProperty(nodes, Ic + "Detection"));
         var version = (string?)cache?.Attribute("inferenceVersion");

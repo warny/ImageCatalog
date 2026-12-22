@@ -55,6 +55,17 @@ Dans **Paramètres**, renseignez l’adresse Ollama et un modèle vision utilisa
 
 ### Réflexion Ollama
 
+Pour séparer l’analyse visuelle de la consolidation, décochez **Consolider après l’analyse des photos** dans **Paramètres → Moteur de description**. Les observations initiales sont alors publiées dans les compagnons. Lancez ensuite **Analyse → Consolider uniquement** pour les synthétiser et les réviser sans renvoyer les images. Les champs **Modèle de synthèse et de révision** et **Réflexion de la consolidation** permettent de choisir un modèle texte et un niveau indépendants. Par défaut, la consolidation reste automatique et reprend les réglages de l’analyse.
+
+En CLI, utilisez la même configuration d’analyse et le même dossier lors des deux passages. Remplacez les noms de modèles par ceux du serveur.
+
+```sh
+ImageCatalog.Cli --analyze-references Photos --model vision --no-consolidation
+ImageCatalog.Cli --analyze-references Photos --model vision --consolidate-only --consolidation-model texte --consolidation-think high
+```
+
+La commande séparée exige une observation compatible pour chaque photo. Voir [les règles de reprise](docs/analyse-semantique-referencee.md#consolidation-facultative).
+
 Dans **Paramètres → Moteur de description**, sélectionnez le modèle puis le **Niveau de réflexion** pour la prochaine campagne. **Actualiser** relit les capacités du serveur. La réflexion et son affichage sont désactivés initialement. Dans la conversation accessible depuis la progression, cochez **Afficher la réflexion dans la conversation** pour lire le texte fourni par Ollama pendant ou après la génération. Ce choix est mémorisé indépendamment du niveau.
 
 La CLI accepte `--think false`, `--think true`, `--think default` ou un nom exact proposé par le modèle, par exemple `low`, `medium` ou `high`. Avec `default`, le serveur choisit. Ajoutez `--show-thinking` pour afficher le texte reçu sur stderr à la fin de chaque tentative. La sortie JSON reste séparée.

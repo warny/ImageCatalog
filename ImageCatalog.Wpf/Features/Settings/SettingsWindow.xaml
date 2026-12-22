@@ -61,6 +61,15 @@
                         <TextBlock x:Name="ThinkStatus" TextWrapping="Wrap" Margin="0,4"/>
                         <CheckBox Content="Afficher la réflexion dans la conversation" IsChecked="{Binding ShowThinking}" Margin="0,4"/>
                         <TextBlock TextWrapping="Wrap" Text="Le niveau s’applique aux prochaines analyses. La réflexion peut consommer une partie de la limite de réponse."/>
+                        <TextBlock Text="Consolidation" FontWeight="SemiBold" Margin="0,12,0,4"/>
+                        <CheckBox Content="Consolider après l’analyse des photos" IsChecked="{Binding AutoConsolidate}"/>
+                        <TextBlock TextWrapping="Wrap" Text="Sinon, les observations initiales sont enregistrées. Utilisez Analyse → Consolider uniquement pour les reprendre sans renvoyer les images."/>
+                        <Label Content="Modèle de synthèse et de révision (vide pour suivre l’analyse)" Target="{Binding ElementName=ReductionModel}"/>
+                        <ComboBox x:Name="ReductionModel" IsEditable="True" IsTextSearchEnabled="False"
+                                  Text="{Binding ConsolidationModel, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/>
+                        <Label Content="Réflexion de la consolidation" Target="{Binding ElementName=ReductionThink}"/>
+                        <ComboBox x:Name="ReductionThink" DisplayMemberPath="Value" SelectedValuePath="Key" SelectionChanged="SelectReduction"/>
+                        <TextBlock x:Name="ReductionStatus" TextWrapping="Wrap" Margin="0,4"/>
                         <TextBlock Text="Sources transmises au modèle" FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,10,0,0"/>
                         <TextBlock Text="{Binding Disclosure}" FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,10,0,0"/>
                         <CheckBox IsChecked="{Binding SendReferenceNames}" Margin="0,6">
@@ -75,7 +84,7 @@
                         <CheckBox Content="XMP embarqué" IsChecked="{Binding Embedded}" Margin="0,3"/>
                         <CheckBox Content="Lieux documentés" IsChecked="{Binding Location}" Margin="0,3"/>
                         <CheckBox Content="Adopter les corrections manuelles vérifiables à l’analyse" IsChecked="{Binding AdoptEdits}" Margin="0,3"/>
-                        <CheckBox Content="Synthèse collective" IsChecked="{Binding Collective}" Margin="0,3"/>
+                        <CheckBox Content="Inclure la synthèse collective avant la révision" IsChecked="{Binding Collective}" Margin="0,3"/>
                         <TextBlock Text="Dossiers parents utilisés" Margin="0,6,0,2"/>
                         <ComboBox SelectedIndex="{Binding FolderDepth}">
                             <ComboBoxItem Content="Aucun"/>

@@ -139,7 +139,7 @@ public partial class App : Application
             people?.Close();
             openPeople.Refresh();
         };
-        var toolbar = new ToolbarViewModel(path.Browse, path.Reload, analysis.Analyze, analysis.Reanalyze,
+        var toolbar = new ToolbarViewModel(path.Browse, path.Reload, analysis.Analyze, analysis.Reanalyze, analysis.Consolidate,
             analysis.DetectFaces, analysis.Cancel, settings.Edit, faces, catalog,
             new Command(settings.ToggleFaceRegionsAsync, errors: errors), openPeople, analysis.Resolve,
             new Command(() =>
