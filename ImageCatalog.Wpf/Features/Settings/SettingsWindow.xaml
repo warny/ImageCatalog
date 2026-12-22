@@ -48,6 +48,8 @@
                 <Expander Grid.Row="2" Grid.ColumnSpan="2" Header="Prompts généraux Ollama" Margin="0,8">
                     <StackPanel>
                         <TextBlock TextWrapping="Wrap" Text="Ces consignes précèdent les règles de format et d’identité. La consigne du dossier reste distincte."/>
+                        <Button Content="Réinitialiser les trois prompts" HorizontalAlignment="Left"
+                                Margin="0,8,0,0" Click="ResetAllPrompts"/>
                         <DockPanel Margin="0,10,0,4">
                             <Button DockPanel.Dock="Right" Content="Réinitialiser" Tag="AnalysisPrompt" Click="ResetPrompt"/>
                             <Label Content="Analyse photographique" Target="{Binding ElementName=AnalysisBox}"/>

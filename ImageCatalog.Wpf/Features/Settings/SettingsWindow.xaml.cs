@@ -74,6 +74,9 @@ public partial class SettingsWindow : Window
         }
     }
 
+    /// <summary>Restores all three prompt drafts without saving other edits.</summary>
+    private void ResetAllPrompts(object sender, RoutedEventArgs e) => editor.ResetAllPrompts();
+
     /// <summary>Restores one editable introduction.</summary>
     private void ResetPrompt(object sender, RoutedEventArgs e) =>
         editor.ResetPrompt((string)((Button)sender).Tag);

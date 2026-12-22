@@ -261,6 +261,14 @@ public sealed class SettingsEditor : ViewModel
     public string SynthesisPrompt { get; set; }
     public string RevisionPrompt { get; set; }
 
+    /// <summary>Restores the original instructions for every phase in the current draft.</summary>
+    public void ResetAllPrompts()
+    {
+        ResetPrompt(nameof(AnalysisPrompt));
+        ResetPrompt(nameof(SynthesisPrompt));
+        ResetPrompt(nameof(RevisionPrompt));
+    }
+
     /// <summary>Restores only the requested draft, leaving persisted preferences untouched.</summary>
     public void ResetPrompt(string property)
     {

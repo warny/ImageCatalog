@@ -685,6 +685,10 @@ internal static partial class Program
         Assert(new ImageCatalog.Ollama.OllamaClient(http, custom.Model, prompts: custom.Prompts).PromptKey != null &&
             new ImageCatalog.Ollama.OllamaClient(http, custom.Model, prompts: defaults.Prompts).PromptKey == null,
             "Custom prompts invalidate reuse while default prompts retain historical keys");
+        draft.SynthesisPrompt = "Autre synthèse";
+        draft.ResetAllPrompts();
+        Assert(draft.CreatePreferences() == (custom with { Prompts = defaults.Prompts }) &&
+            await store.LoadAsync() == custom, "Reset all restores the three original prompts only in the draft");
         var changed = defaults with { DryRun = true, GenerationLimit = 4096, ContextWindow = 8192, Naming = "append" };
         await store.SaveAsync(changed);
         Assert(await store.LoadAsync() == changed, "User preferences round trip");
