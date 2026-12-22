@@ -1859,6 +1859,12 @@ Si Ollama signale la limite de génération pendant la synthèse, le journal con
 
 Le paramètre WPF « Limite de réponse » et l’option CLI `--num-predict` règlent le nombre maximal de tokens générés par appel Ollama. La valeur initiale est 2048. Une valeur positive fixe le plafond et -1 demande à Ollama de générer sans plafond de sortie explicite. La fenêtre de contexte, les délais et les limites de réception du client restent applicables. La valeur est capturée au démarrage et participe à la clé de reprise.
 
+Dans les paramètres WPF, la liste **Modèle IA** interroge le serveur Ollama à l’ouverture via `GET api/tags`. Après avoir changé l’adresse, cliquez sur **Actualiser**. La liste présente tous les modèles installés, y compris les modèles sans vision. Choisissez un modèle compatible avec les images. La saisie manuelle reste disponible hors connexion.
+
+Dans **Prompts généraux Ollama**, modifiez séparément les consignes d’analyse, de synthèse et de révision. **Réinitialiser** restaure le texte d’origine du champ correspondant. **Enregistrer** applique les modifications. Les règles de format JSON et de gestion des identités restent intégrées. Les consignes personnalisées participent aux clés de cache de l’analyse et de l’enrichissement XMP. Les valeurs par défaut conservent les clés historiques.
+
+La validation rejette les identifiants techniques en texte libre et les désignations ambiguës sans crochets. Seul un nom complet non ambigu en position de sujet devant un verbe reconnu peut être converti automatiquement en référence. Les tests portables vérifient les alias, la découverte des modèles, la persistance et la réinitialisation des prompts ainsi que les messages des trois phases sur un serveur simulé.
+
 Dans WPF, la consigne additionnelle appartient au dossier affiché. Elle est lue depuis `prompt.md` et ses modifications sont enregistrées en UTF-8 au lancement d’une analyse ou réanalyse, au changement de dossier et à la fermeture. Un dossier sans fichier présente une consigne vide. Effacer une consigne existante enregistre un fichier vide.
 
 La synthèse peut conserver un fait de scène rattaché à une photo sans personne ni visage. Dans le texte d’un fait identifié, les alias entre crochets doivent correspondre à sa personne ou à son occurrence. Une réserve citant des personnes du lot est écartée du contexte commun pour éviter sa diffusion aux autres photos.

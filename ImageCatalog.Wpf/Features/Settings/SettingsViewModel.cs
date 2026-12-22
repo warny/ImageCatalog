@@ -194,6 +194,9 @@ public sealed class SettingsEditor : ViewModel
         AllowNewPeopleWithoutReferences = preferences.Recognition.AllowNewPeopleWithoutReferences;
         url = preferences.Url;
         Model = preferences.Model;
+        AnalysisPrompt = preferences.Prompts.Analysis;
+        SynthesisPrompt = preferences.Prompts.Synthesis;
+        RevisionPrompt = preferences.Prompts.Revision;
         Readers = preferences.Readers.ToString();
         AiWorkers = preferences.AiWorkers.ToString();
         QueueCapacity = preferences.QueueCapacity.ToString();
@@ -254,6 +257,24 @@ public sealed class SettingsEditor : ViewModel
             Notify(nameof(Disclosure));
         }
     }
+    public string AnalysisPrompt { get; set; }
+    public string SynthesisPrompt { get; set; }
+    public string RevisionPrompt { get; set; }
+
+    /// <summary>Restores only the requested draft, leaving persisted preferences untouched.</summary>
+    public void ResetPrompt(string property)
+    {
+        var defaults = new ImageCatalog.Ollama.OllamaPrompts();
+        switch (property)
+        {
+            case nameof(AnalysisPrompt): AnalysisPrompt = defaults.Analysis; break;
+            case nameof(SynthesisPrompt): SynthesisPrompt = defaults.Synthesis; break;
+            case nameof(RevisionPrompt): RevisionPrompt = defaults.Revision; break;
+            default: throw new ArgumentException(nameof(property));
+        }
+        Notify(property);
+    }
+
     public string Model { get; set; }
     public string Readers { get; set; }
     public string AiWorkers { get; set; }
@@ -309,6 +330,7 @@ public sealed class SettingsEditor : ViewModel
     /// <summary>Converts text fields to a validated immutable settings snapshot.</summary>
     public CatalogPreferences CreatePreferences() => initial with
     {
+        Prompts = new() { Analysis = AnalysisPrompt, Synthesis = SynthesisPrompt, Revision = RevisionPrompt },
         Url = Url.Trim(), Model = Model.Trim(), Readers = Parse(Readers, "Lecteurs parallèles"),
         AiWorkers = Parse(AiWorkers, "Traitements IA parallèles"), QueueCapacity = Parse(QueueCapacity, "Capacité de la file"),
         GenerationLimit = Parse(GenerationLimit, "Limite de réponse"),

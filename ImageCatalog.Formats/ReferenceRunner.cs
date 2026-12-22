@@ -27,6 +27,8 @@ public static class ReferenceRunner
             mode = "references/6-unified/2", model.SendNames, preview = "oriented-fit-512/1", tag, endpoint = endpoint.AbsoluteUri,
             window, settings.Instruction, temperature = 0, prediction = model.GenerationLimit
         })));
+        if (model.PromptKey is { } prompts)
+            configuration = Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new { configuration, prompts })));
         string key = Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new
         {
             configuration, files, naming, settings.ContextBatchChars

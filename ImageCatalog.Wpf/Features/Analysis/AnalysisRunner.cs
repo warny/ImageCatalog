@@ -142,7 +142,7 @@ public sealed class AnalysisRunner(
             {
                 BaseAddress = preferences.Validate(), Timeout = TimeSpan.FromSeconds(preferences.TimeoutSeconds)
             };
-            var client = transport == null ? null : new OllamaClient(transport, preferences.Model, preferences.ContextWindow, request.History, preferences.EffectiveNames, preferences.GenerationLimit);
+            var client = transport == null ? null : new OllamaClient(transport, preferences.Model, preferences.ContextWindow, request.History, preferences.EffectiveNames, preferences.GenerationLimit, preferences.Prompts);
             var report = request.Report ?? new ReferenceReport();
             report.Selected = request.Files.Count;
             var refresh = indexing;

@@ -32,42 +32,73 @@
                     <RowDefinition Height="Auto"/>
                     <RowDefinition Height="Auto"/>
                     <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
                 </Grid.RowDefinitions>
                 <Label Grid.Row="0" Content="Adresse du serveur Ollama" Target="{Binding ElementName=UrlBox}" Margin="0,3,8,3"/>
                 <TextBox Grid.Row="0" Grid.Column="1" x:Name="UrlBox" Text="{Binding Url, UpdateSourceTrigger=PropertyChanged}" Margin="0,3" Padding="4"/>
                 <Label Grid.Row="1" Content="Modèle IA" Target="{Binding ElementName=ModelBox}" Margin="0,3,8,3"/>
-                <TextBox Grid.Row="1" Grid.Column="1" x:Name="ModelBox" Text="{Binding Model, UpdateSourceTrigger=PropertyChanged}" Margin="0,3" Padding="4"/>
-                <Label Grid.Row="2" Content="Lecteurs parallèles" Target="{Binding ElementName=ReadersBox}" Margin="0,3,8,3"/>
-                <TextBox Grid.Row="2" Grid.Column="1" x:Name="ReadersBox" Text="{Binding Readers, UpdateSourceTrigger=PropertyChanged}" Margin="0,3" Padding="4"/>
-                <Label Grid.Row="3" Content="Traitements IA parallèles" Target="{Binding ElementName=AiWorkersBox}" Margin="0,3,8,3"/>
-                <TextBox Grid.Row="3" Grid.Column="1" x:Name="AiWorkersBox" Text="{Binding AiWorkers, UpdateSourceTrigger=PropertyChanged}" Margin="0,3" Padding="4"/>
-                <Label Grid.Row="4" Content="Capacité de la file" Target="{Binding ElementName=QueueCapacityBox}" Margin="0,3,8,3"/>
-                <TextBox Grid.Row="4" Grid.Column="1" x:Name="QueueCapacityBox" Text="{Binding QueueCapacity, UpdateSourceTrigger=PropertyChanged}" Margin="0,3" Padding="4"/>
-                <Label Grid.Row="5" Content="Fenêtre de contexte (tokens)" Target="{Binding ElementName=ContextWindowBox}" Margin="0,3,8,3"/>
-                <TextBox Grid.Row="5" Grid.Column="1" x:Name="ContextWindowBox" Text="{Binding ContextWindow, UpdateSourceTrigger=PropertyChanged}" Margin="0,3" Padding="4"/>
-                <Label Grid.Row="6" Content="Limite de réponse (tokens, -1 = sans limite)" Target="{Binding ElementName=GenerationLimitBox}" Margin="0,3,8,3"/>
-                <TextBox Grid.Row="6" Grid.Column="1" x:Name="GenerationLimitBox" Text="{Binding GenerationLimit, UpdateSourceTrigger=PropertyChanged}" Margin="0,3" Padding="4"/>
-                <Label Grid.Row="7" Content="Taille des lots (caractères)" Target="{Binding ElementName=ContextBatchCharsBox}" Margin="0,3,8,3"/>
-                <TextBox Grid.Row="7" Grid.Column="1" x:Name="ContextBatchCharsBox" Text="{Binding ContextBatchChars, UpdateSourceTrigger=PropertyChanged}" Margin="0,3" Padding="4"/>
-                <Label Grid.Row="8" Content="Délai HTTP (secondes)" Target="{Binding ElementName=TimeoutSecondsBox}" Margin="0,3,8,3"/>
-                <TextBox Grid.Row="8" Grid.Column="1" x:Name="TimeoutSecondsBox" Text="{Binding TimeoutSeconds, UpdateSourceTrigger=PropertyChanged}" Margin="0,3" Padding="4"/>
-                <Label Grid.Row="9" Content="Nommage XMP" Target="{Binding ElementName=NamingBox}" Margin="0,3,8,3"/>
-                <ComboBox Grid.Row="9" Grid.Column="1" x:Name="NamingBox" SelectedValuePath="Tag"
+                <StackPanel Grid.Row="1" Grid.Column="1">
+                    <DockPanel>
+                        <Button DockPanel.Dock="Right" Content="Actualiser" Click="RefreshModels" Margin="6,3,0,3"/>
+                        <ComboBox x:Name="ModelBox" IsEditable="True" IsTextSearchEnabled="False"
+                                  Text="{Binding Model, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Margin="0,3"/>
+                    </DockPanel>
+                    <TextBlock x:Name="ModelStatus" TextWrapping="Wrap" FontSize="12"/>
+                </StackPanel>
+                <Expander Grid.Row="2" Grid.ColumnSpan="2" Header="Prompts généraux Ollama" Margin="0,8">
+                    <StackPanel>
+                        <TextBlock TextWrapping="Wrap" Text="Ces consignes précèdent les règles de format et d’identité. La consigne du dossier reste distincte."/>
+                        <DockPanel Margin="0,10,0,4">
+                            <Button DockPanel.Dock="Right" Content="Réinitialiser" Tag="AnalysisPrompt" Click="ResetPrompt"/>
+                            <Label Content="Analyse photographique" Target="{Binding ElementName=AnalysisBox}"/>
+                        </DockPanel>
+                        <TextBox x:Name="AnalysisBox" Text="{Binding AnalysisPrompt, UpdateSourceTrigger=PropertyChanged}" Height="110"
+                                 TextWrapping="Wrap" AcceptsReturn="True" VerticalScrollBarVisibility="Auto" Padding="4"/>
+                        <DockPanel Margin="0,10,0,4">
+                            <Button DockPanel.Dock="Right" Content="Réinitialiser" Tag="SynthesisPrompt" Click="ResetPrompt"/>
+                            <Label Content="Synthèse du lot" Target="{Binding ElementName=SynthesisBox}"/>
+                        </DockPanel>
+                        <TextBox x:Name="SynthesisBox" Text="{Binding SynthesisPrompt, UpdateSourceTrigger=PropertyChanged}" Height="110"
+                                 TextWrapping="Wrap" AcceptsReturn="True" VerticalScrollBarVisibility="Auto" Padding="4"/>
+                        <DockPanel Margin="0,10,0,4">
+                            <Button DockPanel.Dock="Right" Content="Réinitialiser" Tag="RevisionPrompt" Click="ResetPrompt"/>
+                            <Label Content="Révision des légendes" Target="{Binding ElementName=RevisionBox}"/>
+                        </DockPanel>
+                        <TextBox x:Name="RevisionBox" Text="{Binding RevisionPrompt, UpdateSourceTrigger=PropertyChanged}" Height="110"
+                                 TextWrapping="Wrap" AcceptsReturn="True" VerticalScrollBarVisibility="Auto" Padding="4"/>
+                    </StackPanel>
+                </Expander>
+                <Label Grid.Row="3" Content="Lecteurs parallèles" Target="{Binding ElementName=ReadersBox}" Margin="0,3,8,3"/>
+                <TextBox Grid.Row="3" Grid.Column="1" x:Name="ReadersBox" Text="{Binding Readers, UpdateSourceTrigger=PropertyChanged}" Margin="0,3" Padding="4"/>
+                <Label Grid.Row="4" Content="Traitements IA parallèles" Target="{Binding ElementName=AiWorkersBox}" Margin="0,3,8,3"/>
+                <TextBox Grid.Row="4" Grid.Column="1" x:Name="AiWorkersBox" Text="{Binding AiWorkers, UpdateSourceTrigger=PropertyChanged}" Margin="0,3" Padding="4"/>
+                <Label Grid.Row="5" Content="Capacité de la file" Target="{Binding ElementName=QueueCapacityBox}" Margin="0,3,8,3"/>
+                <TextBox Grid.Row="5" Grid.Column="1" x:Name="QueueCapacityBox" Text="{Binding QueueCapacity, UpdateSourceTrigger=PropertyChanged}" Margin="0,3" Padding="4"/>
+                <Label Grid.Row="6" Content="Fenêtre de contexte (tokens)" Target="{Binding ElementName=ContextWindowBox}" Margin="0,3,8,3"/>
+                <TextBox Grid.Row="6" Grid.Column="1" x:Name="ContextWindowBox" Text="{Binding ContextWindow, UpdateSourceTrigger=PropertyChanged}" Margin="0,3" Padding="4"/>
+                <Label Grid.Row="7" Content="Limite de réponse (tokens, -1 = sans limite)" Target="{Binding ElementName=GenerationLimitBox}" Margin="0,3,8,3"/>
+                <TextBox Grid.Row="7" Grid.Column="1" x:Name="GenerationLimitBox" Text="{Binding GenerationLimit, UpdateSourceTrigger=PropertyChanged}" Margin="0,3" Padding="4"/>
+                <Label Grid.Row="8" Content="Taille des lots (caractères)" Target="{Binding ElementName=ContextBatchCharsBox}" Margin="0,3,8,3"/>
+                <TextBox Grid.Row="8" Grid.Column="1" x:Name="ContextBatchCharsBox" Text="{Binding ContextBatchChars, UpdateSourceTrigger=PropertyChanged}" Margin="0,3" Padding="4"/>
+                <Label Grid.Row="9" Content="Délai HTTP (secondes)" Target="{Binding ElementName=TimeoutSecondsBox}" Margin="0,3,8,3"/>
+                <TextBox Grid.Row="9" Grid.Column="1" x:Name="TimeoutSecondsBox" Text="{Binding TimeoutSeconds, UpdateSourceTrigger=PropertyChanged}" Margin="0,3" Padding="4"/>
+                <Label Grid.Row="10" Content="Nommage XMP" Target="{Binding ElementName=NamingBox}" Margin="0,3,8,3"/>
+                <ComboBox Grid.Row="10" Grid.Column="1" x:Name="NamingBox" SelectedValuePath="Tag"
                           SelectedValue="{Binding Naming}" Margin="0,3">
                     <ComboBoxItem Tag="stem">photo.xmp</ComboBoxItem>
                     <ComboBoxItem Tag="append">photo.jpg.xmp</ComboBoxItem>
                 </ComboBox>
-                <Label Grid.Row="10" Content="Fichier d’état (relatif au dossier ou absolu)" Target="{Binding ElementName=StatePathBox}" Margin="0,3,8,3"/>
-                <TextBox Grid.Row="10" Grid.Column="1" x:Name="StatePathBox" Text="{Binding StatePath, UpdateSourceTrigger=PropertyChanged}" Margin="0,3" Padding="4"/>
-                <CheckBox Grid.Row="11" Grid.ColumnSpan="2" Content="Simulation (aucune écriture XMP)"
+                <Label Grid.Row="11" Content="Fichier d’état (relatif au dossier ou absolu)" Target="{Binding ElementName=StatePathBox}" Margin="0,3,8,3"/>
+                <TextBox Grid.Row="11" Grid.Column="1" x:Name="StatePathBox" Text="{Binding StatePath, UpdateSourceTrigger=PropertyChanged}" Margin="0,3" Padding="4"/>
+                <CheckBox Grid.Row="12" Grid.ColumnSpan="2" Content="Simulation (aucune écriture XMP)"
                           IsChecked="{Binding DryRun}" Margin="5,8,0,0"/>
-                <CheckBox Grid.Row="12" Grid.ColumnSpan="2" Content="Détecter les visages avant l’analyse"
+                <CheckBox Grid.Row="13" Grid.ColumnSpan="2" Content="Détecter les visages avant l’analyse"
                           IsChecked="{Binding DetectFaces}" Margin="5,8,0,0"/>
-                <CheckBox Grid.Row="13" Grid.ColumnSpan="2" Content="Enregistrer les régions de visage dans les XMP"
+                <CheckBox Grid.Row="14" Grid.ColumnSpan="2" Content="Enregistrer les régions de visage dans les XMP"
                           IsChecked="{Binding SaveFaceCache}" Margin="5,8,0,0"/>
-                <CheckBox Grid.Row="14" Grid.ColumnSpan="2" Content="Forcer une nouvelle détection des visages"
+                <CheckBox Grid.Row="15" Grid.ColumnSpan="2" Content="Forcer une nouvelle détection des visages"
                           IsChecked="{Binding ForceFaceDetection}" Margin="5,8,0,0"/>
-                <GroupBox Grid.Row="15" Grid.ColumnSpan="2" Header="Reconnaissance faciale SFace" Margin="0,14,0,0">
+                <GroupBox Grid.Row="16" Grid.ColumnSpan="2" Header="Reconnaissance faciale SFace" Margin="0,14,0,0">
                     <StackPanel Margin="6">
                         <Label Content="Modèle SFace (.onnx)" Target="{Binding ElementName=SFaceModelBox}"/>
                         <DockPanel>
@@ -84,7 +115,7 @@
                                   IsChecked="{Binding AllowNewPeopleWithoutReferences}"/>
                     </StackPanel>
                 </GroupBox>
-                <Expander Grid.Row="16" Grid.ColumnSpan="2" Header="Analyse référencée et métadonnées XMP" Margin="4,12">
+                <Expander Grid.Row="17" Grid.ColumnSpan="2" Header="Analyse référencée et métadonnées XMP" Margin="4,12">
                     <StackPanel Margin="8">
                         <TextBlock Text="Sources transmises au modèle" FontWeight="SemiBold"/>
                         <TextBlock Text="{Binding Disclosure}" FontWeight="SemiBold"/>

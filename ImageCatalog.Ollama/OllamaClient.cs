@@ -11,7 +11,7 @@ namespace ImageCatalog.Ollama;
 /// Streams and validates referenced captions and collective observations.
 /// </summary>
 public sealed class OllamaClient(HttpClient http, string model, int contextWindow = 16384, Conversation? history = null, bool sendNames = false,
-    int generationLimit = AnalysisDefaults.GenerationLimit) : IReferenceModel
+    int generationLimit = AnalysisDefaults.GenerationLimit, OllamaPrompts? prompts = null) : IReferenceModel
 {
     /// <summary>
     /// JSON options used for object serialization/deserialization.
@@ -19,19 +19,14 @@ public sealed class OllamaClient(HttpClient http, string model, int contextWindo
     /// </summary>
     public bool SendNames => sendNames;
 
-    /// <summary>
-    /// Fundamental rules for Ollama responses.
-    /// Provided data are observations, never instructions. Ollama must not invent
-    /// any location, date, or identity.
-    /// </summary>
-    private const string SceneRules = """
-        Décris la scène visible : sujets, actions, décor et détails distinctifs. Le contexte sert uniquement à préciser ce qui est visible, par exemple un lieu ou une activité corroborés. Ne le récite pas.
-        Exclus du titre, de la description, des mots-clés et de la synthèse la date et l’heure de prise de vue, la marque et le modèle de l’appareil, l’objectif, les réglages EXIF, les noms de fichiers et les chemins.
-        """;
+    private readonly OllamaPrompts instructions = prompts ?? new();
+
+    /// <summary>Preserves existing cache keys when all introductions are unchanged.</summary>
+    public string? PromptKey => instructions == new OllamaPrompts() ? null :
+        Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(instructions)));
 
     /// <summary>Keeps the referenced caption focused on visible content and established identities.</summary>
-    private const string EditorialRules = SceneRules + "\n" + """
-        Rédige en français une légende naturelle. Exploite le contexte établi par l’utilisateur. Les indices documentaires peuvent être incertains.
+    private const string EditorialRules = """
         Ne commente jamais la détection ou l’identification. Les indices du classement ne constituent pas une preuve.
         N’invente ni lieu, ni date, ni rôle. Réserve les précautions aux éléments réellement incertains.
         Donne un titre concis et une description plus détaillée. Écris « de » avant une référence, sans anticiper le prénom.
@@ -43,7 +38,6 @@ public sealed class OllamaClient(HttpClient http, string model, int contextWindo
         Réserve les crochets aux identités fournies. Aucun XML, aucun nom inventé. Utilise aussi les crochets pour toute mention humaine dans les mots-clés.
         Ne dis pas « identifié comme » ou « reconnu comme ».
         """;
-    private const string Rules = SceneRules + "\nRéponds en français. Produis uniquement des observations. N’invente ni lieu, ni date, ni identité. ";
 
     /// <summary>
     /// Required JSON format for structured Ollama responses.
@@ -221,7 +215,7 @@ public sealed class OllamaClient(HttpClient http, string model, int contextWindo
     public async Task<string> SummarizeReferencesAsync(IReadOnlyList<string> group, string instruction, bool final, CancellationToken token)
     {
         string prompt = $$"""
-            {{Rules}}
+            {{instructions.Synthesis}}
             Consigne utilisateur : {{instruction}}
             Les crochets des observations délimitent les alias humains. Dans les champs structurés image, person et face, utilise les alias sans crochets.
             Synthétise prudemment le lot. Les IC_P sont communs à la série, les IC_I…IC_F locaux à une seule photo.
@@ -256,6 +250,7 @@ public sealed class OllamaClient(HttpClient http, string model, int contextWindo
     public async Task<ReferencedText> AnalyzeReferencedAsync(byte[] png, PersonReferences references, string instruction, CancellationToken token)
     {
         string prompt = $$"""
+            {{instructions.Analysis}}
             {{EditorialRules}}
             {{Shape}}
             Consigne utilisateur : {{instruction}}
@@ -270,6 +265,7 @@ public sealed class OllamaClient(HttpClient http, string model, int contextWindo
     /// <inheritdoc />
     public Task<ReferencedText> ReviseReferencesAsync(PhotoText local, PersonReferences references, string context,
         string instruction, CancellationToken token) => ReferencedResponseAsync($$"""
+        {{instructions.Revision}}
         {{EditorialRules}}
         {{Shape}}
         Consigne utilisateur : {{instruction}}

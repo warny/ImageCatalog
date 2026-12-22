@@ -609,6 +609,57 @@ internal static partial class Program
         Assert(!editor.CanEdit && editor.Instruction == "", "Late reads cannot restore a previous folder prompt");
     }
 
+    /// <summary>Captures the actual chat request and returns a valid streamed response.</summary>
+    private sealed class PromptHandler : HttpMessageHandler
+    {
+        public List<string> Messages { get; } = [];
+
+        /// <inheritdoc />
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+        {
+            using var json = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(token));
+            Messages.Add(json.RootElement.GetProperty("messages")[0].GetProperty("content").GetString()!);
+            var content = Messages.Count == 2 ? """{"context":"Montagne"}""" :
+                """{"title":"Sommet","description":"Une montagne enneigée.","keywords":["sommet","neige","montagne"]}""";
+            return new HttpResponseMessage
+            {
+                Content = new StringContent(JsonSerializer.Serialize(new { done = true, message = new { content } }))
+            };
+        }
+    }
+
+    /// <summary>Checks that each phase receives its own introduction and the folder context.</summary>
+    private static async Task CheckOllamaMessages()
+    {
+        var handler = new PromptHandler();
+        using var http = new HttpClient(handler) { BaseAddress = new Uri("http://localhost/") };
+        var client = new ImageCatalog.Ollama.OllamaClient(http, "vision",
+            prompts: new() { Analysis = "Photo", Synthesis = "Lot", Revision = "Relecture" });
+        var references = new PersonReferences(10, 10, [], []);
+        await client.AnalyzeReferencedAsync([], references, "Dossier", default);
+        await client.SummarizeReferencesAsync(["{}"], "Dossier", false, default);
+        await client.ReviseReferencesAsync(new PhotoText("Sommet", "Une montagne enneigée.", ["sommet", "neige", "montagne"]),
+            references, "Montagne", "Dossier", default);
+        Assert(handler.Messages.Select(text => text.Split('\n')[0].Trim()).SequenceEqual(["Photo", "Lot", "Relecture"]) &&
+            handler.Messages.All(text => text.Contains("Dossier") && text.Contains("JSON")),
+            "Each phase retains its folder context and JSON contract");
+    }
+
+    /// <summary>Simulates a server behind a path prefix with multiple installed tags.</summary>
+    private sealed class TagsHandler : HttpMessageHandler
+    {
+        /// <inheritdoc />
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+        {
+            Assert(request.Method == HttpMethod.Get && request.RequestUri!.AbsolutePath == "/proxy/api/tags",
+                "Discovery respects the configured Ollama path");
+            return Task.FromResult(new HttpResponseMessage
+            {
+                Content = new StringContent("""{"models":[{"name":"z:7b"},{"model":"a:1"},{"name":"z:7b"}]}""")
+            });
+        }
+    }
+
     /// <summary>Checks settings defaults, round-trip persistence and rejection of an invalid edit.</summary>
     private static async Task CheckPreferencesAsync(string root)
     {
@@ -617,6 +668,23 @@ internal static partial class Program
         Assert(defaults == new CatalogPreferences() && defaults.Readers == new RunSettings().Readers,
             "Missing settings use CLI and pipeline defaults");
         Assert(defaults.GenerationLimit == 2048, "Historical output token budget by default");
+        using var http = new HttpClient(new TagsHandler()) { BaseAddress = new Uri("http://localhost/proxy/") };
+        await CheckOllamaMessages();
+        var tags = await ImageCatalog.Ollama.OllamaModels.ListAsync(http, default);
+        Assert(tags.SequenceEqual(["a:1", "z:7b"]), "Discovery preserves version tags and removes duplicates");
+        var draft = new SettingsEditor(defaults, store)
+        {
+            Model = tags[1], AnalysisPrompt = "Analyse", SynthesisPrompt = "Lot", RevisionPrompt = "Révision"
+        };
+        draft.ResetPrompt(nameof(draft.SynthesisPrompt));
+        var custom = draft.CreatePreferences();
+        await store.SaveAsync(custom);
+        Assert(await store.LoadAsync() == custom && custom.Model == "z:7b" &&
+            custom.Prompts == (defaults.Prompts with { Analysis = "Analyse", Revision = "Révision" }),
+            "The selected tag and independent prompts survive save and reset");
+        Assert(new ImageCatalog.Ollama.OllamaClient(http, custom.Model, prompts: custom.Prompts).PromptKey != null &&
+            new ImageCatalog.Ollama.OllamaClient(http, custom.Model, prompts: defaults.Prompts).PromptKey == null,
+            "Custom prompts invalidate reuse while default prompts retain historical keys");
         var changed = defaults with { DryRun = true, GenerationLimit = 4096, ContextWindow = 8192, Naming = "append" };
         await store.SaveAsync(changed);
         Assert(await store.LoadAsync() == changed, "User preferences round trip");

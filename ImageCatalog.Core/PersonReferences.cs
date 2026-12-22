@@ -118,10 +118,10 @@ public sealed class PersonReferences
             // Do not infer identity merely from title case (e.g. a place named Mont Blanc).
             bool subject = match.Index == 0 && Regex.IsMatch(text[match.Length..],
                 @"^ (?:contemple|marche|regarde|sourit|pose|se tient|porte|fait|observe|court)\b", RegexOptions.CultureInvariant);
-            //if (!subject || keyword || !names.TryGetValue(label, out var uri) || uri == null ||
-            //    !Regex.IsMatch(label, @"^\p{Lu}[\p{L}\p{M}’'-]+(?: \p{Lu}[\p{L}\p{M}’'-]+)+$") ||
-            //    names.Keys.Any(other => other != label && other.Contains(label, StringComparison.OrdinalIgnoreCase)))
-            //    throw new InvalidDataException("Désignation possible sans crochets. Utiliser un alias ou reformuler le mot ordinaire.");
+            if (!subject || keyword || !names.TryGetValue(label, out var uri) || uri == null ||
+                !Regex.IsMatch(label, @"^\p{Lu}[\p{L}\p{M}’'-]+(?: \p{Lu}[\p{L}\p{M}’'-]+)+$") ||
+                names.Keys.Any(other => other != label && other.Contains(label, StringComparison.OrdinalIgnoreCase)))
+                throw new InvalidDataException("Désignation possible sans crochets. Utiliser un alias ou reformuler le mot ordinaire.");
             return "[" + label + "]";
         }, RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
     }
@@ -138,10 +138,10 @@ public sealed class PersonReferences
     /// <summary>Rejects bare model aliases, escaped markup and persistent identity targets outside pointers.</summary>
     public static void ValidatePlain(string value)
     {
-        //if (System.Text.RegularExpressions.Regex.IsMatch(value,
-        //    @"(?i)(?:IC_[IPF]\d+|(?:urn:|file:|mailto:)|<\s*ptr\b|\b[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\b)",
-        //    System.Text.RegularExpressions.RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1)))
-        //    throw new InvalidDataException("Identifiant en texte libre interdit.");
+        if (System.Text.RegularExpressions.Regex.IsMatch(value,
+            @"(?i)(?:IC_[IPF]\d+|(?:urn:|file:|mailto:)|<\s*ptr\b|\b[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\b)",
+            System.Text.RegularExpressions.RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1)))
+            throw new InvalidDataException("Identifiant en texte libre interdit.");
     }
 
     /// <summary>Accepts only plain editorial keywords.</summary>
@@ -322,6 +322,8 @@ public sealed record ReferencedText(string Title, string Description, string[] K
 /// <summary>Analyzes a full-frame PNG using only aliases of this photograph.</summary>
 public interface IReferencedIntelligence
 {
+    /// <summary>Identifies customized model instructions for cache reuse.</summary>
+    string? PromptKey => null;
     int GenerationLimit => AnalysisDefaults.GenerationLimit;
     bool SendNames => false;
     /// <summary>Validates the model response before returning persistent references.</summary>
