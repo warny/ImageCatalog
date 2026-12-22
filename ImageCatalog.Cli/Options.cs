@@ -277,6 +277,12 @@ public sealed class ReferenceOptions : SemanticOptions
 /// <summary>Shares the disclosure and editorial policy of both CLI spellings.</summary>
 public abstract class SemanticOptions
 {
+    [Option("think", Default = "false", HelpText = "Réflexion Ollama : false, true, default ou niveau déclaré par le modèle.")]
+    public string Think { get; set; } = "false";
+
+    [Option("show-thinking", HelpText = "Afficher la réflexion sur la sortie d’erreur uniquement.")]
+    public bool ShowThinking { get; set; }
+
     [Option("send-reference-names", HelpText = "Transmettre les noms de la projection au serveur Ollama configuré, même distant.")]
     public bool SendNames { get; set; }
     [Option("aliases-only", HelpText = "Utiliser uniquement les alias, même en boucle locale.")]

@@ -50,7 +50,13 @@ public sealed class SettingsViewModel : ViewModel
     }
 
     /// <summary>Saves the presentation toggle independently of the face detection options.</summary>
-    public async Task ToggleFaceRegionsAsync()
+    public Task ToggleFaceRegionsAsync() => SavePresentationAsync(null);
+
+    /// <summary>Persists visibility without changing the configuration of a running campaign.</summary>
+    public Task SetThinkingVisibilityAsync(bool visible) => SavePresentationAsync(visible);
+
+    /// <summary>Serializes presentation writes with other preference changes.</summary>
+    private async Task SavePresentationAsync(bool? thinking)
     {
         if (writing && galleryWrite is null && presentationWrite is null) return;
         var previous = presentationWrite ?? galleryWrite;
@@ -59,11 +65,12 @@ public sealed class SettingsViewModel : ViewModel
         if (previous is not null) await previous;
         writing = true;
         Edit.Refresh();
-        var updated = Current with { ShowFaceRegions = !Current.ShowFaceRegions };
+        var updated = thinking is bool visible ? Current with { ShowThinking = visible }
+            : Current with { ShowFaceRegions = !Current.ShowFaceRegions };
         try
         {
             await store.SaveAsync(updated);
-            SetCurrent(Current with { ShowFaceRegions = updated.ShowFaceRegions });
+            SetCurrent(Current with { ShowFaceRegions = updated.ShowFaceRegions, ShowThinking = updated.ShowThinking });
         }
         finally
         {
@@ -194,6 +201,11 @@ public sealed class SettingsEditor : ViewModel
         AllowNewPeopleWithoutReferences = preferences.Recognition.AllowNewPeopleWithoutReferences;
         url = preferences.Url;
         Model = preferences.Model;
+        Think = preferences.Think;
+        ShowThinking = preferences.ShowThinking;
+        AnalysisPrompt = preferences.Prompts.Analysis;
+        SynthesisPrompt = preferences.Prompts.Synthesis;
+        RevisionPrompt = preferences.Prompts.Revision;
         Readers = preferences.Readers.ToString();
         AiWorkers = preferences.AiWorkers.ToString();
         QueueCapacity = preferences.QueueCapacity.ToString();
@@ -254,6 +266,34 @@ public sealed class SettingsEditor : ViewModel
             Notify(nameof(Disclosure));
         }
     }
+    public string AnalysisPrompt { get; set; }
+    public string SynthesisPrompt { get; set; }
+    public string RevisionPrompt { get; set; }
+
+    /// <summary>Restores the original instructions for every phase in the current draft.</summary>
+    public void ResetAllPrompts()
+    {
+        ResetPrompt(nameof(AnalysisPrompt));
+        ResetPrompt(nameof(SynthesisPrompt));
+        ResetPrompt(nameof(RevisionPrompt));
+    }
+
+    /// <summary>Restores only the requested draft, leaving persisted preferences untouched.</summary>
+    public void ResetPrompt(string property)
+    {
+        var defaults = new ImageCatalog.Ollama.OllamaPrompts();
+        switch (property)
+        {
+            case nameof(AnalysisPrompt): AnalysisPrompt = defaults.Analysis; break;
+            case nameof(SynthesisPrompt): SynthesisPrompt = defaults.Synthesis; break;
+            case nameof(RevisionPrompt): RevisionPrompt = defaults.Revision; break;
+            default: throw new ArgumentException(nameof(property));
+        }
+        Notify(property);
+    }
+
+    public string Think { get; set; }
+    public bool ShowThinking { get; set; }
     public string Model { get; set; }
     public string Readers { get; set; }
     public string AiWorkers { get; set; }
@@ -309,6 +349,8 @@ public sealed class SettingsEditor : ViewModel
     /// <summary>Converts text fields to a validated immutable settings snapshot.</summary>
     public CatalogPreferences CreatePreferences() => initial with
     {
+        Think = Think, ShowThinking = ShowThinking,
+        Prompts = new() { Analysis = AnalysisPrompt, Synthesis = SynthesisPrompt, Revision = RevisionPrompt },
         Url = Url.Trim(), Model = Model.Trim(), Readers = Parse(Readers, "Lecteurs parallèles"),
         AiWorkers = Parse(AiWorkers, "Traitements IA parallèles"), QueueCapacity = Parse(QueueCapacity, "Capacité de la file"),
         GenerationLimit = Parse(GenerationLimit, "Limite de réponse"),

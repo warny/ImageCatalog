@@ -43,7 +43,25 @@ dotnet run --project ImageCatalog.Wpf.WindowsTests -c Release -- --network --she
 Le [protocole des tests WPF](VERIFICATION.md#infobulle-de-métadonnées-sous-windows)
 décrit les options de diagnostic et la campagne au premier plan.
 
+Dans les paramètres WPF, la liste **Modèle IA** interroge le serveur Ollama à l’ouverture via `GET api/tags`. Après avoir changé l’adresse, cliquez sur **Actualiser**. La liste présente tous les modèles installés, y compris les modèles sans vision. Choisissez un modèle compatible avec les images. La saisie manuelle reste disponible hors connexion.
+
+Les paramètres Windows comportent quatre onglets. **Moteur de description** regroupe Ollama, les limites de traitement et les données transmises. **Détection des visages** regroupe la détection et la reconnaissance SFace. **Fichiers** regroupe le fichier d’état, la simulation et les règles d’écriture XMP. **Prompts** affiche directement les trois éditeurs. Les modifications restent en attente lors du passage d’un onglet à l’autre.
+
+Dans l’onglet **Prompts**, modifiez séparément les consignes d’analyse, de synthèse et de révision. **Réinitialiser** restaure le texte d’origine du champ correspondant. **Réinitialiser les trois prompts** restaure les consignes d’origine en une seule fois sans modifier les autres paramètres. **Annuler** permet de conserver les consignes enregistrées. **Enregistrer** applique les modifications. Les règles de format JSON et de gestion des identités restent intégrées. Les consignes personnalisées participent aux clés de cache de l’analyse et de l’enrichissement XMP. Les valeurs par défaut conservent les clés historiques.
+
 Dans **Paramètres**, renseignez l’adresse Ollama et un modèle vision utilisable sur le serveur. Le mode **Simulation** enregistre les analyses sans écrire de fichiers XMP. **Analyser** reprend automatiquement le dernier état compatible, y compris après un redémarrage. **Forcer une réanalyse** démarre avec un nouveau fichier d’état. La barre de statut indique le chemin effectivement utilisé. Le bouton **Annuler l’analyse** conserve les points de reprise écrits.
+
+### Réflexion Ollama
+
+Dans **Paramètres → Moteur de description**, sélectionnez le modèle puis le **Niveau de réflexion** pour la prochaine campagne. **Actualiser** relit les capacités du serveur. La réflexion et son affichage sont désactivés initialement. Dans la conversation accessible depuis la progression, cochez **Afficher la réflexion dans la conversation** pour lire le texte fourni par Ollama pendant ou après la génération. Ce choix est mémorisé indépendamment du niveau.
+
+La CLI accepte `--think false`, `--think true`, `--think default` ou un nom exact proposé par le modèle, par exemple `low`, `medium` ou `high`. Avec `default`, le serveur choisit. Ajoutez `--show-thinking` pour afficher le texte reçu sur stderr à la fin de chaque tentative. La sortie JSON reste séparée.
+
+```powershell
+dotnet run --project ImageCatalog.Cli -- --analyze-references 'C:\Photos' --think default --show-thinking --dry-run
+```
+
+Le niveau demandé intervient dans la reprise. La visibilité ne déclenche aucun appel au modèle. En cas de génération tronquée, vérifiez `--num-predict` et `--context-window` ou réduisez la réflexion. Voir le [suivi des échanges](docs/reconnaissance-wpf.md#suivi-du-traitement).
 
 Les préférences d’analyse sont enregistrées dans `%LocalAppData%\ImageCatalog\preferences.json`. Le chemin du fichier d’état est relatif au dossier des images par défaut. Choisissez un chemin local absolu pour conserver l’état sur le poste, par exemple si les images sont sur un NAS.
 

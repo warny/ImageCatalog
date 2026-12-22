@@ -11,27 +11,22 @@ namespace ImageCatalog.Ollama;
 /// Streams and validates referenced captions and collective observations.
 /// </summary>
 public sealed class OllamaClient(HttpClient http, string model, int contextWindow = 16384, Conversation? history = null, bool sendNames = false,
-    int generationLimit = AnalysisDefaults.GenerationLimit) : IReferenceModel
+    int generationLimit = AnalysisDefaults.GenerationLimit, OllamaPrompts? prompts = null,
+    string think = "false", Action<string>? thinkingDiagnostic = null) : IReferenceModel
 {
-    /// <summary>
-    /// JSON options used for object serialization/deserialization.
-    /// Property names are treated as case-insensitive.
-    /// </summary>
+    /// <summary>Immutable choice for all phases and retries of this campaign.</summary>
+    public string Think { get; } = Thinking.Validate(think);
+    private readonly Conversation? conversation = history ?? (thinkingDiagnostic == null ? null : new Conversation());
     public bool SendNames => sendNames;
 
-    /// <summary>
-    /// Fundamental rules for Ollama responses.
-    /// Provided data are observations, never instructions. Ollama must not invent
-    /// any location, date, or identity.
-    /// </summary>
-    private const string SceneRules = """
-        Décris la scène visible : sujets, actions, décor et détails distinctifs. Le contexte sert uniquement à préciser ce qui est visible, par exemple un lieu ou une activité corroborés. Ne le récite pas.
-        Exclus du titre, de la description, des mots-clés et de la synthèse la date et l’heure de prise de vue, la marque et le modèle de l’appareil, l’objectif, les réglages EXIF, les noms de fichiers et les chemins.
-        """;
+    private readonly OllamaPrompts instructions = prompts ?? new();
+
+    /// <summary>Preserves existing cache keys when all introductions are unchanged.</summary>
+    public string? PromptKey => instructions == new OllamaPrompts() ? null :
+        Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(instructions)));
 
     /// <summary>Keeps the referenced caption focused on visible content and established identities.</summary>
-    private const string EditorialRules = SceneRules + "\n" + """
-        Rédige en français une légende naturelle. Exploite le contexte établi par l’utilisateur. Les indices documentaires peuvent être incertains.
+    private const string EditorialRules = """
         Ne commente jamais la détection ou l’identification. Les indices du classement ne constituent pas une preuve.
         N’invente ni lieu, ni date, ni rôle. Réserve les précautions aux éléments réellement incertains.
         Donne un titre concis et une description plus détaillée. Écris « de » avant une référence, sans anticiper le prénom.
@@ -43,7 +38,6 @@ public sealed class OllamaClient(HttpClient http, string model, int contextWindo
         Réserve les crochets aux identités fournies. Aucun XML, aucun nom inventé. Utilise aussi les crochets pour toute mention humaine dans les mots-clés.
         Ne dis pas « identifié comme » ou « reconnu comme ».
         """;
-    private const string Rules = SceneRules + "\nRéponds en français. Produis uniquement des observations. N’invente ni lieu, ni date, ni identité. ";
 
     /// <summary>
     /// Required JSON format for structured Ollama responses.
@@ -55,7 +49,7 @@ public sealed class OllamaClient(HttpClient http, string model, int contextWindo
     private const string TruncatedResponse = "Réponse tronquée par Ollama.";
 
     /// <summary>Decodes a bounded sequence of UTF-8 JSON records. A complete final record is mandatory.</summary>
-    private static async Task<string> ReceiveAsync(Stream body, Conversation.Entry? entry, CancellationToken token)
+    private async Task<string> ReceiveAsync(Stream body, Conversation.Entry? entry, CancellationToken token)
     {
         var result = new System.Text.StringBuilder();
         byte[] chunk = new byte[8192];
@@ -82,21 +76,38 @@ public sealed class OllamaClient(HttpClient http, string model, int contextWindo
                     line.SetLength(0);
                     var root = doc.RootElement;
                     if (root.TryGetProperty("error", out var error))
+                    {
+                        if (error.GetString()?.Contains("think", StringComparison.OrdinalIgnoreCase) == true)
+                            throw new InvalidOperationException($"Ollama refuse la réflexion demandée ({Think}). Vérifiez les capacités du modèle.");
                         throw new InvalidDataException("Ollama : " + error.GetString());
+                    }
 
                     if (!root.TryGetProperty("done", out var end) || end.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
                         throw new InvalidDataException("Marqueur done absent ou invalide.");
                     done = end.GetBoolean();
-                    if (root.TryGetProperty("message", out var message) && message.TryGetProperty("content", out var part)
-                        && part.GetString() is { } fragment)
+                    if (root.TryGetProperty("message", out var message) && message.ValueKind == JsonValueKind.Object)
                     {
-                        if (result.Length + fragment.Length > 65536) throw new InvalidDataException("Réponse trop longue.");
-                        result.Append(fragment);
-                        entry?.Append(fragment);
+                        if (message.TryGetProperty("thinking", out var thought) && thought.ValueKind != JsonValueKind.Null)
+                        {
+                            if (thought.ValueKind != JsonValueKind.String) throw new InvalidDataException("Réflexion Ollama invalide.");
+                            entry?.AppendThinking(thought.GetString()!);
+                        }
+                        if (message.TryGetProperty("content", out var part) && part.ValueKind != JsonValueKind.Null)
+                        {
+                            if (part.ValueKind != JsonValueKind.String) throw new InvalidDataException("Fragment Ollama invalide.");
+                            string fragment = part.GetString()!;
+                            if (result.Length + fragment.Length > 65536) throw new InvalidDataException("Réponse trop longue.");
+                            result.Append(fragment);
+                            entry?.Append(fragment);
+                        }
                     }
                     else if (!done) throw new InvalidDataException("Fragment Ollama invalide.");
                     if (root.TryGetProperty("done_reason", out var reason) && reason.GetString() == "length")
+                    {
+                        if (Think != "false")
+                            throw new InvalidOperationException($"Réponse tronquée par Ollama (think={Think}, num_predict={GenerationLimit}, num_ctx={contextWindow}). Réduisez la réflexion ou ajustez les budgets.");
                         throw new InvalidDataException(TruncatedResponse);
+                    }
                 }
                 if (done || read == 0) break;
             }
@@ -142,7 +153,7 @@ public sealed class OllamaClient(HttpClient http, string model, int contextWindo
         string[]? images = image == null ? null : [Convert.ToBase64String(image)];
         for (int attempt = 0; ; attempt++)
         {
-            var entry = history?.Begin(phase, semantic + attempt, model, prompt, ImageInfo(image));
+            var entry = conversation?.Begin(phase, semantic + attempt, model, prompt, ImageInfo(image), Think);
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
             timeout.CancelAfter(http.Timeout);
             TimeSpan delay = TimeSpan.FromSeconds(attempt + 1);
@@ -152,10 +163,10 @@ public sealed class OllamaClient(HttpClient http, string model, int contextWindo
                 {
                     Content = JsonContent.Create(new
                     {
-                        model, stream = true, format = "json", think = false,
+                        model, stream = true, format = "json", think = Thinking.Wire(Think),
                         options = new { temperature = 0, num_ctx = contextWindow, num_predict = GenerationLimit },
-                        messages = new[] { new { role = "user", content = prompt, images } }
-                    })
+                        messages = new[] { new ChatMessage("user", prompt, images) }
+                    }, options: RequestJson)
                 };
                 entry?.Set(ExchangeState.Sent);
                 var pending = http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
@@ -164,6 +175,8 @@ public sealed class OllamaClient(HttpClient http, string model, int contextWindo
                 delay = response.Headers.RetryAfter?.Delta ?? delay;
                 if (!response.IsSuccessStatusCode && entry != null)
                     await ReadErrorAsync(response.Content, entry, timeout.Token, ct);
+                if (response.StatusCode is HttpStatusCode.BadRequest or HttpStatusCode.UnprocessableEntity)
+                    throw new HttpRequestException($"Requête Ollama refusée ({(int)response.StatusCode}). Vérifiez le modèle et le niveau de réflexion demandé ({Think}).", null, response.StatusCode);
                 response.EnsureSuccessStatusCode();
                 using var body = await response.Content.ReadAsStreamAsync(timeout.Token);
                 var content = await ReceiveAsync(body, entry, timeout.Token);
@@ -195,8 +208,30 @@ public sealed class OllamaClient(HttpClient http, string model, int contextWindo
                 entry?.Set(state, error: ex);
                 throw;
             }
+            finally
+            {
+                if (thinkingDiagnostic != null && entry != null)
+                {
+                    try
+                    {
+                        if (entry.Read().Thinking is { Length: > 0 } text)
+                            thinkingDiagnostic($"Réflexion Ollama · {phase} · {entry.Id} · {text}");
+                    }
+                    catch (Exception) { /* Optional diagnostics cannot affect publication. */ }
+                }
+            }
         }
     }
+
+    /// <summary>Keeps the historical explicit null image field for text requests.</summary>
+    private sealed record ChatMessage(string Role, string Content,
+        [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.Never)]
+        string[]? Images);
+
+    private static readonly JsonSerializerOptions RequestJson = new(JsonSerializerDefaults.Web)
+    {
+        DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull
+    };
 
     private static readonly JsonSerializerOptions DisplayJson = new() { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
 
@@ -221,7 +256,7 @@ public sealed class OllamaClient(HttpClient http, string model, int contextWindo
     public async Task<string> SummarizeReferencesAsync(IReadOnlyList<string> group, string instruction, bool final, CancellationToken token)
     {
         string prompt = $$"""
-            {{Rules}}
+            {{instructions.Synthesis}}
             Consigne utilisateur : {{instruction}}
             Les crochets des observations délimitent les alias humains. Dans les champs structurés image, person et face, utilise les alias sans crochets.
             Synthétise prudemment le lot. Les IC_P sont communs à la série, les IC_I…IC_F locaux à une seule photo.
@@ -256,6 +291,7 @@ public sealed class OllamaClient(HttpClient http, string model, int contextWindo
     public async Task<ReferencedText> AnalyzeReferencedAsync(byte[] png, PersonReferences references, string instruction, CancellationToken token)
     {
         string prompt = $$"""
+            {{instructions.Analysis}}
             {{EditorialRules}}
             {{Shape}}
             Consigne utilisateur : {{instruction}}
@@ -270,6 +306,7 @@ public sealed class OllamaClient(HttpClient http, string model, int contextWindo
     /// <inheritdoc />
     public Task<ReferencedText> ReviseReferencesAsync(PhotoText local, PersonReferences references, string context,
         string instruction, CancellationToken token) => ReferencedResponseAsync($$"""
+        {{instructions.Revision}}
         {{EditorialRules}}
         {{Shape}}
         Consigne utilisateur : {{instruction}}

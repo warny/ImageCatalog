@@ -101,6 +101,8 @@ Membership résume les chemins complets ordonnés. Scope résume les chemins et 
 
 ### Concurrence et reprise
 
+Une campagne conserve le niveau de réflexion demandé à son démarrage, y compris pendant les corrections. Reprenez avec le même `--think` ou le même niveau WPF. Un changement de niveau sélectionne une autre génération de checkpoint. La valeur initiale `false` reste compatible avec les anciens états. Le choix `default` suit les réglages du serveur, susceptibles d’évoluer. Modifier seulement l’affichage ou `--show-thinking` préserve les résultats réutilisables. La résolution hors ligne ne nécessite aucun accès à Ollama.
+
 Les captures immuables sont confrontées aux données relues après l’analyse, à la construction et à la validation de la synthèse, après révision, avant écriture et à la vérification finale. Les lots initiaux nouvellement calculés revérifient leurs propres entrées. Sur une campagne avec travail effectif, le moteur effectue au plus trois balayages supplémentaires pendant la publication, espacés de ⌈N/4⌉ photos. Il vérifie aussi la photo écrite après les rappels de réconciliation et publication. Le nombre de contrôles de fichiers est linéaire en N. Les lectures des originaux hors décodage utilisent les timbres.
 
 Une modification structurelle détectée arrête la suite. Les contrôles périodiques laissent une fenêtre entre deux passages. Un retour exact de A vers B puis A peut être invisible et reste compatible si les données consommées étaient celles de A. Il n’existe aucune génération monotone externe ni garantie contre un remplacement indiscernable au timbre. Aucun verrou SQLite de longue durée ni restauration automatique des XMP.

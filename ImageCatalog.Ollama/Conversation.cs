@@ -10,7 +10,9 @@ public enum ExchangeState { Preparing, Sent, Waiting, Receiving, Validating, Acc
 /// <summary>Immutable UI-neutral snapshot, with no request headers or image payload.</summary>
 public sealed record Exchange(Guid Session, Guid Id, string Phase, string Subject, int Attempt, string Model,
     DateTimeOffset Start, DateTimeOffset? End, ExchangeState State, string Prompt, string Images,
-    string Raw, string Validated, string Resolved, string Reason, object? Diagnostic, long Revision);
+    string Raw, string Validated, string Resolved, string Reason, object? Diagnostic, long Revision,
+    string RequestedThink = "false", [property: System.Text.Json.Serialization.JsonIgnore] string Thinking = "",
+    bool ThinkingTruncated = false);
 
 /// <summary>Bounded per-run history. Consumers poll at display frequency, never at token frequency.</summary>
 public sealed class Conversation
@@ -45,11 +47,11 @@ public sealed class Conversation
     public void Clear() { lock (entries) { entries.Clear(); results.Clear(); Removed = 0; } }
 
     /// <summary>Starts a correlated request and evicts old entries independently of active workers.</summary>
-    internal Entry Begin(string phase, int attempt, string model, string prompt, string images)
+    internal Entry Begin(string phase, int attempt, string model, string prompt, string images, string think)
     {
         var scope = ConversationScope.Current.Value;
         var item = new Entry(this, new(Session, Guid.NewGuid(), phase, scope?.Subject ?? "Appel direct",
-            attempt, Clean(model), DateTimeOffset.Now, null, ExchangeState.Preparing, Clean(prompt), images, "", "", "", "", null, 0));
+            attempt, Clean(model), DateTimeOffset.Now, null, ExchangeState.Preparing, Clean(prompt), images, "", "", "", "", null, 0, think));
         lock (entries)
         {
             if (entries.Count == 64) { entries.Dequeue(); Removed++; }
@@ -76,6 +78,8 @@ public sealed class Conversation
         private readonly Conversation owner;
         private Exchange data;
         private readonly StringBuilder buffer = new();
+        private readonly StringBuilder thoughts = new();
+        private const int ThinkingLimit = 32768;
         private long revision;
 
         /// <summary>Captures initial request metadata.</summary>
@@ -84,11 +88,29 @@ public sealed class Conversation
         public long Revision => Interlocked.Read(ref revision);
 
         /// <summary>Materializes text on demand, outside the writer's critical section.</summary>
-        public Exchange Read()
+        public Exchange Read() => Read(true);
+
+        /// <summary>Skips materializing sensitive text when the consumer has no use for it.</summary>
+        public Exchange Read(bool includeThinking)
         {
             Exchange copy;
-            lock (buffer) copy = data with { Raw = buffer.ToString(), Revision = revision };
-            return copy with { Raw = Clean(copy.Raw) };
+            lock (buffer) copy = data with { Raw = buffer.ToString(), Thinking = includeThinking ? thoughts.ToString() : "", Revision = revision };
+            return copy with { Raw = Clean(copy.Raw), Thinking = Clean(copy.Thinking) +
+                (includeThinking && copy.ThinkingTruncated ? "… [réflexion tronquée pour l’affichage]" : "") };
+        }
+
+        /// <summary>Caps retained thinking independently, never interrupting the response stream.</summary>
+        internal void AppendThinking(string fragment)
+        {
+            lock (buffer)
+            {
+                if (data.ThinkingTruncated || fragment.Length == 0) return;
+                int take = int.Min(ThinkingLimit - thoughts.Length, fragment.Length);
+                if (take > 0 && char.IsHighSurrogate(fragment[take - 1])) take--;
+                thoughts.Append(fragment, 0, take);
+                data = data with { State = ExchangeState.Receiving, ThinkingTruncated = take < fragment.Length };
+                Interlocked.Increment(ref revision);
+            }
         }
 
         /// <summary>Appends only decoded assistant content.</summary>
@@ -110,7 +132,7 @@ public sealed class Conversation
             {
                 try
                 {
-                    var exchange = Read();
+                    var exchange = Read(false);
                     error.Data["Demande Ollama"] = exchange.Prompt;
                     string label = error is HttpRequestException { StatusCode: not null } ? "Réponse HTTP Ollama" :
                         exchange.State == ExchangeState.Validating ? "Réponse Ollama" : "Réponse Ollama partielle";

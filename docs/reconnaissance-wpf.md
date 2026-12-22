@@ -324,6 +324,8 @@ Laisser le premier plan aux tests natifs. Le dernier mode utilise les événemen
 
 Cliquer sur la progression ou utiliser Tab puis Entrée. La fenêtre non modale présente les tentatives par ordre de départ. Sélectionner une demande pour lire son texte et la réponse progressive. Chaque requête est indépendante. Remonter suspend le suivi automatique. Revenir au dernier échange pour le rétablir. La vue interroge la session toutes les 125 ms tant qu’elle est ouverte. Elle ne relit pas les originaux et affiche les dimensions des aperçus PNG reconnus. Aucune miniature n’est conservée.
 
+La demande apparaît sur fond gris, la réflexion dans un panneau jaune pâle repliable par échange et la réponse sur fond blanc. **Afficher la réflexion dans la conversation** montre ou masque le texte déjà reçu, même pendant une analyse. La fenêtre indique le niveau demandé. Ollama peut appliquer une autre valeur. Le panneau reste absent si le serveur ne transmet aucun fragment de réflexion. La mention de troncature du panneau ne signifie pas que la génération a été interrompue.
+
 Comparer la réponse brute, la validation avec pointeurs TEI et la proposition résolue avant fusion. Une politique éditoriale peut préserver un texte différent sur disque. Les erreurs détaillées restent liées à leur tentative. Voir les [précautions de copie](confidentialite-ollama.md). Un rejeu conforme ou une résolution locale peut laisser la session vide.
 
 | Libellé | Couleur |

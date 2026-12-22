@@ -205,6 +205,19 @@ internal static partial class Program
                 Check(settingsWindow.FindName("SFaceModelBox") is TextBox && settingsWindow.FindName("AdmissionBox") is TextBox &&
                     settingsWindow.FindName("ReliableBox") is TextBox && settingsWindow.FindName("MarginBox") is TextBox,
                     "The native settings expose the model path and all numeric thresholds.");
+                var tabs = (TabControl)settingsWindow.FindName("SettingsTabs");
+                Check(tabs.Items.Cast<TabItem>().Select(tab => tab.Header.ToString()).SequenceEqual(
+                    ["Moteur de description", "Détection des visages", "Fichiers", "Prompts"]),
+                    "Settings expose four directly accessible tabs.");
+                tabs.SelectedItem = settingsWindow.FindName("PromptsTab");
+                tabs.Measure(new System.Windows.Size(700, 560));
+                tabs.Arrange(new System.Windows.Rect(0, 0, 700, 560));
+                foreach (string field in (string[])["AnalysisBox", "SynthesisBox", "RevisionBox"])
+                {
+                    var box = (TextBox)settingsWindow.FindName(field);
+                    Check(box.ActualHeight > 0 && box.ActualWidth > 0 && box.AcceptsReturn && !box.IsReadOnly,
+                        $"The Prompts tab lays out {field} without expanding another control.");
+                }
                 settingsWindow.Close();
                 scope.SelectedIndex = 2;
                 var connected = catalog.Connection.FaceCatalog!.Store;
