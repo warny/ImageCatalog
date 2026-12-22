@@ -42,6 +42,7 @@ public sealed class ImageGalleryViewModel : ViewModel, IDisposable
     }
 
     internal Action<string>? EditPeople { get; set; }
+    internal Action<string>? EditMetadata { get; set; }
     public event Action<bool>? LayoutChanging;
     public int Columns => columns;
     public ImageViewModeViewModel ViewMode { get; }
@@ -107,7 +108,7 @@ public sealed class ImageGalleryViewModel : ViewModel, IDisposable
             if (directory.IsRefresh && !directory.IsAnalysisRefresh && selection is not null)
                 faceCache?.Invalidate(selection.Path);
             metadata?.Open(selection);
-            images = selection?.Files.Select(path => new ImageThumbnailViewModel<BitmapSource>(path, loader, errors, metadata?.For(path), faceCache, faceRestore, preferAppend) { EditPeople = EditPeople }).ToArray() ?? [];
+            images = selection?.Files.Select(path => new ImageThumbnailViewModel<BitmapSource>(path, loader, errors, metadata?.For(path), faceCache, faceRestore, preferAppend) { EditPeople = EditPeople, EditMetadata = EditMetadata }).ToArray() ?? [];
             Notify(nameof(Images));
             Reflow(force: true);
             Notify(nameof(ImageCount));

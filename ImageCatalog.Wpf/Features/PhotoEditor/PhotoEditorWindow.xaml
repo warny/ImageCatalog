@@ -1,0 +1,87 @@
+<Window x:Class="ImageCatalog.Wpf.Features.PhotoEditor.PhotoEditorWindow"
+ xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+ xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+ Title="Modifier les métadonnées" Width="1230" Height="830" MinHeight="520" MinWidth="870"
+ WindowStartupLocation="CenterOwner" Background="#F4F7FA" FontFamily="Segoe UI" FontSize="14">
+    <Window.Resources>
+        <Style TargetType="Button"><Setter Property="Padding" Value="9,5"/><Setter Property="Margin" Value="3"/></Style>
+        <Style TargetType="RichTextBox">
+            <Setter Property="Padding" Value="5"/>
+            <Setter Property="VerticalScrollBarVisibility" Value="Auto"/>
+            <Setter Property="IsDocumentEnabled" Value="True"/>
+            <Setter Property="AllowDrop" Value="False"/>
+        </Style>
+        <DataTemplate x:Key="Identity">
+            <DockPanel Margin="3">
+                <Image Width="36" Height="36" Source="{Binding Portrait}" Margin="0,0,8,0"/>
+                <StackPanel>
+                    <TextBlock Text="{Binding Name}" FontWeight="SemiBold"/>
+                    <TextBlock Text="{Binding Detail}" Foreground="#485D71" TextWrapping="Wrap" FontSize="12"/>
+                </StackPanel>
+            </DockPanel>
+        </DataTemplate>
+    </Window.Resources>
+    <DockPanel Margin="14">
+        <DockPanel DockPanel.Dock="Bottom" Margin="0,10,0,0">
+            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                <Button Content="Recharger…" x:Name="Reload" Visibility="Collapsed" Click="ReloadDraft"/>
+                <Button Content="Détails…" x:Name="Details" Visibility="Collapsed" Click="ShowFailure"/>
+                <Button Content="Annuler" Click="Cancel" x:Name="Discard"/>
+                <Button Content="Enregistrer" Click="Save" x:Name="Commit" Background="#195F90" Foreground="White"/>
+            </StackPanel>
+            <TextBlock x:Name="Status" VerticalAlignment="Center" TextWrapping="Wrap"/>
+        </DockPanel>
+        <Grid x:Name="Workspace">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" MinWidth="360"/>
+                <ColumnDefinition Width="10"/>
+                <ColumnDefinition Width="430" MinWidth="390"/>
+            </Grid.ColumnDefinitions>
+            <DockPanel>
+                <WrapPanel DockPanel.Dock="Top" Margin="0,0,0,6">
+                    <Button Content="Ajuster" Click="Fit"/>
+                    <Button Content="−" Click="ZoomOut" ToolTip="Zoom arrière"/>
+                    <Button Content="+" Click="ZoomIn" ToolTip="Zoom avant"/>
+                    <ToggleButton Content="Ajouter une zone" x:Name="Drawing" Padding="9,5" Margin="8,3,3,3"/>
+                    <CheckBox x:Name="Overlays" Content="Zones" IsChecked="True" Margin="8,0" VerticalAlignment="Center" Click="ToggleRegions"/>
+                </WrapPanel>
+                <TextBlock DockPanel.Dock="Bottom" TextWrapping="Wrap" Margin="0,6" Foreground="#344E64"
+                    Text="Molette pour zoomer · Glisser le fond pour déplacer la photo · Pointillés pour les détections · Ambre pour les zones anonymes"/>
+                <ScrollViewer Background="#142333" x:Name="Viewport" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto"
+                    HorizontalContentAlignment="Center" VerticalContentAlignment="Center" PreviewMouseWheel="Wheel" SizeChanged="Resized">
+                    <Grid x:Name="Surface" Focusable="True" HorizontalAlignment="Center" VerticalAlignment="Center"
+                        MouseLeftButtonDown="StartDrag" MouseMove="Drag" MouseLeftButtonUp="EndDrag" LostMouseCapture="LostDrag">
+                        <Image x:Name="Photo" Stretch="Fill" RenderOptions.BitmapScalingMode="HighQuality"/>
+                        <Canvas x:Name="Overlay" ClipToBounds="True"/>
+                    </Grid>
+                </ScrollViewer>
+            </DockPanel>
+            <GridSplitter Grid.Column="1" Width="4" HorizontalAlignment="Center" Background="#BCCBD8"/>
+            <ScrollViewer Grid.Column="2" VerticalScrollBarVisibility="Auto">
+                <StackPanel Margin="6,0,12,8">
+                    <DockPanel><Button DockPanel.Dock="Right" Content="Insérer une personne…" Tag="Title" Click="Pick"/>
+                        <Label Content="_Titre · x-default" FontWeight="SemiBold" Target="{Binding ElementName=Caption}"/></DockPanel>
+                    <RichTextBox x:Name="Caption" AcceptsReturn="False" MinHeight="40" MaxHeight="86"/>
+                    <DockPanel Margin="0,9,0,0"><Button DockPanel.Dock="Right" Content="Insérer une personne…" Tag="Description" Click="Pick"/>
+                        <Label Content="_Description · x-default" FontWeight="SemiBold" Target="{Binding ElementName=DescriptionBox}"/></DockPanel>
+                    <RichTextBox x:Name="DescriptionBox" Height="135" AcceptsReturn="True"/>
+                    <TextBlock Text="@ personnes de la photo    ·    @@ catalogue" Foreground="#425F79" Margin="0,4"/>
+                    <Label Content="_Mots-clés · un par ligne" FontWeight="SemiBold" Target="{Binding ElementName=Terms}"/>
+                    <TextBox x:Name="Terms" Height="94" AcceptsReturn="True" VerticalScrollBarVisibility="Auto" Padding="5"/>
+                    <DockPanel Margin="0,10,0,0"><Button DockPanel.Dock="Right" Content="Associer…" Click="AddPerson"/>
+                        <Label Content="Personnes de la photo" FontWeight="SemiBold" Target="{Binding ElementName=Persons}"/></DockPanel>
+                    <ListBox x:Name="Persons" ItemTemplate="{StaticResource Identity}" Height="92"/>
+                    <Button Content="Retirer le lien photo sans zone" HorizontalAlignment="Left" Click="Unlink"/>
+                    <Label Content="Zones de la photo" FontWeight="SemiBold" Target="{Binding ElementName=Regions}"/>
+                    <ComboBox x:Name="Regions" SelectionChanged="SelectZone" Padding="5"/>
+                    <WrapPanel Margin="0,5">
+                        <Button Content="Identifier…" Click="Assign" x:Name="AssignButton"/>
+                        <Button Content="Désidentifier" Click="ClearPerson" x:Name="ClearButton"/>
+                        <Button Content="Supprimer la zone" Click="DeleteZone" x:Name="DeleteButton"/>
+                    </WrapPanel>
+                    <TextBlock TextWrapping="Wrap" Foreground="#425F79" Text="Les associations publiées incluent les noms et identifiants IPTC. Les zones libres ne servent pas à la reconnaissance faciale."/>
+                </StackPanel>
+            </ScrollViewer>
+        </Grid>
+    </DockPanel>
+</Window>

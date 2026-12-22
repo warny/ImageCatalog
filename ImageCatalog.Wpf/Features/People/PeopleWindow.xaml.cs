@@ -455,6 +455,14 @@ public partial class PeopleWindow : Window
         PhotoGridRows.ItemsSource = photoPage.Chunk(columns).ToArray();
     }
 
+    internal Action<string>? EditMetadata { set => workspace.EditMetadata = value; }
+
+    /// <summary>Uses the shared editor for the sole current gallery selection.</summary>
+    private void EditSelectedPhoto(object sender, RoutedEventArgs e)
+    {
+        if (reads.SelectionIsCurrent && selectedPhoto?.Thumbnail is { } photo) workspace.EditMetadata?.Invoke(photo.FullPath);
+    }
+
     /// <summary>Captures the photograph selected in the detailed presentation.</summary>
     private void SelectDetailedPhoto(object sender, SelectionChangedEventArgs e)
     {
@@ -477,6 +485,7 @@ public partial class PeopleWindow : Window
     private void SetSelectedPhoto(PhotoRow? row)
     {
         selectedPhoto = row;
+        EditPhoto.IsEnabled = row?.Thumbnail != null && workspace.EditMetadata != null;
         SelectedPhotoLabel.Text = row?.Location.RelativePath ?? "";
         RefreshEdits();
     }

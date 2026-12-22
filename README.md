@@ -19,7 +19,9 @@ Les boutons **Galerie** et **Vue détaillée** changent la présentation et mém
 
 **Actualiser** force la relecture des métadonnées affichées, même si les fichiers ont conservé leur taille et leur date de modification. Si un fichier change pendant sa lecture, la fiche retente une fois et signale une modification persistante. Les références GPS restent liées à leur source, y compris pour les altitudes sous le niveau de la mer.
 
-Le titre doit être renseigné. Ollama reçoit une consigne de concision sans limite de caractères. Le titre complet est conservé dans le JSON de reprise et le XMP, et consultable dans la fiche de métadonnées.
+Pour corriger une photo indexée, ouvrez **Modifier les métadonnées…** depuis sa vignette (Ctrl+M) ou la vue détaillée. Le titre et la description peuvent rester vides. Insérez une personne avec `@` sur la photo ou `@@` dans le catalogue. **Ajouter une zone** permet de représenter une personne même de dos. Les corrections restent en mémoire jusqu’à l’enregistrement. L’éditeur utilise le catalogue ouvert et le compagnon XMP sans modèle d’IA. Voir le [guide d’édition et de reprise](docs/edition-manuelle-metadonnees.md).
+
+Pour les réponses générées, le titre doit être renseigné. Ollama reçoit une consigne de concision sans limite de caractères. Le titre complet est conservé dans le JSON de reprise et le XMP, et consultable dans la fiche de métadonnées.
 
 Les titres et descriptions XMP indiquent la variante linguistique choisie. Une valeur `x-default` différente apparaît aussi dans la fiche. La priorité des variantes françaises reste identique. Un XML invalide et inchangé peut être mis en cache avec son avertissement. **Actualiser** permet de vérifier un fichier corrigé, même si sa taille et sa date sont identiques.
 

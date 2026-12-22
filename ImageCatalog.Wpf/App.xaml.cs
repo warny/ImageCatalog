@@ -111,6 +111,27 @@ public partial class App : Application
         analysis.CompanionWritten += metadata.CompanionWritten;
         PeopleWindow? people = null;
         var openPeople = new Command(() => OpenPeople(null), () => catalog.Connection.IsConnected, errors);
+        gallery.EditMetadata = photo => UiTasks.Start(async () =>
+        {
+            if (catalog.Connection.FaceCatalog is not { } context)
+                throw new InvalidOperationException("Ouvrez un catalogue pour modifier cette photo.");
+            if (analysis.IsRunning || catalog.IsIndexing)
+                throw new InvalidOperationException("Attendez la fin de l’opération en cours.");
+            while (true)
+            {
+                var session = await context.Store.OpenEditorAsync(photo, settings.Current.Naming == "append");
+                if (context != catalog.Connection.FaceCatalog) throw new InvalidOperationException("Catalogue changé.");
+                var editor = new Features.PhotoEditor.PhotoEditorWindow(session) { Owner = MainWindow };
+                editor.ShowDialog();
+                if (editor.ReloadRequested) continue;
+                if (!session.Published) return;
+                break;
+            }
+            metadata.CompanionWritten(photo);
+            faces.InvalidateCatalogPath(photo);
+            catalog.Refresh();
+            await metadata.WaitForCurrentAsync();
+        }, errors);
         gallery.EditPeople = path => UiTasks.Start(() => OpenPeople(path), errors);
         catalog.Connection.PropertyChanged += (_, notification) =>
         {
@@ -155,7 +176,7 @@ public partial class App : Application
                 throw new InvalidOperationException("Ouvrez un catalogue pour gérer les personnes.");
             if (people is null)
             {
-                people = new PeopleWindow(catalog, context.Store, faces, faceRestore, errors) { Owner = MainWindow };
+                people = new PeopleWindow(catalog, context.Store, faces, faceRestore, errors) { Owner = MainWindow, EditMetadata = gallery.EditMetadata };
                 people.Closed += (_, _) => people = null;
                 people.Show();
             }

@@ -156,6 +156,8 @@ int checks = 0;
 void Assert(bool ok, string message) { if (!ok) throw new Exception(message); checks++; }
 try
 {
+    await ImageCatalog.Tests.ManualEditorTests.RunAsync(root, Assert);
+    if (args is ["--r7"]) { Console.WriteLine($"PASS R7 {checks}"); return; }
     await ImageCatalog.Tests.EnrichmentTests.RunAsync(root, Assert);
     await ImageCatalog.Tests.ConversationTests.RunAsync(Assert);
     await ImageCatalog.Tests.ReferenceSeriesTests.RunAsync(root, Assert);
@@ -635,6 +637,7 @@ sealed class FakeHandler(string title = "Photo", string[]? keywords = null) : Ht
     /// Used to verify that images are correctly transmitted during Ollama analysis.
     /// </summary>
     public bool SawProjection { get; private set; }
+    public string? ManualProjection { get; private set; }
     public bool SawImage;
     /// <summary>Counts requests to detect unnecessary retries and inference during resume.</summary>
     public int Calls { get; private set; }
@@ -653,6 +656,7 @@ sealed class FakeHandler(string title = "Photo", string[]? keywords = null) : Ht
         var message = doc.RootElement.GetProperty("messages")[0];
         var images = message.GetProperty("images");
         var prompt = message.GetProperty("content").GetString()!;
+        if (prompt.Contains("manualRegions", StringComparison.Ordinal)) ManualProjection ??= prompt;
         SawProjection |= prompt.Contains("\"persons\":[]") && prompt.Contains("crochets");
         Calls++;
         if (prompt.Contains("\"title\":\"titre factuel et concis\"", StringComparison.Ordinal))

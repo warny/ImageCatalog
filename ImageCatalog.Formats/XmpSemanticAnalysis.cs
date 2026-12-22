@@ -348,6 +348,13 @@ public sealed partial class XmpFaceCache : IReferenceStore
             n.NamespaceName.StartsWith("https://warny.github.io/ImageCatalog/ns/analysis/", StringComparison.Ordinal)))
             throw new InvalidDataException("Provenance d’analyse inconnue.");
         string? physicalTitle = Editorial(resources, "title"), physicalDescription = Editorial(resources, "description");
+        var edits = ReadCorrections(resources, stamp);
+        if (edits is { Regions.Length: > 0 } && !inspect)
+        {
+            await using var stream = File.OpenRead(image);
+            if (Convert.ToHexString(await SHA256.HashDataAsync(stream, token)) != edits.Digest)
+                throw new IOException("Contenu incompatible avec les zones manuelles.");
+        }
         var externalTerms = XmpMerge.Values(XmpMerge.Find(resources, Dublin + "subject"));
         List<string> recovery = [];
         // Preview the exact same recovery plan used by the final guarded publication.
@@ -362,9 +369,10 @@ public sealed partial class XmpFaceCache : IReferenceStore
                 try { parsed = JsonSerializer.Deserialize<AnalysisRecord>(Literal(previous.Parent!, Analysis)!, Strict); }
                 catch (JsonException ex) { throw new InvalidDataException("Provenance d’analyse invalide.", ex); }
             }
-            bool protectBag = previous != null && parsed?.Source?.Policy.Technical != RestoreMode.Preserve;
+            bool protectBag = edits?.Keywords == true || previous != null && parsed?.Source?.Policy.Technical != RestoreMode.Preserve;
             pending = Original(image, stamp).Merge(resources, resources[0], Options.Technical, recovery, protectBag,
-                mergeTerms: Options.Keywords == EditorialMode.Merge);
+                mergeTerms: edits?.Keywords != true && Options.Keywords == EditorialMode.Merge,
+                protectTitle: edits?.Title != null, protectDescription: edits?.Description != null);
         }
         var ledger = Previous(resources);
         if (ledger != null)
@@ -392,7 +400,7 @@ public sealed partial class XmpFaceCache : IReferenceStore
         var detection = projection.Faces.Count == 0 ? null : ReadSnapshot(image, path, stamp, null, bytes!)
             ?? throw new InvalidDataException("Détection périmée.");
         var cache = detection == null ? null : ReadPayload(GetProperty(resources, Ic + "Detection"))!;
-        int orientation = (int?)cache?.Attribute("orientation") ?? 0;
+        int orientation = (int?)cache?.Attribute("orientation") ?? edits?.Orientation ?? 0;
         var regions = GetProperty(resources, Mwg + "Regions");
         var index = regions == null ? [] : Resource(regions).Elements(Mwg + "RegionList").Elements(Rdf + "Bag")
             .Elements(Rdf + "li").Where(e => OccurrenceId(e) != null).ToDictionary(e => OccurrenceId(e)!);
@@ -400,6 +408,15 @@ public sealed partial class XmpFaceCache : IReferenceStore
         if (projection.Persons.Count > 128 || projection.Faces.Count > 256)
             throw new InvalidDataException("Contexte humain trop volumineux.");
         var people = projection.Persons.OrderBy(p => p.Key, StringComparer.Ordinal).Select(p => new SemanticPerson(p.Key, p.Value)).ToArray();
+        if (edits != null)
+        {
+            foreach (var group in edits.Regions.Where(r => r.Person != null).GroupBy(r => r.Person))
+            {
+                int person = Array.FindIndex(people, p => p.Uri == group.Key);
+                if (person < 0) throw new InvalidDataException("Association de zone obsolète.");
+                people[person] = people[person] with { ManualRegions = group.Select(r => r.Bounds).ToArray() };
+            }
+        }
         var faces = projection.Faces.OrderBy(p => p.Key, StringComparer.Ordinal).Select(pair =>
         {
             var item = index[pair.Key];
@@ -411,6 +428,7 @@ public sealed partial class XmpFaceCache : IReferenceStore
         }).ToArray();
         string visual = Fingerprint(new { stamp, width = detection?.Width, height = detection?.Height, orientation, ids = people.Select(p => p.Uri), faces });
 
+        if (edits is { Regions.Length: > 0 }) visual = Fingerprint(new { visual, edits.Regions });
         string? title = Editorial(resources, "title"), description = Editorial(resources, "description");
         AnalysisRecord? old = null;
         string? corrected = null;
@@ -432,13 +450,19 @@ public sealed partial class XmpFaceCache : IReferenceStore
                     Description = priorDescription == description ? previous.Description : description } };
             }
         }
-        else if (!inspect && Options == null && (title != null || description != null)) throw new InvalidDataException("Texte éditorial externe protégé.");
+        else if (edits == null && !inspect && Options == null && (title != null || description != null)) throw new InvalidDataException("Texte éditorial externe protégé.");
         bool compatible = old != null && old.Visual == visual && old.Configuration == configuration;
         EditorialSource? source = null;
         string contextual = "";
         if (Options != null)
         {
-            (source, contextual) = Consolidate(image, resources, Original(image, stamp), Options, old, title, description, people, externalTerms);
+            var policy = edits == null ? Options : Options with
+            {
+                Title = edits.Title != null && Options.Title != EditorialMode.Replace ? EditorialMode.Preserve : Options.Title,
+                Description = edits.Description != null && Options.Description != EditorialMode.Replace ? EditorialMode.Preserve : Options.Description,
+                Keywords = edits.Keywords && Options.Keywords != EditorialMode.Replace ? EditorialMode.Preserve : Options.Keywords
+            };
+            (source, contextual) = Consolidate(image, resources, Original(image, stamp), policy, old, title, description, people, externalTerms);
             compatible &= old?.Source?.ContextKey == source.ContextKey;
         }
         var input = new ReferenceInput(image, stamp, visual, configuration, people, faces, detection, orientation,
@@ -556,8 +580,21 @@ public sealed partial class XmpFaceCache : IReferenceStore
         {
             if (exists != (bytes != null)) throw new IOException("Compagnon apparu ou disparu.");
             List<string> changes = [];
-            if (inference && source != null) Original(input.Path, input.Stamp).Merge(all, target, source.Policy.Technical, changes, analysis: old != null && old.Source?.Policy.Technical != RestoreMode.Preserve,
-                mergeTerms: source.Policy.Keywords == EditorialMode.Merge);
+            var edits = ReadCorrections(all, input.Stamp);
+            if (edits != null && inference)
+            {
+                if (source == null) throw new InvalidDataException("Politique éditoriale requise pour une photo annotée.");
+                var next = edits with
+                {
+                    Title = source.Policy.Title == EditorialMode.Replace ? null : edits.Title,
+                    Description = source.Policy.Description == EditorialMode.Replace ? null : edits.Description,
+                    Keywords = edits.Keywords && source.Policy.Keywords != EditorialMode.Replace
+                };
+                if (next != edits) StoreCorrections(all, target, next);
+            }
+            if (inference && source != null) Original(input.Path, input.Stamp).Merge(all, target, source.Policy.Technical, changes, analysis: edits?.Keywords == true || old != null && old.Source?.Policy.Technical != RestoreMode.Preserve,
+                mergeTerms: source.Policy.Keywords == EditorialMode.Merge,
+                protectTitle: edits?.Title != null, protectDescription: edits?.Description != null);
             if (!inference && record.ManagedTerms != null)
             {
                 record = RefreshTerms(record, all, context);
@@ -597,7 +634,11 @@ public sealed partial class XmpFaceCache : IReferenceStore
         if (ai?.PromptKey is { } prompts) key = Fingerprint(new { key, prompts });
         if (ai != null && ai.GenerationLimit != AnalysisDefaults.GenerationLimit)
             key = Fingerprint(new { key, prediction = ai.GenerationLimit });
-        var (input, old, _, _, _) = await ObserveAsync(image, key, token);
+        var (input, old, before, companion, _) = await ObserveAsync(image, key, token);
+        if (ai == null && before != null && GetProperty(XmpSidecarWriter.Parse(before, companion).Descendants(Rdf + "Description").ToArray(), Manual) != null)
+            return await XmpSidecarWriter.UpdateAsync(companion, (nodes, target, _) => RefreshManual(nodes, target, input.Stamp),
+                () => { if (SourceStamp.Read(image) != input.Stamp) throw new IOException("Original modifié."); },
+                token, simulate, expected: before);
         if (ai == null || input.Revised != null)
         {
             if (old == null || old.Visual != input.Visual) throw new InvalidDataException("Analyse absente ou obsolète.");

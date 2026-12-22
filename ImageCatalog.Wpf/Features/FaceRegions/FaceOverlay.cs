@@ -1,6 +1,7 @@
 using System.Windows;
 using System.Windows.Media;
 using ImageCatalog.Core;
+using ImageCatalog.Formats;
 
 namespace ImageCatalog.Wpf.Features.FaceRegions;
 
@@ -8,6 +9,11 @@ namespace ImageCatalog.Wpf.Features.FaceRegions;
 public sealed class FaceOverlay : FrameworkElement
 {
     private static readonly Pen Outline = CreateOutline();
+
+    public static readonly DependencyProperty ManualProperty = DependencyProperty.Register(nameof(Manual),
+        typeof(ManualRegion[]), typeof(FaceOverlay), new FrameworkPropertyMetadata(null, FrameworkPropertyMetadataOptions.AffectsRender));
+
+    public ManualRegion[]? Manual { get => (ManualRegion[]?)GetValue(ManualProperty); set => SetValue(ManualProperty, value); }
 
     public static readonly DependencyProperty FacesProperty = DependencyProperty.Register(nameof(Faces),
         typeof(IReadOnlyList<DetectedFace>), typeof(FaceOverlay), new FrameworkPropertyMetadata(null, FrameworkPropertyMetadataOptions.AffectsRender));
@@ -22,7 +28,12 @@ public sealed class FaceOverlay : FrameworkElement
     protected override void OnRender(DrawingContext context)
     {
         base.OnRender(context);
-        if (Faces is not { Count: > 0 } faces || Source is not { } source) return;
+        if (Source is not { } source) return;
+        foreach (var region in Manual ?? [])
+            if (FaceOverlayLayout.Project(region.Bounds, ActualWidth, ActualHeight, source.Width, source.Height) is { } area)
+                context.DrawRectangle(null, new Pen(region.Person == null ? Brushes.Gold : Brushes.SpringGreen, 2),
+                    new Rect(area.X, area.Y, area.Width, area.Height));
+        if (Faces is not { Count: > 0 } faces) return;
         foreach (var face in faces)
             if (FaceOverlayLayout.Project(face.Rectangle, ActualWidth, ActualHeight, source.Width, source.Height) is { } box)
                 context.DrawRectangle(null, Outline, new Rect(box.X, box.Y, box.Width, box.Height));

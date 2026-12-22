@@ -40,7 +40,7 @@
                     </TextBlock.Style>
                 </TextBlock>
                 <Image Source="{Binding Preview}" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality"/>
-                <faces:FaceOverlay Source="{Binding Preview}" Faces="{Binding FaceRegions}"
+                <faces:FaceOverlay Source="{Binding Preview}" Faces="{Binding FaceRegions}" Manual="{Binding ManualRegions}"
                                    IsHitTestVisible="False" ClipToBounds="True"/>
                 <Border x:Name="XmpBadge" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="5"
                         CornerRadius="5" Background="#DD252525" Padding="4"

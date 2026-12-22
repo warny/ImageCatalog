@@ -319,3 +319,9 @@ Si Ollama signale la limite de génération pendant la synthèse, le journal con
 Le paramètre WPF « Limite de réponse » et l’option CLI `--num-predict` règlent le nombre maximal de tokens générés par appel Ollama. La valeur initiale est 2048. Une valeur positive fixe le plafond et -1 demande à Ollama de générer sans plafond de sortie explicite. La fenêtre de contexte, les délais et les limites de réception du client restent applicables. La valeur est capturée au démarrage et participe à la clé de reprise.
 
 La synthèse peut conserver un fait de scène rattaché à une photo sans personne ni visage. Dans le texte d’un fait identifié, les alias entre crochets doivent correspondre à sa personne ou à son occurrence. Une réserve citant des personnes du lot est écartée du contexte commun pour éviter sa diffusion aux autres photos.
+
+## Références manuelles R7
+
+Les pointeurs introduits par [l’éditeur](edition-manuelle-metadonnees.md) utilisent la cible IPTC de la personne. Le modèle reçoit sous son alias les éventuels rectangles orientés `manualRegions` avec `kind=manual-person`. Les rectangles anonymes ne créent aucun sujet. Les règles de divulgation restent celles de la campagne. Seules les occurrences réelles alimentent les heuristiques faciales. La projection vérifie la présence confirmée du lien photo pour les zones publiées par le catalogue. Le contrôle visuel inclut les changements de zones.
+
+L’écriture manuelle ne génère ni observation ni synthèse. Le registre Edits protège chaque champ corrigé, même effacé. Le recalcul forcé conserve ces protections tant que la politique du champ ne demande pas explicitement son remplacement. Après un changement de nom, synchroniser les identités avec les identifiants publics puis résoudre hors ligne. Les noms littéraux restent inchangés.

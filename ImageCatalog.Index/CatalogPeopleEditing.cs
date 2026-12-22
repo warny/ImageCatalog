@@ -276,9 +276,9 @@ public sealed partial class CatalogStore : ICatalogPeopleEditor
     }
 
     /// <summary>Inserts a new stable identity and optional first name.</summary>
-    private Guid InsertPerson(SqliteConnection db, SqliteTransaction tx, string? name)
+    private Guid InsertPerson(SqliteConnection db, SqliteTransaction tx, string? name, Guid? reserved = null)
     {
-        var person = identifiers.Next();
+        var person = reserved ?? identifiers.Next();
         Execute(db, tx, "INSERT INTO Person(PersonId,CreatedUtc,ModifiedUtc) VALUES($id,$now,$now)",
             ("$id", Bytes(person)), ("$now", Now()));
         if (!string.IsNullOrWhiteSpace(name))

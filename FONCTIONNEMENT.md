@@ -2,6 +2,14 @@
 
 > Référence fonctionnelle et technique. État du code examiné le 3 décembre 2026. **Lire ce document avant de modifier le projet et le mettre à jour après chaque modification** (voir [AGENTS.md](AGENTS.md)).
 
+## Édition manuelle d’une photo indexée (R7)
+
+Depuis la galerie, la vue détaillée ou les photographies associées d’une personne, **Modifier les métadonnées…** ouvre une session WPF sur une photo du catalogue. Ctrl+M sur la vignette donne le même accès. PhotoEditSession porte les modifications jusqu’à la validation explicite. Le titre et la description x-default emploient des segments de texte et des pointeurs TEI atomiques. La recherche @ utilise les associations admissibles et le brouillon. @@ interroge le catalogue et prépare si nécessaire un lien confirmé sans occurrence. Les mots-clés saisis forment la liste finale.
+
+Les zones libres de la photo orientée restent indépendantes du cache YuNet et de SFace. Le XMP conserve leurs rectangles MWG et une extension de provenance. SQLite v11 réutilise les liens personne/photo. Les corrections éditoriales protégées survivent aux recalculs ordinaires. L’option de remplacement explicite s’applique champ par champ. La synchronisation IPTC et la résolution hors ligne actualisent les noms.
+
+Le rédacteur contrôle le compagnon et l’original, publie le XMP pendant la transaction d’identités puis réindexe la seule photo. Une reprise après échec d’indexation vérifie le condensat publié. Une interruption entre remplacement et validation SQL exige une vérification des deux ressources. Le [guide R7](docs/edition-manuelle-metadonnees.md) précise les limites, la récupération et la recette Windows. Exécuter `dotnet run --project ImageCatalog.Tests -- --r7` pour les contrôles ciblés et ImageCatalog.Wpf.WindowsTests sous Windows pour le document WPF.
+
 ## 1. Finalité
 
 ImageCatalog est une application C# disponible en ligne de commande et via une interface Windows, qui analyse des **séries de photographies avec un modèle de vision utilisé via Ollama**. Elle extrait les métadonnées EXIF accessibles, produit un titre, une description et des mots-clés pour chaque image, synthétise un contexte commun à la série, puis révise les descriptions individuelles en tenant compte de ce contexte. Les métadonnées finales sont enregistrées dans des **fichiers XMP compagnons** (« sidecars »).

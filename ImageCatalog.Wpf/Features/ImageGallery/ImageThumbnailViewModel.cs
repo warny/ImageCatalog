@@ -1,5 +1,6 @@
 using ImageCatalog.Core;
 using ImageCatalog.Faces;
+using ImageCatalog.Formats;
 using System.Diagnostics;
 using ImageCatalog.Wpf.Features.FaceRegions;
 using ImageCatalog.Wpf.Features.ImageMetadata;
@@ -29,8 +30,11 @@ public sealed class ImageThumbnailViewModel<TThumbnail>(string path, IThumbnailL
     public ImageMetadataViewModel? Metadata { get; } = metadata;
     internal string FullPath => fullPath;
     internal Action<string>? EditPeople { get; init; }
+    internal Action<string>? EditMetadata { get; init; }
     public string Name => Path.GetFileName(fullPath);
     public TThumbnail? Preview { get; private set; }
+    private ManualRegion[]? manual;
+    public ManualRegion[]? ManualRegions => faceCache is { IsVisible: true } && originalPreviewStamp != null ? manual : null;
     public IReadOnlyList<DetectedFace>? FaceRegions =>
         faceCache is { IsVisible: true } && originalPreviewStamp is { } stamp ?
             faceCache.Find(fullPath, stamp) is { } detection && FitsPreview(detection) ? detection.Faces : null : null;
@@ -174,13 +178,14 @@ public sealed class ImageThumbnailViewModel<TThumbnail>(string path, IThumbnailL
     private void OnFacesChanged()
     {
         Notify(nameof(FaceRegions));
+        Notify(nameof(ManualRegions));
         if (faceCache is not { IsVisible: true })
         {
             CancelFaceRead();
             return;
         }
         if (realizations == 0 || triedFaceRead || originalPreviewStamp is not { } stamp ||
-            faceCache.Find(fullPath, stamp) is not null) return;
+            faceCache.Find(fullPath, stamp) is not null && Metadata?.FaceCompanion == null) return;
         triedFaceRead = true;
         var request = new CancellationTokenSource();
         faceRead = request;
@@ -195,6 +200,20 @@ public sealed class ImageThumbnailViewModel<TThumbnail>(string path, IThumbnailL
         {
             try
             {
+                if (Metadata?.FaceCompanion is { } file)
+                {
+                    var boxes = await Task.Run(async () =>
+                    {
+                        var bytes = await XmpFaceCache.ReadResolvedBytesAsync(fullPath, file, request.Token);
+                        return XmpFaceCache.ReadManualRegions(file, stamp, bytes);
+                    }, request.Token);
+                    if (ReferenceEquals(faceRead, request) && faceCache?.CompanionVersion == version && originalPreviewStamp == stamp)
+                    {
+                        manual = boxes;
+                        Notify(nameof(ManualRegions));
+                    }
+                }
+                if (faceCache?.Find(fullPath, stamp) != null) return;
                 var restored = await (faceRestore ?? DefaultFaceRestore.Value)
                     .RestoreAsync(fullPath, stamp, catalog, preferAppend?.Invoke() ?? false, request.Token);
                 if (ReferenceEquals(faceRead, request) && restored is not null && faceCache?.CompanionVersion == version &&
@@ -255,6 +274,7 @@ public sealed class ImageThumbnailViewModel<TThumbnail>(string path, IThumbnailL
     /// <summary>Cancels a pending XMP read and allows a new attempt on the next source version.</summary>
     private void CancelFaceRead()
     {
+        manual = null;
         var request = faceRead;
         faceRead = null;
         triedFaceRead = false;
