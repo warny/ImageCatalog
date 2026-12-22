@@ -53,6 +53,7 @@ internal static partial class Program
                     return;
                 }
                 await CheckFailureViewAsync(background);
+                await CheckThinkingViewAsync(background);
                 await CheckControlsAsync(background);
                 await CheckMetadataControlsAsync(background, metadataDiagnostics, useDefaultPopup);
                 await CheckPeopleWorkspaceAsync(background);

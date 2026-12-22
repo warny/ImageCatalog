@@ -30,6 +30,12 @@ public sealed class StatusBarViewModel : ViewModel, IDisposable
         settings.PropertyChanged += OnSettingsChanged;
     }
 
+    public bool ShowThinking
+    {
+        get => settings.Current.ShowThinking;
+        set => UiTasks.Start(() => settings.SetThinkingVisibilityAsync(value), null);
+    }
+
     public GalleryZoom Zoom => gallery.Zoom;
     public string ImageCount => gallery.IsLoading ? $"{ImageCountLabel} · Ouverture…" : ImageCountLabel;
     public ImageCatalog.Ollama.Conversation History => analysis.History;
@@ -104,7 +110,11 @@ public sealed class StatusBarViewModel : ViewModel, IDisposable
     private void OnAnalysisChanged(object? sender, PropertyChangedEventArgs e) => Notify("");
 
     /// <summary>Refreshes preference errors.</summary>
-    private void OnSettingsChanged(object? sender, PropertyChangedEventArgs e) => Notify(nameof(Error));
+    private void OnSettingsChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        Notify(nameof(Error));
+        Notify(nameof(ShowThinking));
+    }
 
     /// <summary>Refreshes navigation feedback independently of analysis errors.</summary>
     private void OnNavigationIssuesChanged(object? sender, EventArgs e) => Notify(nameof(NavigationError));

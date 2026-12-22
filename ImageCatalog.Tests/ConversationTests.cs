@@ -60,9 +60,114 @@ internal static class ConversationTests
     /// <summary>Creates a simulated local transport with no real network activity.</summary>
     private static HttpClient Http(Func<int, string, Stream> response) => new(new Transport(response)) { BaseAddress = new("http://localhost/") };
 
+    /// <summary>Records the actual wire type and provides controlled show and chat responses.</summary>
+    private sealed class ThinkingServer(Func<Stream> body) : HttpMessageHandler
+    {
+        public List<string> Values { get; } = [];
+
+        /// <inheritdoc />
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+        {
+            using var json = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(token));
+            var root = json.RootElement;
+            if (request.RequestUri!.AbsolutePath == "/api/show")
+                Values.Add(root.GetProperty("model").GetString()!);
+            else
+            {
+                if (!root.GetProperty("stream").GetBoolean()) throw new Exception("Streaming required");
+                Values.Add(root.TryGetProperty("think", out var think) ? think.GetRawText() : "omitted");
+            }
+            return new(HttpStatusCode.OK) { Content = new StreamContent(body()) };
+        }
+    }
+
+    /// <summary>Exercises discovery, independent stream fields, display limits and cancellation.</summary>
+    private static async Task CheckThinkingAsync(Action<bool, string> assert)
+    {
+        string metadata = """{"thinking":{"values":["low","medium","high","Custom"],"default":"medium"}}""";
+        var server = new ThinkingServer(() => Body(metadata));
+        using var http = new HttpClient(server) { BaseAddress = new Uri("http://localhost/") };
+        var catalog = new ThinkingCatalog();
+        var levels = await catalog.GetAsync(http, "one", false, default);
+        assert(levels.Detailed && levels.Default == "medium" && levels.Values.SequenceEqual(["low", "medium", "high", "Custom", "default"]),
+            "Only declared levels plus model default");
+        metadata = """{"capabilities":["thinking"]}""";
+        await catalog.GetAsync(http, "one", false, default);
+        var legacy = await catalog.GetAsync(http, "two", false, default);
+        assert(!legacy.Detailed && legacy.Advertised && legacy.Values.SequenceEqual(["false", "true", "default"]) &&
+            server.Values.SequenceEqual(["one", "two"]), "Legacy discovery, model changes and cache");
+        metadata = """{"thinking":{"values":[false],"default":false}}""";
+        var refreshed = await catalog.GetAsync(http, "one", true, default);
+        assert(refreshed.Detailed && !refreshed.Advertised && refreshed.Values.SequenceEqual(["false", "default"]),
+            "Explicit refresh discovers a model without thinking");
+        var refs = new PersonReferences(1, 1, [], []);
+        string start = """{"done":false,"message":{"thinking":"Été 🐈"}}""" + "\n";
+        string answer = JsonSerializer.Serialize(new { done = true, message = new { thinking = " fin", content = Caption("Lac") } });
+        metadata = start + """{"done":false,"message":{}}""" + "\n" + answer;
+        foreach (var level in (string[])["false", "true", "default", "low", "medium", "high", "Custom"])
+        {
+            var history = new Conversation();
+            string diagnostic = "";
+            var model = new OllamaClient(http, "model", history: history, think: level, thinkingDiagnostic: text => diagnostic = text);
+            await model.AnalyzeReferencedAsync([1], refs, "", default);
+            var entry = history.Snapshot().Single().Read();
+            string expected = level switch { "default" => "omitted", "true" or "false" => level, _ => JsonSerializer.Serialize(level) };
+            assert(server.Values.Last() == expected && entry.RequestedThink == level && entry.Thinking == "Été 🐈 fin" &&
+                entry.Raw == Caption("Lac") && !entry.Validated.Contains("fin") && diagnostic.Contains("Été 🐈 fin"),
+                "Wire and stream separation for " + level);
+        }
+        var retained = new Conversation();
+        metadata = JsonSerializer.Serialize(new { done = false, message = new { thinking = new string('x', 90000) } }) + "\n" + answer;
+        await new OllamaClient(http, "test", history: retained).AnalyzeReferencedAsync([], refs, "", default);
+        var limited = retained.Snapshot().Single().Read();
+        assert(limited.ThinkingTruncated && limited.Thinking.Length < 33000 && limited.Thinking.Contains("tronquée") &&
+            limited.State == ExchangeState.Accepted, "Display cap leaves the validated content intact");
+        var split = new SplitStream(start, answer);
+        using var slow = Http((_, _) => split);
+        using var stop = new CancellationTokenSource();
+        var pending = new OllamaClient(slow, "test", history: retained).AnalyzeReferencedAsync([], refs, "", stop.Token);
+        await split.Blocked.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        assert(retained.Snapshot().Last().Read() is { Thinking: "Été 🐈", Raw: "", State: ExchangeState.Receiving },
+            "Split UTF-8 thinking is available before content");
+        stop.Cancel();
+        try { await pending; throw new Exception("Thinking cancellation ignored"); }
+        catch (OperationCanceledException)
+        {
+            assert(retained.Snapshot().Last().Read().State == ExchangeState.Cancelled, "Cancelled during thinking");
+        }
+        var left = new SplitStream(start, answer);
+        var right = new SplitStream(start.Replace("Été", "Hiver"), answer);
+        using var parallel = Http((number, _) => number == 1 ? left : right);
+        var concurrent = new Conversation();
+        var engine = new OllamaClient(parallel, "test", history: concurrent);
+        var first = engine.AnalyzeReferencedAsync([], refs, "A", default);
+        await left.Blocked.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        var second = engine.AnalyzeReferencedAsync([], refs, "B", default);
+        await right.Blocked.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        var rows = concurrent.Snapshot();
+        assert(rows[0].Read(false).Thinking.Length == 0 && rows[0].Read(true).Thinking == "Été 🐈" &&
+            rows[1].Read().Thinking == "Hiver 🐈", "Visibility does not erase or mix active traces");
+        right.Release.SetResult();
+        await second;
+        left.Release.SetResult();
+        await first;
+        assert(rows[0].Read().Thinking == "Été 🐈 fin" && rows[1].Read().Thinking == "Hiver 🐈 fin",
+            "Interleaved exchanges retain independent traces after completion");
+        metadata = start + """{"done":true,"done_reason":"length"}""";
+        int calls = server.Values.Count;
+        try { await new OllamaClient(http, "test", think: "high").AnalyzeReferencedAsync([], refs, "", default); }
+        catch (InvalidOperationException ex) when (ex.Message.Contains("num_predict"))
+        {
+            assert(server.Values.Count == calls + 1, "No repeated costly generation on budget exhaustion");
+            return;
+        }
+        throw new Exception("Truncated thinking accepted");
+    }
+
     /// <summary>Checks streaming, isolation, corrective retries, disclosure, closure and retention.</summary>
     internal static async Task RunAsync(Action<bool, string> assert)
     {
+        await CheckThinkingAsync(assert);
         var history = new Conversation();
         var empty = new PersonReferences(1, 1, [], []);
         foreach (var budget in new[] { 4096, -1 })

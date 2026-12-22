@@ -16,7 +16,7 @@ public partial class StatusBarView : UserControl
     private void OpenConversation(object sender, RoutedEventArgs args)
     {
         if (conversation != null) { conversation.WindowState = WindowState.Normal; conversation.Activate(); return; }
-        conversation = new ConversationWindow(() => (DataContext as StatusBarViewModel)?.History) { Owner = Window.GetWindow(this) };
+        conversation = new ConversationWindow(() => (DataContext as StatusBarViewModel)?.History) { DataContext = DataContext, Owner = Window.GetWindow(this) };
         conversation.Closed += (_, _) => conversation = null;
         conversation.Show();
     }

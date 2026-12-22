@@ -14,6 +14,8 @@ public partial class ConversationWindow : Window
     private Conversation? session;
     private Conversation.Entry[] entries = [];
     private Exchange? shown;
+    private bool showingThinking;
+    private readonly HashSet<Guid> folded = new();
     private (string Path, string Text)[] results = [];
 
     /// <summary>Keeps the selected path explicit, including offline and simulated results.</summary>
@@ -54,11 +56,12 @@ public partial class ConversationWindow : Window
         var snapshot = session?.Snapshot() ?? [];
         if (!entries.SequenceEqual(snapshot))
         {
+            folded.RemoveWhere(id => !snapshot.Any(entry => entry.Id == id));
             updating = true;
             entries = snapshot;
             Requests.ItemsSource = entries.Select(e =>
             {
-                var info = e.Read();
+                var info = e.Read(false);
                 return $"{info.Start:HH:mm:ss} · {info.Phase} · essai {info.Attempt}\n{info.Subject}";
             }).ToArray();
             int prior = Array.FindIndex(entries, e => e.Id == shown?.Id);
@@ -72,19 +75,29 @@ public partial class ConversationWindow : Window
         if (index < 0)
         {
             shown = null;
+            ThoughtPanel.Visibility = Visibility.Collapsed;
+            ThoughtText.Clear();
             ShowResults(false);
             Prompt.Text = Raw.Text = Validated.Text = Resolved.Text = Reason.Text = Meta.Text = Sent.Text = Received.Text = "";
             Details.IsEnabled = false;
             return;
         }
         var item = entries[index];
-        bool changed = false;
-        if (shown?.Id != item.Id || shown.Revision != item.Revision)
+        if (shown != null && ThoughtPanel.IsVisible)
         {
-            var row = item.Read();
+            if (ThoughtPanel.IsExpanded) folded.Remove(shown.Id);
+            else folded.Add(shown.Id);
+        }
+        bool changed = false;
+        bool show = ShowThoughts.IsChecked == true;
+        if (shown?.Id != item.Id || shown.Revision != item.Revision || show != showingThinking)
+        {
+            showingThinking = show;
+            var row = item.Read(show);
             changed = row.Id != shown?.Id || row.State != shown?.State;
             if (row.Id != shown?.Id)
             {
+                ThoughtPanel.IsExpanded = !folded.Contains(row.Id);
                 Prompt.Text = row.Prompt;
                 Sent.Text = $"Demande · {row.Start:HH:mm:ss} · {row.Images}";
                 Raw.Text = "";
@@ -99,13 +112,17 @@ public partial class ConversationWindow : Window
             Received.Text = $"Réponse brute · {Label(row.State)} {row.End:HH:mm:ss}";
             if (following) Flow.ScrollToEnd();
         }
+        bool visible = show && shown.Thinking.Length != 0;
+        ThoughtPanel.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
+        string displayed = visible && ThoughtPanel.IsExpanded ? shown.Thinking : "";
+        if (ThoughtText.Text != displayed) ThoughtText.Text = displayed;
         ShowResults(changed);
         Meta.Text = Header(shown);
     }
 
     /// <summary>Formats the duration for both running and finished attempts.</summary>
     private static string Header(Exchange row) =>
-        $"{row.Subject} · {row.Phase} · {row.Model} · essai {row.Attempt} · {((row.End ?? DateTimeOffset.Now) - row.Start).TotalSeconds:F1} s · {Label(row.State)}";
+        $"{row.Subject} · {row.Phase} · {row.Model} · réflexion demandée : {Thinking.Label(row.RequestedThink)} · essai {row.Attempt} · {((row.End ?? DateTimeOffset.Now) - row.Start).TotalSeconds:F1} s · {Label(row.State)}";
 
     /// <summary>Translates the transport lifecycle for the local viewer.</summary>
     private static string Label(ExchangeState state) => state switch
@@ -159,7 +176,7 @@ public partial class ConversationWindow : Window
         string text = (((Button)sender).Tag as string) switch
         {
             "request" => shown.Prompt, "reply" => shown.Raw,
-            "all" => string.Join("\n\n", entries.Select(e => Format(e.Read()))), _ => Format(shown)
+            "all" => string.Join("\n\n", entries.Select(e => Format(e.Read(false)))), _ => Format(shown)
         };
         try { if (text.Length > 0) Clipboard.SetText(text); }
         catch (System.Runtime.InteropServices.ExternalException) { MessageBox.Show(this, "Presse-papiers indisponible."); }

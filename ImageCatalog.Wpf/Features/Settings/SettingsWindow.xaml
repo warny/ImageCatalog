@@ -27,6 +27,7 @@
                                 <RowDefinition Height="Auto"/>
                                 <RowDefinition Height="Auto"/>
                                 <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="Auto"/>
                             </Grid.RowDefinitions>
                             <Label Grid.Row="0" Content="Adresse du serveur Ollama" Target="{Binding ElementName=UrlBox}" Margin="0,3,8,3"/>
                             <TextBox Grid.Row="0" Grid.Column="1" x:Name="UrlBox" Text="{Binding Url, UpdateSourceTrigger=PropertyChanged}" Margin="0,3" Padding="4"/>
@@ -53,7 +54,13 @@
                             <TextBox Grid.Row="7" Grid.Column="1" x:Name="ContextBatchCharsBox" Text="{Binding ContextBatchChars, UpdateSourceTrigger=PropertyChanged}" Margin="0,3" Padding="4"/>
                             <Label Grid.Row="8" Content="Délai HTTP (secondes)" Target="{Binding ElementName=TimeoutSecondsBox}" Margin="0,3,8,3"/>
                             <TextBox Grid.Row="8" Grid.Column="1" x:Name="TimeoutSecondsBox" Text="{Binding TimeoutSeconds, UpdateSourceTrigger=PropertyChanged}" Margin="0,3" Padding="4"/>
+                            <Label Grid.Row="9" Content="Niveau de réflexion" Target="{Binding ElementName=ThinkBox}"/>
+                            <ComboBox Grid.Row="9" Grid.Column="1" x:Name="ThinkBox" DisplayMemberPath="Value"
+                                      SelectedValuePath="Key" SelectionChanged="SelectThinking" Margin="0,3"/>
                         </Grid>
+                        <TextBlock x:Name="ThinkStatus" TextWrapping="Wrap" Margin="0,4"/>
+                        <CheckBox Content="Afficher la réflexion dans la conversation" IsChecked="{Binding ShowThinking}" Margin="0,4"/>
+                        <TextBlock TextWrapping="Wrap" Text="Le niveau s’applique aux prochaines analyses. La réflexion peut consommer une partie de la limite de réponse."/>
                         <TextBlock Text="Sources transmises au modèle" FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,10,0,0"/>
                         <TextBlock Text="{Binding Disclosure}" FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,10,0,0"/>
                         <CheckBox IsChecked="{Binding SendReferenceNames}" Margin="0,6">

@@ -19,6 +19,8 @@ public sealed record CatalogPreferences(
     bool DryRun = false, bool DetectFaces = false, bool SaveFaceCache = false, bool ForceFaceDetection = false, string? ActiveCatalogPath = null, string? ActiveStorageRoot = null, bool ShowFaceRegions = true)
 {
     public ImageCatalog.Ollama.OllamaPrompts Prompts { get; init; } = new();
+    public string Think { get; init; } = "false";
+    public bool ShowThinking { get; init; }
     public int GenerationLimit { get; init; } = AnalysisDefaults.GenerationLimit;
     public bool? SendReferenceNames { get; init; }
     public string? AuthorizedNamesUrl { get; init; }
@@ -45,6 +47,7 @@ public sealed record CatalogPreferences(
     {
         ArgumentNullException.ThrowIfNull(Prompts);
         Prompts.Validate();
+        ImageCatalog.Ollama.Thinking.Validate(Think);
         AnalysisDefaults.ValidateGenerationLimit(GenerationLimit);
         Recognition.Policy("validation").Validate();
         if (string.IsNullOrWhiteSpace(Model)) throw new ArgumentException("Saisissez le nom du modèle Ollama.");

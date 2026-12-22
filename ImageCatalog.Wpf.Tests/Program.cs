@@ -669,6 +669,14 @@ internal static partial class Program
             "Missing settings use CLI and pipeline defaults");
         Assert(defaults.GenerationLimit == 2048, "Historical output token budget by default");
         using var http = new HttpClient(new TagsHandler()) { BaseAddress = new Uri("http://localhost/proxy/") };
+        Assert(defaults.Think == "false" && !defaults.ShowThinking, "Legacy settings disable thinking and display");
+        var levelEditor = new SettingsEditor(defaults, store) { Think = "high", ShowThinking = true };
+        await store.SaveAsync(levelEditor.CreatePreferences());
+        var visibility = new SettingsViewModel(store, new SettingsDialogStub(_ => false));
+        await visibility.InitializeAsync();
+        Assert(visibility.Current is { Think: "high", ShowThinking: true }, "Independent thinking preferences survive restart");
+        await visibility.SetThinkingVisibilityAsync(false);
+        Assert(await store.LoadAsync() == (defaults with { Think = "high" }), "Hiding the trace preserves the requested level");
         await CheckOllamaMessages();
         var tags = await ImageCatalog.Ollama.OllamaModels.ListAsync(http, default);
         Assert(tags.SequenceEqual(["a:1", "z:7b"]), "Discovery preserves version tags and removes duplicates");

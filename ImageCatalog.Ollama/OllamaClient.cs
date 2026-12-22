@@ -11,12 +11,12 @@ namespace ImageCatalog.Ollama;
 /// Streams and validates referenced captions and collective observations.
 /// </summary>
 public sealed class OllamaClient(HttpClient http, string model, int contextWindow = 16384, Conversation? history = null, bool sendNames = false,
-    int generationLimit = AnalysisDefaults.GenerationLimit, OllamaPrompts? prompts = null) : IReferenceModel
+    int generationLimit = AnalysisDefaults.GenerationLimit, OllamaPrompts? prompts = null,
+    string think = "false", Action<string>? thinkingDiagnostic = null) : IReferenceModel
 {
-    /// <summary>
-    /// JSON options used for object serialization/deserialization.
-    /// Property names are treated as case-insensitive.
-    /// </summary>
+    /// <summary>Immutable choice for all phases and retries of this campaign.</summary>
+    public string Think { get; } = Thinking.Validate(think);
+    private readonly Conversation? conversation = history ?? (thinkingDiagnostic == null ? null : new Conversation());
     public bool SendNames => sendNames;
 
     private readonly OllamaPrompts instructions = prompts ?? new();
@@ -49,7 +49,7 @@ public sealed class OllamaClient(HttpClient http, string model, int contextWindo
     private const string TruncatedResponse = "Réponse tronquée par Ollama.";
 
     /// <summary>Decodes a bounded sequence of UTF-8 JSON records. A complete final record is mandatory.</summary>
-    private static async Task<string> ReceiveAsync(Stream body, Conversation.Entry? entry, CancellationToken token)
+    private async Task<string> ReceiveAsync(Stream body, Conversation.Entry? entry, CancellationToken token)
     {
         var result = new System.Text.StringBuilder();
         byte[] chunk = new byte[8192];
@@ -76,21 +76,38 @@ public sealed class OllamaClient(HttpClient http, string model, int contextWindo
                     line.SetLength(0);
                     var root = doc.RootElement;
                     if (root.TryGetProperty("error", out var error))
+                    {
+                        if (error.GetString()?.Contains("think", StringComparison.OrdinalIgnoreCase) == true)
+                            throw new InvalidOperationException($"Ollama refuse la réflexion demandée ({Think}). Vérifiez les capacités du modèle.");
                         throw new InvalidDataException("Ollama : " + error.GetString());
+                    }
 
                     if (!root.TryGetProperty("done", out var end) || end.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
                         throw new InvalidDataException("Marqueur done absent ou invalide.");
                     done = end.GetBoolean();
-                    if (root.TryGetProperty("message", out var message) && message.TryGetProperty("content", out var part)
-                        && part.GetString() is { } fragment)
+                    if (root.TryGetProperty("message", out var message) && message.ValueKind == JsonValueKind.Object)
                     {
-                        if (result.Length + fragment.Length > 65536) throw new InvalidDataException("Réponse trop longue.");
-                        result.Append(fragment);
-                        entry?.Append(fragment);
+                        if (message.TryGetProperty("thinking", out var thought) && thought.ValueKind != JsonValueKind.Null)
+                        {
+                            if (thought.ValueKind != JsonValueKind.String) throw new InvalidDataException("Réflexion Ollama invalide.");
+                            entry?.AppendThinking(thought.GetString()!);
+                        }
+                        if (message.TryGetProperty("content", out var part) && part.ValueKind != JsonValueKind.Null)
+                        {
+                            if (part.ValueKind != JsonValueKind.String) throw new InvalidDataException("Fragment Ollama invalide.");
+                            string fragment = part.GetString()!;
+                            if (result.Length + fragment.Length > 65536) throw new InvalidDataException("Réponse trop longue.");
+                            result.Append(fragment);
+                            entry?.Append(fragment);
+                        }
                     }
                     else if (!done) throw new InvalidDataException("Fragment Ollama invalide.");
                     if (root.TryGetProperty("done_reason", out var reason) && reason.GetString() == "length")
+                    {
+                        if (Think != "false")
+                            throw new InvalidOperationException($"Réponse tronquée par Ollama (think={Think}, num_predict={GenerationLimit}, num_ctx={contextWindow}). Réduisez la réflexion ou ajustez les budgets.");
                         throw new InvalidDataException(TruncatedResponse);
+                    }
                 }
                 if (done || read == 0) break;
             }
@@ -136,7 +153,7 @@ public sealed class OllamaClient(HttpClient http, string model, int contextWindo
         string[]? images = image == null ? null : [Convert.ToBase64String(image)];
         for (int attempt = 0; ; attempt++)
         {
-            var entry = history?.Begin(phase, semantic + attempt, model, prompt, ImageInfo(image));
+            var entry = conversation?.Begin(phase, semantic + attempt, model, prompt, ImageInfo(image), Think);
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
             timeout.CancelAfter(http.Timeout);
             TimeSpan delay = TimeSpan.FromSeconds(attempt + 1);
@@ -146,10 +163,10 @@ public sealed class OllamaClient(HttpClient http, string model, int contextWindo
                 {
                     Content = JsonContent.Create(new
                     {
-                        model, stream = true, format = "json", think = false,
+                        model, stream = true, format = "json", think = Thinking.Wire(Think),
                         options = new { temperature = 0, num_ctx = contextWindow, num_predict = GenerationLimit },
-                        messages = new[] { new { role = "user", content = prompt, images } }
-                    })
+                        messages = new[] { new ChatMessage("user", prompt, images) }
+                    }, options: RequestJson)
                 };
                 entry?.Set(ExchangeState.Sent);
                 var pending = http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
@@ -158,6 +175,8 @@ public sealed class OllamaClient(HttpClient http, string model, int contextWindo
                 delay = response.Headers.RetryAfter?.Delta ?? delay;
                 if (!response.IsSuccessStatusCode && entry != null)
                     await ReadErrorAsync(response.Content, entry, timeout.Token, ct);
+                if (response.StatusCode is HttpStatusCode.BadRequest or HttpStatusCode.UnprocessableEntity)
+                    throw new HttpRequestException($"Requête Ollama refusée ({(int)response.StatusCode}). Vérifiez le modèle et le niveau de réflexion demandé ({Think}).", null, response.StatusCode);
                 response.EnsureSuccessStatusCode();
                 using var body = await response.Content.ReadAsStreamAsync(timeout.Token);
                 var content = await ReceiveAsync(body, entry, timeout.Token);
@@ -189,8 +208,30 @@ public sealed class OllamaClient(HttpClient http, string model, int contextWindo
                 entry?.Set(state, error: ex);
                 throw;
             }
+            finally
+            {
+                if (thinkingDiagnostic != null && entry != null)
+                {
+                    try
+                    {
+                        if (entry.Read().Thinking is { Length: > 0 } text)
+                            thinkingDiagnostic($"Réflexion Ollama · {phase} · {entry.Id} · {text}");
+                    }
+                    catch (Exception) { /* Optional diagnostics cannot affect publication. */ }
+                }
+            }
         }
     }
+
+    /// <summary>Keeps the historical explicit null image field for text requests.</summary>
+    private sealed record ChatMessage(string Role, string Content,
+        [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.Never)]
+        string[]? Images);
+
+    private static readonly JsonSerializerOptions RequestJson = new(JsonSerializerDefaults.Web)
+    {
+        DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull
+    };
 
     private static readonly JsonSerializerOptions DisplayJson = new() { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
 

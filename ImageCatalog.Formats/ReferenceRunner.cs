@@ -29,6 +29,8 @@ public static class ReferenceRunner
         })));
         if (model.PromptKey is { } prompts)
             configuration = Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new { configuration, prompts })));
+        if (model.Think != "false")
+            configuration = Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new { configuration, model.Think })));
         string key = Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new
         {
             configuration, files, naming, settings.ContextBatchChars

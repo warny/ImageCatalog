@@ -6,6 +6,8 @@ Une projection à alias ne garantit pas l’anonymat. L’image, la consigne sai
 
 La fenêtre WPF lit la session en mémoire. Les 64 dernières tentatives sont consultables, avec une limite de 65 536 caractères par champ de texte affiché et une indication des retraits. La fermeture de la fenêtre conserve la session. Effacer l’historique ou lancer un nouveau traitement le remplace. Une nouvelle tentative peut apparaître après effacement. Aucun en-tête HTTP ni image Base64 n’est collecté par cet historique. Le masquage de motifs de secrets usuels ne peut pas protéger tout texte arbitraire. Ne saisissez pas de secrets. Vérifiez également les chemins et détails d’exception avant de partager un diagnostic.
 
+La réflexion peut aussi contenir des données personnelles. Le texte reçu reste consultable en mémoire, même masqué, dans la limite de 32 768 caractères par tentative. Les boutons de copie de l’échange et de la session l’excluent. En CLI, `--show-thinking` écrit ce texte sur stderr. Une redirection ou un outil de journalisation externe peut donc le conserver.
+
 Aucun export automatique des conversations ni télémétrie. Le presse-papiers est une copie volontaire hors du contrôle d’ImageCatalog. Les résultats, erreurs et sauvegardes de traitement conservent leurs propres règles. Le compagnon peut contenir des noms publics, des liens et du texte résolu.
 
 ## Choix initial et migration

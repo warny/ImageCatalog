@@ -512,6 +512,20 @@ static async Task CheckTitleLengthsAsync(string root, string source, IImageFileF
         await Run(true);
         assert(handler.Calls == 3 && handler.TitlePrompts == 2,
             $"Title length {length} needs exactly one analysis, summary and revision");
+        if (length == 79)
+        {
+            var history = new Conversation();
+            string? changedPath = null;
+            var alternate = new FakeHandler(title);
+            using var otherHttp = new HttpClient(alternate) { BaseAddress = http.BaseAddress };
+            var other = new OllamaClient(otherHttp, "test-model", history: history, think: "high");
+            await ReferenceRunner.RunAsync(root, [photo], other, "test-model", http.BaseAddress!, 16384, "stem",
+                statePath, settings, false, true, default, opened: value => changedPath = value);
+            assert(changedPath != null && changedPath != statePath && alternate.Calls == 3 &&
+                history.Snapshot().All(item => item.Read() is { RequestedThink: "high", Thinking: "PRIVATE_TRACE" }) &&
+                !File.ReadAllText(changedPath).Contains("PRIVATE_TRACE"), "Changed level isolates checkpoints in every phase");
+            model = new OllamaClient(http, "test-model", history: new Conversation(), thinkingDiagnostic: _ => { });
+        }
         using var stateJson = JsonDocument.Parse(File.ReadAllText(statePath));
         var checkpoint = await store.LoadAsync(stateJson.RootElement.GetProperty("ConfigurationKey").GetString()!, default);
         var refs = new PersonReferences(1, 1, [], []);
@@ -520,6 +534,8 @@ static async Task CheckTitleLengthsAsync(string root, string source, IImageFileF
             $"Checkpoint JSON preserves all {length} title characters");
         await Run(false);
         assert(handler.Calls == 3, $"Checkpoint resume reuses the {length}-character title");
+        assert(!File.ReadAllText(writer.GetPath(photo)).Contains("PRIVATE_TRACE") &&
+            !stateJson.RootElement.GetRawText().Contains("PRIVATE_TRACE"), "Thinking stays out of XMP and checkpoint JSON");
         XNamespace dc = "http://purl.org/dc/elements/1.1/";
         assert(XDocument.Load(writer.GetPath(photo)).Descendants(dc + "title").Single().Value == title,
             $"XMP preserves all {length} title characters");
@@ -652,7 +668,7 @@ sealed class FakeHandler(string title = "Photo", string[]? keywords = null) : Ht
             : JsonSerializer.Serialize(new { title, description = "Description", keywords = keywords ?? ["un", "deux", "trois"] });
         return new(HttpStatusCode.OK)
         {
-            Content = new StringContent(JsonSerializer.Serialize(new { done = true, message = new { content } }),
+            Content = new StringContent(JsonSerializer.Serialize(new { done = true, message = new { content, thinking = "PRIVATE_TRACE" } }),
                 Encoding.UTF8, "application/json")
         };
     }

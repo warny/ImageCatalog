@@ -15,7 +15,7 @@ var switches = args.Select(a => a.Split('=')[0]).ToHashSet(StringComparer.Ordina
 if (switches.Overlaps(["--restore-xmp", "--analyze-references", "--resolve-people-references", "--check-analysis-freshness"]))
 {
     if (!switches.Contains("--analyze-references") && switches.Overlaps(["--instruction", "--model", "--ollama-url",
-        "--force", "--state", "--readers", "--ai-workers", "--queue-capacity", "--context-window", "--num-predict", "--context-batch-chars", "--timeout"]) ||
+        "--force", "--state", "--readers", "--ai-workers", "--queue-capacity", "--context-window", "--num-predict", "--think", "--show-thinking", "--context-batch-chars", "--timeout"]) ||
         switches.Contains("--filter") && !switches.Contains("--check-analysis-freshness")) return 2;
     return await Parser.Default.ParseArguments<ReferenceOptions>(args).MapResult(References, _ => Task.FromResult(2));
 }
@@ -55,7 +55,8 @@ static async Task<int> References(ReferenceOptions options)
                 BaseAddress = AnalysisDefaults.ValidateEndpoint(options.Url, options.Naming, options.Timeout, options.Window),
                 Timeout = TimeSpan.FromSeconds(options.Timeout)
             };
-            await ReferenceRunner.RunAsync(directory, files, new OllamaClient(http, options.Model, options.Window, sendNames: options.SendNames || !options.AliasesOnly && AnalysisDefaults.LocalNames(options.Url), generationLimit: options.GenerationLimit),
+            await ReferenceRunner.RunAsync(directory, files, new OllamaClient(http, options.Model, options.Window, sendNames: options.SendNames || !options.AliasesOnly && AnalysisDefaults.LocalNames(options.Url), generationLimit: options.GenerationLimit,
+            think: options.Think, thinkingDiagnostic: options.ShowThinking ? Console.Error.WriteLine : null),
                 options.Model, http.BaseAddress, options.Window, options.Naming, options.State,
                 new(options.Readers, options.Workers, options.Capacity, options.Batch, options.Instruction),
                 options.Force, options.Simulation, stop.Token, report: report, enrichment: policy);
@@ -346,7 +347,8 @@ static async Task<int> Run(Options o)
         using var http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false })
             { BaseAddress = url, Timeout = TimeSpan.FromSeconds(o.Timeout) };
         var client = new OllamaClient(http, o.Model, o.ContextWindow,
-            sendNames: o.SendNames || !o.AliasesOnly && AnalysisDefaults.LocalNames(o.Url), generationLimit: o.GenerationLimit);
+            sendNames: o.SendNames || !o.AliasesOnly && AnalysisDefaults.LocalNames(o.Url), generationLimit: o.GenerationLimit,
+            think: o.Think, thinkingDiagnostic: o.ShowThinking ? Console.Error.WriteLine : null);
         var outcome = await ReferenceRunner.RunAsync(o.Directory, files, client, o.Model, url!, o.ContextWindow, o.Naming,
             o.State, new(o.Readers, o.AiWorkers, o.QueueCapacity, o.ContextBatchChars, o.Instruction), o.Force, o.DryRun,
             stop.Token, diagnostic: Console.WriteLine, enrichment: o.Policy(),

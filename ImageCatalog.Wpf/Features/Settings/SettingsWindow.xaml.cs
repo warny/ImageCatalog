@@ -20,17 +20,99 @@ public partial class SettingsWindow : Window
         InitializeComponent();
         DataContext = editor;
         editor.Saved += OnSaved;
+        DisplayLevels(ThinkingCapabilities.Unknown);
         Loaded += RefreshModels;
+        ModelBox.SelectionChanged += (_, _) => { if (IsLoaded && !listing) Probe(false); };
+        ModelBox.AddHandler(TextBox.TextChangedEvent, new TextChangedEventHandler(ModelChanged));
         UrlBox.TextChanged += ClearModels;
     }
 
     private CancellationTokenSource? loading;
+    private static readonly ThinkingCatalog Catalog = new();
+    private CancellationTokenSource? probing;
+    private bool listing;
+    private bool filling;
+    private ThinkingCapabilities levels = ThinkingCapabilities.Unknown;
+
+    /// <summary>Only commits an explicit choice, including when a previous value is unavailable.</summary>
+    private void SelectThinking(object sender, SelectionChangedEventArgs args)
+    {
+        if (filling || ThinkBox.SelectedValue is not string value) return;
+        editor.Think = value;
+        DescribeLevels();
+    }
+
+    /// <summary>Leaves unsupported preferences visibly unselected instead of substituting a value.</summary>
+    private void DisplayLevels(ThinkingCapabilities supported)
+    {
+        levels = supported;
+        filling = true;
+        ThinkBox.ItemsSource = levels.Values.Select(v => new KeyValuePair<string, string>(v, Thinking.Label(v))).ToArray();
+        ThinkBox.SelectedValue = editor.Think;
+        filling = false;
+        DescribeLevels();
+    }
+
+    /// <summary>Distinguishes unknown capabilities from advertised restrictions.</summary>
+    private void DescribeLevels()
+    {
+        string note = !levels.Detailed ? (levels.Advertised ? "Réflexion annoncée, niveaux non précisés." :
+            "Capacités non vérifiées. Les commandes simples peuvent être refusées.") :
+            !levels.Values.Contains("false") ? "Le modèle ne propose pas de désactivation." :
+            !levels.Advertised ? "Ce modèle ne prend pas en charge la réflexion." : "";
+        if (levels.Default != null) note += $" Par défaut : {Thinking.Label(levels.Default)}.";
+        if (!levels.Values.Contains(editor.Think))
+            note += $" Niveau conservé ({Thinking.Label(editor.Think)}) non proposé. Choisissez un niveau compatible.";
+        ThinkStatus.Text = note.Trim();
+    }
+
+    /// <summary>Debounces edits of the model name.</summary>
+    private void ModelChanged(object sender, TextChangedEventArgs args)
+    {
+        if (IsLoaded && !listing) Probe(false);
+    }
+
+    /// <summary>Discards out-of-date discoveries when the endpoint, model or dialog changes.</summary>
+    private async void Probe(bool refresh)
+    {
+        probing?.Cancel();
+        using var request = new CancellationTokenSource();
+        probing = request;
+        DisplayLevels(ThinkingCapabilities.Unknown);
+        try
+        {
+            await Task.Delay(350, request.Token);
+            string tag = ModelBox.Text.Trim();
+            if (tag.Length == 0) return;
+            using var client = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false })
+            {
+                BaseAddress = AnalysisDefaults.ValidateEndpoint(editor.Url.Trim(), AnalysisDefaults.Naming,
+                    AnalysisDefaults.TimeoutSeconds, AnalysisDefaults.ContextWindow),
+                Timeout = TimeSpan.FromSeconds(10)
+            };
+            var result = await Catalog.GetAsync(client, tag, refresh, request.Token);
+            if (!request.IsCancellationRequested && ModelBox.Text.Trim() == tag) DisplayLevels(result);
+        }
+        catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or
+            System.Text.Json.JsonException or ArgumentException or NotSupportedException or System.IO.IOException)
+        {
+            // Older servers can still accept chat requests without metadata.
+        }
+        finally
+        {
+            if (probing == request) probing = null;
+        }
+    }
 
     /// <summary>Removes stale suggestions without changing the editable model tag.</summary>
     private void ClearModels(object sender, TextChangedEventArgs e)
     {
         loading?.Cancel();
+        probing?.Cancel();
+        listing = true;
         SetModels([]);
+        listing = false;
+        DisplayLevels(ThinkingCapabilities.Unknown);
         ModelStatus.Text = "Actualisez la liste pour cette adresse.";
     }
 
@@ -48,6 +130,8 @@ public partial class SettingsWindow : Window
         loading?.Cancel();
         using var request = new CancellationTokenSource();
         loading = request;
+        probing?.Cancel();
+        listing = true;
         ModelStatus.Text = "Recherche des modèles…";
         try
         {
@@ -70,7 +154,12 @@ public partial class SettingsWindow : Window
         }
         finally
         {
-            if (loading == request) loading = null;
+            if (loading == request)
+            {
+                loading = null;
+                listing = false;
+                if (!request.IsCancellationRequested) Probe(sender is Button);
+            }
         }
     }
 
@@ -99,6 +188,7 @@ public partial class SettingsWindow : Window
     protected override void OnClosed(EventArgs e)
     {
         loading?.Cancel();
+        probing?.Cancel();
         editor.Saved -= OnSaved;
         base.OnClosed(e);
     }

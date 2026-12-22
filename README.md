@@ -51,6 +51,18 @@ Dans l’onglet **Prompts**, modifiez séparément les consignes d’analyse, de
 
 Dans **Paramètres**, renseignez l’adresse Ollama et un modèle vision utilisable sur le serveur. Le mode **Simulation** enregistre les analyses sans écrire de fichiers XMP. **Analyser** reprend automatiquement le dernier état compatible, y compris après un redémarrage. **Forcer une réanalyse** démarre avec un nouveau fichier d’état. La barre de statut indique le chemin effectivement utilisé. Le bouton **Annuler l’analyse** conserve les points de reprise écrits.
 
+### Réflexion Ollama
+
+Dans **Paramètres → Moteur de description**, sélectionnez le modèle puis le **Niveau de réflexion** pour la prochaine campagne. **Actualiser** relit les capacités du serveur. La réflexion et son affichage sont désactivés initialement. Dans la conversation accessible depuis la progression, cochez **Afficher la réflexion dans la conversation** pour lire le texte fourni par Ollama pendant ou après la génération. Ce choix est mémorisé indépendamment du niveau.
+
+La CLI accepte `--think false`, `--think true`, `--think default` ou un nom exact proposé par le modèle, par exemple `low`, `medium` ou `high`. Avec `default`, le serveur choisit. Ajoutez `--show-thinking` pour afficher le texte reçu sur stderr à la fin de chaque tentative. La sortie JSON reste séparée.
+
+```powershell
+dotnet run --project ImageCatalog.Cli -- --analyze-references 'C:\Photos' --think default --show-thinking --dry-run
+```
+
+Le niveau demandé intervient dans la reprise. La visibilité ne déclenche aucun appel au modèle. En cas de génération tronquée, vérifiez `--num-predict` et `--context-window` ou réduisez la réflexion. Voir le [suivi des échanges](docs/reconnaissance-wpf.md#suivi-du-traitement).
+
 Les préférences d’analyse sont enregistrées dans `%LocalAppData%\ImageCatalog\preferences.json`. Le chemin du fichier d’état est relatif au dossier des images par défaut. Choisissez un chemin local absolu pour conserver l’état sur le poste, par exemple si les images sont sur un NAS.
 
 
