@@ -341,6 +341,10 @@ Les options CLI `--no-consolidation` et `--consolidate-only` sont exclusives. La
 
 Le compagnon conserve l’observation initiale et marque une série en attente par InitialOnly. Les synthèses et révisions tiennent compte du modèle textuel et du niveau demandé. Un changement de ces seuls réglages laisse réutilisables les observations visuelles. En cas d’interruption, relancer le même mode avec les mêmes paramètres et la même sélection pour reprendre son état.
 
+En mode automatique, modifier le prompt de révision ne relance que les révisions. Modifier le prompt de synthèse recalcule le contexte collectif et seules les révisions affectées. Modifier le prompt visuel impose une nouvelle observation. Les anciennes observations enregistrées avec une empreinte globale de prompts personnalisés peuvent nécessiter une première réanalyse. **Consolider uniquement** continue de relancer explicitement les étapes textuelles sélectionnées, sauf en cas de reprise.
+
+Si le modèle textuel ne propose pas le niveau hérité ou ne décrit pas ses capacités, les paramètres affichent un avertissement. La CLI signale un héritage non vérifié entre modèles. Choisissez un niveau proposé ou le réglage par défaut du modèle pour laisser le serveur décider. Aucun niveau n’est automatiquement remplacé.
+
 ### Vérification Windows
 
 1. Dans le moteur de description, actualiser la liste Ollama. Choisir un modèle visuel, puis un autre modèle pour la consolidation. Vérifier les niveaux disponibles pour ce dernier. Désactiver la consolidation automatique, enregistrer et rouvrir les paramètres.

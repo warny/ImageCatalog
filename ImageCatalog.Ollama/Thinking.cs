@@ -43,6 +43,18 @@ public sealed record ThinkingCapabilities(string[] Values, string? Default, bool
 {
     public static ThinkingCapabilities Unknown => new(["false", "true", "default"], null, false, false);
 
+    /// <summary>Reports incompatible or unverifiable inheritance without changing the requested wire value.</summary>
+    public string ReductionWarning(string visual, string selected)
+    {
+        bool inherited = string.IsNullOrWhiteSpace(selected);
+        string value = inherited ? visual : selected;
+        if (value == "default") return "";
+        if (!Detailed && inherited) return $"Niveau hérité ({Thinking.Label(value)}) non vérifié pour ce modèle.";
+        if (Values.Contains(value)) return "";
+        string origin = inherited ? "hérité" : "conservé";
+        return $"Niveau {origin} ({Thinking.Label(value)}) non proposé par ce modèle. Choisissez un niveau compatible.";
+    }
+
     /// <summary>Reads the optional thinking metadata without inferring support from model names.</summary>
     internal static ThinkingCapabilities Parse(JsonElement root)
     {

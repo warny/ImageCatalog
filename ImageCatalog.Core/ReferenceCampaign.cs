@@ -66,7 +66,8 @@ public sealed class ReferenceCampaign(IReferenceStore store, IReferenceModel mod
     internal Action<ReferenceInput>? CheckProjection { get; init; }
     internal ConsolidationOptions Consolidation { get; init; } = new();
     internal IReferenceModel Model => Consolidation.Model ?? model;
-    internal string ConsolidationKey { get; init; } = "";
+    internal string SummaryKey { get; init; } = "";
+    internal string RevisionKey { get; init; } = "";
     internal Dictionary<string, string> ObservationPaths { get; } = new();
     private string membership = "";
     private string scopeKey = "";

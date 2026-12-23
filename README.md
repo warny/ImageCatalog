@@ -64,7 +64,7 @@ ImageCatalog.Cli --analyze-references Photos --model vision --no-consolidation
 ImageCatalog.Cli --analyze-references Photos --model vision --consolidate-only --consolidation-model texte --consolidation-think high
 ```
 
-La commande séparée exige une observation compatible pour chaque photo. Voir [les règles de reprise](docs/analyse-semantique-referencee.md#consolidation-facultative).
+Modifier le prompt de révision permet de conserver les observations et la synthèse en mode automatique. Les paramètres signalent un niveau de réflexion hérité incompatible ou non vérifié. La commande séparée exige une observation compatible pour chaque photo. Voir [les règles de reprise](docs/analyse-semantique-referencee.md#consolidation-facultative).
 
 Dans **Paramètres → Moteur de description**, sélectionnez le modèle puis le **Niveau de réflexion** pour la prochaine campagne. **Actualiser** relit les capacités du serveur. La réflexion et son affichage sont désactivés initialement. Dans la conversation accessible depuis la progression, cochez **Afficher la réflexion dans la conversation** pour lire le texte fourni par Ollama pendant ou après la génération. Ce choix est mémorisé indépendamment du niveau.
 

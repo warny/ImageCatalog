@@ -266,8 +266,8 @@ internal sealed class CatalogPipeline(IImageFileFactory factory, ICheckpointFixt
                 contextKey += Hash(JsonSerializer.Serialize(files.Select(path => contexts.GetValueOrDefault(path)?.DependencyKey)));
             if (references != null)
             {
-                if (references.ConsolidationKey.Length != 0)
-                    contextKey = Hash(contextKey + references.ConsolidationKey);
+                if (references.SummaryKey.Length != 0)
+                    contextKey = Hash(contextKey + references.SummaryKey);
                 contextKey += Hash(JsonSerializer.Serialize(new
                 {
                     profile = "IC-aliases/5-leaf-facts/1-documentary/1", references.Collective, settings.ContextBatchChars, scope = files.Select(f => new { Path = f, state.Photos[f].References })
@@ -311,7 +311,7 @@ internal sealed class CatalogPipeline(IImageFileFactory factory, ICheckpointFixt
             // The global summary key fences the reduction. Each revision consumes only its own inputs.
             var localContexts = references == null ? null : files.Select((path, i) =>
                 (path, text: references.Local(path, state, observations[i]),
-                 key: Hash(observations[i] + references.ConsolidationKey) + Hash(JsonSerializer.Serialize(state.Photos[path].References))))
+                 key: Hash(observations[i] + references.RevisionKey) + Hash(JsonSerializer.Serialize(state.Photos[path].References))))
                 .ToDictionary(x => x.path);
             Report(AnalysisPhase.Revise, 2, files.Count);
             await Parallel.ForEachAsync(files, new ParallelOptions { MaxDegreeOfParallelism = settings.AiWorkers, CancellationToken = ct }, async (path, token) =>

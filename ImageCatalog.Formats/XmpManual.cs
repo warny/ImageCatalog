@@ -235,6 +235,16 @@ public sealed partial class XmpFaceCache
             faces.Select(f => new SemanticFace($"urn:imagecatalog:face:{version}:{f.Key}", f.Value, boxes[f.Key])).ToArray());
         var property = GetProperty(nodes, Analysis);
         var old = property == null ? null : ReadAnalysis(property, Editorial(nodes.ToArray(), "title"), Editorial(nodes.ToArray(), "description"));
+        // The catalogue has already reconciled generated fields before supplying verified edits.
+        // A standalone refresh must also render each still-owned field and its exact managed terms.
+        if (verified == null && old != null)
+        {
+            old = RefreshTerms(old, nodes, refs);
+            if (edits.Title == null && old.Source?.OwnTitle != false)
+                PutText(nodes, target, "title", refs.Resolve(old.Text.Title));
+            if (edits.Description == null && old.Source?.OwnDescription != false)
+                PutText(nodes, target, "description", refs.Resolve(old.Text.Description));
+        }
         if (edits.Title != null) PutText(nodes, target, "title", refs.ResolveManual(edits.Title));
         if (edits.Description != null) PutText(nodes, target, "description", refs.ResolveManual(edits.Description));
         foreach (var item in OwnedRegions(nodes))

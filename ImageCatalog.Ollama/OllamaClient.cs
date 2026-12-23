@@ -15,11 +15,13 @@ public sealed class OllamaClient(HttpClient http, string model, int contextWindo
     string think = "false", Action<string>? thinkingDiagnostic = null) : IReferenceModel
 {
     /// <summary>Shares the transport, disclosure policy and conversation across visual and text-only stages.</summary>
-    public ConsolidationOptions Consolidation(bool enabled, bool only, string? tag, string? level)
+    public ConsolidationOptions Consolidation(bool enabled, bool only, string? tag, string? level, Action<string>? warning = null)
     {
         if (!enabled) return new(false, only);
         string selected = string.IsNullOrWhiteSpace(tag) ? model : tag.Trim();
         string reflection = string.IsNullOrWhiteSpace(level) ? Think : level.Trim();
+        if (selected != model && string.IsNullOrWhiteSpace(level) && reflection != "default")
+            warning?.Invoke($"{selected} — {ThinkingCapabilities.Unknown.ReductionWarning(Think, "")}");
         if (selected == model && reflection == Think) return new(true, only);
         return new(true, only, new OllamaClient(http, selected, contextWindow, conversation, sendNames,
             generationLimit, instructions, reflection, thinkingDiagnostic), selected);
@@ -35,6 +37,14 @@ public sealed class OllamaClient(HttpClient http, string model, int contextWindo
     /// <summary>Preserves existing cache keys when all introductions are unchanged.</summary>
     public string? PromptKey => instructions == new OllamaPrompts() ? null :
         Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(instructions)));
+
+    /// <summary>Retains historical default keys while isolating each customized introduction.</summary>
+    private static string? StageKey(string prompt, string original) => prompt == original ? null :
+        Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(prompt)));
+
+    public string? ObservationPromptKey => StageKey(instructions.Analysis, OllamaPrompts.Caption);
+    public string? SummaryPromptKey => StageKey(instructions.Synthesis, OllamaPrompts.Summary);
+    public string? RevisionPromptKey => StageKey(instructions.Revision, OllamaPrompts.Caption);
 
     /// <summary>Keeps the referenced caption focused on visible content and established identities.</summary>
     private const string EditorialRules = """

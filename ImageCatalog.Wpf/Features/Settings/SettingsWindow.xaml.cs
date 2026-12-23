@@ -35,6 +35,7 @@ public partial class SettingsWindow : Window
     private CancellationTokenSource? reductionProbe;
     private bool listing;
     private bool filling;
+    private ThinkingCapabilities reductionLevels = ThinkingCapabilities.Unknown;
     private ThinkingCapabilities levels = ThinkingCapabilities.Unknown;
 
     /// <summary>Only commits an explicit choice, including when a previous value is unavailable.</summary>
@@ -42,6 +43,7 @@ public partial class SettingsWindow : Window
     {
         if (filling || ThinkBox.SelectedValue is not string value) return;
         editor.Think = value;
+        DescribeReduction();
         DescribeLevels();
     }
 
@@ -77,8 +79,8 @@ public partial class SettingsWindow : Window
             .Prepend(new("", "Comme pour l’analyse")).ToArray();
         ReductionThink.SelectedValue = editor.ConsolidationThink;
         filling = false;
-        ReductionStatus.Text = ReductionThink.SelectedIndex < 0
-            ? $"Niveau conservé ({Thinking.Label(editor.ConsolidationThink)}) non proposé par ce modèle." : "";
+        reductionLevels = supported;
+        DescribeReduction();
     }
 
     /// <summary>Changes only the text model's requested level.</summary>
@@ -86,8 +88,12 @@ public partial class SettingsWindow : Window
     {
         if (filling || ReductionThink.SelectedValue is not string value) return;
         editor.ConsolidationThink = value;
-        ReductionStatus.Text = "";
+        DescribeReduction();
     }
+
+    /// <summary>Rechecks inheritance on changes to either model or level.</summary>
+    private void DescribeReduction() =>
+        ReductionStatus.Text = reductionLevels.ReductionWarning(editor.Think, editor.ConsolidationThink);
 
     /// <summary>Debounces edits of the model name.</summary>
     private void ModelChanged(object sender, TextChangedEventArgs args)

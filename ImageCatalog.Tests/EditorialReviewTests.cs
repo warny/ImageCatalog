@@ -14,6 +14,7 @@ internal static class EditorialReviewTests
     /// <summary>Observes the actual wire model, reflection type and presence of image data.</summary>
     private sealed class Trace(HttpMessageHandler inner) : DelegatingHandler(inner)
     {
+        public Action<int>? OnRequest { get; set; }
         public List<(string Model, string Think, bool Image)> Requests { get; } = [];
 
         /// <summary>Reads the buffered JSON request before forwarding it to the Ollama fixture.</summary>
@@ -23,6 +24,8 @@ internal static class EditorialReviewTests
             var body = json.RootElement;
             Requests.Add((body.GetProperty("model").GetString()!, body.GetProperty("think").GetRawText(),
                 body.GetProperty("messages")[0].GetProperty("images").ValueKind == JsonValueKind.Array));
+            OnRequest?.Invoke(Requests.Count);
+            token.ThrowIfCancellationRequested();
             return await base.SendAsync(request, token);
         }
     }
@@ -104,8 +107,25 @@ internal static class EditorialReviewTests
             doc.Descendants().Single(e => e.Name.LocalName == "title").Value == "Portrait d'Élise" &&
             await new XmpFaceCache().InspectReferencesAsync(path, default) == ReferenceStatus.Stale,
             "R1 retains stale generated text and its elision without manual protection");
+        var mixed = await store.OpenEditorAsync(path);
+        mixed.Description = EditorialText.Template([face, new(" en promenade")]);
+        await mixed.SaveAsync();
+        var previous = XDocument.Load(file);
         store.AddPersonName(person.Id!.Value, "Marie", primary: true);
         await store.SyncPeopleAsync(store.CaptureRecognitionScope(), new(PublicIds: true));
+        // Combine the current public identity projection with its previous, still signed captions.
+        var projection = XDocument.Load(file);
+        foreach (string field in new[] { "title", "description", "subject", "Analysis", "Edits" })
+            projection.Descendants().Single(e => e.Name.LocalName == field)
+                .ReplaceWith(previous.Descendants().Single(e => e.Name.LocalName == field));
+        projection.Save(file, SaveOptions.DisableFormatting);
+        await new XmpFaceCache().ProcessReferencesAsync(path, null, "", "", default);
+        var resolved = XDocument.Load(file);
+        check(resolved.Descendants().Single(e => e.Name.LocalName == "title").Value == "Portrait de Marie" &&
+            resolved.Descendants().Single(e => e.Name.LocalName == "description").Value == "Marie en promenade" &&
+            resolved.Descendants().Single(e => e.Name.LocalName == "subject").Elements().Single().Elements()
+                .Select(e => e.Value).ToHashSet().SetEquals(["vue de Marie", "Lac", "Rive"]),
+            "C1 offline refresh combines generated, manual and managed fields");
         var renamed = await store.OpenEditorAsync(path);
         check(renamed.Keywords.Contains("vue de Marie") && renamed.Keywords.Contains("Lac") &&
             renamed.Parts(renamed.Title).Any(p => p.Text == "Marie"), "R4 preserves managed terms across new links");
@@ -160,5 +180,49 @@ internal static class EditorialReviewTests
         await Run(client.Consolidation(true, false, "texte", "low"));
         check(trace.Requests.Count == 2 && trace.Requests.All(r => !r.Image && r.Think == "\"low\""),
             "Changing reflection invalidates both text stages only");
+
+        string second = Path.Combine(folder, "second.jpg");
+        File.Copy(path, second);
+        var prompts = new OllamaPrompts();
+        /// <summary>Exercises the shared checkpoint with two observations and one worker.</summary>
+        Task<RunCompletion> Series(ConsolidationOptions mode, bool collective = true, CancellationToken token = default) =>
+            ReferenceRunner.RunAsync(folder, [path, second], new OllamaClient(http, "vision", prompts: prompts),
+                "vision", http.BaseAddress!, 16384, "stem", Path.Combine(folder, "series.json"), new(1, 1, 1),
+                false, false, token, enrichment: new(Collective: collective), consolidation: mode);
+        await Series(new(false));
+        trace.Requests.Clear();
+        using var stop = new CancellationTokenSource();
+        trace.OnRequest = n => { if (n == 2) stop.Cancel(); };
+        try { await Series(new(Only: true), token: stop.Token); throw new Exception("Cancellation ignored"); }
+        catch (OperationCanceledException) when (stop.IsCancellationRequested)
+        {
+            check(trace.Requests.All(r => !r.Image), "Standalone series interrupted after summary without images");
+        }
+        trace.OnRequest = null;
+        trace.Requests.Clear();
+        await Series(new(Only: true));
+        check(trace.Requests.Count == 2 && trace.Requests.All(r => !r.Image), "Resume reuses summary and revises both photos");
+        trace.Requests.Clear();
+        prompts = prompts with { Revision = "Révision concise" };
+        await Series(new());
+        check(trace.Requests.Count == 2 && trace.Requests.All(r => !r.Image), "C2 revision edit reuses observations and summary");
+        trace.Requests.Clear();
+        prompts = prompts with { Synthesis = "Contexte commun" };
+        await Series(new());
+        check(trace.Requests.Count == 1 && !trace.Requests[0].Image, "C2 summary edit with unchanged output preserves revisions");
+        trace.Requests.Clear();
+        await Series(new(Only: true), false);
+        check(trace.Requests.Count == 2 && trace.Requests.All(r => !r.Image), "Standalone local revisions omit collective synthesis");
+        trace.Requests.Clear();
+        prompts = prompts with { Analysis = "Décrire la scène" };
+        await Series(new(false));
+        check(trace.Requests.Count == 2 && trace.Requests.All(r => r.Image), "C2 observation edit invalidates both visual inputs");
+        var warnings = new List<string>();
+        var inherited = new OllamaClient(http, "vision", think: "high").Consolidation(true, true, "texte", null, warnings.Add);
+        check(warnings.Count == 1 && inherited.Model?.Think == "high", "C3 CLI warns without downgrading inherited reflection");
+        var levels = new ThinkingCapabilities(["true", "false", "default"], null, true, true);
+        check(levels.ReductionWarning("high", "").Contains("hérité") && levels.ReductionWarning("true", "") == "" &&
+            levels.ReductionWarning("high", "true") == "" && ThinkingCapabilities.Unknown.ReductionWarning("high", "").Contains("non vérifié"),
+            "C3 incompatible and unknown inheritance warnings preserve explicit choices");
     }
 }

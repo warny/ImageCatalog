@@ -346,6 +346,9 @@ public interface IReferencedIntelligence
 {
     /// <summary>Identifies customized model instructions for cache reuse.</summary>
     string? PromptKey => null;
+    string? ObservationPromptKey => PromptKey;
+    string? SummaryPromptKey => PromptKey;
+    string? RevisionPromptKey => PromptKey;
     string Think => "false";
     int GenerationLimit => AnalysisDefaults.GenerationLimit;
     bool SendNames => false;

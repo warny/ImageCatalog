@@ -16,6 +16,12 @@ En l’absence de compagnon, le brouillon simule la fusion Complete de R6b en m�
 
 La consolidation regroupe la synthèse collective facultative et la révision des observations. AutoConsolidate est activé par défaut. ConsolidationModel et ConsolidationThink héritent indépendamment des choix visuels si laissés vides. Les deux clients Ollama partagent le serveur, la politique nominative, les consignes, le journal et les plafonds. Le modèle de texte reçoit les observations filtrées et les alias. Son identité et son niveau participent aux clés de synthèse et de révision. La clé des observations initiales reste indépendante.
 
+La résolution hors ligne d’un compagnon mixte évalue chaque champ selon son propriétaire. Les corrections ont priorité, les textes générés encore gérés conservent leur élision et seuls les termes référencés gérés sont actualisés. Les deux registres de publication sont recalculés dans la même écriture.
+
+Les empreintes ObservationPromptKey, SummaryPromptKey et RevisionPromptKey distinguent les trois consignes. En mode automatique, une modification de la révision réutilise la synthèse. Une modification de la synthèse conserve les observations et les révisions dont le contexte local reste identique. Les campagnes antérieures avec une empreinte globale personnalisée peuvent nécessiter une nouvelle analyse. Les paramètres WPF avertissent si le niveau hérité est incompatible ou inconnu. La CLI avertit en cas de changement de modèle avec un niveau hérité non vérifié. La valeur demandée est transmise sans substitution.
+
+EditorialReviewTests couvre la résolution mixte sans synchronisation catalogue, la reprise après interruption sur deux photos, la révision sans synthèse, les trois changements de prompt et les avertissements de réflexion.
+
 Une analyse sans consolidation conserve dans le compagnon une observation InitialOnly, sans synthèse ni clé de révision fictive. Une révision compatible déjà publiée est conservée lors d’une reprise. **Consolider uniquement** impose des observations compatibles sur toute la sélection, ignore la détection et bloque avant le premier appel IA si une observation manque. La publication utilise les mêmes règles éditoriales et la même réconciliation. Les modes de campagne ont des clés de reprise distinctes. Les tests EditorialReviewTests et WPF portables contrôlent les paramètres HTTP, la présence d’images, les reprises et les refus. Voir [les modes CLI et la validation Windows](docs/analyse-semantique-referencee.md#consolidation-facultative).
 
 ## 1. Finalité

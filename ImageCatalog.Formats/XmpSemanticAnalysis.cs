@@ -641,7 +641,7 @@ public sealed partial class XmpFaceCache : IReferenceStore
     {
         string key = Fingerprint(new { model, instruction, profile = 6, names = ai?.SendNames == true });
         if (ai != null && ai.Think != "false") key = Fingerprint(new { key, ai.Think });
-        if (ai?.PromptKey is { } prompts) key = Fingerprint(new { key, prompts });
+        if (ai?.ObservationPromptKey is { } prompts) key = Fingerprint(new { key, prompts });
         if (ai != null && ai.GenerationLimit != AnalysisDefaults.GenerationLimit)
             key = Fingerprint(new { key, prediction = ai.GenerationLimit });
         var (input, old, before, companion, _) = await ObserveAsync(image, key, token);
