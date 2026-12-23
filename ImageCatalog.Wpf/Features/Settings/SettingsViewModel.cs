@@ -202,6 +202,9 @@ public sealed class SettingsEditor : ViewModel
         url = preferences.Url;
         Model = preferences.Model;
         Think = preferences.Think;
+        AutoConsolidate = preferences.AutoConsolidate;
+        ConsolidationModel = preferences.ConsolidationModel ?? "";
+        ConsolidationThink = preferences.ConsolidationThink ?? "";
         ShowThinking = preferences.ShowThinking;
         AnalysisPrompt = preferences.Prompts.Analysis;
         SynthesisPrompt = preferences.Prompts.Synthesis;
@@ -293,6 +296,9 @@ public sealed class SettingsEditor : ViewModel
     }
 
     public string Think { get; set; }
+    public bool AutoConsolidate { get; set; }
+    public string ConsolidationModel { get; set; }
+    public string ConsolidationThink { get; set; }
     public bool ShowThinking { get; set; }
     public string Model { get; set; }
     public string Readers { get; set; }
@@ -349,7 +355,8 @@ public sealed class SettingsEditor : ViewModel
     /// <summary>Converts text fields to a validated immutable settings snapshot.</summary>
     public CatalogPreferences CreatePreferences() => initial with
     {
-        Think = Think, ShowThinking = ShowThinking,
+        AutoConsolidate = AutoConsolidate, ConsolidationModel = ConsolidationModel.Trim(),
+        ConsolidationThink = ConsolidationThink, Think = Think, ShowThinking = ShowThinking,
         Prompts = new() { Analysis = AnalysisPrompt, Synthesis = SynthesisPrompt, Revision = RevisionPrompt },
         Url = Url.Trim(), Model = Model.Trim(), Readers = Parse(Readers, "Lecteurs parallèles"),
         AiWorkers = Parse(AiWorkers, "Traitements IA parallèles"), QueueCapacity = Parse(QueueCapacity, "Capacité de la file"),

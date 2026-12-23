@@ -453,14 +453,20 @@ public sealed partial class XmpFaceCache(bool appendExtension = false)
     private static XElement Region(DetectedFace face, int orientation, string id)
     {
         var r = face.Rectangle;
+        return new(Rdf + "li", new XAttribute(Rdf + "parseType", "Resource"), new XElement(Mwg + "Type", "Face"),
+            RegionArea(r, orientation),
+            new XElement(Mwg + "Extensions", new XAttribute(Rdf + "parseType", "Resource"), new XElement(Ic + "Occurrence", id)));
+    }
+
+    /// <summary>Converts an oriented annotation of either origin to the common MWG area.</summary>
+    private static XElement RegionArea(FaceRectangle r, int orientation)
+    {
         var a = Stored(r.X, r.Y, orientation);
         var b = Stored((double)r.X + r.Width, (double)r.Y + r.Height, orientation);
-        return new(Rdf + "li", new XAttribute(Rdf + "parseType", "Resource"), new XElement(Mwg + "Type", "Face"),
-            new XElement(Mwg + "Area", new XAttribute(Rdf + "parseType", "Resource"),
+        return new XElement(Mwg + "Area", new XAttribute(Rdf + "parseType", "Resource"),
                 new XElement(Area + "x", (a.X + b.X) / 2), new XElement(Area + "y", (a.Y + b.Y) / 2),
                 new XElement(Area + "w", double.Abs(a.X - b.X)), new XElement(Area + "h", double.Abs(a.Y - b.Y)),
-                new XElement(Area + "unit", "normalized")),
-            new XElement(Mwg + "Extensions", new XAttribute(Rdf + "parseType", "Resource"), new XElement(Ic + "Occurrence", id)));
+                new XElement(Area + "unit", "normalized"));
     }
 
     /// <summary>Converts a visually oriented point to the stored image for EXIF orientations 1–8.</summary>

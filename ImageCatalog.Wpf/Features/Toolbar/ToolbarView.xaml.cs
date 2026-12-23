@@ -29,6 +29,7 @@ public partial class ToolbarView : UserControl
         var treatment = new RibbonGroup("Traitement", [
             new("analysis.start", "Analyser ou reprendre", "Lance l’analyse référencée du dossier courant ou reprend son état enregistré.", RibbonIcon.Play, model.Analyze),
             new("analysis.restart", "Forcer la réanalyse", "Relance l’analyse référencée depuis le début et écarte les états de reprise compatibles.", RibbonIcon.Restart, model.Reanalyze),
+            new("analysis.consolidate", "Consolider uniquement", "Synthétise et révise les observations XMP compatibles sans nouvelle analyse visuelle.", RibbonIcon.Refresh, model.Consolidate),
             new("faces.detect", "Détecter les visages", "Détecte les régions faciales des images sélectionnées dans le dossier courant.", RibbonIcon.Detect, model.DetectFaces),
             new("analysis.stop", "Arrêter l’analyse", "Demande l’arrêt du traitement en cours et conserve l’état déjà validé.", RibbonIcon.Stop, model.Cancel)
         ]);

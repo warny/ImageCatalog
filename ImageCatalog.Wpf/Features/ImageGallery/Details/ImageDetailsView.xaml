@@ -28,7 +28,10 @@
                         <local:ThumbnailTile VerticalAlignment="Top"
                             Width="{Binding DataContext.DetailTileWidth, RelativeSource={RelativeSource AncestorType=local:ImageGalleryView}}"
                             PreviewHeight="{Binding DataContext.DetailTileHeight, RelativeSource={RelativeSource AncestorType=local:ImageGalleryView}}"/>
-                        <metadata:ImageMetadataView Grid.Column="1" DataContext="{Binding Metadata}"/>
+                        <DockPanel Grid.Column="1">
+                            <Button DockPanel.Dock="Bottom" HorizontalAlignment="Left" Content="Modifier les métadonnées…" Click="Edit" Padding="8,4"/>
+                            <metadata:ImageMetadataView DataContext="{Binding Metadata}"/>
+                        </DockPanel>
                     </Grid>
                 </Border>
             </DataTemplate>

@@ -6,7 +6,11 @@ using System.Xml.Linq;
 namespace ImageCatalog.Core;
 
 /// <summary>A public identity declared by a single photograph.</summary>
-public sealed record SemanticPerson(string Uri, string Name);
+public sealed record SemanticPerson(string Uri, string Name)
+{
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public FaceRectangle[]? ManualRegions { get; init; }
+}
 
 /// <summary>An occurrence qualified by its photograph and localized on the oriented full frame.</summary>
 public sealed record SemanticFace(string Uri, string PersonUri, FaceRectangle Region);
@@ -90,6 +94,18 @@ public sealed class PersonReferences
             persons = aliases.Values.Select(id => new { id, faces = entries.Where(f => f.person == id).Select(f => f.id) }),
             faces = entries
         });
+        if (people.Any(p => p.ManualRegions != null))
+        {
+            var json = System.Text.Json.Nodes.JsonNode.Parse(Json)!;
+            foreach (var item in json["persons"]!.AsArray())
+            {
+                var person = people.Single(p => aliases[p.Uri] == item!["id"]!.GetValue<string>());
+                if (person.ManualRegions is { } regions)
+                    item!["manualRegions"] = JsonSerializer.SerializeToNode(regions.Select(r =>
+                        new { x = r.X, y = r.Y, w = r.Width, h = r.Height, kind = "manual-person" }));
+            }
+            Json = json.ToJsonString();
+        }
         if (Json.Length > 32768) throw new InvalidDataException("Contexte JSON trop volumineux.");
     }
 
@@ -269,7 +285,10 @@ public sealed class PersonReferences
     public string Resolve(string template) => Parse(template, false).Value;
 
     /// <summary>Accepts only text and empty typed pointers. Reads sequentially to reject nesting immediately.</summary>
-    private XElement Parse(string input, bool local, bool alias = false)
+    public string ResolveManual(string template) => Parse(template, false, manual: true).Value;
+
+    /// <summary>Shares the strict TEI grammar while allowing free manual literals and empty fields.</summary>
+    private XElement Parse(string input, bool local, bool alias = false, bool manual = false)
     {
         if (string.IsNullOrWhiteSpace(input) || input.Length > (local ? 32768 : 600000))
             throw new InvalidDataException("Fragment vide ou trop long.");
@@ -287,8 +306,11 @@ public sealed class PersonReferences
                 reader.AttributeCount == 1 && reader["xmlns"] == Tei.NamespaceName)) continue;
             if (reader.Depth == 1 && reader.NodeType is XmlNodeType.Text or XmlNodeType.Whitespace)
             {
-                ValidatePlain(reader.Value);
-                CheckIdentifiers(reader.Value, bindings.Keys);
+                if (!manual)
+                {
+                    ValidatePlain(reader.Value);
+                    CheckIdentifiers(reader.Value, bindings.Keys);
+                }
                 result.Add(reader.Value);
                 continue;
             }
@@ -305,13 +327,13 @@ public sealed class PersonReferences
             else
             {
                 // Limit French elision to the immediately preceding preposition at a pointer boundary.
-                if (result.LastNode is XText previous && previous.Value.EndsWith(" de ", StringComparison.Ordinal) &&
+                if (!manual && result.LastNode is XText previous && previous.Value.EndsWith(" de ", StringComparison.Ordinal) &&
                     "AEIOUYÀÂÄÉÈÊËÎÏÔÖÙÛÜŒ".Contains(char.ToUpperInvariant(binding.Name[0])))
                     previous.Value = previous.Value[..^3] + "d'";
                 result.Add(new XText(binding.Name));
             }
         }
-        if (count == 0 && string.IsNullOrWhiteSpace(result.Value)) throw new InvalidDataException("Texte vide.");
+        if (!manual && count == 0 && string.IsNullOrWhiteSpace(result.Value)) throw new InvalidDataException("Texte vide.");
         return result;
     }
 }
@@ -324,6 +346,9 @@ public interface IReferencedIntelligence
 {
     /// <summary>Identifies customized model instructions for cache reuse.</summary>
     string? PromptKey => null;
+    string? ObservationPromptKey => PromptKey;
+    string? SummaryPromptKey => PromptKey;
+    string? RevisionPromptKey => PromptKey;
     string Think => "false";
     int GenerationLimit => AnalysisDefaults.GenerationLimit;
     bool SendNames => false;

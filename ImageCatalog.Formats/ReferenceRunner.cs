@@ -17,8 +17,18 @@ public static class ReferenceRunner
         Action<AggregateException>? parallelFailures = null, Action<ReferenceInput>? checkProjection = null,
         FaceDetectionService? detection = null, Action<IReadOnlyList<PhotoFaceDetection>>? detected = null,
         Func<PhotoFaceDetection, CancellationToken, Task>? saveDetection = null,
-        Func<ReferenceInput, CancellationToken, Task<bool>>? prepareProjection = null)
+        Func<ReferenceInput, CancellationToken, Task<bool>>? prepareProjection = null, ConsolidationOptions? consolidation = null)
     {
+        consolidation ??= new();
+        if (consolidation.Only && (!consolidation.Enabled || force || detection != null))
+            throw new ArgumentException("La consolidation seule exige des observations existantes, sans nouvelle détection ni réanalyse forcée.");
+        var reducer = consolidation.Model ?? model;
+        if (reducer.SendNames != model.SendNames) throw new ArgumentException("Politique de divulgation incompatible.");
+        // Preserve the serialized null PromptKey of existing default-prompt campaigns.
+        string reductionKey = consolidation.Model == null ? "" : Convert.ToHexString(SHA256.HashData(
+            JsonSerializer.SerializeToUtf8Bytes(new { consolidation.Tag, reducer.Think, reducer.GenerationLimit, PromptKey = (string?)null })));
+        string summaryKey = reductionKey + (enrichment?.Collective == false ? null : reducer.SummaryPromptKey);
+        string revisionKey = reductionKey + reducer.RevisionPromptKey;
         var files = selection.Select(Path.GetFullPath).Order(StringComparer.Ordinal).ToArray();
         if (files.Length == 0) throw new InvalidDataException("Aucune photographie sélectionnée.");
         var factory = new ImageFileFactory(new XmpSidecarWriter(naming == "append"));
@@ -27,7 +37,7 @@ public static class ReferenceRunner
             mode = "references/6-unified/2", model.SendNames, preview = "oriented-fit-512/1", tag, endpoint = endpoint.AbsoluteUri,
             window, settings.Instruction, temperature = 0, prediction = model.GenerationLimit
         })));
-        if (model.PromptKey is { } prompts)
+        if (model.ObservationPromptKey is { } prompts)
             configuration = Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new { configuration, prompts })));
         if (model.Think != "false")
             configuration = Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new { configuration, model.Think })));
@@ -35,6 +45,10 @@ public static class ReferenceRunner
         {
             configuration, files, naming, settings.ContextBatchChars
         })));
+        if (consolidation.Enabled && (summaryKey != reductionKey || revisionKey != reductionKey))
+            key = Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new { key, summaryKey, revisionKey })));
+        if (reductionKey.Length != 0 || !consolidation.Enabled || consolidation.Only)
+            key = Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new { key, reductionKey, consolidation.Enabled, consolidation.Only })));
         var extensions = ImageSelection.ExtensionsForStateValidation;
         var path = StateSession.Resolve(statePath, directory, extensions);
         using var session = await StateSession.OpenActiveAsync(path, key, force, factory, files, extensions, token);
@@ -49,7 +63,11 @@ public static class ReferenceRunner
         }
         enrichment ??= new();
         var campaign = new ReferenceCampaign(new XmpFaceCache(naming == "append") { Options = enrichment }, model, configuration,
-            session.State.ForceReferenceInference, report, reconcile) { Collective = enrichment.Collective, CheckProjection = checkProjection, PrepareProjection = simulate ? null : prepareProjection };
+            session.State.ForceReferenceInference, report, reconcile) {
+                Collective = enrichment.Collective, CheckProjection = checkProjection,
+                PrepareProjection = simulate || consolidation.Only ? null : prepareProjection,
+                Consolidation = consolidation, SummaryKey = summaryKey, RevisionKey = revisionKey
+            };
         var pipeline = new CatalogPipeline(factory, null, diagnostic, detection, detected, saveDetection, sidecarPublished: published, references: campaign,
             parallelFailures: parallelFailures);
         var previous = XmpSidecarWriter.Metrics.Value;

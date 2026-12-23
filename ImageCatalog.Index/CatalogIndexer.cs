@@ -133,6 +133,13 @@ public sealed class CatalogIndexer(CatalogStore store, StorageRoot root, bool ap
         return true;
     }
 
+    /// <summary>Revalidates already disclosed automatic links using recorded evidence without inference or grouping.</summary>
+    internal HashSet<Guid> VerifiedEditorLinks(ReferenceInput input)
+    {
+        InspectSemanticProjection(input, false, out _, out var retained);
+        return retained;
+    }
+
     /// <summary>Allows repair of missing confirmed references only during preparation.</summary>
     private bool InspectSemanticProjection(ReferenceInput input, bool requireComplete, out PeopleProjection? projection, out HashSet<Guid> retained)
     {
@@ -155,6 +162,8 @@ public sealed class CatalogIndexer(CatalogStore store, StorageRoot root, bool ap
         {
             var links = current.Links.Where(l => !l.Unknown && !l.Absorbed && !l.Ignored && !l.Conflict &&
                 (l.Face == null || l.Occurrence != null)).ToLookup(l => ($"urn:uuid:{l.Person:D}", l.Name, l.Occurrence));
+            foreach (var person in input.People.Where(p => p.ManualRegions is { Length: > 0 }))
+                if (!links[(person.Uri, person.Name, null)].Any(link => link.Confirmed)) throw Stale();
             var automatic = new Dictionary<string, List<ProjectedLink>>();
             foreach (var exported in input.Exported)
             {

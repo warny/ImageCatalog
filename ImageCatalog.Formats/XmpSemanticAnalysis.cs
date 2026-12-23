@@ -68,7 +68,7 @@ public sealed partial class XmpFaceCache : IReferenceStore
     }
 
     /// <summary>Updates only exact keyword literals introduced by this analysis, preserving external edits and shared terms.</summary>
-    private static AnalysisRecord RefreshTerms(AnalysisRecord record, IEnumerable<XElement> resources, PersonReferences? context)
+    private static AnalysisRecord RefreshTerms(AnalysisRecord record, IEnumerable<XElement> resources, PersonReferences? context, HashSet<string>? targets = null)
     {
         if (record.ManagedTerms == null) return record;
         var bag = (XmpMerge.Find(resources, Dublin + "subject") as XElement)?.Element(Rdf + "Bag");
@@ -80,7 +80,9 @@ public sealed partial class XmpFaceCache : IReferenceStore
         {
             var items = bag?.Elements(Rdf + "li").Where(e => !e.HasElements && !e.HasAttributes && e.Value == group.Key).ToArray();
             if (items is not [var item]) continue;
-            var next = context == null ? [] : group.Select(pair => KeyValuePair.Create(pair.Key, context.Resolve(pair.Key))).ToArray();
+            var next = context == null ? [] : group.Where(pair => targets == null ||
+                XElement.Parse(pair.Key).Elements().All(ptr => targets.Contains((string)ptr.Attribute("target")!)))
+                .Select(pair => KeyValuePair.Create(pair.Key, context.Resolve(pair.Key))).ToArray();
             if (next.All(pair => pair.Value != group.Key) && !record.Text.Keywords.Contains(group.Key))
             {
                 item.Remove();
@@ -179,15 +181,17 @@ public sealed partial class XmpFaceCache : IReferenceStore
                 !Digest(record.Visual) || (record.Source == null && (title == null || description == null)) ||
                 (record.Version == 2) != (record.Series != null) || record.Published != PublicationKey(record, title, description))
                 throw new InvalidDataException("Analyse invalide ou texte modifié extérieurement.");
-            if (record.ManagedTerms?.Keys.Any(key => !PersonReferences.IsKeywordTemplate(key) || !record.Text.Keywords.Contains(key)) == true)
+            if (record.ManagedTerms?.Keys.Any(key => !PersonReferences.IsKeywordTemplate(key) || !record.Text.Keywords.Contains(key) &&
+                record.Source?.RetainedTemplates?.Contains(key) != true) == true)
                 throw new InvalidDataException("Analyse invalide, provenance de mot-clé inconnue.");
             if (record.Series is { } history && (!Digest(history.Scope) || history.Initial == null ||
-                history.Width is < 1 or > 512 || history.Height is < 1 or > 512 || history.InputKey is not { Length: 128 } ||
-                history.RevisionKey is not { Length: 192 } || string.IsNullOrWhiteSpace(history.Summary)))
+                history.Width is < 1 or > 512 || history.Height is < 1 or > 512 ||
+                (history.InitialOnly
+                    ? history.InputKey != "" || history.RevisionKey != "" || history.Summary != "" || history.Facts != null
+                    : history.InputKey is not { Length: 128 } || history.RevisionKey is not { Length: 192 } || string.IsNullOrWhiteSpace(history.Summary))))
                 throw new InvalidDataException("Analyse invalide, dépendances de série incomplètes.");
-            if (record.Series != null)
+            if (record.Series is { InitialOnly: false } series)
             {
-                var series = record.Series;
                 string hash = Convert.ToHexString(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(ReferenceSummary.Combine(series.Summary, series.Facts))));
                 if (!series.RevisionKey.EndsWith(hash, StringComparison.Ordinal) ||
                     !series.RevisionKey.All(char.IsAsciiHexDigitUpper) ||
@@ -217,7 +221,9 @@ public sealed partial class XmpFaceCache : IReferenceStore
     /// <summary>Reads unlocalized third-party details without adopting them or guessing from MWG names.</summary>
     private static PublicProjection ExternalPeople(XElement? property)
     {
-        if (property?.Elements().ToArray() is not [var bag] || bag.Name != Rdf + "Bag" || !bag.HasElements)
+        // Unidentified labels are documentary data, never pointer targets.
+        if (property == null || !property.Descendants(People.Namespace + "PersonId").Any()) return new([], []);
+        if (property.Elements().ToArray() is not [var bag] || bag.Name != Rdf + "Bag" || !bag.HasElements)
             throw new InvalidDataException("Aucune personne IPTC avec identifiant durable.");
         PublicProjection result = new([], []);
         HashSet<string> seen = new(StringComparer.Ordinal);
@@ -226,6 +232,7 @@ public sealed partial class XmpFaceCache : IReferenceStore
             if (item.Name != Rdf + "li") throw new InvalidDataException("Structure IPTC ambiguë.");
             var resource = Resource(item);
             var ids = GetProperty([resource], People.Namespace + "PersonId");
+            if (ids == null) continue;
             var names = GetProperty([resource], People.Namespace + "PersonName");
             if (ids?.Elements().ToArray() is not [var values] || values.Name != Rdf + "Bag" || !values.HasElements ||
                 names?.Elements().ToArray() is not [var alt] || alt.Name != Rdf + "Alt" ||
@@ -315,8 +322,8 @@ public sealed partial class XmpFaceCache : IReferenceStore
                         ? ReferenceStatus.Current : ReferenceStatus.Rename;
                 }
             }
-            return new(image, status, input.Visual, old?.Series?.Scope, old?.Series is { } series ? series.InputKey + Fingerprint(series.Summary) : null, input.CompanionHash,
-                Membership: old?.Series?.Membership, RevisionStale: old != null && (old.Series == null || status == ReferenceStatus.Stale));
+            return new(image, status, input.Visual, old?.Series is { InitialOnly: false } complete ? complete.Scope : null, old?.Series is { InitialOnly: false } series ? series.InputKey + Fingerprint(series.Summary) : null, input.CompanionHash,
+                Membership: old?.Series?.Membership, RevisionStale: old != null && (old.Series is not { InitialOnly: false } || status == ReferenceStatus.Stale));
         }
         catch (InvalidDataException ex) when (ex.Message.StartsWith("Analyse invalide", StringComparison.Ordinal) ||
             ex.Message.StartsWith("Provenance d’analyse", StringComparison.Ordinal)) { return new(image, ReferenceStatus.Conflict); }
@@ -326,7 +333,7 @@ public sealed partial class XmpFaceCache : IReferenceStore
     }
 
     /// <summary>Observes the primary projection and optionally enriches it with cached header metadata.</summary>
-    private async Task<Observation> ObserveAsync(string image, string configuration, CancellationToken token, bool inspect = false)
+    private async Task<Observation> ObserveAsync(string image, string configuration, CancellationToken token, bool inspect = false, bool manualPreview = false)
     {
         image = Path.GetFullPath(image);
         if (!IsOriginal(image) || ThumbnailProvidersConfiguration.Current.ContainsDirectory(Path.GetDirectoryName(image)!)) throw new InvalidDataException("Format non pris en charge.");
@@ -347,7 +354,19 @@ public sealed partial class XmpFaceCache : IReferenceStore
         if (resources.SelectMany(PropertyNames).Any(n => n.LocalName == "Analysis" && n != Analysis &&
             n.NamespaceName.StartsWith("https://warny.github.io/ImageCatalog/ns/analysis/", StringComparison.Ordinal)))
             throw new InvalidDataException("Provenance d’analyse inconnue.");
+        if (manualPreview && bytes == null)
+        {
+            resources = [new XElement(Rdf + "Description")];
+            Original(image, stamp).Merge(resources, resources[0], RestoreMode.Complete, []);
+        }
         string? physicalTitle = Editorial(resources, "title"), physicalDescription = Editorial(resources, "description");
+        var edits = ReadCorrections(resources, stamp);
+        if (edits is { Regions.Length: > 0 } && !inspect)
+        {
+            await using var stream = File.OpenRead(image);
+            if (Convert.ToHexString(await SHA256.HashDataAsync(stream, token)) != edits.Digest)
+                throw new IOException("Contenu incompatible avec les zones manuelles.");
+        }
         var externalTerms = XmpMerge.Values(XmpMerge.Find(resources, Dublin + "subject"));
         List<string> recovery = [];
         // Preview the exact same recovery plan used by the final guarded publication.
@@ -362,9 +381,10 @@ public sealed partial class XmpFaceCache : IReferenceStore
                 try { parsed = JsonSerializer.Deserialize<AnalysisRecord>(Literal(previous.Parent!, Analysis)!, Strict); }
                 catch (JsonException ex) { throw new InvalidDataException("Provenance d’analyse invalide.", ex); }
             }
-            bool protectBag = previous != null && parsed?.Source?.Policy.Technical != RestoreMode.Preserve;
+            bool protectBag = edits?.Keywords == true || previous != null && parsed?.Source?.Policy.Technical != RestoreMode.Preserve;
             pending = Original(image, stamp).Merge(resources, resources[0], Options.Technical, recovery, protectBag,
-                mergeTerms: Options.Keywords == EditorialMode.Merge);
+                mergeTerms: edits?.Keywords != true && Options.Keywords == EditorialMode.Merge,
+                protectTitle: edits?.Title != null, protectDescription: edits?.Description != null);
         }
         var ledger = Previous(resources);
         if (ledger != null)
@@ -374,25 +394,12 @@ public sealed partial class XmpFaceCache : IReferenceStore
                 throw new InvalidDataException("PersonInImage modifié extérieurement.");
         }
         var details = GetProperty(resources, Details);
-        PublicProjection projection = ledger?.PublicV2 ?? new([], []);
-        if (ledger == null && details != null)
-        {
-            try { projection = ExternalPeople(details); }
-            catch (InvalidDataException) when (!details.Descendants(People.Namespace + "PersonId").Any())
-            {
-                // A label alone is preserved but cannot create a durable reference.
-            }
-        }
         var owned = ledger?.PublicV2;
-        if (ledger != null && details != null && details.Descendants(People.Namespace + "PersonId").Any())
-        {
-            var combined = ExternalPeople(details);
-            projection = new(combined.Persons, projection.Faces);
-        }
+        PublicProjection projection = new(ExternalPeople(details).Persons, owned?.Faces ?? []);
         var detection = projection.Faces.Count == 0 ? null : ReadSnapshot(image, path, stamp, null, bytes!)
             ?? throw new InvalidDataException("Détection périmée.");
         var cache = detection == null ? null : ReadPayload(GetProperty(resources, Ic + "Detection"))!;
-        int orientation = (int?)cache?.Attribute("orientation") ?? 0;
+        int orientation = (int?)cache?.Attribute("orientation") ?? (edits is { Regions.Length: > 0 } ? edits.Orientation : 0);
         var regions = GetProperty(resources, Mwg + "Regions");
         var index = regions == null ? [] : Resource(regions).Elements(Mwg + "RegionList").Elements(Rdf + "Bag")
             .Elements(Rdf + "li").Where(e => OccurrenceId(e) != null).ToDictionary(e => OccurrenceId(e)!);
@@ -400,6 +407,15 @@ public sealed partial class XmpFaceCache : IReferenceStore
         if (projection.Persons.Count > 128 || projection.Faces.Count > 256)
             throw new InvalidDataException("Contexte humain trop volumineux.");
         var people = projection.Persons.OrderBy(p => p.Key, StringComparer.Ordinal).Select(p => new SemanticPerson(p.Key, p.Value)).ToArray();
+        if (edits != null)
+        {
+            foreach (var group in edits.Regions.Where(r => r.Person != null).GroupBy(r => r.Person))
+            {
+                int person = Array.FindIndex(people, p => p.Uri == group.Key);
+                if (person < 0) throw new InvalidDataException("Association de zone obsolète.");
+                people[person] = people[person] with { ManualRegions = group.Select(r => r.Bounds).ToArray() };
+            }
+        }
         var faces = projection.Faces.OrderBy(p => p.Key, StringComparer.Ordinal).Select(pair =>
         {
             var item = index[pair.Key];
@@ -411,6 +427,7 @@ public sealed partial class XmpFaceCache : IReferenceStore
         }).ToArray();
         string visual = Fingerprint(new { stamp, width = detection?.Width, height = detection?.Height, orientation, ids = people.Select(p => p.Uri), faces });
 
+        if (edits is { Regions.Length: > 0 }) visual = Fingerprint(new { visual, edits.Regions });
         string? title = Editorial(resources, "title"), description = Editorial(resources, "description");
         AnalysisRecord? old = null;
         string? corrected = null;
@@ -432,13 +449,19 @@ public sealed partial class XmpFaceCache : IReferenceStore
                     Description = priorDescription == description ? previous.Description : description } };
             }
         }
-        else if (!inspect && Options == null && (title != null || description != null)) throw new InvalidDataException("Texte éditorial externe protégé.");
+        else if (edits == null && !inspect && Options == null && (title != null || description != null)) throw new InvalidDataException("Texte éditorial externe protégé.");
         bool compatible = old != null && old.Visual == visual && old.Configuration == configuration;
         EditorialSource? source = null;
         string contextual = "";
         if (Options != null)
         {
-            (source, contextual) = Consolidate(image, resources, Original(image, stamp), Options, old, title, description, people, externalTerms);
+            var policy = edits == null ? Options : Options with
+            {
+                Title = edits.Title != null && Options.Title != EditorialMode.Replace ? EditorialMode.Preserve : Options.Title,
+                Description = edits.Description != null && Options.Description != EditorialMode.Replace ? EditorialMode.Preserve : Options.Description,
+                Keywords = edits.Keywords && Options.Keywords != EditorialMode.Replace ? EditorialMode.Preserve : Options.Keywords
+            };
+            (source, contextual) = Consolidate(image, resources, Original(image, stamp), policy, old, title, description, people, externalTerms);
             compatible &= old?.Source?.ContextKey == source.ContextKey;
         }
         var input = new ReferenceInput(image, stamp, visual, configuration, people, faces, detection, orientation,
@@ -541,6 +564,17 @@ public sealed partial class XmpFaceCache : IReferenceStore
                 Has(additions, term) && Has(source.Introduced ?? [], term);
             if (introduced || alreadyManaged) managed[template] = term;
         }
+        // Merge can leave managed literals from an earlier response in the bag. Preserve their
+        // exact templates separately from the new model output, never adopting a user literal.
+        if (inference && source != null && source.Policy.Keywords != EditorialMode.Replace && old?.ManagedTerms != null)
+        {
+            foreach (var (template, literal) in old.ManagedTerms)
+                if (observed.Before.Terms.Contains(literal) && !text.Keywords.Contains(literal) &&
+                    context.Resolve(template) == literal)
+                    managed.TryAdd(template, literal);
+            var retainedTemplates = managed.Keys.Except(text.Keywords).ToArray();
+            if (retainedTemplates.Length > 0) source = source with { RetainedTemplates = retainedTemplates };
+        }
         var managedTerms = inference ? managed : old?.ManagedTerms;
         var record = new AnalysisRecord(history == null ? 1 : 2, input.Visual, input.Configuration, text, "", history, source,
             managedTerms is { Count: > 0 } ? managedTerms : null);
@@ -556,8 +590,21 @@ public sealed partial class XmpFaceCache : IReferenceStore
         {
             if (exists != (bytes != null)) throw new IOException("Compagnon apparu ou disparu.");
             List<string> changes = [];
-            if (inference && source != null) Original(input.Path, input.Stamp).Merge(all, target, source.Policy.Technical, changes, analysis: old != null && old.Source?.Policy.Technical != RestoreMode.Preserve,
-                mergeTerms: source.Policy.Keywords == EditorialMode.Merge);
+            var edits = ReadCorrections(all, input.Stamp);
+            if (edits != null && inference)
+            {
+                if (source == null) throw new InvalidDataException("Politique éditoriale requise pour une photo annotée.");
+                var next = edits with
+                {
+                    Title = source.Policy.Title == EditorialMode.Replace ? null : edits.Title,
+                    Description = source.Policy.Description == EditorialMode.Replace ? null : edits.Description,
+                    Keywords = edits.Keywords && source.Policy.Keywords != EditorialMode.Replace
+                };
+                if (next != edits) StoreCorrections(all, target, next);
+            }
+            if (inference && source != null) Original(input.Path, input.Stamp).Merge(all, target, source.Policy.Technical, changes, analysis: edits?.Keywords == true || old != null && old.Source?.Policy.Technical != RestoreMode.Preserve,
+                mergeTerms: source.Policy.Keywords == EditorialMode.Merge,
+                protectTitle: edits?.Title != null, protectDescription: edits?.Description != null);
             if (!inference && record.ManagedTerms != null)
             {
                 record = RefreshTerms(record, all, context);
@@ -594,10 +641,14 @@ public sealed partial class XmpFaceCache : IReferenceStore
     {
         string key = Fingerprint(new { model, instruction, profile = 6, names = ai?.SendNames == true });
         if (ai != null && ai.Think != "false") key = Fingerprint(new { key, ai.Think });
-        if (ai?.PromptKey is { } prompts) key = Fingerprint(new { key, prompts });
+        if (ai?.ObservationPromptKey is { } prompts) key = Fingerprint(new { key, prompts });
         if (ai != null && ai.GenerationLimit != AnalysisDefaults.GenerationLimit)
             key = Fingerprint(new { key, prediction = ai.GenerationLimit });
-        var (input, old, _, _, _) = await ObserveAsync(image, key, token);
+        var (input, old, before, companion, _) = await ObserveAsync(image, key, token);
+        if (ai == null && before != null && GetProperty(XmpSidecarWriter.Parse(before, companion).Descendants(Rdf + "Description").ToArray(), Manual) != null)
+            return await XmpSidecarWriter.UpdateAsync(companion, (nodes, target, _) => RefreshManual(nodes, target, input.Stamp),
+                () => { if (SourceStamp.Read(image) != input.Stamp) throw new IOException("Original modifié."); },
+                token, simulate, expected: before);
         if (ai == null || input.Revised != null)
         {
             if (old == null || old.Visual != input.Visual) throw new InvalidDataException("Analyse absente ou obsolète.");

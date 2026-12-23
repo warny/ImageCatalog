@@ -14,6 +14,7 @@ public sealed record XmpNameConflict(string Photo, string? Occurrence, string? R
 /// <summary>Counts differences in the standard fields of a single document.</summary>
 public sealed class XmpNameChanges
 {
+    internal ManualEdit? Edit { get; init; }
     public int Added, Removed, Replaced;
     public bool Exists, ReanalysisRequired;
     public long HashBytes;
@@ -196,7 +197,10 @@ public sealed partial class XmpFaceCache
         string path = ResolveForWrite(image);
         bool exists = File.Exists(path);
         if (SourceStamp.Read(image) != stamp) throw new IOException("Source modifiée.");
-        if (!exists && names.Length == 0)
+        var edit = changes.Edit;
+        if (edit != null && (edit.Before.Companion != path || exists != (edit.Before.Bytes != null)))
+            throw new IOException("Compagnon modifié. Rechargez la photographie.");
+        if (!exists && names.Length == 0 && edit == null)
         {
             verify();
             if (ResolveForWrite(image) != path || File.Exists(path)) throw new IOException("Compagnon apparu.");
@@ -215,7 +219,7 @@ public sealed partial class XmpFaceCache
                 throw new IOException("Empreinte de la source modifiée.");
         }
         ExifData? exif = null;
-        if (!exists)
+        if (!exists && edit == null)
         {
             if (Path.GetExtension(image).ToLowerInvariant() is ".jpg" or ".jpeg" or ".png")
                 Interlocked.Increment(ref originalOpensForSave);
@@ -230,8 +234,19 @@ public sealed partial class XmpFaceCache
                 throw new InvalidDataException("Plusieurs sujets RDF possibles pour la projection.");
             if (found != exists) throw new IOException("Compagnon modifié.");
             changes.Exists = found;
+            if (!found && edit != null)
+                Original(image, stamp).Merge(resources, target, Metadata.RestoreMode.Complete, []);
+            var corrections = edit == null ? ReadCorrections(resources, stamp) : null;
             var old = Previous(resources);
-            if (names.Length == 0 && old == null) return;
+            if (edit is { PublishPeople: false } || names.Length == 0 && old == null)
+            {
+                if (edit != null)
+                {
+                    ApplyManual(resources, target, edit, contentHash!);
+                    PrefixProperties(resources);
+                }
+                return;
+            }
             if (old != null && old.Owner != owner)
                 throw new InvalidDataException("Annotations d’un autre catalogue.");
             if (!found) XmpSidecarWriter.AddInitialMetadata(target, exif);
@@ -266,6 +281,8 @@ public sealed partial class XmpFaceCache
                 }
             }
             Reconcile(resources, target, image, old, owner, names, identifiers, changes, publicIds);
+            if (edit != null) ApplyManual(resources, target, edit, contentHash!);
+            else if (corrections != null) RefreshManual(resources, target, stamp, corrections);
             if (publicIds || changes.Added + changes.Removed + changes.Replaced > 0) PrefixProperties(resources);
         }, () =>
         {
@@ -273,7 +290,7 @@ public sealed partial class XmpFaceCache
             if (SourceStamp.Read(image) != stamp || ResolveForWrite(image) != path || File.Exists(path) != exists)
                 throw new IOException("Source ou compagnon modifié.");
             token.ThrowIfCancellationRequested();
-        }, token, simulate, contentHash is { Length: > 0 } ? VerifyContent : null);
+        }, token, simulate, contentHash is { Length: > 0 } ? VerifyContent : null, expected: edit?.Before.Bytes);
     }
 
     /// <summary>Fingerprints normalized MWG coordinates and pixel dimensions independently of RDF layout.</summary>
@@ -411,7 +428,7 @@ public sealed partial class XmpFaceCache
         }
         if (changes.Conflicts.Count != 0) throw new InvalidDataException("Annotation externe modifiée.");
         var projection = UpdateDetails(resources, target, old, publicIds, names, managed, owned, index);
-        if (old?.PublicV2 is { } prior) RefreshEditorial(resources, target, prior, projection, changes);
+        if (changes.Edit == null && old?.PublicV2 is { } prior) RefreshEditorial(resources, target, prior, projection, changes);
         var entry = GetProperty(resources, Ledger);
         if (managed.Count == 0 && owned.Count == 0) { entry?.Remove(); return; }
         var json = JsonSerializer.Serialize(new Publication(owner, managed.Order(StringComparer.Ordinal).ToArray(), owned,

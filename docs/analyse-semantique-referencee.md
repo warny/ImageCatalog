@@ -319,3 +319,35 @@ Si Ollama signale la limite de génération pendant la synthèse, le journal con
 Le paramètre WPF « Limite de réponse » et l’option CLI `--num-predict` règlent le nombre maximal de tokens générés par appel Ollama. La valeur initiale est 2048. Une valeur positive fixe le plafond et -1 demande à Ollama de générer sans plafond de sortie explicite. La fenêtre de contexte, les délais et les limites de réception du client restent applicables. La valeur est capturée au démarrage et participe à la clé de reprise.
 
 La synthèse peut conserver un fait de scène rattaché à une photo sans personne ni visage. Dans le texte d’un fait identifié, les alias entre crochets doivent correspondre à sa personne ou à son occurrence. Une réserve citant des personnes du lot est écartée du contexte commun pour éviter sa diffusion aux autres photos.
+
+## Références manuelles R7
+
+Les pointeurs introduits par [l’éditeur](edition-manuelle-metadonnees.md) utilisent la cible IPTC de la personne. Le modèle reçoit sous son alias les éventuels rectangles orientés `manualRegions` avec `kind=manual-person`. Les rectangles anonymes ne créent aucun sujet. Les règles de divulgation restent celles de la campagne. Seules les occurrences réelles alimentent les heuristiques faciales. La projection vérifie la présence confirmée du lien photo pour les zones publiées par le catalogue. Le contrôle visuel inclut les changements de zones.
+
+L’écriture manuelle ne génère ni observation ni synthèse. Le registre Edits protège chaque champ corrigé, même effacé. Le recalcul forcé conserve ces protections tant que la politique du champ ne demande pas explicitement son remplacement. Après un changement de nom, synchroniser les identités avec les identifiants publics puis résoudre hors ligne. Les noms littéraux restent inchangés.
+
+## Consolidation facultative
+
+| Action | Analyse visuelle | Synthèse de série | Révision par photo |
+|---|---|---|---|
+| Analyser ou reprendre, réglages initiaux | Si nécessaire | Si nécessaire | Si nécessaire |
+| Analyser, consolidation désactivée | Si nécessaire | Aucune | Aucune |
+| Consolider uniquement | Aucune | Oui | Oui |
+| Consolider uniquement avec synthèse collective décochée | Aucune | Aucune | Oui, contexte local |
+
+Le bouton **Consolider uniquement** relance les étapes textuelles sur les observations initiales du dossier. Les images ne sont pas envoyées. La lecture locale des métadonnées et les contrôles d’intégrité restent actifs. L’application vérifie toute la sélection avant les demandes au modèle. Une photo sans observation exploitable, une projection obsolète ou des paramètres visuels incompatibles nécessitent une nouvelle analyse ou le rétablissement des paramètres initiaux. Une simple description externe ne constitue pas une observation. Une simulation seule ne publie aucun compagnon.
+
+Les options CLI `--no-consolidation` et `--consolidate-only` sont exclusives. La seconde exclut également la réanalyse forcée et la détection. `--no-collective` permet toujours la révision locale. `--consolidation-model` et `--consolidation-think` fonctionnent aussi en campagne complète. Le niveau accepte les mêmes valeurs que `--think`. Le modèle textuel peut être dépourvu de vision. Le serveur, les limites de génération et la politique de divulgation restent communs.
+
+Le compagnon conserve l’observation initiale et marque une série en attente par InitialOnly. Les synthèses et révisions tiennent compte du modèle textuel et du niveau demandé. Un changement de ces seuls réglages laisse réutilisables les observations visuelles. En cas d’interruption, relancer le même mode avec les mêmes paramètres et la même sélection pour reprendre son état.
+
+En mode automatique, modifier le prompt de révision ne relance que les révisions. Modifier le prompt de synthèse recalcule le contexte collectif et seules les révisions affectées. Modifier le prompt visuel impose une nouvelle observation. Les anciennes observations enregistrées avec une empreinte globale de prompts personnalisés peuvent nécessiter une première réanalyse. **Consolider uniquement** continue de relancer explicitement les étapes textuelles sélectionnées, sauf en cas de reprise.
+
+Si le modèle textuel ne propose pas le niveau hérité ou ne décrit pas ses capacités, les paramètres affichent un avertissement. La CLI signale un héritage non vérifié entre modèles. Choisissez un niveau proposé ou le réglage par défaut du modèle pour laisser le serveur décider. Aucun niveau n’est automatiquement remplacé.
+
+### Vérification Windows
+
+1. Dans le moteur de description, actualiser la liste Ollama. Choisir un modèle visuel, puis un autre modèle pour la consolidation. Vérifier les niveaux disponibles pour ce dernier. Désactiver la consolidation automatique, enregistrer et rouvrir les paramètres.
+2. Sur un dossier d’essai, analyser et contrôler les réponses initiales dans les XMP. La conversation doit contenir seulement les appels avec image. Fermer puis relancer l’application.
+3. Lancer **Analyse → Consolider uniquement**. Vérifier le modèle, le niveau et l’absence d’images dans les requêtes de synthèse et de révision. Vérifier que les corrections manuelles restent protégées.
+4. Ajouter une photo jamais analysée et répéter la commande. Vérifier le refus avant toute inférence. Retirer cette photo, changer le niveau de consolidation et contrôler que les étapes textuelles seules sont recalculées en mode automatique.

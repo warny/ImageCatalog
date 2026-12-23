@@ -7,7 +7,28 @@ namespace ImageCatalog.Wpf.Features.ImageGallery.Details;
 public partial class ImageDetailsView : UserControl, IImagePresentation
 {
     /// <summary>Initializes the details list.</summary>
-    public ImageDetailsView() => InitializeComponent();
+    public ImageDetailsView()
+    {
+        InitializeComponent();
+        DetailsList.PreviewKeyDown += (_, e) =>
+        {
+            if (e.Key == System.Windows.Input.Key.M && System.Windows.Input.Keyboard.Modifiers == System.Windows.Input.ModifierKeys.Control)
+            {
+                e.Handled = true;
+                Open(DetailsList.SelectedItem);
+            }
+        };
+    }
+
+    /// <summary>Edits only the row owning the button.</summary>
+    private void Edit(object sender, System.Windows.RoutedEventArgs e) => Open(((Button)sender).DataContext);
+
+    /// <summary>Dispatches a single photo edit.</summary>
+    private static void Open(object? data)
+    {
+        if (data is ImageThumbnailViewModel<System.Windows.Media.Imaging.BitmapSource> photo)
+            photo.EditMetadata?.Invoke(photo.FullPath);
+    }
 
     /// <inheritdoc />
     public int FirstImageIndex

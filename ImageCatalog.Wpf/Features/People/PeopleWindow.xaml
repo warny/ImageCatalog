@@ -144,6 +144,7 @@
          <Label Content="Taille des miniatures" Target="{Binding ElementName=PhotoZoom}"/>
          <Slider x:Name="PhotoZoom" Minimum="100" Maximum="300" Value="168" Width="140" ValueChanged="ChangePhotoLayout"
                  AutomationProperties.Name="Zoom des photographies associées" VerticalAlignment="Center"/>
+         <Button Content="Modifier les métadonnées…" Click="EditSelectedPhoto" x:Name="EditPhoto" IsEnabled="False"/>
          <TextBlock x:Name="SelectedPhotoLabel" Margin="6" VerticalAlignment="Center"/>
         </WrapPanel>
         <Grid>

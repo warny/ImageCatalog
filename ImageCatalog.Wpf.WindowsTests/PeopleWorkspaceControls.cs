@@ -209,6 +209,9 @@ internal static partial class Program
                 Check(tabs.Items.Cast<TabItem>().Select(tab => tab.Header.ToString()).SequenceEqual(
                     ["Moteur de description", "Détection des visages", "Fichiers", "Prompts"]),
                     "Settings expose four directly accessible tabs.");
+                Check(settingsWindow.FindName("ReductionModel") is ComboBox { IsEditable: true } &&
+                    settingsWindow.FindName("ReductionThink") is ComboBox { Items.Count: > 1 },
+                    "Separate text model and thinking controls are available without a server.");
                 tabs.SelectedItem = settingsWindow.FindName("PromptsTab");
                 tabs.Measure(new System.Windows.Size(700, 560));
                 tabs.Arrange(new System.Windows.Rect(0, 0, 700, 560));

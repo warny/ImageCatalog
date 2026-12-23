@@ -2,6 +2,28 @@
 
 > Référence fonctionnelle et technique. État du code examiné le 3 décembre 2026. **Lire ce document avant de modifier le projet et le mettre à jour après chaque modification** (voir [AGENTS.md](AGENTS.md)).
 
+## Édition manuelle d’une photo indexée (R7)
+
+Depuis la galerie, la vue détaillée ou les photographies associées d’une personne, **Modifier les métadonnées…** ouvre une session WPF sur une photo du catalogue. Ctrl+M sur la vignette donne le même accès. PhotoEditSession porte les modifications jusqu’à la validation explicite. Le titre et la description x-default emploient des segments de texte et des pointeurs TEI atomiques. La recherche @ utilise les associations admissibles et le brouillon. @@ interroge le catalogue et prépare si nécessaire un lien confirmé sans occurrence. Les mots-clés saisis forment la liste finale.
+
+Les zones libres de la photo orientée restent indépendantes du cache YuNet et de SFace. Le XMP conserve leurs rectangles MWG et une extension de provenance. SQLite v11 réutilise les liens personne/photo. Les corrections éditoriales protégées survivent aux recalculs ordinaires. L’option de remplacement explicite s’applique champ par champ. La synchronisation IPTC et la résolution hors ligne actualisent les noms.
+
+Le rédacteur contrôle le compagnon et l’original, publie le XMP pendant la transaction d’identités puis réindexe la seule photo. Une reprise après échec d’indexation vérifie le condensat publié. Une interruption entre remplacement et validation SQL exige une vérification des deux ressources. Le [guide R7](docs/edition-manuelle-metadonnees.md) précise les limites, la récupération et la recette Windows. Exécuter `dotnet run --project ImageCatalog.Tests -- --r7` pour les contrôles ciblés et ImageCatalog.Wpf.WindowsTests sous Windows pour le document WPF.
+
+En l’absence de compagnon, le brouillon simule la fusion Complete de R6b en mémoire. La création reprend cette fusion avant les corrections, même pour un titre seul. Une désignation IPTC sans identifiant reste documentaire. Les références aux occurrences copiées sont vérifiées par URI et par association. Une modification de projection conserve l’empreinte initiale de l’analyse et ses pointeurs. Une observation obsolète reste recalculable. Les corrections utilisateur seules passent dans Edits. Les mots-clés encore gérés conservent leurs références à travers une fusion ultérieure et suivent les renommages.
+
+## Consolidation facultative
+
+La consolidation regroupe la synthèse collective facultative et la révision des observations. AutoConsolidate est activé par défaut. ConsolidationModel et ConsolidationThink héritent indépendamment des choix visuels si laissés vides. Les deux clients Ollama partagent le serveur, la politique nominative, les consignes, le journal et les plafonds. Le modèle de texte reçoit les observations filtrées et les alias. Son identité et son niveau participent aux clés de synthèse et de révision. La clé des observations initiales reste indépendante.
+
+La résolution hors ligne d’un compagnon mixte évalue chaque champ selon son propriétaire. Les corrections ont priorité, les textes générés encore gérés conservent leur élision et seuls les termes référencés gérés sont actualisés. Les deux registres de publication sont recalculés dans la même écriture.
+
+Les empreintes ObservationPromptKey, SummaryPromptKey et RevisionPromptKey distinguent les trois consignes. En mode automatique, une modification de la révision réutilise la synthèse. Une modification de la synthèse conserve les observations et les révisions dont le contexte local reste identique. Les campagnes antérieures avec une empreinte globale personnalisée peuvent nécessiter une nouvelle analyse. Les paramètres WPF avertissent si le niveau hérité est incompatible ou inconnu. La CLI avertit en cas de changement de modèle avec un niveau hérité non vérifié. La valeur demandée est transmise sans substitution.
+
+EditorialReviewTests couvre la résolution mixte sans synchronisation catalogue, la reprise après interruption sur deux photos, la révision sans synthèse, les trois changements de prompt et les avertissements de réflexion.
+
+Une analyse sans consolidation conserve dans le compagnon une observation InitialOnly, sans synthèse ni clé de révision fictive. Une révision compatible déjà publiée est conservée lors d’une reprise. **Consolider uniquement** impose des observations compatibles sur toute la sélection, ignore la détection et bloque avant le premier appel IA si une observation manque. La publication utilise les mêmes règles éditoriales et la même réconciliation. Les modes de campagne ont des clés de reprise distinctes. Les tests EditorialReviewTests et WPF portables contrôlent les paramètres HTTP, la présence d’images, les reprises et les refus. Voir [les modes CLI et la validation Windows](docs/analyse-semantique-referencee.md#consolidation-facultative).
+
 ## 1. Finalité
 
 ImageCatalog est une application C# disponible en ligne de commande et via une interface Windows, qui analyse des **séries de photographies avec un modèle de vision utilisé via Ollama**. Elle extrait les métadonnées EXIF accessibles, produit un titre, une description et des mots-clés pour chaque image, synthétise un contexte commun à la série, puis révise les descriptions individuelles en tenant compte de ce contexte. Les métadonnées finales sont enregistrées dans des **fichiers XMP compagnons** (« sidecars »).

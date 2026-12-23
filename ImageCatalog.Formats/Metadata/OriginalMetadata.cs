@@ -347,7 +347,8 @@ internal sealed class OriginalMetadata
 
     /// <summary>Applies scoped restoration with conservative conflict handling and paired GPS ownership.</summary>
     internal bool Merge(IReadOnlyList<XElement> nodes, XElement target, RestoreMode mode, List<string> log,
-        bool analysis = false, IReadOnlySet<string>? selected = null, bool mergeTerms = false)
+        bool analysis = false, IReadOnlySet<string>? selected = null, bool mergeTerms = false,
+        bool protectTitle = false, bool protectDescription = false)
     {
         if (mode == RestoreMode.Preserve) return false;
         var writer = new XmpMerge(nodes, target, log);
@@ -363,6 +364,7 @@ internal sealed class OriginalMetadata
             "Regions" or "PersonInImage" or "PersonInImageWDetails" or "Publication" or "Detection"));
         foreach (var (name, field) in Fields)
         {
+            if (protectTitle && name == Dc + "title" || protectDescription && name == Dc + "description") continue;
             if (hasHumanProjection && name.LocalName is "Regions" or "PersonInImage" or "PersonInImageWDetails")
             { log.Add($"Conservé groupe humain {name}"); continue; }
             if (selected is { Count: > 0 } && !selected.Contains(name.ToString())) continue;

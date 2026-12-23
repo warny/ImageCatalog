@@ -47,6 +47,9 @@ internal static class PeopleXmpTests
         var observation = await new XmpFaceCache().CaptureAsync(published, "semantic", default);
         index.CheckSemanticProjection(observation);
         assert(observation.Exported.Length == 1, "Validate a published solid decision using its recorded recognition policy");
+        var editor = await store.OpenEditorAsync(published);
+        assert(editor.People.Single().Id == owner && editor.Zones.Single().Person == editor.People.Single().Uri,
+            "The offline editor reuses the previously published, validated solid match");
         store.InvalidateRecognitionProcessing(provider, 100);
         try { index.CheckSemanticProjection(observation); throw new Exception("Obsolete automatic evidence accepted"); }
         catch (InvalidDataException ex) { assert(ex.Message.Contains("Synchroniser"), "Provider invalidation retires exported automatic identity"); }

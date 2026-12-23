@@ -168,6 +168,8 @@ internal sealed class CatalogPipeline(IImageFileFactory factory, ICheckpointFixt
                         Report(AnalysisPhase.Analyze, 0, files.Count, path, advance: true);
                         return;
                     }
+                    if (references is { Consolidation.Only: true })
+                        throw new InvalidDataException($"Observation indisponible pour la consolidation de {path}.");
                     await BeginWorkAsync(token);
                     log?.Invoke($"Lecture : {path}");
                     
@@ -243,89 +245,103 @@ internal sealed class CatalogPipeline(IImageFileFactory factory, ICheckpointFixt
         // Barrier: every image has been read and analyzed before context/revision/writes.
         var timing = System.Diagnostics.Stopwatch.StartNew();
         if (references != null && references.Report.Analyzed != 0) await references.BarrierAsync(ct);
-        var observations = files.Select(f => references != null ? references.Observation(f, state.Photos[f]) : annotations.TryGetValue(f, out var names)
-            ? JsonSerializer.Serialize(new { observation = state.Photos[f].Initial, confirmed_names = JsonSerializer.Deserialize<string[]>(names) })
-            : JsonSerializer.Serialize(state.Photos[f].Initial)).ToList();
-        if (references != null) references.Report.ObservationsMs = timing.Elapsed.TotalMilliseconds;
-        timing.Restart();
-        var contextKey = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(string.Join("\n", observations))));
-        if (annotations.Count > 0)
-            contextKey += Hash(JsonSerializer.Serialize(files.Select(path => contexts.GetValueOrDefault(path)?.DependencyKey)));
-        if (references != null)
+        if (references is { Consolidation.Enabled: false })
         {
-            contextKey += Hash(JsonSerializer.Serialize(new
+            foreach (var path in files)
             {
-                profile = "IC-aliases/5-leaf-facts/1-documentary/1", references.Collective, settings.ContextBatchChars, scope = files.Select(f => new { Path = f, state.Photos[f].References })
-            }));
-            if (state.ContextInputKey != contextKey && references.RestoreSummary(contextKey, state) is { } restored)
-            {
-                state.Context = restored;
-                state.ContextInputKey = contextKey;
-            }
-            if (state.ContextInputKey == contextKey && state.Context != null)
-            {
-                state.Context = ReferenceSummary.Validate(state.Context, [], true);
-                references.CheckLinks(state.Context);
+                var photo = state.Photos[path];
+                if (photo.Revised == null)
+                    await Checkpoint(path, photo with { Revised = photo.Initial, ContextKey = "", Sidecar = null });
             }
         }
-        log?.Invoke("Synthèse du contexte de la série");
-        completed = 0;
-        var cachedContext = state.ContextInputKey == contextKey && state.Context is not null;
-        if (cachedContext && references != null) references.Report.ReusedSummaries++;
-        Report(AnalysisPhase.Summarize, 1, 0, indeterminate: !cachedContext);
-        if (!cachedContext) await BeginWorkAsync(ct);
-        if (!cachedContext && state.SummaryInputKey != contextKey)
+        else
         {
-            state.SummaryInputKey = contextKey;
-            state.SummaryBatches.Clear();
-        }
-        if (!cachedContext && references != null) state.LocalFacts = new();
-        var context = cachedContext
-            ? state.Context! : references is { Collective: false } ? """{"context":"Observation locale uniquement"}""" : await SummarizeTree(observations, settings, state, store, ct);
-        if (references != null && !cachedContext) await references.BarrierAsync(ct);
-        if (!cachedContext)
-        {
-            state.ContextInputKey = contextKey;
-            state.Context = context;
-            state.SummaryBatches.Clear();
-            await store.SaveAsync(state, ct);
-        }
-        if (references != null) references.Report.SummaryMs = timing.Elapsed.TotalMilliseconds;
-        // Include actual synthesis output so cached revisions are reused only for the same context.
-        contextKey += Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(context)));
-        // The global summary key fences the reduction. Each revision consumes only its own inputs.
-        var localContexts = references == null ? null : files.Select((path, i) =>
-            (path, text: references.Local(path, state, observations[i]),
-             key: Hash(observations[i]) + Hash(JsonSerializer.Serialize(state.Photos[path].References))))
-            .ToDictionary(x => x.path);
-        Report(AnalysisPhase.Revise, 2, files.Count);
-        await Parallel.ForEachAsync(files, new ParallelOptions { MaxDegreeOfParallelism = settings.AiWorkers, CancellationToken = ct }, async (path, token) =>
-        {
-            CachedPhoto item;
-            await stateGate.WaitAsync(token);
-            try { item = state.Photos[path]; } finally { stateGate.Release(); }
-            var revisionKey = localContexts == null ? contextKey : localContexts[path].key + Hash(localContexts[path].text);
-            if (item.ContextKey == revisionKey && IsUsable(item.Revised))
-            {
-                if (references != null) Interlocked.Increment(ref references.Report.ReusedRevisions);
-                Report(AnalysisPhase.Revise, 2, files.Count, path, advance: true);
-                return;
-            }
-            await BeginWorkAsync(token);
-            log?.Invoke($"Révision : {path}");
-            ConversationScope.Current.Value = new(path);
+            var observations = files.Select(f => references != null ? references.Observation(f, state.Photos[f]) : annotations.TryGetValue(f, out var names)
+                ? JsonSerializer.Serialize(new { observation = state.Photos[f].Initial, confirmed_names = JsonSerializer.Deserialize<string[]>(names) })
+                : JsonSerializer.Serialize(state.Photos[f].Initial)).ToList();
+            if (references != null) references.Report.ObservationsMs = timing.Elapsed.TotalMilliseconds;
+            timing.Restart();
+            var contextKey = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(string.Join("\n", observations))));
+            if (annotations.Count > 0)
+                contextKey += Hash(JsonSerializer.Serialize(files.Select(path => contexts.GetValueOrDefault(path)?.DependencyKey)));
             if (references != null)
             {
-                var result = await references.ReviseAsync(path, item, localContexts![path].text, settings.Instruction, token);
-                await Checkpoint(path, item with { Revised = result, ContextKey = revisionKey, Sidecar = null });
-                Report(AnalysisPhase.Revise, 2, files.Count, path, advance: true);
-                return;
+                if (references.SummaryKey.Length != 0)
+                    contextKey = Hash(contextKey + references.SummaryKey);
+                contextKey += Hash(JsonSerializer.Serialize(new
+                {
+                    profile = "IC-aliases/5-leaf-facts/1-documentary/1", references.Collective, settings.ContextBatchChars, scope = files.Select(f => new { Path = f, state.Photos[f].References })
+                }));
+                if (state.ContextInputKey != contextKey && references.RestoreSummary(contextKey, state) is { } restored)
+                {
+                    state.Context = restored;
+                    state.ContextInputKey = contextKey;
+                }
+                if (state.ContextInputKey == contextKey && state.Context != null)
+                {
+                    state.Context = ReferenceSummary.Validate(state.Context, [], true);
+                    references.CheckLinks(state.Context);
+                }
             }
-            var revised = await fixture!.ReviseAsync(item.Initial, context, settings.Instruction, token);
-            if (!revised.Validate(out var problem)) throw new InvalidDataException(problem);
-            await Checkpoint(path, item with { Revised = revised, ContextKey = contextKey, Sidecar = null });
-            Report(AnalysisPhase.Revise, 2, files.Count, path, advance: true);
-        });
+            log?.Invoke("Synthèse du contexte de la série");
+            completed = 0;
+            var cachedContext = state.ContextInputKey == contextKey && state.Context is not null;
+            if (cachedContext && references != null) references.Report.ReusedSummaries++;
+            Report(AnalysisPhase.Summarize, 1, 0, indeterminate: !cachedContext);
+            if (!cachedContext) await BeginWorkAsync(ct);
+            if (!cachedContext && state.SummaryInputKey != contextKey)
+            {
+                state.SummaryInputKey = contextKey;
+                state.SummaryBatches.Clear();
+            }
+            if (!cachedContext && references != null) state.LocalFacts = new();
+            var context = cachedContext
+                ? state.Context! : references is { Collective: false } ? """{"context":"Observation locale uniquement"}""" : await SummarizeTree(observations, settings, state, store, ct);
+            if (references != null && !cachedContext) await references.BarrierAsync(ct);
+            if (!cachedContext)
+            {
+                state.ContextInputKey = contextKey;
+                state.Context = context;
+                state.SummaryBatches.Clear();
+                await store.SaveAsync(state, ct);
+            }
+            if (references != null) references.Report.SummaryMs = timing.Elapsed.TotalMilliseconds;
+            // Include actual synthesis output so cached revisions are reused only for the same context.
+            contextKey += Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(context)));
+            // The global summary key fences the reduction. Each revision consumes only its own inputs.
+            var localContexts = references == null ? null : files.Select((path, i) =>
+                (path, text: references.Local(path, state, observations[i]),
+                 key: Hash(observations[i] + references.RevisionKey) + Hash(JsonSerializer.Serialize(state.Photos[path].References))))
+                .ToDictionary(x => x.path);
+            Report(AnalysisPhase.Revise, 2, files.Count);
+            await Parallel.ForEachAsync(files, new ParallelOptions { MaxDegreeOfParallelism = settings.AiWorkers, CancellationToken = ct }, async (path, token) =>
+            {
+                CachedPhoto item;
+                await stateGate.WaitAsync(token);
+                try { item = state.Photos[path]; } finally { stateGate.Release(); }
+                var revisionKey = localContexts == null ? contextKey : localContexts[path].key + Hash(localContexts[path].text);
+                if (item.ContextKey == revisionKey && IsUsable(item.Revised))
+                {
+                    if (references != null) Interlocked.Increment(ref references.Report.ReusedRevisions);
+                    Report(AnalysisPhase.Revise, 2, files.Count, path, advance: true);
+                    return;
+                }
+                await BeginWorkAsync(token);
+                log?.Invoke($"Révision : {path}");
+                ConversationScope.Current.Value = new(path);
+                if (references != null)
+                {
+                    var result = await references.ReviseAsync(path, item, localContexts![path].text, settings.Instruction, token);
+                    await Checkpoint(path, item with { Revised = result, ContextKey = revisionKey, Sidecar = null });
+                    Report(AnalysisPhase.Revise, 2, files.Count, path, advance: true);
+                    return;
+                }
+                var revised = await fixture!.ReviseAsync(item.Initial, context, settings.Instruction, token);
+                if (!revised.Validate(out var problem)) throw new InvalidDataException(problem);
+                await Checkpoint(path, item with { Revised = revised, ContextKey = contextKey, Sidecar = null });
+                Report(AnalysisPhase.Revise, 2, files.Count, path, advance: true);
+            });
+        }
         // Fail before any write if a source changed during inference.
         completed = 0;
         Report(AnalysisPhase.Verify, 3, files.Count);

@@ -19,7 +19,9 @@ Les boutons **Galerie** et **Vue détaillée** changent la présentation et mém
 
 **Actualiser** force la relecture des métadonnées affichées, même si les fichiers ont conservé leur taille et leur date de modification. Si un fichier change pendant sa lecture, la fiche retente une fois et signale une modification persistante. Les références GPS restent liées à leur source, y compris pour les altitudes sous le niveau de la mer.
 
-Le titre doit être renseigné. Ollama reçoit une consigne de concision sans limite de caractères. Le titre complet est conservé dans le JSON de reprise et le XMP, et consultable dans la fiche de métadonnées.
+Pour corriger une photo indexée, ouvrez **Modifier les métadonnées…** depuis sa vignette (Ctrl+M) ou la vue détaillée. Le titre et la description peuvent rester vides. Insérez une personne avec `@` sur la photo ou `@@` dans le catalogue. **Ajouter une zone** permet de représenter une personne même de dos. Les corrections restent en mémoire jusqu’à l’enregistrement. L’éditeur utilise le catalogue ouvert et le compagnon XMP sans modèle d’IA. Voir le [guide d’édition et de reprise](docs/edition-manuelle-metadonnees.md).
+
+Pour les réponses générées, le titre doit être renseigné. Ollama reçoit une consigne de concision sans limite de caractères. Le titre complet est conservé dans le JSON de reprise et le XMP, et consultable dans la fiche de métadonnées.
 
 Les titres et descriptions XMP indiquent la variante linguistique choisie. Une valeur `x-default` différente apparaît aussi dans la fiche. La priorité des variantes françaises reste identique. Un XML invalide et inchangé peut être mis en cache avec son avertissement. **Actualiser** permet de vérifier un fichier corrigé, même si sa taille et sa date sont identiques.
 
@@ -52,6 +54,17 @@ Dans l’onglet **Prompts**, modifiez séparément les consignes d’analyse, de
 Dans **Paramètres**, renseignez l’adresse Ollama et un modèle vision utilisable sur le serveur. Le mode **Simulation** enregistre les analyses sans écrire de fichiers XMP. **Analyser** reprend automatiquement le dernier état compatible, y compris après un redémarrage. **Forcer une réanalyse** démarre avec un nouveau fichier d’état. La barre de statut indique le chemin effectivement utilisé. Le bouton **Annuler l’analyse** conserve les points de reprise écrits.
 
 ### Réflexion Ollama
+
+Pour séparer l’analyse visuelle de la consolidation, décochez **Consolider après l’analyse des photos** dans **Paramètres → Moteur de description**. Les observations initiales sont alors publiées dans les compagnons. Lancez ensuite **Analyse → Consolider uniquement** pour les synthétiser et les réviser sans renvoyer les images. Les champs **Modèle de synthèse et de révision** et **Réflexion de la consolidation** permettent de choisir un modèle texte et un niveau indépendants. Par défaut, la consolidation reste automatique et reprend les réglages de l’analyse.
+
+En CLI, utilisez la même configuration d’analyse et le même dossier lors des deux passages. Remplacez les noms de modèles par ceux du serveur.
+
+```sh
+ImageCatalog.Cli --analyze-references Photos --model vision --no-consolidation
+ImageCatalog.Cli --analyze-references Photos --model vision --consolidate-only --consolidation-model texte --consolidation-think high
+```
+
+Modifier le prompt de révision permet de conserver les observations et la synthèse en mode automatique. Les paramètres signalent un niveau de réflexion hérité incompatible ou non vérifié. La commande séparée exige une observation compatible pour chaque photo. Voir [les règles de reprise](docs/analyse-semantique-referencee.md#consolidation-facultative).
 
 Dans **Paramètres → Moteur de description**, sélectionnez le modèle puis le **Niveau de réflexion** pour la prochaine campagne. **Actualiser** relit les capacités du serveur. La réflexion et son affichage sont désactivés initialement. Dans la conversation accessible depuis la progression, cochez **Afficher la réflexion dans la conversation** pour lire le texte fourni par Ollama pendant ou après la génération. Ce choix est mémorisé indépendamment du niveau.
 

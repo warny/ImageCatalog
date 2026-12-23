@@ -8,7 +8,12 @@ public sealed record ReferenceHistory(ReferencedText Initial, string InputKey, s
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     string? Facts = null,
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
-    string? Membership = null);
+    string? Membership = null,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    bool InitialOnly = false);
+
+/// <summary>Separates the text-only stages from the visual model and its cache identity.</summary>
+public sealed record ConsolidationOptions(bool Enabled = true, bool Only = false, IReferenceModel? Model = null, string? Tag = null);
 
 /// <summary>Immutable observation for an individual file, excluding the potentially large sidecar bytes.</summary>
 public sealed record ReferenceInput(string Path, SourceStamp Stamp, string Visual, string Configuration,
@@ -59,7 +64,10 @@ public sealed class ReferenceCampaign(IReferenceStore store, IReferenceModel mod
     internal ReferenceReport Report => report;
     internal Func<ReferenceInput, CancellationToken, Task<bool>>? PrepareProjection { get; init; }
     internal Action<ReferenceInput>? CheckProjection { get; init; }
-    internal IReferenceModel Model => model;
+    internal ConsolidationOptions Consolidation { get; init; } = new();
+    internal IReferenceModel Model => Consolidation.Model ?? model;
+    internal string SummaryKey { get; init; } = "";
+    internal string RevisionKey { get; init; } = "";
     internal Dictionary<string, string> ObservationPaths { get; } = new();
     private string membership = "";
     private string scopeKey = "";
@@ -89,7 +97,11 @@ public sealed class ReferenceCampaign(IReferenceStore store, IReferenceModel mod
             identifiers.UnionWith(input.People.Select(p => p.Uri));
             identifiers.UnionWith(input.Faces.Select(f => f.Uri));
             reserved.UnionWith(input.People.Select(p => p.Name));
+            if (Consolidation.Only && input.History == null)
+                throw new InvalidDataException($"Analyse initiale absente ou incompatible pour {path}. Relancez l’analyse des photos avant de consolider.");
             if (state.Photos.TryGetValue(path, out var item) && item.Stamp == input.Stamp &&
+                (!Consolidation.Only || item.Initial.Title == input.History!.Initial.Title &&
+                    item.Initial.Description == input.History.Initial.Description && item.Initial.Keywords.SequenceEqual(input.History.Initial.Keywords)) &&
                 item.References is { Version: 2 } cached && cached.ContextKey == input.ContextKey && cached.Visual == input.Visual && cached.Configuration == configuration)
             {
                 if (cached.Width is < 1 or > 512 || cached.Height is < 1 or > 512)
@@ -99,12 +111,12 @@ public sealed class ReferenceCampaign(IReferenceStore store, IReferenceModel mod
                 continue;
             }
             state.Photos.Remove(path);
-            if (!force && input.History is { } history && input.Revised is { } revised)
+            if ((!force || Consolidation.Only) && input.History is { } history && input.Revised is { } revised)
             {
                 var initial = ToPhoto(history.Initial);
                 Validate(input, initial);
                 Validate(input, ToPhoto(revised));
-                state.Photos[path] = new(input.Stamp, initial, ToPhoto(revised), history.RevisionKey,
+                state.Photos[path] = new(input.Stamp, initial, ToPhoto(revised), Consolidation.Only ? "" : history.RevisionKey,
                     References: new(2, input.Visual, configuration, history.Width, history.Height, input.ContextKey));
             }
         }
@@ -197,7 +209,7 @@ public sealed class ReferenceCampaign(IReferenceStore store, IReferenceModel mod
     /// <summary>Restores only a validated common summary for exactly the same scope and inputs.</summary>
     internal string? RestoreSummary(string key, RunState state)
     {
-        if (force || inputs.Values.Any(i => i.History?.InputKey != key)) return null;
+        if (Consolidation.Only || force || inputs.Values.Any(i => i.History?.InputKey != key)) return null;
         var common = inputs.Values.First().History!.Summary;
         if (inputs.Values.Any(i => i.History!.Summary != common)) return null;
         state.LocalFacts = inputs.Values.Where(i => i.History!.Facts != null)
@@ -224,7 +236,7 @@ public sealed class ReferenceCampaign(IReferenceStore store, IReferenceModel mod
     internal async Task<PhotoText> ReviseAsync(string path, CachedPhoto photo, string context, string instruction, CancellationToken token)
     {
         var scope = Scope(path, photo);
-        var text = ToPhoto(await model.ReviseReferencesAsync(scope.Aliased(photo.Initial), scope, context, Prompt(inputs[path], instruction), token));
+        var text = ToPhoto(await Model.ReviseReferencesAsync(scope.Aliased(photo.Initial), scope, context, Prompt(inputs[path], instruction), token));
         await VerifyAsync(path, token);
         Validate(inputs[path], text);
         Interlocked.Increment(ref report.Revised);
@@ -253,9 +265,15 @@ public sealed class ReferenceCampaign(IReferenceStore store, IReferenceModel mod
         var revised = photo.Revised!;
         var initial = photo.Initial;
         CheckProjection?.Invoke(inputs[path]);
+        var observation = new ReferencedText(initial.Title, initial.Description, initial.Keywords);
+        var checkpoint = photo.References!;
+        var history = Consolidation.Enabled
+            ? new ReferenceHistory(observation, state.ContextInputKey!, state.Context!, photo.ContextKey!,
+                checkpoint.Width, checkpoint.Height, scopeKey, state.LocalFacts?.GetValueOrDefault(photographs[path]), membership)
+            : !force && inputs[path].History is { } saved && saved.RevisionKey == photo.ContextKey
+                ? saved : new(observation, "", "", "", checkpoint.Width, checkpoint.Height, scopeKey, null, membership, true);
         var result = await store.PublishAsync(inputs[path], new(revised.Title, revised.Description, revised.Keywords),
-            new(new(initial.Title, initial.Description, initial.Keywords), state.ContextInputKey!, state.Context!,
-                photo.ContextKey!, photo.References!.Width, photo.References.Height, scopeKey, state.LocalFacts?.GetValueOrDefault(photographs[path]), membership), simulate, token);
+            history, simulate, token);
         if (!simulate) published[path] = result.EditorialKey;
         if (!result.Changed) report.Unchanged++;
         else if (inputs[path].CompanionHash == null) report.Created++;

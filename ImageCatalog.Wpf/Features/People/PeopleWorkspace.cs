@@ -129,11 +129,13 @@ internal sealed class PeopleWorkspace : ViewModel, IDisposable
             location is null ? null : CreatePhotoRow(location), result.Geometry);
     }
 
+    internal Action<string>? EditMetadata { get; set; }
+
     /// <summary>Uses the shared original-aware gallery tile for an indexed path.</summary>
     private PhotoRow CreatePhotoRow(CatalogPhotographLocation location) => new(location,
         location.Availability == PhotographAvailability.Available
             ? new(location.AbsolutePath, thumbnails, faceCache: faces, faceRestore: restore,
-                preferAppend: () => catalog.Connection.Settings.Current.Naming == "append")
+                preferAppend: () => catalog.Connection.Settings.Current.Naming == "append") { EditMetadata = EditMetadata }
             : null);
 
     /// <summary>Builds a transaction request only when its required selections are present.</summary>

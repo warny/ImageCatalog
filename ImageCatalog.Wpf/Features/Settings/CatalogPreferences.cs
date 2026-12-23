@@ -20,6 +20,9 @@ public sealed record CatalogPreferences(
 {
     public ImageCatalog.Ollama.OllamaPrompts Prompts { get; init; } = new();
     public string Think { get; init; } = "false";
+    public bool AutoConsolidate { get; init; } = true;
+    public string ConsolidationModel { get; init; } = "";
+    public string ConsolidationThink { get; init; } = "";
     public bool ShowThinking { get; init; }
     public int GenerationLimit { get; init; } = AnalysisDefaults.GenerationLimit;
     public bool? SendReferenceNames { get; init; }
@@ -48,6 +51,7 @@ public sealed record CatalogPreferences(
         ArgumentNullException.ThrowIfNull(Prompts);
         Prompts.Validate();
         ImageCatalog.Ollama.Thinking.Validate(Think);
+        if (!string.IsNullOrEmpty(ConsolidationThink)) ImageCatalog.Ollama.Thinking.Validate(ConsolidationThink);
         AnalysisDefaults.ValidateGenerationLimit(GenerationLimit);
         Recognition.Policy("validation").Validate();
         if (string.IsNullOrWhiteSpace(Model)) throw new ArgumentException("Saisissez le nom du modèle Ollama.");
