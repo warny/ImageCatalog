@@ -1,5 +1,6 @@
 using System.Net.Http.Json;
 using System.Text.Json;
+using Microsoft.Extensions.AI;
 
 namespace ImageCatalog.Ollama;
 
@@ -19,6 +20,31 @@ public static class Thinking
         "false" => false,
         _ => value.StartsWith("level:", StringComparison.Ordinal) ? value[6..] : value
     };
+
+    private const string Property = "think";
+
+    /// <summary>Uses the standard effort when one exists, and a named property for the other levels.</summary>
+    internal static void Apply(ChatOptions options, string value)
+    {
+        ReasoningEffort? effort = value switch
+        {
+            "false" => ReasoningEffort.None, "low" => ReasoningEffort.Low,
+            "medium" => ReasoningEffort.Medium, "high" => ReasoningEffort.High, _ => null
+        };
+        if (effort != null) options.Reasoning = new() { Effort = effort };
+        else if (Wire(value) is { } level) (options.AdditionalProperties ??= [])[Property] = level;
+    }
+
+    /// <summary>Converts the standard options to Ollama's control, with the closest level when none matches.</summary>
+    internal static object? Wire(ChatOptions? options) =>
+        options?.AdditionalProperties?.TryGetValue(Property, out object? level) == true ? level : options?.Reasoning?.Effort switch
+        {
+            ReasoningEffort.None => false, ReasoningEffort.Low => "low", ReasoningEffort.Medium => "medium",
+            ReasoningEffort.High or ReasoningEffort.ExtraHigh => "high", _ => null
+        };
+
+    /// <summary>Names a wire value in error messages.</summary>
+    internal static string Describe(object? wire) => wire switch { null => "default", true => "true", false => "false", _ => wire.ToString()! };
 
     /// <summary>Escapes string levels that would otherwise collide with reserved choices.</summary>
     internal static string? Read(JsonElement element)

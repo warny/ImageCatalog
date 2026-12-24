@@ -106,7 +106,7 @@ public sealed class AnalysisRunner(Func<HttpMessageHandler>? handler = null) : I
         {
             BaseAddress = preferences.Validate(), Timeout = TimeSpan.FromSeconds(preferences.TimeoutSeconds)
         };
-        var client = new OllamaClient(transport, preferences.Model, preferences.ContextWindow, request.History,
+        ChatReferenceModel client = new OllamaClient(transport, preferences.Model, preferences.ContextWindow, request.History,
             preferences.EffectiveNames, preferences.GenerationLimit, preferences.Prompts, preferences.Think);
         var completion = await ReferenceRunner.RunAsync(request.Directory, request.Files, client, preferences.Model,
             transport.BaseAddress!, preferences.ContextWindow, preferences.Naming, preferences.StatePath,
