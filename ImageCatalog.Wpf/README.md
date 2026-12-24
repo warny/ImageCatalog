@@ -47,9 +47,10 @@ Application Windows d’ImageCatalog. Elle utilise les mêmes moteurs que la CLI
 | --- | --- |
 | `%LOCALAPPDATA%\ImageCatalog\preferences.json` | Préférences |
 | `%LOCALAPPDATA%\ImageCatalog\gallery-view.txt` | Mode d’affichage |
+| `%LOCALAPPDATA%\ImageCatalog\search-layout.json` | Disposition de la fenêtre de recherche |
 | `HKCU\Software\ImageCatalog`, valeur `CatalogPath` | Catalogue sélectionné |
 
-Voir [la reconnaissance sous Windows](../docs/reconnaissance-wpf.md) et [la validation des identités](../docs/validation-identites.md).
+Voir [la recherche photographique](../docs/recherche-photographique.md), [la reconnaissance sous Windows](../docs/reconnaissance-wpf.md) et [la validation des identités](../docs/validation-identites.md).
 
 ## Campagnes de recherche
 

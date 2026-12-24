@@ -106,6 +106,7 @@ Les avertissements sont traités comme des erreurs. Les conventions de code et d
 | Confidentialité des noms | [confidentialite-ollama.md](confidentialite-ollama.md) |
 | Fusion des métadonnées XMP | [fusion-metadonnees-xmp.md](fusion-metadonnees-xmp.md) |
 | Écriture des identités dans les XMP | [synchronisation-identites-xmp.md](synchronisation-identites-xmp.md) |
+| Recherche photographique et albums | [recherche-photographique.md](recherche-photographique.md) |
 | Édition manuelle | [edition-manuelle-metadonnees.md](edition-manuelle-metadonnees.md) |
 | Catalogue SQLite | [catalogue-sqlite.md](catalogue-sqlite.md) |
 | Reconnaissance dans l’application Windows | [reconnaissance-wpf.md](reconnaissance-wpf.md) |

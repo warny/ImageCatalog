@@ -10,13 +10,15 @@ Core définit PhotoSearch, PhotoPage et AlbumDefinition. Index traduit les crit�
 
 La migration 012 ajoute SearchAlbum et PhotographFacts. Les anciens enregistrements sans projection restent non vérifiés jusqu’à leur indexation. La présence d’une analyse ne garantit pas sa fraîcheur. Lire le [contrat, l’audit et les limites](docs/recherche-photographique.md) et les [règles de migration](docs/catalogue-sqlite.md#migration-012). Les tests SearchTests et ManualEditorTests couvrent le moteur, les albums, la migration et les zones R7. ProgressiveThumbnailTests vérifie le cache hors ligne. SearchControls est destiné au test WPF natif.
 
+La page affichée reste la référence de la pagination tant que la suivante n’est pas publiée : annuler un changement de page ne saute aucun résultat. La disposition de la fenêtre est relevée à la demande de fermeture, puis enregistrée dans search-layout.json. Un compagnon illisible laisse les indicateurs non vérifiés, mais les champs EXIF de l’original restent recherchables.
+
 ## Édition manuelle d’une photo indexée (R7)
 
 Depuis la galerie, la vue détaillée ou les photographies associées d’une personne, **Modifier les métadonnées…** ouvre une session WPF sur une photo du catalogue. Ctrl+M sur la vignette donne le même accès. PhotoEditSession porte les modifications jusqu’à la validation explicite. Le titre et la description x-default emploient des segments de texte et des pointeurs TEI atomiques. La recherche @ utilise les associations admissibles et le brouillon. @@ interroge le catalogue et prépare si nécessaire un lien confirmé sans occurrence. Les mots-clés saisis forment la liste finale.
 
 Les zones libres de la photo orientée restent indépendantes du cache YuNet et de SFace. Le XMP conserve leurs rectangles MWG et une extension de provenance. SQLite v11 réutilise les liens personne/photo. Les corrections éditoriales protégées survivent aux recalculs ordinaires. L’option de remplacement explicite s’applique champ par champ. La synchronisation IPTC et la résolution hors ligne actualisent les noms.
 
-Le rédacteur contrôle le compagnon et l’original, publie le XMP pendant la transaction d’identités puis réindexe la seule photo. Une reprise après échec d’indexation vérifie le condensat publié. Une interruption entre remplacement et validation SQL exige une vérification des deux ressources. Le [guide R7](docs/edition-manuelle-metadonnees.md) précise les limites, la récupération et la recette Windows. Exécuter `dotnet run --project ImageCatalog.Tests -- --r7` pour les contrôles ciblés et ImageCatalog.Wpf.WindowsTests sous Windows pour le document WPF.
+Le rédacteur contrôle le compagnon et l’original, publie le XMP pendant la transaction d’identités puis réindexe la seule photo. Une reprise après échec d’indexation vérifie le condensat publié. Une interruption entre remplacement et validation SQL exige une vérification des deux ressources. Annuler une frappe (Ctrl+Z) restaure les pointeurs d’identité avec le texte. Le [guide R7](docs/edition-manuelle-metadonnees.md) précise les limites, la récupération et la recette Windows. Exécuter `dotnet run --project ImageCatalog.Tests -- --r7` pour les contrôles ciblés et ImageCatalog.Wpf.WindowsTests sous Windows pour le document WPF.
 
 En l’absence de compagnon, le brouillon simule la fusion Complete de R6b en mémoire. La création reprend cette fusion avant les corrections, même pour un titre seul. Une désignation IPTC sans identifiant reste documentaire. Les références aux occurrences copiées sont vérifiées par URI et par association. Une modification de projection conserve l’empreinte initiale de l’analyse et ses pointeurs. Une observation obsolète reste recalculable. Les corrections utilisateur seules passent dans Edits. Les mots-clés encore gérés conservent leurs références à travers une fusion ultérieure et suivent les renommages.
 
@@ -373,6 +375,9 @@ notifications du modèle, l’identité du DataContext et le titre visible lu pa
 le HWND et le focus, puis s’exécute dans le même tour du Dispatcher.
 Le test de navigation prépare les sous-dossiers avant le chargement de
 l’arborescence et contrôle qu’un nœud hors écran est réalisé à sa sélection.
+L’arborescence défile par ligne : les estimations en pixels de WPF perdaient la
+sélection dans les dossiers très peuplés. La descente vers un nœud reprend à la
+racine si la mise en page recycle un parent.
 Le test de la vue détaillée attend la réalisation et les métadonnées de la
 première ligne avant de vérifier son recyclage après défilement.
 Le [protocole de répétition et le décompte portable](VERIFICATION.md#campagne-de-stabilité-des-popups-natifs)

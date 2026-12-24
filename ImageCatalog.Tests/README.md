@@ -32,6 +32,7 @@ Certaines options remplacent les tests par une mesure ou un diagnostic :
 | `--face-similarity-benchmark` | Similarité |
 | `--incremental-recognition-benchmark` | Reconnaissance incrémentale |
 | `--recognition-catalog-benchmark` | Reconnaissance dans le catalogue |
+| `--bench-r8` | Recherche photographique |
 
 La liste complète est au début de `Program.cs`. Voir aussi [VERIFICATION.md](../VERIFICATION.md).
 
