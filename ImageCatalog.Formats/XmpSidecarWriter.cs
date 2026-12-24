@@ -3,6 +3,7 @@ using System.Text;
 using System.Xml;
 using System.Xml.Linq;
 using ImageCatalog.Core;
+
 namespace ImageCatalog.Formats;
 
 /// <summary>
@@ -32,7 +33,7 @@ public sealed class XmpSidecarWriter(bool appendExtension = false)
     private static readonly XNamespace ExifNs = "http://ns.adobe.com/exif/1.0/",
         ExifExtension = "http://cipa.jp/exif/1.0/",
         Tiff = "http://ns.adobe.com/tiff/1.0/";
-    
+
     /// <summary>
     /// Creates a sidecar with available metadata or updates the title, description and keywords of an existing sidecar.
     /// </summary>
@@ -79,31 +80,9 @@ public sealed class XmpSidecarWriter(bool appendExtension = false)
     {
         // Reuse the caller's exact snapshot. Both the no-op and replacement paths recheck disk bytes.
         var before = expected ?? (File.Exists(path) ? await ReadBytesAsync(path, ct) : null);
-
-        XDocument doc;
-        // Load existing XMP file if it exists.
-        if (before is not null)
-        {
-            doc = Parse(before, path);
-        }
-        else doc = new(new XElement(X + "xmpmeta", new XAttribute(XNamespace.Xmlns + "x", X),
-            new XElement(Rdf + "RDF", new XAttribute(XNamespace.Xmlns + "rdf", Rdf),
-                new XElement(Rdf + "Description", new XAttribute(Rdf + "about", "")))));
-
+        var doc = before is null ? CreateDocument() : Parse(before, path);
         var original = before is null ? null : new XDocument(doc);
-        var rdf = doc.Descendants(Rdf + "RDF").Single();
-        var descriptions = rdf.Elements(Rdf + "Description").Where(d =>
-            d.Attribute(Rdf + "ID") == null && d.Attribute(Rdf + "nodeID") == null &&
-            (string?)d.Attribute(Rdf + "about") is null or "").ToList();
-        bool synthesized = descriptions.Count == 0;
-        if (synthesized) { var d = new XElement(Rdf + "Description", new XAttribute(Rdf + "about", "")); rdf.Add(d); descriptions.Add(d); }
-        // Get the target Description element to modify.
-        var target = descriptions[0];
-
-        merge(descriptions, target, before is not null);
-        if (synthesized && !target.Nodes().Any() && target.Attributes().All(a => a.Name == Rdf + "about"))
-            target.Remove();
-
+        MergeDocument(doc, merge, before is not null);
         if (before is not null && XNode.DeepEquals(original, doc))
         {
             verifySource?.Invoke();
@@ -129,25 +108,50 @@ public sealed class XmpSidecarWriter(bool appendExtension = false)
             ct.ThrowIfCancellationRequested();
         }
 
-        if (simulate)
-        {
-            using var buffer = new MemoryStream();
-            await doc.SaveAsync(buffer, before == null ? SaveOptions.None : SaveOptions.DisableFormatting, ct);
-            _ = Parse(buffer.ToArray(), path);
-            await VerifyPreparedAsync();
-            return new(true, null);
-        }
+        if (!simulate) return await PublishAsync(path, doc, before is not null, VerifyPreparedAsync, ct);
+        using var buffer = new MemoryStream();
+        await doc.SaveAsync(buffer, before == null ? SaveOptions.None : SaveOptions.DisableFormatting, ct);
+        _ = Parse(buffer.ToArray(), path);
+        await VerifyPreparedAsync();
+        return new(true, null);
+    }
 
-        // Write the XMP file to disk atomically using a temporary file.
+    /// <summary>Creates an empty packet with the conventional prefixes.</summary>
+    private static XDocument CreateDocument() => new(new XElement(X + "xmpmeta", new XAttribute(XNamespace.Xmlns + "x", X),
+        new XElement(Rdf + "RDF", new XAttribute(XNamespace.Xmlns + "rdf", Rdf),
+            new XElement(Rdf + "Description", new XAttribute(Rdf + "about", "")))));
+
+    /// <summary>Applies the caller's changes to the descriptions of the photograph, adding one only when it is needed.</summary>
+    private static void MergeDocument(XDocument doc, Action<IReadOnlyList<XElement>, XElement, bool> merge, bool exists)
+    {
+        var rdf = doc.Descendants(Rdf + "RDF").Single();
+        var descriptions = rdf.Elements(Rdf + "Description").Where(d =>
+            d.Attribute(Rdf + "ID") == null && d.Attribute(Rdf + "nodeID") == null &&
+            (string?)d.Attribute(Rdf + "about") is null or "").ToList();
+        bool synthesized = descriptions.Count == 0;
+        if (synthesized)
+        {
+            var description = new XElement(Rdf + "Description", new XAttribute(Rdf + "about", ""));
+            rdf.Add(description);
+            descriptions.Add(description);
+        }
+        var target = descriptions[0];
+        merge(descriptions, target, exists);
+        if (synthesized && !target.Nodes().Any() && target.Attributes().All(a => a.Name == Rdf + "about"))
+            target.Remove();
+    }
+
+    /// <summary>Writes a verified temporary file, then moves it into place while keeping the previous revision.</summary>
+    private static async Task<SidecarWriteResult> PublishAsync(string path, XDocument doc, bool exists, Func<Task> verify, CancellationToken ct)
+    {
         var temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
         bool ownsTemp = false;
         try
         {
-            // Create XML writer with UTF-8 encoding and pretty-print indentation.
             await using (var output = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
             {
                 ownsTemp = true;
-                using var writer = XmlWriter.Create(output, new XmlWriterSettings { Encoding = new UTF8Encoding(false), Async = true, Indent = before is null });
+                using var writer = XmlWriter.Create(output, new XmlWriterSettings { Encoding = new UTF8Encoding(false), Async = true, Indent = !exists });
                 await doc.SaveAsync(writer, ct);
             }
 
@@ -155,8 +159,8 @@ public sealed class XmpSidecarWriter(bool appendExtension = false)
             _ = Parse(preparedBytes, path);
             // Hash the prepared bytes before publishing them and close the stream before replacement.
             string hash = Convert.ToHexString(SHA256.HashData(preparedBytes));
-            await VerifyPreparedAsync();
-            if (before is not null)
+            await verify();
+            if (exists)
             {
                 // Keep every previous revision by copying to a backup file. Move/replace are in the same NAS directory.
                 var backup = path + "." + DateTime.UtcNow.ToString("yyyyMMddTHHmmssfff") + "." + Guid.NewGuid().ToString("N") + ".bak";
@@ -165,7 +169,8 @@ public sealed class XmpSidecarWriter(bool appendExtension = false)
             else File.Move(temp, path, false);
             return new(true, hash) { PublishedPath = path, PublishedBytes = preparedBytes.Length };
         }
-        finally {
+        finally
+        {
             // Delete the temporary file after successful write or exception.
             if (ownsTemp && File.Exists(temp)) File.Delete(temp);
         }
@@ -216,7 +221,6 @@ public sealed class XmpSidecarWriter(bool appendExtension = false)
 
         if (text.Keywords is { Length: > 0 }) MergeKeywords(descriptions, target, text.Keywords, preserveDuplicates);
         if (!exists) AddInitialMetadata(target, exif);
-
     }
 
     /// <summary>Checks that the bytes read during preparation still match the sidecar.</summary>
@@ -294,5 +298,4 @@ public sealed class XmpSidecarWriter(bool appendExtension = false)
             if (!string.IsNullOrWhiteSpace(value)) target.Add(new XElement(name, value));
         }
     }
-
 }
