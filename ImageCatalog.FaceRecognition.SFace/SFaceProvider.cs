@@ -53,10 +53,6 @@ public sealed class SFaceProvider : LocalFaceProvider, IFaceRepresentationProvid
         }
     }
 
-    /// <summary>Reads model signatures after a successful initialization without running inference.</summary>
-    public Task<OperationResult<ModelMetadata>> ReadMetadataAsync(CancellationToken cancellationToken = default) =>
-        ExecuteAsync(ReadMetadata, cancellationToken);
-
     /// <summary>Copies native metadata and translates only expected native failures.</summary>
     internal static ValueTask<OperationResult<ModelMetadata>> ReadMetadata(IDisposable resource, CancellationToken token)
     {

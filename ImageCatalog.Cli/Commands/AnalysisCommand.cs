@@ -3,7 +3,6 @@ using ImageCatalog.Core;
 using ImageCatalog.Faces;
 using ImageCatalog.Formats;
 using ImageCatalog.Index;
-using ImageCatalog.Ollama;
 
 namespace ImageCatalog.Cli;
 

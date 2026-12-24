@@ -2,7 +2,6 @@ using System.IO;
 using System.Windows.Media.Imaging;
 using ImageCatalog.Index;
 using ImageCatalog.Wpf.Features.PhotoCatalog;
-using ImageCatalog.Wpf.Infrastructure;
 
 namespace ImageCatalog.Wpf.Features.People;
 

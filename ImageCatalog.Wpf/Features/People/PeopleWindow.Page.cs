@@ -2,7 +2,6 @@ using System.Globalization;
 using System.Windows;
 using System.Windows.Controls;
 using ImageCatalog.Core;
-using ImageCatalog.Index;
 using ImageCatalog.Wpf.Infrastructure;
 
 namespace ImageCatalog.Wpf.Features.People;

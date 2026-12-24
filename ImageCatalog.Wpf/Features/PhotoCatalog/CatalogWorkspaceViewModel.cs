@@ -1,4 +1,3 @@
-using System.IO;
 using ImageCatalog.Core;
 using ImageCatalog.Faces;
 using ImageCatalog.Formats;

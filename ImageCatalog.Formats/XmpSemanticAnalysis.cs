@@ -1,5 +1,4 @@
 using ImageCatalog.Core;
-using ImageCatalog.Formats.Metadata;
 using ImageMagick;
 using System.Security.Cryptography;
 using System.Text.Json;

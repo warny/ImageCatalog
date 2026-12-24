@@ -1,7 +1,6 @@
 using ImageCatalog.Wpf.Features.Analysis;
 using System.Diagnostics;
 using System.IO;
-using ImageCatalog.Core;
 using ImageCatalog.FaceRecognition.SFace;
 using ImageCatalog.Formats;
 using ImageCatalog.Index;

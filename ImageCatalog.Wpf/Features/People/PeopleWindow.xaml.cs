@@ -1,15 +1,11 @@
-using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
-using System.Windows.Media.Imaging;
 using ImageCatalog.Core;
 using ImageCatalog.Index;
 using ImageCatalog.Wpf.Features.FaceRegions;
-using ImageCatalog.Wpf.Features.ImageGallery;
 using ImageCatalog.Wpf.Features.PhotoCatalog;
 using ImageCatalog.Wpf.Infrastructure;
-using ImageCatalog.Wpf.Features.Ribbon;
 
 namespace ImageCatalog.Wpf.Features.People;
 

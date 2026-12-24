@@ -1,4 +1,3 @@
-using ImageCatalog.Core;
 using ImageCatalog.Index;
 
 namespace ImageCatalog.Wpf.Features.PhotoCatalog;

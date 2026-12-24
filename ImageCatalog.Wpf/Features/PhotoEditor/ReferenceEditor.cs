@@ -15,7 +15,6 @@ internal sealed class ReferenceEditor
     private readonly Window owner;
     private readonly PhotoEditSession session;
     private readonly RichTextBox box;
-    private readonly Action changed;
     private readonly string original, rendered;
     private readonly Popup popup = new() { Placement = PlacementMode.RelativePoint, StaysOpen = true };
     private readonly ListBox matches = new() { Width = 340, MaxHeight = 230, Focusable = false };
@@ -28,7 +27,7 @@ internal sealed class ReferenceEditor
     /// <summary>Renders the original document once and installs identical commands in both fields.</summary>
     internal ReferenceEditor(Window owner, PhotoEditSession session, RichTextBox box, string original, Action changed)
     {
-        (this.owner, this.session, this.box, this.original, this.changed) = (owner, session, box, original, changed);
+        (this.owner, this.session, this.box, this.original) = (owner, session, box, original);
         box.Document = new FlowDocument(new Paragraph { Margin = new(0) });
         Write(session.Parts(original));
         box.IsUndoEnabled = false;

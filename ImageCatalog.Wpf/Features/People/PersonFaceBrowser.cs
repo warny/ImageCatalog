@@ -1,6 +1,5 @@
 using System.Windows;
 using System.Windows.Controls;
-using ImageCatalog.Index;
 using ImageCatalog.Wpf.Infrastructure;
 
 namespace ImageCatalog.Wpf.Features.People;

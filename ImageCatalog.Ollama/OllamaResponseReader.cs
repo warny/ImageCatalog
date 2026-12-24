@@ -1,6 +1,5 @@
 using System.Text;
 using System.Text.Json;
-using ImageCatalog.Core;
 
 namespace ImageCatalog.Ollama;
 

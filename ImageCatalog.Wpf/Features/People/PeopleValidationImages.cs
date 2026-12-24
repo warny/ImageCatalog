@@ -7,7 +7,6 @@ using ImageCatalog.Index;
 using ImageCatalog.Wpf.Features.DirectoryNavigation;
 using ImageCatalog.Wpf.Features.ImageGallery;
 using ImageCatalog.Wpf.Features.ImageGallery.Thumbnails;
-using ImageCatalog.Wpf.Features.ImageGallery.Thumbnails.Providers;
 
 namespace ImageCatalog.Wpf.Features.People;
 

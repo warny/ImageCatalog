@@ -1,6 +1,5 @@
 using System.Diagnostics;
 using System.Text.Json;
-using ImageCatalog.Core;
 using ImageCatalog.Formats;
 
 namespace ImageCatalog.Index;

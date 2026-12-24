@@ -1,7 +1,4 @@
-using System;
 using System.Buffers.Binary;
-using System.Collections.Generic;
-using System.IO;
 using System.Text;
 
 namespace ImageCatalog.Formats;
@@ -471,11 +468,6 @@ public sealed record JpegExifTag(
 /// </remarks>
 public readonly record struct ExifRational(long Numerator, long Denominator)
 {
-    /// <summary>
-    /// Gets the floating-point quotient, or <see langword="null"/> if the denominator is zero.
-    /// </summary>
-    public double? AsDouble => Denominator == 0 ? null : (double)Numerator / Denominator;
-
     /// <summary>Formats the fraction as its numerator and denominator separated by a slash.</summary>
     /// <returns>A string in the form <c>numerator/denominator</c>.</returns>
     public override string ToString() => $"{Numerator}/{Denominator}";

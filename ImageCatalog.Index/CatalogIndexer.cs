@@ -161,14 +161,6 @@ public sealed class CatalogIndexer(CatalogStore store, StorageRoot root, bool ap
     public IFaceDetector ForAnalysis(Action<string>? diagnostic = null, IFaceDetector? force = null) =>
         new AnalysisDetector(this, diagnostic, force);
 
-    /// <summary>Explicitly imports a supplied version, including a historical version selected by a caller.</summary>
-    public async Task PersistDetectionAsync(Guid photographId, PhotoFaceDetection detection, CancellationToken token)
-    {
-        token.ThrowIfCancellationRequested();
-        if (SourceStamp.Read(detection.Path) != detection.Stamp) throw new IOException("Original modifié avant l’import de la détection.");
-        await SaveMissingPortraitsAsync(detection, catalog.ImportDetection(photographId, detection), token).ConfigureAwait(false);
-    }
-
     /// <summary>Publishes geometry only for its previously recorded photo and companion observations.</summary>
     private async Task PersistObservedDetectionAsync(CatalogDetectionObservation observation, PhotoFaceDetection detection,
         CompanionSnapshot? companion, CancellationToken token, byte[]? replacedXmpVersion = null)

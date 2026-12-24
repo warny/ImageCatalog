@@ -1,4 +1,3 @@
-using System.Security.Cryptography;
 using System.Text.Json;
 using ImageCatalog.Core;
 using Microsoft.Data.Sqlite;

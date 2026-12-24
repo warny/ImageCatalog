@@ -1,5 +1,4 @@
 using System.Diagnostics;
-using ImageCatalog.Core;
 using ImageCatalog.FaceRecognition;
 using ImageCatalog.Faces;
 using ImageCatalog.Index;

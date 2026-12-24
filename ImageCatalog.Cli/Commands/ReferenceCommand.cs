@@ -2,7 +2,6 @@ using System.Text.Json;
 using ImageCatalog.Core;
 using ImageCatalog.Formats;
 using ImageCatalog.Formats.Metadata;
-using ImageCatalog.Ollama;
 
 namespace ImageCatalog.Cli;
 

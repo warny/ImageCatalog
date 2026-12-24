@@ -1,4 +1,3 @@
-using ImageCatalog.Core;
 using ImageCatalog.FaceRecognition;
 using ImageCatalog.Index;
 using ImageCatalog.RecognitionPipeline;
