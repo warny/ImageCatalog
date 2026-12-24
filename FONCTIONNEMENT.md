@@ -36,15 +36,23 @@ Les images originales sont **ouvertes en lecture uniquement** : pas de modificat
 
 ## 2. Architecture et responsabilités
 
+La [documentation technique](docs/README.md) présente les dépendances, le parcours d’une analyse et un README par projet.
+
 | Projet | Responsabilités principales |
 | --- | --- |
 | `ImageCatalog.Cli` | Analyse des options, sélection des images, verrou du fichier d'état, configuration HTTP, Ctrl+C et codes de sortie |
-| `ImageCatalog.Core` | Contrats `IImageFile`, `IImageFileFactory`, `IPhotoIntelligence`; orchestration `CatalogPipeline`, validation `PhotoText`, état `RunState` / `StateStore` |
+| `ImageCatalog.Core` | Contrats `IImageFile`, `IImageFileFactory`, `IReferenceStore`, `IReferenceModel` ; orchestration `CatalogPipeline`, validation `PhotoText`, état `RunState` / `StateStore` |
 | `ImageCatalog.Formats` | Adaptateurs de formats, lecture EXIF JPEG native, extraction EXIF PNG, génération d'aperçus avec Magick.NET et écriture XMP |
 | `ImageCatalog.Ollama` | Analyse, synthèse et révision par l’interface standard `IChatClient`, et implémentation de cette interface pour `/api/chat` d’Ollama |
+| `ImageCatalog.Faces` | Détection locale YuNet et extraction de portraits |
+| `ImageCatalog.FaceRecognition` | Contrats des modèles de reconnaissance et similarité |
+| `ImageCatalog.FaceRecognition.SFace` | Fournisseur SFace, avec un modèle fourni par l’utilisateur |
+| `ImageCatalog.Index` | Catalogue SQLite, indexation, personnes et regroupement |
+| `ImageCatalog.RecognitionPipeline` | Calcul incrémental des représentations de visages |
 | `ImageCatalog.Tests` | Exécutable de tests sur les formats, les XMP, la reprise, le pipeline et les échanges HTTP simulés |
 | `ImageCatalog.Wpf` | Interface Windows, navigation, galerie, préférences et orchestration d’une analyse dans le processus |
 | `ImageCatalog.Wpf.Tests` | Exécutable de tests des composants portables de l’interface |
+| `ImageCatalog.Wpf.WindowsTests` | Exécutable de tests des fenêtres réelles, sous Windows |
 
 Le pipeline dépend d'**interfaces** plutôt que des implémentations de formats et de l'IA ; le CLI et l’application Windows assemblent les implémentations concrètes.
 
@@ -1895,7 +1903,7 @@ Les deux entrées passent par ReferenceRunner puis CatalogPipeline et ReferenceC
 
 Dans le titre comme dans la description, Ollama encadre les identités fournies de crochets. Un nom propre hors projection encadré par erreur est conservé comme texte ordinaire après retrait des crochets. Seules les références résolues suivent les renommages.
 
-Une campagne avec catalogue contrôle aussi les associations précédemment exportées par ce catalogue. Une dissociation, une réaffectation ou une preuve automatique devenue inadmissible peut ainsi imposer une synchronisation avant analyse. Les détails de provenance et les limites des anciens exports sont décrits dans [le catalogue SQLite](docs/catalogue-sqlite.md). Le [projet d’édition manuelle](docs/fusion-metadonnees-xmp.md#feuille-de-route-pour-la-correction-manuelle-du-titre-et-de-la-description) précise comment conserver les références lors d’une correction de légende.
+Une campagne avec catalogue contrôle aussi les associations précédemment exportées par ce catalogue. Une dissociation, une réaffectation ou une preuve automatique devenue inadmissible peut ainsi imposer une synchronisation avant analyse. Les détails de provenance et les limites des anciens exports sont décrits dans [le catalogue SQLite](docs/catalogue-sqlite.md). Le [projet d’édition manuelle](docs/fusion-metadonnees-xmp.md#feuille-de-route-pour-la-correction-manuelle) précise comment conserver les références lors d’une correction de légende.
 
 En analyse réelle avec catalogue, la préparation vérifie chaque compagnon après la détection et avant Ollama. Une projection confirmée incomplète passe par le synchroniseur IPTC/MWG, puis le moteur relit et valide le résultat. Cette étape respecte les annotations externes et la convention de nommage du compagnon. Les contrôles pendant la campagne restent en lecture seule. La simulation ne publie aucune identité.
 

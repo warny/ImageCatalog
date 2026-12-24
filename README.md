@@ -1,6 +1,6 @@
 # ImageCatalog
 
-Documentation de référence du fonctionnement et de l'architecture : [FONCTIONNEMENT.md](FONCTIONNEMENT.md).
+Documentation de référence du fonctionnement et de l'architecture : [FONCTIONNEMENT.md](FONCTIONNEMENT.md). Documentation technique et README de chaque projet : [docs/README.md](docs/README.md).
 
 Migration C# de ProcessPhotos.ps1. Les originaux JPG/JPEG, PNG, GIF et BMP sont ouverts uniquement en lecture. Titres, descriptions et mots-clés sont enregistrés dans des fichiers XMP compagnons. Aucune écriture EXIF intégrée ni réencodage de l'original n'est implémenté.
 
@@ -148,8 +148,10 @@ Le CLI renvoie 0 pour un succès ou l’aide, 1 pour une erreur et 130 après in
 
 ## Architecture
 
+Tous les projets sont présentés dans la [documentation technique](docs/README.md). Les principaux :
+
 - **ImageCatalog.Cli** : CommandLineParser, sélection des fichiers, configuration, annulation et code de sortie.
-- **ImageCatalog.Core** : interfaces `IImageFile`, `IImageFileFactory`, `IPhotoIntelligence`, pipeline borné, barrières entre phases et état de reprise.
+- **ImageCatalog.Core** : interfaces `IImageFile`, `IImageFileFactory`, `IReferenceStore`, `IReferenceModel`, pipeline borné, barrières entre phases et état de reprise.
 - **ImageCatalog.Formats** : une classe par format, orientation/aperçu avec Magick.NET, écriture XMP indépendante du décodage. Appeler `WriteMetadataAsync` n'ouvre pas l'image.
 - **ImageCatalog.Ollama** : analyse visuelle, synthèse et révision JSON par l’interface standard `IChatClient` (Microsoft.Extensions.AI), implémentée pour `/api/chat` d’Ollama.
 - **ImageCatalog.Tests** : exécutable de tests d'intégration sans service extérieur ; lance de vraies opérations sur les quatre formats, contrôle les empreintes des originaux et la fusion XMP, puis teste les phases avec une IA simulée et les échanges HTTP Ollama avec un handler simulé. Un échec produit une sortie non nulle. Ce projet se lance avec `dotnet run`, pas `dotnet test`.
