@@ -53,41 +53,17 @@ public partial class ConversationWindow : Window
     {
         var next = current();
         if (next != session) { session = next; following = true; shown = null; }
-        var snapshot = session?.Snapshot() ?? [];
-        if (!entries.SequenceEqual(snapshot))
-        {
-            folded.RemoveWhere(id => !snapshot.Any(entry => entry.Id == id));
-            updating = true;
-            entries = snapshot;
-            Requests.ItemsSource = entries.Select(e =>
-            {
-                var info = e.Read(false);
-                return $"{info.Start:HH:mm:ss} · {info.Phase} · essai {info.Attempt}\n{info.Subject}";
-            }).ToArray();
-            int prior = Array.FindIndex(entries, e => e.Id == shown?.Id);
-            Requests.SelectedIndex = following || prior < 0 ? entries.Length - 1 : prior;
-            if (Requests.SelectedItem != null && following) Requests.ScrollIntoView(Requests.SelectedItem);
-            updating = false;
-        }
+        RefreshRequests();
         Notice.Text = entries.Length == 0 ? "Aucun appel Ollama dans cet historique · aucune nouvelle inférence visible." :
             $"{entries.Length} échanges · {session?.Removed} retirés · Données personnelles possibles, vérifier avant de copier.";
         int index = Requests.SelectedIndex;
         if (index < 0)
         {
-            shown = null;
-            ThoughtPanel.Visibility = Visibility.Collapsed;
-            ThoughtText.Clear();
-            ShowResults(false);
-            Prompt.Text = Raw.Text = Validated.Text = Resolved.Text = Reason.Text = Meta.Text = Sent.Text = Received.Text = "";
-            Details.IsEnabled = false;
+            ClearExchange();
             return;
         }
         var item = entries[index];
-        if (shown != null && ThoughtPanel.IsVisible)
-        {
-            if (ThoughtPanel.IsExpanded) folded.Remove(shown.Id);
-            else folded.Add(shown.Id);
-        }
+        RememberFolding();
         bool changed = false;
         bool show = ShowThoughts.IsChecked == true;
         if (shown?.Id != item.Id || shown.Revision != item.Revision || show != showingThinking)
@@ -95,29 +71,73 @@ public partial class ConversationWindow : Window
             showingThinking = show;
             var row = item.Read(show);
             changed = row.Id != shown?.Id || row.State != shown?.State;
-            if (row.Id != shown?.Id)
-            {
-                ThoughtPanel.IsExpanded = !folded.Contains(row.Id);
-                Prompt.Text = row.Prompt;
-                Sent.Text = $"Demande · {row.Start:HH:mm:ss} · {row.Images}";
-                Raw.Text = "";
-            }
-            if (row.Raw.StartsWith(Raw.Text, StringComparison.Ordinal)) Raw.AppendText(row.Raw[Raw.Text.Length..]);
-            else Raw.Text = row.Raw;
-            shown = row;
-            Validated.Text = row.Validated;
-            Resolved.Text = row.Resolved;
-            Reason.Text = row.Reason;
-            Details.IsEnabled = row.Diagnostic is FailureDetails;
-            Received.Text = $"Réponse brute · {Label(row.State)} {row.End:HH:mm:ss}";
-            if (following) Flow.ScrollToEnd();
+            ShowExchange(row);
         }
-        bool visible = show && shown.Thinking.Length != 0;
+        bool visible = show && shown!.Thinking.Length != 0;
         ThoughtPanel.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
-        string displayed = visible && ThoughtPanel.IsExpanded ? shown.Thinking : "";
+        string displayed = visible && ThoughtPanel.IsExpanded ? shown!.Thinking : "";
         if (ThoughtText.Text != displayed) ThoughtText.Text = displayed;
         ShowResults(changed);
-        Meta.Text = Header(shown);
+        Meta.Text = Header(shown!);
+    }
+
+    /// <summary>Replaces the request list only when its membership changes.</summary>
+    private void RefreshRequests()
+    {
+        var snapshot = session?.Snapshot() ?? [];
+        if (entries.SequenceEqual(snapshot)) return;
+        folded.RemoveWhere(id => !snapshot.Any(entry => entry.Id == id));
+        updating = true;
+        entries = snapshot;
+        Requests.ItemsSource = entries.Select(e =>
+        {
+            var info = e.Read(false);
+            return $"{info.Start:HH:mm:ss} · {info.Phase} · essai {info.Attempt}\n{info.Subject}";
+        }).ToArray();
+        int prior = Array.FindIndex(entries, e => e.Id == shown?.Id);
+        Requests.SelectedIndex = following || prior < 0 ? entries.Length - 1 : prior;
+        if (Requests.SelectedItem != null && following) Requests.ScrollIntoView(Requests.SelectedItem);
+        updating = false;
+    }
+
+    /// <summary>Empties the details when no request is selected.</summary>
+    private void ClearExchange()
+    {
+        shown = null;
+        ThoughtPanel.Visibility = Visibility.Collapsed;
+        ThoughtText.Clear();
+        ShowResults(false);
+        Prompt.Text = Raw.Text = Validated.Text = Resolved.Text = Reason.Text = Meta.Text = Sent.Text = Received.Text = "";
+        Details.IsEnabled = false;
+    }
+
+    /// <summary>Remembers whether the user folded the visible thinking of the current exchange.</summary>
+    private void RememberFolding()
+    {
+        if (shown == null || !ThoughtPanel.IsVisible) return;
+        if (ThoughtPanel.IsExpanded) folded.Remove(shown.Id);
+        else folded.Add(shown.Id);
+    }
+
+    /// <summary>Displays a new revision and appends only the text received since the previous one.</summary>
+    private void ShowExchange(Exchange row)
+    {
+        if (row.Id != shown?.Id)
+        {
+            ThoughtPanel.IsExpanded = !folded.Contains(row.Id);
+            Prompt.Text = row.Prompt;
+            Sent.Text = $"Demande · {row.Start:HH:mm:ss} · {row.Images}";
+            Raw.Text = "";
+        }
+        if (row.Raw.StartsWith(Raw.Text, StringComparison.Ordinal)) Raw.AppendText(row.Raw[Raw.Text.Length..]);
+        else Raw.Text = row.Raw;
+        shown = row;
+        Validated.Text = row.Validated;
+        Resolved.Text = row.Resolved;
+        Reason.Text = row.Reason;
+        Details.IsEnabled = row.Diagnostic is FailureDetails;
+        Received.Text = $"Réponse brute · {Label(row.State)} {row.End:HH:mm:ss}";
+        if (following) Flow.ScrollToEnd();
     }
 
     /// <summary>Formats the duration for both running and finished attempts.</summary>
