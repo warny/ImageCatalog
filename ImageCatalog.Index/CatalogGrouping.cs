@@ -1,5 +1,5 @@
-using System.Diagnostics;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using ImageCatalog.Core;
 using ImageCatalog.FaceRecognition;
 using Microsoft.Data.Sqlite;
@@ -11,32 +11,32 @@ public sealed partial class CatalogStore
     private enum GroupingKind { Founder, Solid, Fragile }
     private sealed record GroupOwner(Guid Person, bool Human, bool HumanConflict, bool HasCurrentOccurrence, Guid? OriginalPerson, string? Policy, GroupingKind? Kind, GroupEvidence? Evidence, Guid Photo);
     private sealed record GroupReference(Guid Person, SimilarityOccurrence Occurrence, bool Anchor,
-        [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
         double? Cosine = null)
     {
-        [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
         public int? Rank { get; init; }
-        [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
         public bool? Best { get; init; }
-        [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
         public bool? SelectedAnchor { get; init; }
-        [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
         public bool? HumanAnchor { get; init; }
     }
     private sealed record GroupEvidence(Guid Catalog, Guid Provider, long Generation, SimilarityOccurrence Target,
         GroupReference[] References, double? Margin, string? Reason = null)
     {
-        [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
         public bool? Invalidated { get; init; }
-        [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
         public AmbiguityCause? Causes { get; init; }
-        [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
         public double? AnchorScore { get; init; }
-        [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
         public GroupingKind? PreviousKind { get; init; }
-        [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
         public double? PreviousAnchorScore { get; init; }
-        [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
         public int? Format { get; init; }
     }
     private sealed record GroupPlan(Guid? Person, bool Create, GroupingKind? Kind, double? Score, GroupEvidence Evidence)
@@ -65,137 +65,17 @@ public sealed partial class CatalogStore
     {
         ArgumentNullException.ThrowIfNull(policy);
         policy.Validate();
-        var canonical = SerializeGroupingPolicy(policy);
-        var priorPolicy = SerializeGroupingPolicy(policy, 2);
-        var scoringPolicies = CompatiblePolicies(policy);
-        long started = Stopwatch.GetTimestamp();
+        return new GroupingCampaign(this, policy, photographs, progress, beforePublish, token).Run();
+    }
+
+    /// <summary>Reads vectors, ownership and rejections inside the same SQLite snapshot.</summary>
+    private (FaceSimilaritySnapshot Snapshot, GroupingState State) CaptureGrouping(PersonGroupingPolicy policy,
+        IReadOnlySet<Guid>? photographs, CancellationToken token)
+    {
         GroupingState? state = null;
-        progress?.Report(new("Instantané", 0, null, 0, 0, 0, 0, 0));
         var snapshot = ReadFaceSimilaritySnapshot(policy.ProviderIdentity, token, null,
             captureRelated: (db, tx) => state = ReadGroupingState(db, tx, photographs));
-        double snapshotMs = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
-        started = Stopwatch.GetTimestamp();
-        var observed = state!;
-        progress?.Report(new("Validation des références", 0, null, 0, 0, 0, 0, 0));
-        var validity = new GroupingValidity(snapshot, observed.Owners, scoringPolicies);
-        var references = ResolveGroupingReferences(snapshot, observed.Owners, validity);
-        int humanReferences = references.Count(r => observed.Owners[r.Occurrence.FaceOccurrenceId].Human);
-        int founderReferences = references.Count(r => r.Anchor) - humanReferences;
-        var anchored = references.Where(reference => reference.Anchor).Select(reference => reference.Person).ToHashSet();
-        int initialReferences = references.Count(r => anchored.Contains(r.Person));
-        HashSet<Guid> unavailablePeople = [];
-        Dictionary<Guid, GroupingBlocker> unavailable = [];
-        var referenceCounts = references.GroupBy(r => r.Person).ToDictionary(g => g.Key, g => g.Count());
-        HashSet<Guid> deferredFaces = [];
-        int withoutOccurrence = 0, withoutEmbedding = 0, withoutAnchor = 0;
-        foreach (var person in observed.Owners.GroupBy(pair => pair.Value.Person))
-        {
-            if (anchored.Contains(person.Key)) continue;
-            if (!person.Any(pair => pair.Value.HasCurrentOccurrence))
-            {
-                withoutOccurrence++;
-                continue;
-            }
-            int usable = person.Count(pair => snapshot.FindOccurrence(pair.Key) is not null);
-            if (usable == 0) withoutEmbedding++;
-            else withoutAnchor++;
-            unavailablePeople.Add(person.Key);
-            var identity = observed.Identities[person.Key];
-            string reason = usable == 0 ? "Aucune représentation exploitable" :
-                person.Any(pair => pair.Value.HumanConflict) ? "Contradiction humaine" :
-                person.Any(pair => pair.Value.Evidence?.Invalidated == true) ? "Preuve invalidée" :
-                person.All(pair => pair.Value.Kind == GroupingKind.Fragile) ? "Associations fragiles uniquement" :
-                person.Any(pair => pair.Value.OriginalPerson is Guid original && original != person.Key) ? "Propriétaire modifié" :
-                "Aucun ancrage humain ou fondateur admissible";
-            unavailable.Add(person.Key, new(person.Key, identity.Name, identity.Unknown,
-                person.Count(pair => pair.Value.HasCurrentOccurrence), usable, referenceCounts.GetValueOrDefault(person.Key), reason));
-        }
-        double referenceMs = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
-        var epoch = observed.Epoch;
-        int created = 0, associated = 0, fragile = 0, ambiguous = 0, unchanged = 0, manual = 0, review = 0, conflicts = 0, invalidated = 0;
-        long transactions = 0, comparisons = 0;
-        int deferred = 0, incomplete = 0;
-        double decisionMs = 0, publicationMs = 0;
-        review = observed.Owners.Count(pair => !pair.Value.Human && (photographs is null || photographs.Contains(pair.Value.Photo)) && snapshot.FindOccurrence(pair.Key) is null);
-        var targets = snapshot.Occurrences.Where(face => photographs is null || photographs.Contains(face.PhotographId))
-            .OrderBy(face => face.PhotographId).ThenBy(face => face.FaceOccurrenceId).ToArray();
-        int examined = 0;
-        bool cancelled = false;
-        try
-        {
-            foreach (var photo in targets.GroupBy(face => face.PhotographId))
-            {
-                token.ThrowIfCancellationRequested();
-                started = Stopwatch.GetTimestamp();
-                var staged = new List<GroupReference>();
-                var plans = new List<GroupPlan>();
-                foreach (var face in photo)
-                {
-                    if (observed.Owners.TryGetValue(face.FaceOccurrenceId, out var owner))
-                    {
-                        if (owner.Human) manual++;
-                        else if (validity.IsCurrent(face.FaceOccurrenceId)) unchanged++;
-                        else review++;
-                        continue;
-                    }
-                    var plan = DecideGrouping(snapshot, policy, face, references.Concat(staged), observed.Rejected, unavailablePeople, token, ref comparisons);
-                    plans.Add(plan);
-                    if (plan.Person is { } person && plan.Kind is GroupingKind.Founder or GroupingKind.Solid)
-                        staged.Add(new(person, face, plan.Kind == GroupingKind.Founder) { HumanAnchor = false });
-                }
-                decisionMs += Stopwatch.GetElapsedTime(started).TotalMilliseconds;
-                examined += photo.Count();
-                if (plans.Count == 0)
-                {
-                    progress?.Report(new("Regroupement", examined, targets.Length, created, associated, fragile, ambiguous, deferred));
-                    continue;
-                }
-                beforePublish?.Invoke();
-                started = Stopwatch.GetTimestamp();
-                var outcome = PublishGroupingPhoto(snapshot, canonical, priorPolicy, epoch, plans, token);
-                publicationMs += Stopwatch.GetElapsedTime(started).TotalMilliseconds;
-                if (outcome.Conflict)
-                {
-                    conflicts += plans.Count;
-                    if (outcome.Invalidated) invalidated += plans.Count;
-                    break;
-                }
-                epoch = outcome.Epoch;
-                if (outcome.Changed) transactions++;
-                references.AddRange(staged);
-                incomplete += plans.Count(plan => plan.Evidence.Reason == "IncompleteCreation");
-                created += plans.Count(plan => plan.Create);
-                associated += plans.Count(plan => plan.Kind is GroupingKind.Solid or GroupingKind.Fragile);
-                fragile += plans.Count(plan => plan.Kind == GroupingKind.Fragile);
-                ambiguous += plans.Count(plan => plan.Person is null && plan.Evidence.Reason is null);
-                foreach (var plan in plans.Where(plan => plan.Evidence.Reason == "UnavailableReferences"))
-                    deferredFaces.Add(plan.Evidence.Target.FaceOccurrenceId);
-                deferred = deferredFaces.Count;
-                progress?.Report(new("Regroupement", examined, targets.Length, created, associated, fragile, ambiguous, deferred));
-            }
-        }
-        catch (OperationCanceledException) when (token.IsCancellationRequested) { cancelled = true; }
-        // A veto exempts the person only for that target. Count each effective pair once.
-        var exempt = observed.Rejected.Where(pair => deferredFaces.Contains(pair.Face))
-            .GroupBy(pair => pair.Person).ToDictionary(group => group.Key, group => group.Count());
-        return new(policy, created, associated, fragile, ambiguous, manual, unchanged, review,
-            checked((int)(observed.AvailableFaces - targets.Length)), conflicts, invalidated, transactions,
-            snapshotMs, decisionMs, publicationMs, cancelled, observed.Owners.Values.Count(owner => owner.HumanConflict),
-            unavailablePeople.Count + withoutOccurrence, deferred, referenceMs, withoutOccurrence, withoutEmbedding, withoutAnchor)
-        {
-            Comparisons = comparisons,
-            IncompleteCreations = incomplete,
-            CurrentOccurrences = observed.AvailableFaces,
-            UsableRepresentations = targets.Length,
-            AdmissibleReferences = initialReferences,
-            AnchoredPeople = anchored.Count,
-            HumanReferences = humanReferences,
-            FounderReferences = founderReferences,
-            SolidReferences = initialReferences - founderReferences - humanReferences,
-            InvalidatedProofs = observed.Owners.Values.Count(owner => owner.Evidence?.Invalidated == true),
-            Blockers = unavailable.Values.Where(item => exempt.GetValueOrDefault(item.PersonId) < deferred)
-                .OrderBy(item => item.PersonId).ToArray()
-        };
+        return (snapshot, state!);
     }
 
     /// <summary>Accepts only known policy encodings with identical scoring parameters.</summary>
@@ -220,11 +100,15 @@ public sealed partial class CatalogStore
         JsonSerializer.Serialize(new { Version = version, Policy = policy });
 
     /// <summary>Loads ownership, the write fence and redirect-aware rejections in the same vector snapshot.</summary>
-    private static GroupingState ReadGroupingState(SqliteConnection db, SqliteTransaction tx, IReadOnlySet<Guid>? photographs)
+    private static GroupingState ReadGroupingState(SqliteConnection db, SqliteTransaction tx, IReadOnlySet<Guid>? photographs) =>
+        new(Long(db, tx, "SELECT Epoch FROM GroupingEpoch WHERE Singleton=1"), ReadGroupOwners(db, tx),
+            ReadGroupRejections(db, tx), CountRecognitionFaces(db, tx, photographs), ReadGroupIdentities(db, tx));
+
+    /// <summary>Reads each face link with its automatic proof, marking an inconsistent proof as invalidated.</summary>
+    private static Dictionary<Guid, GroupOwner> ReadGroupOwners(SqliteConnection db, SqliteTransaction tx)
     {
-        long epoch = Long(db, tx, "SELECT Epoch FROM GroupingEpoch WHERE Singleton=1");
         Dictionary<Guid, GroupOwner> owners = [];
-        using (var command = Command(db, tx, $"""
+        using var command = Command(db, tx, $"""
             SELECT a.FaceOccurrenceId,a.PersonId,a.ConfirmedUtc IS NOT NULL,
                 ({HumanGroupingConflict}),
                 p.CurrentDetectionId IS o.DetectionId AND o.IsIgnored=0,
@@ -235,33 +119,52 @@ public sealed partial class CatalogStore
             FROM PersonAssociation a JOIN FaceOccurrence o ON o.FaceOccurrenceId=a.FaceOccurrenceId
             JOIN Photograph p ON p.PhotographId=a.PhotographId LEFT JOIN AutomaticAssociationDecision d USING(PersonAssociationId)
             WHERE a.FaceOccurrenceId IS NOT NULL
-            """, []))
-        using (var rows = command.ExecuteReader())
-            while (rows.Read())
-                owners.Add(Id((byte[])rows[0]), new(Id((byte[])rows[1]), rows.GetBoolean(2), rows.GetBoolean(3), rows.GetBoolean(4), OptionalId(rows, 5), Text(rows, 6),
-                    rows.IsDBNull(7) ? null : (GroupingKind)rows.GetInt32(7),
-                    rows.IsDBNull(8) ? null : ReadProof(rows.GetString(8)) is { } proof ?
-                        rows.GetBoolean(10) ? proof : proof with { Invalidated = true } : null, Id((byte[])rows[9])));
+            """, []);
+        using var rows = command.ExecuteReader();
+        while (rows.Read())
+        {
+            var evidence = rows.IsDBNull(8) ? null : ReadProof(rows.GetString(8));
+            if (evidence is not null && !rows.GetBoolean(10)) evidence = evidence with { Invalidated = true };
+            owners.Add(Id((byte[])rows[0]), new(Id((byte[])rows[1]), rows.GetBoolean(2), rows.GetBoolean(3), rows.GetBoolean(4),
+                OptionalId(rows, 5), Text(rows, 6), rows.IsDBNull(7) ? null : (GroupingKind)rows.GetInt32(7), evidence, Id((byte[])rows[9])));
+        }
+        return owners;
+    }
 
+    /// <summary>Reads the explicit rejections after following person redirects.</summary>
+    private static HashSet<(Guid Face, Guid Person)> ReadGroupRejections(SqliteConnection db, SqliteTransaction tx)
+    {
         HashSet<(Guid, Guid)> rejected = [];
-        using (var command = Command(db, tx, """
+        using var command = Command(db, tx, """
             SELECT r.FaceOccurrenceId,coalesce(m.TargetPersonId,r.PersonId)
             FROM GroupingRejection r LEFT JOIN PersonMerge m ON r.PersonId=m.SourcePersonId
-            """, []))
-        using (var rows = command.ExecuteReader())
-            while (rows.Read()) rejected.Add((Id((byte[])rows[0]), Id((byte[])rows[1])));
+            """, []);
+        using var rows = command.ExecuteReader();
+        while (rows.Read()) rejected.Add((Id((byte[])rows[0]), Id((byte[])rows[1])));
+        return rejected;
+    }
+
+    /// <summary>Reads the primary name and the unknown status of every person.</summary>
+    private static Dictionary<Guid, (string? Name, bool Unknown)> ReadGroupIdentities(SqliteConnection db, SqliteTransaction tx)
+    {
         Dictionary<Guid, (string? Name, bool Unknown)> identities = [];
-        using (var command = Command(db, tx, """
+        using var command = Command(db, tx, """
             SELECT p.PersonId,n.DisplayName,l.PersonId IS NOT NULL FROM Person p
             LEFT JOIN PersonName n ON n.PersonId=p.PersonId AND n.IsPrimary=1
             LEFT JOIN PersonLifecycle l ON l.PersonId=p.PersonId
-            """, []))
-        using (var rows = command.ExecuteReader())
-            while (rows.Read()) identities.Add(Id((byte[])rows[0]), (Text(rows, 1), rows.GetBoolean(2)));
+            """, []);
+        using var rows = command.ExecuteReader();
+        while (rows.Read()) identities.Add(Id((byte[])rows[0]), (Text(rows, 1), rows.GetBoolean(2)));
+        return identities;
+    }
+
+    /// <summary>Counts current faces, including those without a usable representation.</summary>
+    private static long CountRecognitionFaces(SqliteConnection db, SqliteTransaction tx, IReadOnlySet<Guid>? photographs)
+    {
         const string count = "SELECT count(*) FROM FaceOccurrence o JOIN Photograph p USING(PhotographId) WHERE " + CurrentRecognitionFace;
-        return new(epoch, owners, rejected, photographs is null ? Long(db, tx, count) :
+        return photographs is null ? Long(db, tx, count) :
             Long(db, tx, count + " AND o.PhotographId IN (SELECT unhex(value,'-') FROM json_each($scope))",
-                ("$scope", JsonSerializer.Serialize(photographs))), identities);
+                ("$scope", JsonSerializer.Serialize(photographs)));
     }
 
     /// <summary>Admits current manual and founder anchors and solid references with current recorded evidence.</summary>
@@ -403,60 +306,77 @@ public sealed partial class CatalogStore
         current is null || score > previous || score == previous &&
             next.Occurrence.FaceOccurrenceId.CompareTo(current.Occurrence.FaceOccurrenceId) < 0;
 
+    /// <summary>One admissible person with its strongest reference and its stable anchor.</summary>
+    private sealed record GroupCandidate(Guid Person, GroupReference Best, double Score, GroupReference Anchor, double AnchorScore);
+
     /// <summary>Ranks distinct people by their strongest score and checks stable anchors to limit drift.</summary>
     private GroupPlan DecideGrouping(FaceSimilaritySnapshot snapshot, PersonGroupingPolicy policy, SimilarityOccurrence face,
         IEnumerable<GroupReference> references, HashSet<(Guid Face, Guid Person)> rejected,
-        HashSet<Guid> unavailablePeople, CancellationToken token, ref long comparisons, bool create = true)
+        IReadOnlyCollection<Guid> unavailablePeople, CancellationToken token, ref long comparisons, bool create = true)
     {
-        var eligible = references.Where(reference => !rejected.Contains((face.FaceOccurrenceId, reference.Person)))
-            .GroupBy(reference => reference.Person);
-        var candidates = new List<(Guid Person, GroupReference Best, GroupReference Anchor, double Score, double AnchorScore)>();
-        foreach (var group in eligible)
+        var candidates = new List<GroupCandidate>();
+        foreach (var group in references.Where(reference => !rejected.Contains((face.FaceOccurrenceId, reference.Person)))
+            .GroupBy(reference => reference.Person))
         {
             token.ThrowIfCancellationRequested();
-            GroupReference? anchor = null, bestReference = null;
-            double anchorScore = double.NegativeInfinity, highest = double.NegativeInfinity;
-            foreach (var reference in group)
-            {
-                token.ThrowIfCancellationRequested();
-                comparisons++;
-                double score = snapshot.Compare(face.FaceOccurrenceId, reference.Occurrence.FaceOccurrenceId);
-                if (Better(reference, score, bestReference, highest)) (bestReference, highest) = (reference, score);
-                if (!reference.Anchor) continue;
-                // Human support takes priority. A founder still participates in the raw comparison.
-                if (anchor?.HumanAnchor == true && reference.HumanAnchor != true) continue;
-                if (reference.HumanAnchor == true && anchor?.HumanAnchor != true || Better(reference, score, anchor, anchorScore))
-                    (anchor, anchorScore) = (reference, score);
-            }
-            if (anchor is not null) candidates.Add((group.Key, bestReference!, anchor, highest, anchorScore));
+            if (RankReferences(snapshot, face, group, token, ref comparisons) is { } candidate) candidates.Add(candidate);
         }
         var best = candidates.OrderByDescending(candidate => candidate.Score).ThenBy(candidate => candidate.Person).Take(2).ToArray();
-        GroupEvidence Evidence(GroupReference[] used, double? margin) =>
-            new(snapshot.CatalogId, snapshot.ProviderId, snapshot.PurgeGeneration, face, used, margin) { Format = 1 };
-        if (best.Length == 0 || best[0].Score < policy.AdmissionThreshold)
+        var evidence = new GroupEvidence(snapshot.CatalogId, snapshot.ProviderId, snapshot.PurgeGeneration, face, [], null) { Format = 1 };
+        if (best.Length != 0 && best[0].Score >= policy.AdmissionThreshold) return DecideCandidate(policy, best, evidence);
+        if (!create) return new(null, false, null, null, evidence);
+        bool incomplete = unavailablePeople.Any(person => !rejected.Contains((face.FaceOccurrenceId, person)));
+        if (!policy.AllowNewPeopleWithoutReferences && incomplete)
+            return new(null, false, null, null, evidence with { Reason = "UnavailableReferences" });
+        return new(identifiers.Next(), true, GroupingKind.Founder, null, evidence with { Reason = incomplete ? "IncompleteCreation" : null });
+    }
+
+    /// <summary>Compares a face with one person. A person without any anchor is not a candidate.</summary>
+    private static GroupCandidate? RankReferences(FaceSimilaritySnapshot snapshot, SimilarityOccurrence face,
+        IGrouping<Guid, GroupReference> person, CancellationToken token, ref long comparisons)
+    {
+        GroupReference? anchor = null, best = null;
+        double anchorScore = double.NegativeInfinity, highest = double.NegativeInfinity;
+        foreach (var reference in person)
         {
-            if (!create) return new(null, false, null, null, Evidence([], null));
-            bool incomplete = unavailablePeople.Any(person => !rejected.Contains((face.FaceOccurrenceId, person)));
-            if (!policy.AllowNewPeopleWithoutReferences && incomplete)
-                return new(null, false, null, null, Evidence([], null) with { Reason = "UnavailableReferences" });
-            return new(identifiers.Next(), true, GroupingKind.Founder, null, Evidence([], null) with { Reason = incomplete ? "IncompleteCreation" : null });
+            token.ThrowIfCancellationRequested();
+            comparisons++;
+            double score = snapshot.Compare(face.FaceOccurrenceId, reference.Occurrence.FaceOccurrenceId);
+            if (Better(reference, score, best, highest)) (best, highest) = (reference, score);
+            if (!reference.Anchor) continue;
+            // Human support takes priority. A founder still participates in the raw comparison.
+            if (anchor?.HumanAnchor == true && reference.HumanAnchor != true) continue;
+            if (reference.HumanAnchor == true && anchor?.HumanAnchor != true || Better(reference, score, anchor, anchorScore))
+                (anchor, anchorScore) = (reference, score);
         }
+        return anchor is null ? null : new(person.Key, best!, highest, anchor, anchorScore);
+    }
+
+    /// <summary>Associates the winning person only when its anchor and its margin are sufficient.</summary>
+    private static GroupPlan DecideCandidate(PersonGroupingPolicy policy, GroupCandidate[] best, GroupEvidence evidence)
+    {
         var first = best[0];
         double? difference = best.Length == 2 ? first.Score - best[1].Score : null;
-        var evidenceReferences = best.SelectMany((candidate, index) => (GroupReference[])
-        [
-            candidate.Best with { Cosine = candidate.Score, Rank = index + 1, Best = true, SelectedAnchor = candidate.Best == candidate.Anchor },
-            candidate.Anchor with { Cosine = candidate.AnchorScore, Rank = index + 1, Best = candidate.Best == candidate.Anchor, SelectedAnchor = true }
-        ]).Distinct().ToArray();
-        if (first.AnchorScore < policy.AdmissionThreshold || difference is { } margin && (margin == 0 || margin < policy.MinimumCandidateMargin))
-        {
-            var causes = first.AnchorScore < policy.AdmissionThreshold ? AmbiguityCause.Anchor : AmbiguityCause.None;
-            if (difference == 0) causes |= AmbiguityCause.Tie;
-            else if (difference < policy.MinimumCandidateMargin) causes |= AmbiguityCause.Margin;
-            return new(null, false, null, null, Evidence(evidenceReferences, difference) with { Causes = causes });
-        }
+        evidence = evidence with { References = best.SelectMany(DescribeCandidate).Distinct().ToArray(), Margin = difference };
+        var causes = first.AnchorScore < policy.AdmissionThreshold ? AmbiguityCause.Anchor : AmbiguityCause.None;
+        if (difference == 0) causes |= AmbiguityCause.Tie;
+        else if (difference < policy.MinimumCandidateMargin) causes |= AmbiguityCause.Margin;
+        if (causes != AmbiguityCause.None)
+            return new(null, false, null, null, evidence with { Causes = causes });
         bool solid = first.Score >= policy.ReliableReferenceThreshold && first.AnchorScore >= policy.ReliableReferenceThreshold;
-        return new(first.Person, false, solid ? GroupingKind.Solid : GroupingKind.Fragile, first.Score, Evidence(evidenceReferences, difference) with { AnchorScore = first.AnchorScore });
+        return new(first.Person, false, solid ? GroupingKind.Solid : GroupingKind.Fragile, first.Score,
+            evidence with { AnchorScore = first.AnchorScore });
+    }
+
+    /// <summary>Records the role of the strongest reference and of the anchor, which may be the same.</summary>
+    private static GroupReference[] DescribeCandidate(GroupCandidate candidate, int index)
+    {
+        bool same = candidate.Best == candidate.Anchor;
+        return
+        [
+            candidate.Best with { Cosine = candidate.Score, Rank = index + 1, Best = true, SelectedAnchor = same },
+            candidate.Anchor with { Cosine = candidate.AnchorScore, Rank = index + 1, Best = same, SelectedAnchor = true }
+        ];
     }
 
     /// <summary>Applies an entire photograph under a transactionally fenced snapshot.</summary>
@@ -476,12 +396,16 @@ public sealed partial class CatalogStore
             }
             if (lost is { Count: > 0 }) RetireReviewDependencies(db, tx, lost, token);
             return (Long(db, tx, "SELECT Epoch FROM GroupingEpoch WHERE Singleton=1"), changed, false, false);
-        }, _ => lost is { Count: > 0 } ? new(CatalogPeopleChangeKind.Association,
-            plans.Select(p => p.Person).OfType<Guid>().Distinct().ToArray(), [plans[0].Evidence.Target.PhotographId],
-            lost.Union(plans.Select(p => p.Evidence.Target.FaceOccurrenceId)).ToArray()) :
-            new(CatalogPeopleChangeKind.Association, plans.Select(plan => plan.Person).OfType<Guid>().Distinct().ToArray(),
-            [plans[0].Evidence.Target.PhotographId], plans.Select(plan => plan.Evidence.Target.FaceOccurrenceId).ToArray()), token,
+        }, _ => new(CatalogPeopleChangeKind.Association, plans.Select(plan => plan.Person).OfType<Guid>().Distinct().ToArray(),
+            [plans[0].Evidence.Target.PhotographId], ChangedFaces(plans, lost)), token,
             outcome => outcome.Changed);
+
+    /// <summary>Lists the planned faces after those invalidated by propagation.</summary>
+    private static Guid[] ChangedFaces(IReadOnlyList<GroupPlan> plans, HashSet<Guid>? lost)
+    {
+        var planned = plans.Select(plan => plan.Evidence.Target.FaceOccurrenceId);
+        return lost is { Count: > 0 } ? lost.Union(planned).ToArray() : planned.ToArray();
+    }
 
     /// <summary>Retires an unassigned evaluation while preserving the previous evidence.</summary>
     private static void RetireGroupingAmbiguity(SqliteConnection db, SqliteTransaction tx, Guid face) =>
@@ -493,35 +417,49 @@ public sealed partial class CatalogStore
     /// <summary>Persists ambiguity or atomically creates the effective link and its immutable evaluation.</summary>
     private bool WriteGroupingPlan(SqliteConnection db, SqliteTransaction tx, Guid provider, string policy, string priorPolicy, GroupPlan plan)
     {
-        var face = plan.Evidence.Target;
         string evidence = JsonSerializer.Serialize(plan.Evidence);
         if (plan.Review) return UpdateReview(db, tx, plan, policy, evidence);
-        if (plan.Person is not { } person)
-        {
-            // v10 omitted presentation fields. Compare the exact old payload, including versions,
-            // order and margin. A retired or partially rejected evaluation must never match.
-            var prior = plan.Evidence with
-            {
-                Format = null,
-                References = plan.Evidence.References.Select(r => r with { HumanAnchor = null }).ToArray()
-            };
-            var legacy = prior with
-            {
-                Causes = null,
-                References = plan.Evidence.References.Select(r => new GroupReference(r.Person, r.Occurrence, r.Anchor)).ToArray()
-            };
-            return Execute(db, tx, """
-                INSERT INTO GroupingAmbiguity VALUES($face,$provider,$policy,$evidence,$now)
-                ON CONFLICT(FaceOccurrenceId) DO UPDATE SET RecognitionProviderId=excluded.RecognitionProviderId,
-                    Policy=excluded.Policy,Evidence=excluded.Evidence,EvaluatedUtc=excluded.EvaluatedUtc
-                WHERE RecognitionProviderId<>excluded.RecognitionProviderId OR
-                    NOT ((Policy=excluded.Policy AND Evidence=excluded.Evidence) OR
-                         (Policy=$v2 AND Evidence IN ($legacy,$prior)))
-                """, ("$face", Bytes(face.FaceOccurrenceId)), ("$provider", Bytes(provider)), ("$policy", policy), ("$evidence", evidence),
-                ("$v2", priorPolicy),
-                ("$prior", JsonSerializer.Serialize(prior)), ("$legacy", JsonSerializer.Serialize(legacy)), ("$now", Now())) != 0;
-        }
+        if (plan.Person is not { } person) return WriteGroupingAmbiguity(db, tx, provider, policy, priorPolicy, plan.Evidence, evidence);
+        WriteGroupingAssociation(db, tx, provider, policy, plan, person, evidence);
+        RetireGroupingAmbiguity(db, tx, plan.Evidence.Target.FaceOccurrenceId);
+        return true;
+    }
 
+    /// <summary>Replaces an unassigned evaluation unless an equivalent one is already stored.</summary>
+    /// <remarks>
+    /// v10 omitted presentation fields. The exact old payload is compared, including versions, order and margin.
+    /// A retired or partially rejected evaluation must never match.
+    /// </remarks>
+    private static bool WriteGroupingAmbiguity(SqliteConnection db, SqliteTransaction tx, Guid provider, string policy,
+        string priorPolicy, GroupEvidence proof, string evidence)
+    {
+        var prior = proof with
+        {
+            Format = null,
+            References = proof.References.Select(reference => reference with { HumanAnchor = null }).ToArray()
+        };
+        var legacy = prior with
+        {
+            Causes = null,
+            References = proof.References.Select(reference => new GroupReference(reference.Person, reference.Occurrence, reference.Anchor)).ToArray()
+        };
+        return Execute(db, tx, """
+            INSERT INTO GroupingAmbiguity VALUES($face,$provider,$policy,$evidence,$now)
+            ON CONFLICT(FaceOccurrenceId) DO UPDATE SET RecognitionProviderId=excluded.RecognitionProviderId,
+                Policy=excluded.Policy,Evidence=excluded.Evidence,EvaluatedUtc=excluded.EvaluatedUtc
+            WHERE RecognitionProviderId<>excluded.RecognitionProviderId OR
+                NOT ((Policy=excluded.Policy AND Evidence=excluded.Evidence) OR
+                     (Policy=$v2 AND Evidence IN ($legacy,$prior)))
+            """, ("$face", Bytes(proof.Target.FaceOccurrenceId)), ("$provider", Bytes(provider)), ("$policy", policy), ("$evidence", evidence),
+            ("$v2", priorPolicy),
+            ("$prior", JsonSerializer.Serialize(prior)), ("$legacy", JsonSerializer.Serialize(legacy)), ("$now", Now())) != 0;
+    }
+
+    /// <summary>Creates the person when required, then the unconfirmed link and its technical decision.</summary>
+    private void WriteGroupingAssociation(SqliteConnection db, SqliteTransaction tx, Guid provider, string policy,
+        GroupPlan plan, Guid person, string evidence)
+    {
+        var face = plan.Evidence.Target;
         if (plan.Create)
             Execute(db, tx, "INSERT INTO Person(PersonId,CreatedUtc,ModifiedUtc) VALUES($id,$now,$now)",
                 ("$id", Bytes(person)), ("$now", Now()));
@@ -537,7 +475,5 @@ public sealed partial class CatalogStore
             """, ("$association", Bytes(association)), ("$provider", Bytes(provider)), ("$face", Bytes(face.FaceOccurrenceId)),
             ("$person", Bytes(person)), ("$version", Bytes(face.ProcessingVersionId)), ("$policy", policy), ("$kind", (int)plan.Kind!.Value),
             ("$score", plan.Score), ("$evidence", evidence), ("$now", Now()));
-        RetireGroupingAmbiguity(db, tx, face.FaceOccurrenceId);
-        return true;
     }
 }
