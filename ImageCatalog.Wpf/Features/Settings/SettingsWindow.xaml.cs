@@ -1,6 +1,5 @@
 using System.Net.Http;
 using System.Windows.Controls;
-using ImageCatalog.Core;
 using ImageCatalog.Ollama;
 using System.ComponentModel;
 using System.Windows;
@@ -30,7 +29,7 @@ public partial class SettingsWindow : Window
     }
 
     private CancellationTokenSource? loading;
-    private static readonly ThinkingCatalog Catalog = new();
+    private static readonly IModelCatalog Catalog = new OllamaModelCatalog();
     private CancellationTokenSource? probing;
     private CancellationTokenSource? reductionProbe;
     private bool listing;
@@ -119,13 +118,7 @@ public partial class SettingsWindow : Window
             string tag = (reduction ? ReductionModel : ModelBox).Text.Trim();
             if (reduction && tag.Length == 0) { DisplayReduction(levels); return; }
             if (tag.Length == 0) return;
-            using var client = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false })
-            {
-                BaseAddress = AnalysisDefaults.ValidateEndpoint(editor.Url.Trim(), AnalysisDefaults.Naming,
-                    AnalysisDefaults.TimeoutSeconds, AnalysisDefaults.ContextWindow),
-                Timeout = TimeSpan.FromSeconds(10)
-            };
-            var result = await Catalog.GetAsync(client, tag, refresh, request.Token);
+            var result = await Catalog.GetThinkingAsync(editor.Url, tag, refresh, request.Token);
             if (request.IsCancellationRequested) return;
             if (reduction) DisplayReduction(result);
             else
@@ -182,13 +175,7 @@ public partial class SettingsWindow : Window
         ModelStatus.Text = "Recherche des modèles…";
         try
         {
-            using var client = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false })
-            {
-                BaseAddress = AnalysisDefaults.ValidateEndpoint(editor.Url.Trim(), AnalysisDefaults.Naming,
-                    AnalysisDefaults.TimeoutSeconds, AnalysisDefaults.ContextWindow),
-                Timeout = TimeSpan.FromSeconds(10)
-            };
-            var tags = await OllamaModels.ListAsync(client, request.Token);
+            var tags = await Catalog.ListAsync(editor.Url, request.Token);
             if (request.IsCancellationRequested) return;
             SetModels(tags);
             ModelStatus.Text = tags.Length == 0 ? "Aucun modèle installé." : "";
