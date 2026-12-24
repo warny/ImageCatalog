@@ -251,6 +251,8 @@ Afficher les arguments exacts : `dotnet run --project ImageCatalog.Cli -- --help
 
 `ImageCatalog.Tests` est un **exécutable de vérification** à lancer avec `dotnet run`, pas une suite standard `dotnet test`. Il contrôle les formats pris en charge, les aperçus, l'immutabilité des images, les manipulations XMP, les barrières de phase, la reprise et le protocole HTTP avec un client simulé. `VERIFICATION.md` rapporte **24 vérifications réussies sur la version précédemment livrée** ; cela **ne vaut pas validation de la migration .NET 10**.
 
+Le workflow GitHub Actions `.github/workflows/tests.yml` compile la solution sous Windows, puis exécute `ImageCatalog.Tests` et `ImageCatalog.Wpf.Tests` à chaque pull request et à chaque mise à jour de `main`. L’IA y est simulée. `ImageCatalog.Wpf.WindowsTests` exige un bureau interactif et reste à lancer à la main.
+
 `PipelineComponentTests` contrôle la progression et les contextes confirmés sans fichier ni inférence. Dans `ImageCatalog.Wpf.Tests`, `PresentationTests` contrôle les règles d’édition des personnes et les textes de comparaison sans WPF.
 
 Les éléments suivants nécessitent une validation en environnement réel : exactitude des descriptions générées, modèle vision disponible, performance sur NAS/SMB, fiabilité des remplacements de fichiers sur le système de fichiers cible, et import des XMP par la version de **Lightcraft** utilisée. Ne pas faire fonctionner un catalogueur externe en écriture simultanée sur les sidecars.
