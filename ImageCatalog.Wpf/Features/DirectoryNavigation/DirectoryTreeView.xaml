@@ -29,7 +29,7 @@
             </DockPanel>
             <TreeView x:Name="NavigationTree" ItemsSource="{Binding Roots}" BorderThickness="0"
                       ItemsPanel="{StaticResource VirtualizingTreeItems}" ScrollViewer.CanContentScroll="True"
-                      VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling"
+                      VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling" VirtualizingPanel.ScrollUnit="Item"
                       AutomationProperties.Name="Dossiers" TreeViewItem.Selected="OnTreeItemSelected">
                 <TreeView.ItemContainerStyle>
                     <Style TargetType="TreeViewItem">

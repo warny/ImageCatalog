@@ -43,6 +43,12 @@ internal static partial class Program
         }
     }
 
+    /// <summary>Holds the preference bound to the toggle, as the status bar does in the application.</summary>
+    private sealed class ThinkingPreference
+    {
+        public bool ShowThinking { get; set; }
+    }
+
     /// <summary>Checks visibility, individual folding and reopening during a single real dispatcher session.</summary>
     private static async Task CheckThinkingViewAsync(bool background)
     {
@@ -50,7 +56,7 @@ internal static partial class Program
         var transport = new ThinkingTransport(stream);
         using var http = new HttpClient(transport) { BaseAddress = new Uri("http://localhost/") };
         var history = new Conversation();
-        var viewer = new ConversationWindow(() => history) { ShowActivated = !background };
+        var viewer = new ConversationWindow(() => history) { DataContext = new ThinkingPreference(), ShowActivated = !background };
         try
         {
             viewer.Show();

@@ -9,6 +9,8 @@ namespace ImageCatalog.Wpf.Features.DirectoryNavigation;
 /// <summary>Reveals model selections in a virtualized tree without changing keyboard focus.</summary>
 public partial class DirectoryTreeView : UserControl
 {
+    private const int MaximumDescents = 3;
+    private const double HeaderHeight = 20;
     private DirectoryTreeViewModel? model;
     private DispatcherOperation? pending;
 
@@ -62,43 +64,65 @@ public partial class DirectoryTreeView : UserControl
         });
     }
 
-    /// <summary>Realizes each ancestor by index and scrolls the final container into view.</summary>
+    /// <summary>Descends again from the root when layout recycles an ancestor container during the descent.</summary>
     private bool Reveal(DirectoryNode selected)
+    {
+        for (int attempt = 0; attempt < MaximumDescents; attempt++)
+        {
+            if (model?.SelectedNode != selected || !selected.IsAttached) return false;
+            if (FindTarget(selected) is not { } target) continue;
+            target.SetCurrentValue(TreeViewItem.IsSelectedProperty, true);
+            ShowHeader(target);
+            // The scroll itself can recycle the target when the panel corrects its estimated sizes.
+            if (ReferenceEquals(target.DataContext, selected) && target.IsVisible) return true;
+        }
+        return false;
+    }
+
+    /// <summary>Realizes each ancestor by index, down to the container of the selected node.</summary>
+    private TreeViewItem? FindTarget(DirectoryNode selected)
     {
         var ancestry = new Stack<DirectoryNode>();
         for (DirectoryNode? node = selected; node is not null; node = node.Parent) ancestry.Push(node);
         ItemsControl owner = NavigationTree;
         while (ancestry.TryPop(out var node))
         {
-            if (model?.SelectedNode != selected || !node.IsAttached) return false;
-            int index = owner.Items.IndexOf(node);
-            if (index < 0) return false;
-            if (owner.ItemContainerGenerator.ContainerFromIndex(index) is not TreeViewItem)
+            if (model?.SelectedNode != selected || !node.IsAttached || Realize(owner, node) is not { } item) return null;
+            if (ancestry.TryPeek(out var next))
             {
-                owner.ApplyTemplate();
-                owner.UpdateLayout();
-                var panel = FindItemsHost(owner, owner);
-                if (panel == null || !panel.IsLoaded || model?.SelectedNode != selected || !node.IsAttached)
-                    return false;
-                index = owner.Items.IndexOf(node);
-                if (index < 0 || index >= owner.Items.Count) return false;
-                panel.BringIndexIntoViewPublic(index);
-                owner.UpdateLayout();
+                if (node.IsExpanded && !item.IsExpanded) item.SetCurrentValue(TreeViewItem.IsExpandedProperty, true);
+                // An ancestor outside the viewport would be recycled by the layout that realizes its child.
+                if (item.ItemContainerGenerator.ContainerFromItem(next) is null) ShowHeader(item);
+                if (!ReferenceEquals(item.DataContext, node)) return null;
             }
-            if (!node.IsAttached || model?.SelectedNode != selected ||
-                owner.ItemContainerGenerator.ContainerFromItem(node) is not TreeViewItem item ||
-                !ReferenceEquals(item.DataContext, node)) return false;
-            if (ancestry.Count > 0 && node.IsExpanded && !item.IsExpanded)
-                item.SetCurrentValue(TreeViewItem.IsExpandedProperty, true);
             owner = item;
         }
-        if (owner is TreeViewItem target)
-        {
-            target.SetCurrentValue(TreeViewItem.IsSelectedProperty, true);
-            target.BringIntoView();
-            return true;
-        }
-        return false;
+        return owner as TreeViewItem;
+    }
+
+    /// <summary>Returns the container of a child, realizing it when the virtualizing panel has not done so.</summary>
+    private static TreeViewItem? Realize(ItemsControl owner, DirectoryNode node)
+    {
+        if (owner.ItemContainerGenerator.ContainerFromItem(node) is null) BringIntoViewport(owner, node);
+        return owner.ItemContainerGenerator.ContainerFromItem(node) as TreeViewItem;
+    }
+
+    /// <summary>Scrolls to the header at its real position: offsets by index rely on average sizes, distorted by expanded branches.</summary>
+    private static void ShowHeader(TreeViewItem item)
+    {
+        item.BringIntoView(new Rect(0, 0, 1, HeaderHeight));
+        item.UpdateLayout();
+    }
+
+    /// <summary>Scrolls to a child by index. The index is read after layout, which may have recycled the owner.</summary>
+    private static void BringIntoViewport(ItemsControl owner, DirectoryNode node)
+    {
+        owner.ApplyTemplate();
+        owner.UpdateLayout();
+        int index = owner.Items.IndexOf(node);
+        if (index < 0) return;
+        FindItemsHost(owner, owner)?.BringIndexIntoViewPublic(index);
+        owner.UpdateLayout();
     }
 
     /// <summary>Finds the virtualizing panel owned by a specific tree level.</summary>
