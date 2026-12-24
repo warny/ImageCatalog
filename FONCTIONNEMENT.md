@@ -260,6 +260,8 @@ Afficher les arguments exacts : `dotnet run --project ImageCatalog.Cli -- --help
 
 `ChatClientTests` exécute l’analyse avec un `IChatClient` factice, puis fige le JSON envoyé à Ollama, les options de réflexion, la reprise d’un serveur occupé et la découverte des modèles.
 
+Le workflow GitHub Actions `.github/workflows/tests.yml` compile la solution sous Windows, puis exécute `ImageCatalog.Tests` et `ImageCatalog.Wpf.Tests` à chaque pull request et à chaque mise à jour de `main`. L’IA y est simulée. `ImageCatalog.Wpf.WindowsTests` exige un bureau interactif et reste à lancer à la main.
+
 `PipelineComponentTests` contrôle la progression et les contextes confirmés sans fichier ni inférence. Dans `ImageCatalog.Wpf.Tests`, `PresentationTests` contrôle les règles d’édition des personnes et les textes de comparaison sans WPF.
 
 Les éléments suivants nécessitent une validation en environnement réel : exactitude des descriptions générées, modèle vision disponible, performance sur NAS/SMB, fiabilité des remplacements de fichiers sur le système de fichiers cible, et import des XMP par la version de **Lightcraft** utilisée. Ne pas faire fonctionner un catalogueur externe en écriture simultanée sur les sidecars.
