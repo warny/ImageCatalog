@@ -41,7 +41,7 @@ Les images originales sont **ouvertes en lecture uniquement** : pas de modificat
 | `ImageCatalog.Cli` | Analyse des options, sélection des images, verrou du fichier d'état, configuration HTTP, Ctrl+C et codes de sortie |
 | `ImageCatalog.Core` | Contrats `IImageFile`, `IImageFileFactory`, `IPhotoIntelligence`; orchestration `CatalogPipeline`, validation `PhotoText`, état `RunState` / `StateStore` |
 | `ImageCatalog.Formats` | Adaptateurs de formats, lecture EXIF JPEG native, extraction EXIF PNG, génération d'aperçus avec Magick.NET et écriture XMP |
-| `ImageCatalog.Ollama` | Client HTTP `/api/chat`, prompts d'analyse/synthèse/révision et désérialisation JSON |
+| `ImageCatalog.Ollama` | Analyse, synthèse et révision par l’interface standard `IChatClient`, et implémentation de cette interface pour `/api/chat` d’Ollama |
 | `ImageCatalog.Tests` | Exécutable de tests sur les formats, les XMP, la reprise, le pipeline et les échanges HTTP simulés |
 | `ImageCatalog.Wpf` | Interface Windows, navigation, galerie, préférences et orchestration d’une analyse dans le processus |
 | `ImageCatalog.Wpf.Tests` | Exécutable de tests des composants portables de l’interface |
@@ -57,7 +57,10 @@ Les classes d’orchestration enchaînent des étapes et délèguent chaque trai
 | `Program.cs` de la CLI | `Commands/` contient une classe par commande : analyse, visages seuls, catalogue, références et synchronisation des personnes. `CommandScope` porte les ressources communes. |
 | `CatalogPipeline` | `Core/Pipeline/` contient une classe par étape (détection, analyse, contexte, révision, publication), ainsi que `PipelineChecks`, `PipelineCheckpoint`, `PipelineProgress` et `ConfirmedContexts`. |
 | `ReferenceRunner` | `CampaignIdentity` calcule les empreintes persistées. Les noms des propriétés sérialisées font partie de ces empreintes. |
-| `OllamaClient` | `OllamaResponseReader` décode le flux borné de réponses. |
+| `ChatReferenceModel` | Prompts, reprises et validation. Ne dépend que de `IChatClient`. `ChatAnswer` réunit les fragments reçus. |
+| `OllamaChatClient` | Implémentation de `IChatClient` pour Ollama. `OllamaResponseReader` décode le flux borné de réponses. |
+| `OllamaClient` | Assemble les deux classes précédentes pour la CLI et l’application Windows. |
+| `IModelCatalog` | Liste des modèles et niveaux de réflexion, avec l’implémentation `OllamaModelCatalog`. |
 | Écriture XMP | `XmpObservation`, `XmpAnalysisPublication`, `XmpEditorialRefresh`, `XmpNamePublication` et `OriginalMetadataReading` séparent lecture, décision et publication. |
 | `CatalogStore` | `CatalogGroupingCampaign`, `CatalogReviewCampaign` et `PeopleSynchronization` portent les campagnes longues. |
 | `CatalogIndexer` | `SemanticProjectionGuard` vérifie que les identités d’un compagnon sont encore autorisées par le catalogue. |
@@ -122,7 +125,11 @@ Les originaux peuvent être volumineux, notamment sur NAS ; le parallélisme des
 
 ### 3.3 Analyse IA
 
-Le client appelle `POST /api/chat` d'Ollama avec `stream=true`, `format=json`, `think=false` par défaut, `temperature=0`, une fenêtre `num_ctx` et une limite de réponse `num_predict` paramétrables (2 048 tokens de sortie par défaut). L'aperçu est envoyé sous forme Base64, avec la projection locale et le contexte documentaire. Les fragments sont réunis avant validation.
+L’accès au modèle passe par `IChatClient`, l’interface standard de Microsoft (paquet `Microsoft.Extensions.AI.Abstractions`). `ChatReferenceModel` transmet le modèle, la température, le format JSON, la limite de réponse et la réflexion par `ChatOptions`, et l’aperçu par `DataContent`. Une limite de -1 devient l’absence de `MaxOutputTokens`. Les niveaux `false`, `low`, `medium` et `high` utilisent `ReasoningOptions.Effort` ; `default` ne transmet rien ; `true` et les niveaux propres à un modèle passent par la propriété additionnelle `think`.
+
+Ollama est le seul fournisseur livré. Pour en utiliser un autre, fournir son `IChatClient` à `ChatReferenceModel` aux deux points d’assemblage : `Options.CreateClient` pour la CLI et `AnalysisRunner.AnalyzeAsync` pour Windows. Les reprises réseau s’appliquent aux `HttpRequestException`. Le délai par tentative relève de l’implémentation. `num_ctx` est un réglage de `OllamaChatClient`. La découverte des modèles, absente de l’interface standard, passe par `IModelCatalog`. Certains messages d’erreur et libellés nomment encore Ollama.
+
+`OllamaChatClient` appelle `POST /api/chat` d'Ollama avec `stream=true`, `format=json`, `think=false` par défaut, `temperature=0`, une fenêtre `num_ctx` et une limite de réponse `num_predict` paramétrables (2 048 tokens de sortie par défaut). L'aperçu est envoyé sous forme Base64, avec la projection locale et le contexte documentaire. Les fragments sont réunis avant validation.
 
 Les réponses sont structurées en `PhotoText` :
 - **Title** : obligatoire et non blanc. Le prompt demande un titre factuel et concis sans fixer de longueur. La longueur seule ne déclenche aucun réessai. Le titre complet est conservé dans les checkpoints JSON et le XMP, et la fiche WPF l’affiche avec retour à la ligne. Les checkpoints déjà compatibles restent réutilisables ;
@@ -250,6 +257,8 @@ Afficher les arguments exacts : `dotnet run --project ImageCatalog.Cli -- --help
 ## 6. Tests et restrictions
 
 `ImageCatalog.Tests` est un **exécutable de vérification** à lancer avec `dotnet run`, pas une suite standard `dotnet test`. Il contrôle les formats pris en charge, les aperçus, l'immutabilité des images, les manipulations XMP, les barrières de phase, la reprise et le protocole HTTP avec un client simulé. `VERIFICATION.md` rapporte **24 vérifications réussies sur la version précédemment livrée** ; cela **ne vaut pas validation de la migration .NET 10**.
+
+`ChatClientTests` exécute l’analyse avec un `IChatClient` factice, puis fige le JSON envoyé à Ollama, les options de réflexion, la reprise d’un serveur occupé et la découverte des modèles.
 
 Le workflow GitHub Actions `.github/workflows/tests.yml` compile la solution sous Windows, puis exécute `ImageCatalog.Tests` et `ImageCatalog.Wpf.Tests` à chaque pull request et à chaque mise à jour de `main`. L’IA y est simulée. `ImageCatalog.Wpf.WindowsTests` exige un bureau interactif et reste à lancer à la main.
 

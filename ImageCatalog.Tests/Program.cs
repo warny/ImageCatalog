@@ -162,6 +162,7 @@ try
     ImageCatalog.Tests.PipelineComponentTests.Run(Assert);
     await ImageCatalog.Tests.EnrichmentTests.RunAsync(root, Assert);
     await ImageCatalog.Tests.ConversationTests.RunAsync(Assert);
+    await ImageCatalog.Tests.ChatClientTests.RunAsync(Assert);
     await ImageCatalog.Tests.ReferenceSeriesTests.RunAsync(root, Assert);
     /// <summary>
     /// XmpSidecarWriter handles the creation and modification of XMP sidecar files for metadata storage.

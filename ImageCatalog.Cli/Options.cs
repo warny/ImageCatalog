@@ -322,11 +322,11 @@ public abstract class SemanticOptions
     }
 
     /// <summary>Creates the visual client with the disclosure and thinking choices of the command line.</summary>
-    internal OllamaClient CreateClient(HttpClient http, string model, int contextWindow, string url, int generationLimit) =>
-        new(http, model, contextWindow, sendNames: SendNames || !AliasesOnly && AnalysisDefaults.LocalNames(url),
+    internal ChatReferenceModel CreateClient(HttpClient http, string model, int contextWindow, string url, int generationLimit) =>
+        new OllamaClient(http, model, contextWindow, sendNames: SendNames || !AliasesOnly && AnalysisDefaults.LocalNames(url),
             generationLimit: generationLimit, think: Think, thinkingDiagnostic: ShowThinking ? Console.Error.WriteLine : null);
 
     /// <summary>Derives the text-only stages from the visual client.</summary>
-    internal ConsolidationOptions Consolidation(OllamaClient visual) =>
+    internal ConsolidationOptions Consolidation(ChatReferenceModel visual) =>
         visual.Consolidation(!NoConsolidation, ConsolidateOnly, ConsolidationModel, ConsolidationThink, Console.Error.WriteLine);
 }
