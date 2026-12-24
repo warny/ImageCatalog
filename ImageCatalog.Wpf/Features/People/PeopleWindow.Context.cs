@@ -167,71 +167,82 @@ public partial class PeopleWindow
         if (publishing || !catalog.CanRunRecognition || lifetime.IsCancellationRequested) return;
         if (host != People && (!reads.SelectionIsCurrent || reads.IsReading)) return;
         var container = host is ListBox list ? ItemsControl.ContainerFromElement(list, source) as ListBoxItem : null;
-        Button? button = null;
-        for (DependencyObject? node = source; node is Visual && node != host; node = VisualTreeHelper.GetParent(node))
-            if (node is Button found) { button = found; break; }
         if (host == People)
         {
-            if (container?.Content is not PersonRow row) return;
-            directoryContext = true;
-            People.SelectedItem = row;
-            long generation = reads.NavigationGeneration;
-            // SelectionChanged starts the read synchronously. Capture the intent after its invalidations.
-            long intent = Interlocked.Read(ref menuVersion);
-            await selectionRead;
-            if (intent != Interlocked.Read(ref menuVersion) || lifetime.IsCancellationRequested) return;
-            if (generation != reads.NavigationGeneration || person?.PersonId != row.Summary.PersonId || !directoryContext) return;
-            ShowMenu(People, keyboard, "people.identity", "people.faces", "people.photos", "people.names", "people.candidates",
-                "", "people.merge", "people.merge-history", person.State == PersonState.Unknown ? "people.visible" : "people.unknown",
-                "", "people.delete");
+            if (container?.Content is PersonRow row) await OpenPersonMenuAsync(row, keyboard);
             return;
         }
         directoryContext = false;
+        var button = FindButton(host, source);
         if (host == Photos || host == PhotoGridRows)
+            OpenPhotoMenu(host, host == Photos ? container?.Content : button?.DataContext, keyboard);
+        else if (host == PhotoAssociations && container?.Content is AssociationRow link) OpenLinkMenu(link, keyboard);
+        else if (host == Faces ? Faces.SelectContext(button?.DataContext, keyboard) : SelectMenuFace(
+            host == AssociationPreview ? button?.Tag as Guid? :
+            host == ViewerFaces ? (container?.Content as FaceRow)?.Summary.FaceOccurrenceId : null))
+            ShowMenu(host, keyboard, "face.photo", "people.review", "", "people.attach", "people.create-attach",
+                "people.confirm-auto", "people.dissociate", "", "people.representative", "people.repair-portrait",
+                "people.split", "people.veto", "", "people.ignore", "people.restore");
+    }
+
+    /// <summary>Finds the innermost button between the source and its surface.</summary>
+    private static Button? FindButton(FrameworkElement host, DependencyObject source)
+    {
+        for (DependencyObject? node = source; node is Visual && node != host; node = VisualTreeHelper.GetParent(node))
+            if (node is Button found) return found;
+        return null;
+    }
+
+    /// <summary>Selects a person and opens its menu once the dependent page is read.</summary>
+    private async Task OpenPersonMenuAsync(PersonRow row, bool keyboard)
+    {
+        directoryContext = true;
+        People.SelectedItem = row;
+        long generation = reads.NavigationGeneration;
+        // SelectionChanged starts the read synchronously. Capture the intent after its invalidations.
+        long intent = Interlocked.Read(ref menuVersion);
+        await selectionRead;
+        if (intent != Interlocked.Read(ref menuVersion) || lifetime.IsCancellationRequested) return;
+        if (generation != reads.NavigationGeneration || person?.PersonId != row.Summary.PersonId || !directoryContext) return;
+        ShowMenu(People, keyboard, "people.identity", "people.faces", "people.photos", "people.names", "people.candidates",
+            "", "people.merge", "people.merge-history", person.State == PersonState.Unknown ? "people.visible" : "people.unknown",
+            "", "people.delete");
+    }
+
+    /// <summary>Selects a photograph of the current page and opens its menu.</summary>
+    private void OpenPhotoMenu(FrameworkElement host, object? content, bool keyboard)
+    {
+        if (content is not PhotoRow item || !photoPage.Contains(item)) return;
+        Photos.SelectedItem = item;
+        SetSelectedPhoto(item);
+        ShowMenu(host, keyboard, "photo.original", "photo.folder", "", "photo.viewer", "photo.faces", "photo.links");
+    }
+
+    /// <summary>Opens the menu of a photograph link, keeping a multiple selection that contains it.</summary>
+    private void OpenLinkMenu(AssociationRow link, bool keyboard)
+    {
+        if (link.Association.Expectation is not { } observation || observation.PhotographId != photo)
         {
-            if ((host == Photos ? container?.Content : button?.DataContext) is not PhotoRow item || !photoPage.Contains(item)) return;
-            Photos.SelectedItem = item;
-            SetSelectedPhoto(item);
-            ShowMenu(host, keyboard, "photo.original", "photo.folder", "", "photo.viewer", "photo.faces", "photo.links");
+            Status.Text = "Association indisponible · actualisez la fiche photo.";
             return;
         }
-        if (host == Faces)
+        if (!PhotoAssociations.SelectedItems.Contains(link))
         {
-            if (!Faces.SelectContext(button?.DataContext, keyboard)) return;
+            PhotoAssociations.UnselectAll();
+            PhotoAssociations.SelectedItem = link;
         }
-        else
-        {
-            Guid? occurrence = null;
-            if (host == PhotoAssociations && container?.Content is AssociationRow link)
-            {
-                if (link.Association.Expectation is not { } observation || observation.PhotographId != photo)
-                {
-                    Status.Text = "Association indisponible · actualisez la fiche photo.";
-                    return;
-                }
-                if (!PhotoAssociations.SelectedItems.Contains(link))
-                {
-                    PhotoAssociations.UnselectAll();
-                    PhotoAssociations.SelectedItem = link;
-                }
-                if (observation.FaceOccurrenceId.HasValue)
-                    ShowMenu(host, keyboard, "link.identity", "link.focus", "", "people.photo-reassign", "people.photo-dissociate");
-                else
-                    ShowMenu(host, keyboard, "link.identity", "", "people.photo-reassign", "people.photo-dissociate");
-                return;
-            }
-            else if (host == AssociationPreview) occurrence = button?.Tag as Guid?;
-            else if (host == ViewerFaces) occurrence = (container?.Content as FaceRow)?.Summary.FaceOccurrenceId;
-            if (occurrence is null || ViewerFaces.Items.OfType<FaceRow>().SingleOrDefault(f =>
-                f.Summary.FaceOccurrenceId == occurrence) is not { } face) return;
-            if (!ViewerFaces.SelectedItems.Contains(face))
-            {
-                ViewerFaces.UnselectAll();
-                ViewerFaces.SelectedItem = face;
-            }
-        }
-        ShowMenu(host, keyboard, "face.photo", "people.review", "", "people.attach", "people.create-attach",
-            "people.confirm-auto", "people.dissociate", "", "people.representative", "people.repair-portrait",
-            "people.split", "people.veto", "", "people.ignore", "people.restore");
+        string[] consultation = observation.FaceOccurrenceId.HasValue ? ["link.identity", "link.focus"] : ["link.identity"];
+        ShowMenu(PhotoAssociations, keyboard, [.. consultation, "", "people.photo-reassign", "people.photo-dissociate"]);
+    }
+
+    /// <summary>Targets a face of the displayed photograph, keeping a multiple selection that contains it.</summary>
+    private bool SelectMenuFace(Guid? occurrence)
+    {
+        if (occurrence is null || ViewerFaces.Items.OfType<FaceRow>().SingleOrDefault(face =>
+            face.Summary.FaceOccurrenceId == occurrence) is not { } target) return false;
+        if (ViewerFaces.SelectedItems.Contains(target)) return true;
+        ViewerFaces.UnselectAll();
+        ViewerFaces.SelectedItem = target;
+        return true;
     }
 }

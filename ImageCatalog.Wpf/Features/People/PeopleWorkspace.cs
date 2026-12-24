@@ -139,34 +139,30 @@ internal sealed class PeopleWorkspace : ViewModel, IDisposable
             : null);
 
     /// <summary>Builds a transaction request only when its required selections are present.</summary>
-    internal Func<Guid?>? PrepareEdit(string operation, Guid? owner, Guid? target, Guid? photo,
-        CatalogPersonName? name, string? text, Guid[] faces, PersonAssociationExpectation[] links, CatalogOccurrenceSummary[] selected, Guid? observedPortrait, long? observedPhoto, PersonIdentity? observedIdentity, CancellationToken token)
+    internal Func<Guid?>? PrepareEdit(PeopleEdit edit, CancellationToken token) => edit.Operation switch
     {
-        return operation switch
-        {
-            "create" => () => Editor.CreatePersonWithFaces(text, []),
-            "create-attach" => () => Store.CreatePersonWithFaces(text, faces, selected, token),
-            "attach" when owner is { } id => Wrap(() => Editor.AssignFaces(id, selected, token)),
-            "rename" when owner is { } id && !string.IsNullOrWhiteSpace(text) =>
-                Wrap(() => Store.AddPersonName(id, text, primary: true, observedIdentity: observedIdentity, token: token)),
-            "promote" or "remove-name" when name is not null =>
-                Wrap(() => Store.EditPersonName(name.PersonId, name.PersonNameId, operation == "remove-name", name, token)),
-            "ignore" or "restore" => Wrap(() => Store.SetFacesIgnored(faces, operation == "ignore", selected, token)),
-            _ => PrepareRelationshipEdit(operation, owner, target, photo, text, links, selected, observedPortrait, observedPhoto, token)
-        };
-    }
+        "create" => () => Editor.CreatePersonWithFaces(edit.Text, []),
+        "create-attach" => () => Store.CreatePersonWithFaces(edit.Text, edit.Faces, edit.Selected, token),
+        "attach" when edit.Target is { } id => Wrap(() => Editor.AssignFaces(id, edit.Selected, token)),
+        "rename" when edit.Owner is { } id && edit.Text is { } text && !string.IsNullOrWhiteSpace(text) =>
+            Wrap(() => Store.AddPersonName(id, text, primary: true, observedIdentity: edit.ObservedIdentity, token: token)),
+        "promote" or "remove-name" when edit.Name is { } name =>
+            Wrap(() => Store.EditPersonName(name.PersonId, name.PersonNameId, edit.Operation == "remove-name", name, token)),
+        "ignore" or "restore" => Wrap(() => Store.SetFacesIgnored(edit.Faces, edit.Operation == "ignore", edit.Selected, token)),
+        _ => PrepareRelationshipEdit(edit, token)
+    };
 
     /// <summary>Builds edits for ownership, representatives and confirmations.</summary>
-    private Func<Guid?>? PrepareRelationshipEdit(string operation, Guid? owner, Guid? target, Guid? photo,
-        string? text, PersonAssociationExpectation[] links, CatalogOccurrenceSummary[] selected, Guid? observedPortrait, long? observedPhoto, CancellationToken token) => operation switch
+    private Func<Guid?>? PrepareRelationshipEdit(PeopleEdit edit, CancellationToken token) => edit.Operation switch
     {
-        "merge" when owner is { } from && target is { } to && from != to => () => { Editor.MergePeople(from, to); return to; },
-        "split" when owner is { } from => () => Store.SplitPerson(from, text, NewChange(links, null), token),
-        "photo-reassign" when target is { } to => Wrap(() => Store.ChangePeopleAssociations(NewChange(links, to), token)),
-        "dissociate" or "photo-dissociate" => Wrap(() => Store.ChangePeopleAssociations(NewChange(links, null), token)),
-        "clear-portrait" when owner is { } id => Wrap(() => Store.SetRepresentative(id, null, observedPortrait, true, token)),
-        "representative" when selected is [{ PersonId: { } id } face] => Wrap(() => Store.SetRepresentative(id, face.FaceOccurrenceId, observedPortrait, true, token)),
-        "whole" when photo is { } photograph && owner is { } id && observedPhoto is { } version =>
+        "split" when edit.Owner is { } from => () => Store.SplitPerson(from, edit.Text, NewChange(edit.Links, null), token),
+        "photo-reassign" when edit.Target is { } to => Wrap(() => Store.ChangePeopleAssociations(NewChange(edit.Links, to), token)),
+        "dissociate" or "photo-dissociate" => Wrap(() => Store.ChangePeopleAssociations(NewChange(edit.Links, null), token)),
+        "clear-portrait" when edit.Owner is { } id =>
+            Wrap(() => Store.SetRepresentative(id, null, edit.Person?.ExplicitRepresentativeFaceId, true, token)),
+        "representative" when edit.Selected is [{ PersonId: { } id } face] =>
+            Wrap(() => Store.SetRepresentative(id, face.FaceOccurrenceId, edit.Person?.ExplicitRepresentativeFaceId, true, token)),
+        "whole" when edit is { Photo: { } photograph, Owner: { } id, ContentVersion: { } version } =>
             Wrap(() => Store.ConfirmWholePhotographAsync(photograph, id, version, token).GetAwaiter().GetResult()),
         _ => null
     };
