@@ -1,5 +1,4 @@
 using ImageCatalog.Faces;
-using System.IO;
 using System.Net.Http;
 using ImageCatalog.Core;
 using ImageCatalog.Formats;
@@ -8,7 +7,7 @@ using ImageCatalog.Ollama;
 using ImageCatalog.Wpf.Features.Settings;
 using ImageCatalog.Wpf.Features.PhotoCatalog;
 using ImageCatalog.Wpf.Features.FaceRegions;
-using Microsoft.Data.Sqlite;
+using ImageCatalog.Wpf.Infrastructure;
 
 namespace ImageCatalog.Wpf.Features.Analysis;
 
@@ -30,8 +29,7 @@ public interface IAnalysisRunner
 }
 
 /// <summary>Adapts the desktop session to the existing catalog pipeline.</summary>
-public sealed class AnalysisRunner(
-    Func<HttpMessageHandler>? handler = null) : IAnalysisRunner
+public sealed class AnalysisRunner(Func<HttpMessageHandler>? handler = null) : IAnalysisRunner
 {
     /// <inheritdoc />
     public Task RunAsync(AnalysisRequest request, IProgress<AnalysisProgress> progress, Action<string> stateOpened,
@@ -43,184 +41,91 @@ public sealed class AnalysisRunner(
         Action<string> diagnostic, Action<IReadOnlyList<FaceDetectionOutcome>> publishFaces, CancellationToken token) =>
         Task.Run(() => ExecuteAsync(request, progress, stateOpened, diagnostic, publishFaces, token), token);
 
-    /// <summary>Acquires the checkpoint lock and executes the captured pipeline configuration.</summary>
+    /// <summary>Prepares the shared services and executes the captured processing mode.</summary>
     private async Task ExecuteAsync(AnalysisRequest request, IProgress<AnalysisProgress> progress, Action<string> stateOpened,
         Action<string> diagnostic, Action<IReadOnlyList<FaceDetectionOutcome>> publishFaces, CancellationToken token)
     {
-        var preferences = request.Preferences;
-        var cache = new XmpFaceCache(preferences.Naming == "append");
-        using var detector = !request.ResolveOnly && !request.ConsolidateOnly && preferences.DetectFaces || request.FacesOnly
-            ? new CachedFaceDetector<YuNetFaceDetector>(cache, YuNetFaceDetector.Identity(), () => new(),
-                preferences.ForceFaceDetection, diagnostic) : null;
-        var faces = detector is null ? null : new FaceDetectionService(detector);
-        CatalogIndexer? indexing = null;
-        /// <summary>Notifies metadata consumers only when new companion bytes were published.</summary>
-        async Task SaveFaceAsync(PhotoFaceDetection photo, CancellationToken ct)
-        {
-            if ((await cache.SaveAsync(photo, ct)).Changed)
-            {
-                progress.Report(new(AnalysisPhase.WriteFaceCache, request.Files.Count, 0, request.Files.Count,
-                    photo.Path, 0, FileChanged: true));
-                if (indexing is not null) await indexing.SynchronizeAsync(photo.Path, ct);
-            }
-        }
-
+        var session = new AnalysisSession(request, progress, diagnostic, publishFaces, token);
+        using var detector = session.DetectsFaces
+            ? new CachedFaceDetector<YuNetFaceDetector>(session.Cache, YuNetFaceDetector.Identity(), () => new(),
+                request.Preferences.ForceFaceDetection, diagnostic) : null;
         using var lazyModel = new LazyCatalogDetector<YuNetFaceDetector>(() => new());
-        if (preferences.ActiveCatalogPath is { } catalogPath && (!request.ResolveOnly || preferences.ActiveCatalog != null))
-        {
-            var catalog = preferences.ActiveCatalog ??
-                CatalogConnectionViewModel.OpenForOperation(catalogPath, migrate: !preferences.DryRun);
-            StorageRoot? root;
-            try { root = catalog.ResolveRoot(request.Directory, create: !preferences.DryRun && !request.ResolveOnly, preferences.ActiveStorageRoot); }
-            catch (Exception ex) when (CatalogConnectionViewModel.IsConnectionError(ex))
-            { throw new CatalogConnectionException(catalog.Path, ex, catalog); }
-            if (preferences.DryRun && request.FacesOnly)
-                faces = new FaceDetectionService(preferences.ForceFaceDetection ? lazyModel :
-                    new PassiveThenInfer(new(YuNetFaceDetector.Identity()), new(catalog, 0), preferences.Naming == "append", lazyModel));
-            else if (root is not null)
-            {
-                if (!preferences.DryRun && !request.ResolveOnly)
-                    await new CatalogIndexer(catalog, root, preferences.Naming == "append")
-                        .RunAsync(request.Files, token, diagnostic);
-                bool detect = !request.ResolveOnly && !request.ConsolidateOnly && preferences.DetectFaces || request.FacesOnly;
-                indexing = new CatalogIndexer(catalog, root, preferences.Naming == "append",
-                    detect ? YuNetFaceDetector.Identity() : null, detect ? lazyModel : null, new FacePreviewExtractor());
-                if (detect && !preferences.DryRun)
-                    faces = new FaceDetectionService(indexing.ForAnalysis(diagnostic, preferences.ForceFaceDetection ? detector : null));
-            }
-        }
-
+        var catalogDetector = await ConnectCatalogAsync(session, detector, lazyModel);
+        var faces = (catalogDetector ?? detector) is { } selected ? new FaceDetectionService(selected) : null;
         if (request.FacesOnly)
         {
-            progress.Report(new(AnalysisPhase.DetectFaces, request.Files.Count, 0, request.Files.Count, null, 0));
-            var results = await faces!.DetectAsync(request.Files, token, (path, count) =>
-                progress.Report(new(AnalysisPhase.DetectFaces, request.Files.Count, count, request.Files.Count, path,
-                    int.Min(99, (int)(100L * count / request.Files.Count)))));
-            var verified = results.Select(VerifyDetection).ToArray();
-            token.ThrowIfCancellationRequested();
-            int saveErrors = 0;
-            string? firstSaveError = null;
-            if (!preferences.DryRun && (indexing is not null || preferences.SaveFaceCache))
-                for (int i = 0; i < verified.Length; i++)
-                {
-                    if (verified[i].Detection is not { } photo) continue;
-                    string operation = "catalogue";
-                    try
-                    {
-                        if (indexing is not null) await indexing.PersistAnalysisDetectionAsync(photo, token);
-                        operation = "cache XMP";
-                        if (preferences.SaveFaceCache) await SaveFaceAsync(photo, token);
-                    }
-                    catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or System.Xml.XmlException or SqliteException
-                        or ImageMagick.MagickException)
-                    {
-                        saveErrors++;
-                        ImageCatalog.Wpf.Infrastructure.FailureHistory.Shared.Report(ex, "Sauvegarde des visages", photo.Path, operation);
-                        var message = $"{photo.Path} : sauvegarde ({operation}) : {ex.Message}";
-                        if (operation == "catalogue")
-                            verified[i] = new(photo.Path, null, message);
-                        firstSaveError ??= message;
-                        diagnostic(message);
-                    }
-                }
-            token.ThrowIfCancellationRequested();
-            verified = verified.Select(VerifyDetection).ToArray();
-            publishFaces(verified);
-            var errors = verified.Where(item => item.Error is not null).ToArray();
-            foreach (var item in errors)
-                diagnostic($"{item.Path} : {item.Error}");
-            progress.Report(new(AnalysisPhase.Complete, results.Count, results.Count, results.Count, null, 100,
-                Faces: verified.Sum(item => item.Detection?.Faces.Count ?? 0), FaceErrors: errors.Length,
-                FirstFaceError: errors.FirstOrDefault() is { } first ? $"{first.Path} : {first.Error}" : null,
-                FaceSaveErrors: saveErrors, FirstFaceSaveError: firstSaveError));
+            await new FaceDetectionRun(session, faces!).RunAsync();
             return;
         }
+        var report = request.Report ?? new ReferenceReport();
+        report.Selected = request.Files.Count;
+        var catalog = new CatalogReconciler(session, report);
+        if (request.ResolveOnly) await new OfflineMetadataRun(session, report, catalog).RunAsync();
+        else await AnalyzeAsync(session, report, catalog, faces, stateOpened);
+    }
 
-        if (!request.FacesOnly)
+    /// <summary>Prepares the indexer of the captured catalog when the operation can use it.</summary>
+    /// <returns>The catalog-aware detector that replaces the companion cache, or null to keep it.</returns>
+    private static async Task<IFaceDetector?> ConnectCatalogAsync(AnalysisSession session, IFaceDetector? detector,
+        LazyCatalogDetector<YuNetFaceDetector> model)
+    {
+        var (request, preferences) = (session.Request, session.Preferences);
+        if (preferences.ActiveCatalogPath is not { } catalogPath || request.ResolveOnly && preferences.ActiveCatalog == null) return null;
+        var catalog = preferences.ActiveCatalog ??
+            CatalogConnectionViewModel.OpenForOperation(catalogPath, migrate: !preferences.DryRun);
+        var root = ResolveRoot(catalog, request);
+        bool append = preferences.Naming == "append";
+        if (preferences.DryRun && request.FacesOnly)
+            return preferences.ForceFaceDetection ? model :
+                new PassiveThenInfer(new(YuNetFaceDetector.Identity()), new(catalog, 0), append, model);
+        if (root is null) return null;
+        if (!preferences.DryRun && !request.ResolveOnly)
+            await new CatalogIndexer(catalog, root, append).RunAsync(request.Files, session.Token, session.Diagnostic);
+        bool detect = session.DetectsFaces;
+        session.Indexing = new CatalogIndexer(catalog, root, append,
+            detect ? YuNetFaceDetector.Identity() : null, detect ? model : null, new FacePreviewExtractor());
+        return detect && !preferences.DryRun
+            ? session.Indexing.ForAnalysis(session.Diagnostic, preferences.ForceFaceDetection ? detector : null) : null;
+    }
+
+    /// <summary>Finds the storage root and identifies a lost catalog connection.</summary>
+    private static StorageRoot? ResolveRoot(CatalogStore catalog, AnalysisRequest request)
+    {
+        var preferences = request.Preferences;
+        try { return catalog.ResolveRoot(request.Directory, create: !preferences.DryRun && !request.ResolveOnly, preferences.ActiveStorageRoot); }
+        catch (Exception ex) when (CatalogConnectionViewModel.IsConnectionError(ex))
+        { throw new CatalogConnectionException(catalog.Path, ex, catalog); }
+    }
+
+    /// <summary>Runs the shared inference campaign with the captured preferences.</summary>
+    private async Task AnalyzeAsync(AnalysisSession session, ReferenceReport report, CatalogReconciler catalog,
+        FaceDetectionService? faces, Action<string> stateOpened)
+    {
+        var (request, preferences, indexing) = (session.Request, session.Preferences, session.Indexing);
+        using var transport = new HttpClient(handler?.Invoke() ?? new HttpClientHandler { AllowAutoRedirect = false })
         {
-            using var transport = request.ResolveOnly ? null : new HttpClient(handler?.Invoke() ?? new HttpClientHandler { AllowAutoRedirect = false })
+            BaseAddress = preferences.Validate(), Timeout = TimeSpan.FromSeconds(preferences.TimeoutSeconds)
+        };
+        var client = new OllamaClient(transport, preferences.Model, preferences.ContextWindow, request.History,
+            preferences.EffectiveNames, preferences.GenerationLimit, preferences.Prompts, preferences.Think);
+        var completion = await ReferenceRunner.RunAsync(request.Directory, request.Files, client, preferences.Model,
+            transport.BaseAddress!, preferences.ContextWindow, preferences.Naming, preferences.StatePath,
+            preferences.PipelineSettings(request.Instruction), request.Force, preferences.DryRun, session.Token,
+            stateOpened, session.Progress, session.Diagnostic, report: report, reconcile: catalog.ReconcileAsync, enrichment: preferences.Enrichment,
+            consolidation: client.Consolidation(preferences.AutoConsolidate || request.ConsolidateOnly,
+                request.ConsolidateOnly, preferences.ConsolidationModel, preferences.ConsolidationThink),
+            parallelFailures: ReportParallelFailures,
+            checkProjection: indexing is null ? null : indexing.CheckSemanticProjection,
+            prepareProjection: indexing is null ? null : indexing.PrepareSemanticProjectionAsync,
+            detection: faces,
+            detected: results => session.PublishFaces(results.Select(photo => new FaceDetectionOutcome(photo.Path, photo, null)).ToArray()),
+            saveDetection: !session.SavesDetections ? null : async (photo, token) =>
             {
-                BaseAddress = preferences.Validate(), Timeout = TimeSpan.FromSeconds(preferences.TimeoutSeconds)
-            };
-            var client = transport == null ? null : new OllamaClient(transport, preferences.Model, preferences.ContextWindow, request.History, preferences.EffectiveNames, preferences.GenerationLimit, preferences.Prompts, preferences.Think);
-            var report = request.Report ?? new ReferenceReport();
-            report.Selected = request.Files.Count;
-            var refresh = indexing;
-            bool configured = !preferences.DryRun && preferences.ActiveCatalogPath != null;
-            /// <summary>Retries missed indexing after restart using the content digest already verified by the writer.</summary>
-            async Task Reconcile(string path, SidecarWriteResult result, CancellationToken ct)
-            {
-                if (!configured || result.ContentHash == null) return;
-                try
-                {
-                    if (refresh == null) throw new IOException("Catalogue ou racine indisponible.");
-                    if (result.Changed || refresh.RequiresSynchronization(path, result.ContentHash))
-                    {
-                        await refresh.SynchronizeAsync(path, ct);
-                        report.Indexed++;
-                    }
-                }
-                catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or SqliteException
-                    or InvalidOperationException or ImageMagick.MagickException)
-                {
-                    ImageCatalog.Wpf.Infrastructure.FailureHistory.Shared.Report(ex, "Réconciliation du catalogue", path);
-                    report.CatalogErrors++;
-                    diagnostic($"Compagnon validé, actualisation du catalogue en attente. {ex.Message}");
-                }
-            }
-            if (client != null)
-            {
-                var completion = await ReferenceRunner.RunAsync(request.Directory, request.Files, client, preferences.Model,
-                    transport!.BaseAddress!, preferences.ContextWindow, preferences.Naming, preferences.StatePath,
-                    preferences.PipelineSettings(request.Instruction), request.Force, preferences.DryRun, token,
-                    stateOpened, progress, diagnostic, report: report, reconcile: Reconcile, enrichment: preferences.Enrichment,
-                    consolidation: client.Consolidation(preferences.AutoConsolidate || request.ConsolidateOnly,
-                        request.ConsolidateOnly, preferences.ConsolidationModel, preferences.ConsolidationThink),
-                    parallelFailures: ReportParallelFailures, checkProjection: indexing is null ? null : indexing.CheckSemanticProjection,
-                prepareProjection: indexing is null ? null : indexing.PrepareSemanticProjectionAsync,
-                    detection: faces, detected: results => publishFaces(results.Select(p => new FaceDetectionOutcome(p.Path, p, null)).ToArray()),
-                    saveDetection: preferences.SaveFaceCache || indexing != null ? async (photo, ct) =>
-                    {
-                        if (indexing != null) await indexing.PersistAnalysisDetectionAsync(photo, ct);
-                        if (preferences.SaveFaceCache) await SaveFaceAsync(photo, ct);
-                    } : null);
-                progress.Report(new(AnalysisPhase.Complete, request.Files.Count, request.Files.Count, request.Files.Count,
-                    null, 100, Outcome: completion));
-                return;
-            }
-            int done = 0, errors = 0;
-            string? first = null;
-            foreach (var path in request.Files)
-            {
-                token.ThrowIfCancellationRequested();
-                bool changed = false;
-                try
-                {
-                    var restored = request.Restoration is { } mode ? await cache.RestoreAsync(path, mode, preferences.DryRun, token) : null;
-                    var result = restored?.Result ?? await cache.ProcessReferencesAsync(path, client, preferences.Model, request.Instruction, token, preferences.DryRun);
-                    if (restored != null) diagnostic($"{Path.GetFileName(path)} · {restored.Outcome} · {string.Join(", ", restored.Details)}");
-                    request.History?.RecordResult(path, result, preferences.DryRun);
-                    changed = result.Changed && !preferences.DryRun;
-                    if (restored?.Outcome == "Créé") report.Created++;
-                    else if (result.Changed) report.Modified++; else report.Unchanged++;
-                    await Reconcile(path, result, token);
-                }
-                catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or
-                    System.Xml.XmlException or System.Text.Json.JsonException or ImageMagick.MagickException or SqliteException)
-                {
-                    report.Errors++;
-                    errors++;
-                    ImageCatalog.Wpf.Infrastructure.FailureHistory.Shared.Report(ex, request.Restoration == null ? "Résolution des références" : "Reconstitution XMP", path);
-                    first ??= ex.Message;
-                    diagnostic(ex.Message);
-                }
-                done++;
-                progress.Report(new(AnalysisPhase.Write, request.Files.Count, done, request.Files.Count, path,
-                    100 * done / request.Files.Count, FileChanged: changed));
-            }
-            if (errors > 0) throw new InvalidDataException($"{errors} photographie(s) non traitée(s). {first}");
-            return;
-        }
+                await session.IndexDetectionAsync(photo, token);
+                await session.SaveCompanionAsync(photo, token);
+            });
+        session.Progress.Report(new(AnalysisPhase.Complete, request.Files.Count, request.Files.Count, request.Files.Count,
+            null, 100, Outcome: completion));
     }
 
     /// <summary>Reuses persistent results during simulation before falling back to independent inference.</summary>
@@ -233,22 +138,7 @@ public sealed class AnalysisRunner(
             await detector.DetectAsync(path, token);
     }
 
-    /// <summary>Rejects results invalidated between an individual detection and the end of the batch.</summary>
-    private static FaceDetectionOutcome VerifyDetection(FaceDetectionOutcome item)
-    {
-        if (item.Detection is not { } photo) return item;
-        try
-        {
-            return SourceStamp.Read(photo.Path) == photo.Stamp ? item :
-                new(item.Path, null, "Image modifiée depuis la détection.");
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            ImageCatalog.Wpf.Infrastructure.FailureHistory.Shared.Report(ex, "Vérification du visage", item.Path);
-            return new(item.Path, null, ex.Message);
-        }
-    }
     /// <summary>Keeps all worker failures alongside the terminal status.</summary>
     private static void ReportParallelFailures(AggregateException failures) =>
-        ImageCatalog.Wpf.Infrastructure.FailureHistory.Shared.Report(failures, "Analyse parallèle");
+        FailureHistory.Shared.Report(failures, "Analyse parallèle");
 }
