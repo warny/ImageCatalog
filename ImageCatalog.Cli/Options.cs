@@ -1,6 +1,8 @@
 using CommandLine;
 using ImageCatalog.Formats;
 using ImageCatalog.Core;
+using ImageCatalog.Formats.Metadata;
+using ImageCatalog.Ollama;
 namespace ImageCatalog.Cli;
 
 /// <summary>
@@ -308,7 +310,7 @@ public abstract class SemanticOptions
     [Option("no-collective")] public bool NoCollective { get; set; }
 
     /// <summary>Allows only named policies, never numeric enum values.</summary>
-    public EnrichmentOptions Policy( ImageCatalog.Formats.Metadata.RestoreMode technical = ImageCatalog.Formats.Metadata.RestoreMode.Complete)
+    public EnrichmentOptions Policy(RestoreMode technical = RestoreMode.Complete)
     {
         if (NoConsolidation && ConsolidateOnly || SendNames && AliasesOnly || FolderDepth is < 0 or > 5 ||
             KeywordsMode is not ("merge" or "complete" or "replace" or "preserve") ||
@@ -318,4 +320,13 @@ public abstract class SemanticOptions
             Enum.Parse<EditorialMode>(DescriptionMode ?? MetadataMode, true), Enum.Parse<EditorialMode>(KeywordsMode, true),
             technical, FileName: !NoFile, FolderDepth: FolderDepth, Collective: !NoCollective, AdoptEdits: AdoptEdits);
     }
+
+    /// <summary>Creates the visual client with the disclosure and thinking choices of the command line.</summary>
+    internal OllamaClient CreateClient(HttpClient http, string model, int contextWindow, string url, int generationLimit) =>
+        new(http, model, contextWindow, sendNames: SendNames || !AliasesOnly && AnalysisDefaults.LocalNames(url),
+            generationLimit: generationLimit, think: Think, thinkingDiagnostic: ShowThinking ? Console.Error.WriteLine : null);
+
+    /// <summary>Derives the text-only stages from the visual client.</summary>
+    internal ConsolidationOptions Consolidation(OllamaClient visual) =>
+        visual.Consolidation(!NoConsolidation, ConsolidateOnly, ConsolidationModel, ConsolidationThink, Console.Error.WriteLine);
 }
