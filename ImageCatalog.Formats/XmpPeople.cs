@@ -1,4 +1,3 @@
-using ImageCatalog.Core;
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Xml.Linq;
@@ -163,21 +162,8 @@ public sealed partial class XmpFaceCache
             {
                 var node = Resource(item);
                 if (Literal(node, Mwg + "Type") != "Face" || Literal(node, Mwg + "Name") is not { } name) continue;
-                string origin = invalid ? "provenance invalide" : "externe ou non attribué";
-                if (OccurrenceId(item) is { } id && old?.Regions.GetValueOrDefault(id) == name)
-                {
-                    origin = "ImageCatalog, ancienne publication sans empreinte";
-                    if (old.Geometry != null)
-                    {
-                        try
-                        {
-                            origin = old.Geometry[id] == GeometryKey(regions, item)
-                                ? "ImageCatalog" : "géométrie modifiée";
-                        }
-                        catch (Exception ex) when (ex is InvalidDataException or InvalidOperationException or FormatException or OverflowException)
-                        { origin = "géométrie non vérifiable"; }
-                    }
-                }
+                string origin = DescribeOrigin(old, regions, item, name);
+                if (invalid) origin = "provenance invalide";
                 labels.Add($"{name} ({origin})");
             }
             if (labels.Count > 0) fields["NamedRegions"] = string.Join(", ", labels);
@@ -186,111 +172,14 @@ public sealed partial class XmpFaceCache
         { warnings.Add("Provenance ou régions XMP illisibles."); }
     }
 
-    /// <summary>Projects identities under the shared writer lock, without touching the original image.</summary>
-    public async Task<SidecarWriteResult> SyncNamesAsync(Guid catalog, string image, SourceStamp stamp, int orientation,
-        PhotoFaceDetection? detection, XmpIdentity[] names, bool identifiers, bool simulate,
-        XmpNameChanges changes, Action verify, CancellationToken token, string? contentHash = null, bool publicIds = false)
+    /// <summary>Explains how far the displayed name can be attributed to a previous publication.</summary>
+    private static string DescribeOrigin(Publication? old, XElement regions, XElement item, string name)
     {
-        token.ThrowIfCancellationRequested();
-        if (!IsOriginal(image) || !Path.IsPathFullyQualified(image)) throw new InvalidDataException("Original non pris en charge.");
-        EnsureNoLinks(image, null);
-        string path = ResolveForWrite(image);
-        bool exists = File.Exists(path);
-        if (SourceStamp.Read(image) != stamp) throw new IOException("Source modifiée.");
-        var edit = changes.Edit;
-        if (edit != null && (edit.Before.Companion != path || exists != (edit.Before.Bytes != null)))
-            throw new IOException("Compagnon modifié. Rechargez la photographie.");
-        if (!exists && names.Length == 0 && edit == null)
-        {
-            verify();
-            if (ResolveForWrite(image) != path || File.Exists(path)) throw new IOException("Compagnon apparu.");
-            return new(false, null);
-        }
-        /// <summary>Reads the source once, only when publication is necessary, after preparation.</summary>
-        async Task VerifyContent()
-        {
-            long start = System.Diagnostics.Stopwatch.GetTimestamp();
-            using var original = File.OpenRead(image);
-            Interlocked.Increment(ref originalOpensForSave);
-            var hash = await SHA256.HashDataAsync(original, token);
-            changes.HashBytes = original.Position;
-            changes.HashMilliseconds = System.Diagnostics.Stopwatch.GetElapsedTime(start).TotalMilliseconds;
-            if (Convert.ToHexString(hash) != contentHash)
-                throw new IOException("Empreinte de la source modifiée.");
-        }
-        ExifData? exif = null;
-        if (!exists && edit == null)
-        {
-            if (Path.GetExtension(image).ToLowerInvariant() is ".jpg" or ".jpeg" or ".png")
-                Interlocked.Increment(ref originalOpensForSave);
-            exif = await new ImageFileFactory(new XmpSidecarWriter(appendExtension)).Open(image).ReadExifAsync(token);
-        }
-        if (exists) Interlocked.Increment(ref reads);
-        string owner = Convert.ToHexString(SHA256.HashData(catalog.ToByteArray()));
-        return await XmpSidecarWriter.UpdateAsync(path, (resources, target, found) =>
-        {
-            if (target.Parent!.Elements(Rdf + "Description").Except(resources).SelectMany(PropertyNames)
-                .Any(name => name == People || name == Details || IsPublication(name) || name == Mwg + "Regions" || name == Ic + "Detection"))
-                throw new InvalidDataException("Plusieurs sujets RDF possibles pour la projection.");
-            if (found != exists) throw new IOException("Compagnon modifié.");
-            changes.Exists = found;
-            if (!found && edit != null)
-                Original(image, stamp).Merge(resources, target, Metadata.RestoreMode.Complete, []);
-            var corrections = edit == null ? ReadCorrections(resources, stamp) : null;
-            var old = Previous(resources);
-            if (edit is { PublishPeople: false } || names.Length == 0 && old == null)
-            {
-                if (edit != null)
-                {
-                    ApplyManual(resources, target, edit, contentHash!);
-                    PrefixProperties(resources);
-                }
-                return;
-            }
-            if (old != null && old.Owner != owner)
-                throw new InvalidDataException("Annotations d’un autre catalogue.");
-            if (!found) XmpSidecarWriter.AddInitialMetadata(target, exif);
-            if (names.Any(n => n.Occurrence != null))
-            {
-                if (detection == null || detection.Stamp != stamp || detection.Path != image ||
-                    orientation is < 1 or > 8 || detection.Occurrences.Count > MaximumFaces ||
-                    detection.Occurrences.Any(o => o.Id.StartsWith("catalog-", StringComparison.Ordinal)))
-                    throw new InvalidDataException("Détection non vérifiable.");
-                var cache = ReadPayload(GetProperty(resources, Ic + "Detection"));
-                if (cache == null && !detection.XmpDependent)
-                {
-                    Interlocked.Increment(ref originalOpensForSave);
-                    var header = PhotoTechnicalMetadata.Read(image);
-                    if (header.Width != detection.Width || header.Height != detection.Height || (header.Orientation ?? 1) != orientation)
-                        throw new InvalidDataException("Géométrie de la source incompatible.");
-                    Merge(resources, target, detection, orientation);
-                }
-                else
-                {
-                    if (cache == null || (string?)cache.Attribute("version") != "1" || (string?)cache.Attribute("status") != "success" ||
-                        (int?)cache.Attribute("count") != detection.Occurrences.Count || cache.Elements().Count() != detection.Occurrences.Count ||
-                        (int?)cache.Attribute("orientation") != orientation ||
-                        (long?)cache.Attribute("length") != stamp.Length || (long?)cache.Attribute("modifiedUtcTicks") != stamp.ModifiedTicks ||
-                        (uint?)cache.Attribute("width") != detection.Width || (uint?)cache.Attribute("height") != detection.Height ||
-                        (string?)cache.Attribute("detector") != detection.Detector ||
-                        (string?)cache.Attribute("inferenceVersion") != detection.InferenceVersion?.ToString("N") ||
-                        !cache.Elements().Select(e => new FaceOccurrence(Id(e), ReadFace(e))).OrderBy(o => o.Id, StringComparer.Ordinal)
-                            .SequenceEqual(detection.Occurrences.OrderBy(o => o.Id, StringComparer.Ordinal)))
-                        throw new InvalidDataException("Détection XMP différente du catalogue.");
-                    ValidateProjection(detection, orientation, detection.Occurrences.Select(WriteFace).ToArray(), GetProperty(resources, Mwg + "Regions"));
-                }
-            }
-            Reconcile(resources, target, image, old, owner, names, identifiers, changes, publicIds);
-            if (edit != null) ApplyManual(resources, target, edit, contentHash!);
-            else if (corrections != null) RefreshManual(resources, target, stamp, corrections);
-            if (publicIds || changes.Added + changes.Removed + changes.Replaced > 0) PrefixProperties(resources);
-        }, () =>
-        {
-            verify();
-            if (SourceStamp.Read(image) != stamp || ResolveForWrite(image) != path || File.Exists(path) != exists)
-                throw new IOException("Source ou compagnon modifié.");
-            token.ThrowIfCancellationRequested();
-        }, token, simulate, contentHash is { Length: > 0 } ? VerifyContent : null, expected: edit?.Before.Bytes);
+        if (OccurrenceId(item) is not { } id || old?.Regions.GetValueOrDefault(id) != name) return "externe ou non attribué";
+        if (old.Geometry == null) return "ImageCatalog, ancienne publication sans empreinte";
+        try { return old.Geometry[id] == GeometryKey(regions, item) ? "ImageCatalog" : "géométrie modifiée"; }
+        catch (Exception ex) when (ex is InvalidDataException or InvalidOperationException or FormatException or OverflowException)
+        { return "géométrie non vérifiable"; }
     }
 
     /// <summary>Fingerprints normalized MWG coordinates and pixel dimensions independently of RDF layout.</summary>
@@ -333,107 +222,5 @@ public sealed partial class XmpFaceCache
         }
         catch (Exception ex) when (ex is InvalidOperationException or FormatException or ArgumentException or OverflowException)
         { throw new InvalidDataException("Géométrie MWG ambiguë.", ex); }
-    }
-
-    /// <summary>Reconciles owned literals and leaves external values (even equal ones) unclaimed.</summary>
-    private static void Reconcile(IReadOnlyList<XElement> resources, XElement target, string image, Publication? old,
-        string owner, XmpIdentity[] names, bool identifiers, XmpNameChanges changes, bool publicIds)
-    {
-        var property = GetProperty(resources, People);
-        XElement? bag = null;
-        if (property != null)
-        {
-            if (property.Elements().ToArray() is not [var array] || array.Name != Rdf + "Bag" ||
-                array.Elements().Any(v => v.Name != Rdf + "li" || v.HasElements))
-                throw new InvalidDataException("Liste IPTC incompatible.");
-            bag = array;
-        }
-        var wanted = names.Select(n => n.Name).Distinct().Order(StringComparer.Ordinal).ToArray();
-        List<string> managed = [];
-        foreach (var name in old?.Names ?? [])
-        {
-            var same = bag?.Elements().Where(e => e.Value == name).ToArray() ?? [];
-            if (same is not [var item] || item.Attributes().Any(a => !a.IsNamespaceDeclaration))
-            {
-                changes.Conflicts.Add(new(image, null, string.Join(", ", wanted), name, string.Join(", ", bag?.Elements().Select(e => e.Value) ?? [])));
-                continue;
-            }
-            if (wanted.Contains(name)) managed.Add(name);
-            else { item.Remove(); changes.Removed++; }
-        }
-        foreach (var name in wanted)
-        {
-            if (bag?.Elements().Any(e => e.Value == name) == true) continue;
-            if (bag == null)
-            {
-                bag = new XElement(Rdf + "Bag");
-                target.Add(new XElement(People, bag));
-            }
-            bag.Add(new XElement(Rdf + "li", name));
-            managed.Add(name);
-            changes.Added++;
-        }
-        // Some readers expose indentation as a person when the last item leaves an empty bag.
-        if (old?.Names.Length > 0 && property != null && bag is { HasElements: false } &&
-            property.DescendantsAndSelf().Attributes().All(a => a.IsNamespaceDeclaration) &&
-            property.DescendantNodes().All(n => n == bag || n is XText text && string.IsNullOrWhiteSpace(text.Value)))
-            property.Remove();
-
-        var requested = names.Where(n => n.Occurrence != null).ToDictionary(n => n.Occurrence!, n => n.Name);
-        Dictionary<string, string> owned = [];
-        var regions = GetProperty(resources, Mwg + "Regions");
-        var items = regions == null ? [] : Resource(regions).Elements(Mwg + "RegionList").Elements(Rdf + "Bag").Elements(Rdf + "li").ToArray();
-        Dictionary<string, XElement> index = [];
-        foreach (var region in items)
-            if (OccurrenceId(region) is { } occurrence && !index.TryAdd(occurrence, region))
-                throw new InvalidDataException("Identifiant de région dupliqué.");
-        if (regions != null && old?.Regions.Count > 0 &&
-            (Resource(regions).Elements(Mwg + "RegionList").ToArray() is not [var list] ||
-             list.Elements().ToArray() is not [var container] || container.Name != Rdf + "Bag"))
-            throw new InvalidDataException("Liste de régions ambiguë.");
-        XElement? reference = null;
-        Dictionary<string, string> geometry = [];
-        foreach (string id in requested.Keys.Union(old?.Regions.Keys.AsEnumerable() ?? []).Order(StringComparer.Ordinal))
-        {
-            var previous = old?.Regions.GetValueOrDefault(id);
-            var next = requested.GetValueOrDefault(id);
-            if (!index.TryGetValue(id, out var item))
-            {
-                if (next != null) throw new InvalidDataException("Occurrence XMP absente.");
-                continue;
-            }
-            var node = Resource(item);
-            var key = Mwg + "Name";
-            var actual = Literal(node, key);
-            if (actual != previous)
-            {
-                if (actual != next || previous != null)
-                    changes.Conflicts.Add(new(image, id, next, previous, actual));
-                continue;
-            }
-            bool obsolete = previous != null && CheckGeometry(reference ??= ReadPayload(GetProperty(resources, Ic + "Detection")),
-                regions!, item, old!, id);
-            if (next != null)
-            {
-                owned.Add(id, next);
-                geometry.Add(id, GeometryKey(regions!, item));
-            }
-            if (next == actual) continue;
-            if (actual == null) changes.Added++;
-            else if (next == null) changes.Removed++;
-            else changes.Replaced++;
-            if (node.Attribute(key) != null) node.SetAttributeValue(key, next);
-            else node.SetElementValue(key, next);
-            if (obsolete && next == null && IsReplaceable(item)) item.Remove();
-        }
-        if (changes.Conflicts.Count != 0) throw new InvalidDataException("Annotation externe modifiée.");
-        var projection = UpdateDetails(resources, target, old, publicIds, names, managed, owned, index);
-        if (changes.Edit == null && old?.PublicV2 is { } prior) RefreshEditorial(resources, target, prior, projection, changes);
-        var entry = GetProperty(resources, Ledger);
-        if (managed.Count == 0 && owned.Count == 0) { entry?.Remove(); return; }
-        var json = JsonSerializer.Serialize(new Publication(owner, managed.Order(StringComparer.Ordinal).ToArray(), owned,
-            identifiers ? names.Where(n => managed.Contains(n.Name) || n.Occurrence != null && owned.ContainsKey(n.Occurrence)).ToArray() : null, geometry, projection));
-        if (entry == null) target.Add(new XElement(Ledger, json));
-        else if (entry.Value != json) entry.Value = json;
     }
 }
