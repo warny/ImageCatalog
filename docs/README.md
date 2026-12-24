@@ -84,7 +84,7 @@ dotnet run --project ImageCatalog.Wpf.Tests -c Release
 dotnet run --project ImageCatalog.Wpf.WindowsTests -c Release -- --background
 ```
 
-Les avertissements sont traités comme des erreurs. Les conventions de code et de test figurent dans [AGENTS.md](../AGENTS.md). Aucune intégration continue n’est configurée : les suites se lancent à la main.
+Les avertissements sont traités comme des erreurs. Les conventions de code et de test figurent dans [AGENTS.md](../AGENTS.md). GitHub Actions compile la solution et exécute les deux premières suites à chaque pull request ([tests.yml](../.github/workflows/tests.yml)). Les tests natifs se lancent à la main.
 
 ## Où intervenir
 
