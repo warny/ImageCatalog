@@ -8,8 +8,8 @@ using ImageCatalog.Core;
 using ImageCatalog.Wpf.Features.DirectoryNavigation;
 using ImageCatalog.Wpf.Features.Settings;
 using ImageCatalog.Wpf.Infrastructure;
-
 using ImageCatalog.Ollama;
+
 namespace ImageCatalog.Wpf.Features.Analysis;
 
 /// <summary>Terminal success is owned by the UI operation, independently of pipeline counters.</summary>
@@ -130,116 +130,185 @@ public sealed class AnalysisViewModel : ViewModel, IDisposable
     private async Task RunAsync(AnalysisRequest request, Action<string>? diagnostics = null)
     {
         using var source = new CancellationTokenSource();
-        active = source;
-        State = ExecutionState.Running;
-        Simulation = request.Preferences.DryRun;
-        History = new() { CaptureError = (ex, phase, subject) => FailureDetails.Capture(ex, "Ollama", subject, phase) };
-        request = request with { History = History, Report = !request.FacesOnly ? new ReferenceReport { OnResult = History.RecordResult } : null };
-        cancelling = false;
-        Progress = null;
-        Error = null;
-        Failure = null;
-        StatePath = null;
-        RunDirectory = request.Directory;
-        Message = request.ConsolidateOnly ? "Préparation de la consolidation…" : request.FacesOnly ? "Préparation de la détection des visages…" : request.Force ? "Préparation de la réanalyse…" : "Préparation de l’analyse…";
-        NotifyRun();
-        var progress = new Progress<AnalysisProgress>(update =>
-        {
-            if (!ReferenceEquals(active, source)) return;
-            if (State != ExecutionState.Running) return;
-            if (update.Phase == AnalysisPhase.Complete)
-            {
-                State = ExecutionState.Finalizing;
-                Notify(nameof(State));
-                return;
-            }
-            Progress = update;
-            Notify(nameof(Progress));
-        });
-        var checkpoints = new Progress<string>(path =>
-        {
-            if (!ReferenceEquals(active, source)) return;
-            StatePath = path;
-            Notify(nameof(StatePath));
-        });
-        long? faceTicket = request.FacesOnly || !request.ResolveOnly && !request.ConsolidateOnly && request.Preferences.DetectFaces ? faceCache?.Begin(request.Directory, request.Preferences.ActiveCatalogPath is not null) : null;
-        bool hasUiContext = SynchronizationContext.Current is not null;
-        var faces = new Progress<IReadOnlyList<FaceDetectionOutcome>>(batch =>
-        {
-            if (!source.IsCancellationRequested && ReferenceEquals(active, source) && faceTicket is { } ticket)
-                faceCache?.Publish(ticket, batch);
-        });
-        IReadOnlyList<FaceDetectionOutcome>? faceResults = null;
+        request = Begin(request, source);
+        var stages = TrackProgress(source);
+        var checkpoints = TrackCheckpoint(source);
+        var faces = new FacePublication(faceCache, BeginDetection(request), () => !source.IsCancellationRequested && ReferenceEquals(active, source));
         try
         {
-            IProgress<string>? written = request.Preferences.DryRun ? null :
-                new Progress<string>(path => { if (ReferenceEquals(History, request.History)) CompanionWritten?.Invoke(path); });
-            var displayProgress = new DisplayProgress(progress, written);
+            var display = new DisplayProgress(stages, TrackCompanions(request));
             if (!request.ResolveOnly && !request.FacesOnly && SavePrompt != null)
                 await SavePrompt(request.Directory, request.Instruction);
             source.Token.ThrowIfCancellationRequested();
-            await runner.RunWithFacesAsync(request, displayProgress, ((IProgress<string>)checkpoints).Report,
-                message => { Trace.WriteLine(message); diagnostics?.Invoke(message); }, batch =>
-                {
-                    faceResults = batch;
-                    if (hasUiContext) ((IProgress<IReadOnlyList<FaceDetectionOutcome>>)faces).Report(batch);
-                }, source.Token);
+            await runner.RunWithFacesAsync(request, display, checkpoints.Report,
+                message => { Trace.WriteLine(message); diagnostics?.Invoke(message); }, faces.Receive, source.Token);
             State = ExecutionState.Finalizing;
             Notify(nameof(State));
             source.Token.ThrowIfCancellationRequested();
-            var outcome = displayProgress.Outcome;
-            if (request.FacesOnly && displayProgress.FaceSummary is { } summary)
-            {
-                if (faceTicket is { } ticket && faceResults is { } batch) faceCache?.Publish(ticket, batch);
-                bool incomplete = displayProgress.FaceWritten && !request.Preferences.DryRun &&
-                    directory.Current?.Path == request.Directory && AwaitMetadata != null &&
-                    !await AwaitMetadata().WaitAsync(source.Token);
-                source.Token.ThrowIfCancellationRequested();
-                State = incomplete || summary.FaceErrors + summary.FaceSaveErrors > 0 ? ExecutionState.Warning : ExecutionState.Success;
-                Progress = summary;
-                Error = summary.FirstFaceError ?? summary.FirstFaceSaveError;
-                Message = $"Détection terminée · {summary.Completed - summary.FaceErrors}/{summary.ImageCount} photos · {summary.Faces} visages · {summary.FaceErrors} échecs de détection · {summary.FaceSaveErrors} échecs de sauvegarde";
-                return;
-            }
-            bool refreshWarning = false;
-            if (!request.Preferences.DryRun && !request.FacesOnly)
-            {
-                await directory.RefreshAfterAnalysisAsync(request.Directory, source.Token);
-                if (directory.Current?.Path == request.Directory && AwaitMetadata != null)
-                    refreshWarning = !await AwaitMetadata().WaitAsync(source.Token);
-            }
-            source.Token.ThrowIfCancellationRequested();
-            if (faceTicket is { } finalTicket && faceResults is { } finalBatch) faceCache?.Publish(finalTicket, finalBatch);
-            State = refreshWarning || outcome?.CleanupWarning != null || request.Report is { Errors: > 0 } or { IndexPending: true } ||
-                directory.SelectionIssue?.Path == request.Directory ? ExecutionState.Warning : ExecutionState.Success;
-            Progress = new(AnalysisPhase.Complete, request.Files.Count, request.Files.Count, request.Files.Count, null, 100);
-            Message = refreshWarning ? "Traitement terminé, actualisation des métadonnées incomplète." : outcome?.CleanupWarning ?? (!request.FacesOnly ? (request.Preferences.DryRun ? "Simulation · " : "Terminé · ") + (request.Report?.ToString() ?? "Résolution des noms") : null) ??
-                (request.Preferences.DryRun ? "Simulation terminée. État de reprise conservé." :
-                    outcome?.StateDeleted == true ? "Analyse terminée. État de reprise supprimé." : "Analyse terminée");
+            if (request.FacesOnly && display.FaceSummary is { } summary)
+                await FinishDetectionAsync(request, summary, display.FaceWritten, faces, source.Token);
+            else await FinishAnalysisAsync(request, display.Outcome, faces, source.Token);
         }
         catch (OperationCanceledException) when (source.IsCancellationRequested)
         {
             State = ExecutionState.Cancelled;
             Message = request.FacesOnly ? "Détection annulée." : "Analyse annulée. Les points de reprise sont conservés.";
         }
-        catch (Exception ex)
-        {
-            State = request.Report is { } report && (report.Partial || report.Errors > 0 && report.Errors < request.Files.Count)
-                ? ExecutionState.Warning : ExecutionState.Failed;
-            Trace.TraceError(ex.ToString());
-            if (ex is CatalogConnectionException unavailable) CatalogUnavailable?.Invoke(unavailable);
-            Failure = FailureHistory.Shared.Report(ex, request.FacesOnly ? "Détection des visages" :
-                request.Restoration != null ? "Reconstitution XMP" : request.ResolveOnly ? "Résolution des références" :
-                "Analyse photographique", Progress?.File ?? request.Directory, Progress?.Phase.ToString());
-            Error = Describe(ex, Failure.Summary);
-            Message = request.FacesOnly ? "Échec de la détection." : StatePath is not null
-                ? "Échec de l’analyse. État de reprise conservé." : "Échec de l’analyse";
-        }
+        catch (Exception ex) { Fail(request, ex); }
         finally
         {
             active = null;
             cancelling = false;
             NotifyRun();
+        }
+    }
+
+    /// <summary>Resets the presentation and attaches the history and report of the new run.</summary>
+    private AnalysisRequest Begin(AnalysisRequest request, CancellationTokenSource source)
+    {
+        active = source;
+        State = ExecutionState.Running;
+        Simulation = request.Preferences.DryRun;
+        History = new() { CaptureError = (ex, phase, subject) => FailureDetails.Capture(ex, "Ollama", subject, phase) };
+        cancelling = false;
+        Progress = null;
+        Error = null;
+        Failure = null;
+        StatePath = null;
+        RunDirectory = request.Directory;
+        Message = request.ConsolidateOnly ? "Préparation de la consolidation…" :
+            request.FacesOnly ? "Préparation de la détection des visages…" :
+            request.Force ? "Préparation de la réanalyse…" : "Préparation de l’analyse…";
+        NotifyRun();
+        return request with { History = History, Report = request.FacesOnly ? null : new ReferenceReport { OnResult = History.RecordResult } };
+    }
+
+    /// <summary>Displays the stages of the current run until it starts finalizing.</summary>
+    private IProgress<AnalysisProgress> TrackProgress(CancellationTokenSource source) => new Progress<AnalysisProgress>(update =>
+    {
+        if (!ReferenceEquals(active, source) || State != ExecutionState.Running) return;
+        if (update.Phase == AnalysisPhase.Complete)
+        {
+            State = ExecutionState.Finalizing;
+            Notify(nameof(State));
+            return;
+        }
+        Progress = update;
+        Notify(nameof(Progress));
+    });
+
+    /// <summary>Displays the checkpoint path of the current run.</summary>
+    private IProgress<string> TrackCheckpoint(CancellationTokenSource source) => new Progress<string>(path =>
+    {
+        if (!ReferenceEquals(active, source)) return;
+        StatePath = path;
+        Notify(nameof(StatePath));
+    });
+
+    /// <summary>Forwards published companions, including late notifications of the same session.</summary>
+    private IProgress<string>? TrackCompanions(AnalysisRequest request) => request.Preferences.DryRun ? null :
+        new Progress<string>(path => { if (ReferenceEquals(History, request.History)) CompanionWritten?.Invoke(path); });
+
+    /// <summary>Reserves a cache generation when the run may detect faces.</summary>
+    private long? BeginDetection(AnalysisRequest request) =>
+        request.FacesOnly || !request.ResolveOnly && !request.ConsolidateOnly && request.Preferences.DetectFaces
+            ? faceCache?.Begin(request.Directory, request.Preferences.ActiveCatalogPath is not null) : null;
+
+    /// <summary>Publishes a standalone detection and separates its two kinds of failure.</summary>
+    private async Task FinishDetectionAsync(AnalysisRequest request, AnalysisProgress summary, bool companionsChanged,
+        FacePublication faces, CancellationToken token)
+    {
+        faces.PublishFinal();
+        bool incomplete = companionsChanged && !request.Preferences.DryRun && !await RefreshMetadataAsync(request.Directory, token);
+        token.ThrowIfCancellationRequested();
+        State = incomplete || summary.FaceErrors + summary.FaceSaveErrors > 0 ? ExecutionState.Warning : ExecutionState.Success;
+        Progress = summary;
+        Error = summary.FirstFaceError ?? summary.FirstFaceSaveError;
+        Message = $"Détection terminée · {summary.Completed - summary.FaceErrors}/{summary.ImageCount} photos · {summary.Faces} visages · {summary.FaceErrors} échecs de détection · {summary.FaceSaveErrors} échecs de sauvegarde";
+    }
+
+    /// <summary>Refreshes the displayed directory, then publishes the terminal status of an analysis.</summary>
+    private async Task FinishAnalysisAsync(AnalysisRequest request, RunCompletion? outcome, FacePublication faces, CancellationToken token)
+    {
+        bool refreshed = true;
+        if (!request.Preferences.DryRun && !request.FacesOnly)
+        {
+            await directory.RefreshAfterAnalysisAsync(request.Directory, token);
+            refreshed = await RefreshMetadataAsync(request.Directory, token);
+        }
+        token.ThrowIfCancellationRequested();
+        faces.PublishFinal();
+        bool warning = !refreshed || outcome?.CleanupWarning != null || request.Report is { Errors: > 0 } or { IndexPending: true } ||
+            directory.SelectionIssue?.Path == request.Directory;
+        State = warning ? ExecutionState.Warning : ExecutionState.Success;
+        Progress = new(AnalysisPhase.Complete, request.Files.Count, request.Files.Count, request.Files.Count, null, 100);
+        Message = refreshed ? outcome?.CleanupWarning ?? Summarize(request, outcome) :
+            "Traitement terminé, actualisation des métadonnées incomplète.";
+    }
+
+    /// <summary>Waits for the metadata of the directory while it is still displayed.</summary>
+    private async Task<bool> RefreshMetadataAsync(string path, CancellationToken token) =>
+        directory.Current?.Path != path || AwaitMetadata == null || await AwaitMetadata().WaitAsync(token);
+
+    /// <summary>Describes a successful run with its counters when it has a report.</summary>
+    private static string Summarize(AnalysisRequest request, RunCompletion? outcome)
+    {
+        bool simulation = request.Preferences.DryRun;
+        if (request.Report is { } report) return (simulation ? "Simulation · " : "Terminé · ") + report;
+        if (simulation) return "Simulation terminée. État de reprise conservé.";
+        return outcome?.StateDeleted == true ? "Analyse terminée. État de reprise supprimé." : "Analyse terminée";
+    }
+
+    /// <summary>Publishes an unexpected failure while keeping partial results visible.</summary>
+    private void Fail(AnalysisRequest request, Exception error)
+    {
+        State = request.Report is { } report && (report.Partial || report.Errors > 0 && report.Errors < request.Files.Count)
+            ? ExecutionState.Warning : ExecutionState.Failed;
+        Trace.TraceError(error.ToString());
+        if (error is CatalogConnectionException unavailable) CatalogUnavailable?.Invoke(unavailable);
+        string operation = request.FacesOnly ? "Détection des visages" :
+            request.Restoration != null ? "Reconstitution XMP" :
+            request.ResolveOnly ? "Résolution des références" : "Analyse photographique";
+        Failure = FailureHistory.Shared.Report(error, operation, Progress?.File ?? request.Directory, Progress?.Phase.ToString());
+        Error = Describe(error, Failure.Summary);
+        Message = request.FacesOnly ? "Échec de la détection." :
+            StatePath is not null ? "Échec de l’analyse. État de reprise conservé." : "Échec de l’analyse";
+    }
+
+    /// <summary>Publishes detections immediately on the display context, then again once the run is validated.</summary>
+    private sealed class FacePublication
+    {
+        private readonly FaceDetectionCache? cache;
+        private readonly long? ticket;
+        private readonly IProgress<IReadOnlyList<FaceDetectionOutcome>>? display;
+        private IReadOnlyList<FaceDetectionOutcome>? results;
+
+        /// <summary>Captures the display context, when there is one, on the calling thread.</summary>
+        public FacePublication(FaceDetectionCache? cache, long? ticket, Func<bool> isCurrent)
+        {
+            this.cache = cache;
+            this.ticket = ticket;
+            if (SynchronizationContext.Current is not null)
+                display = new Progress<IReadOnlyList<FaceDetectionOutcome>>(batch => { if (isCurrent()) Publish(batch); });
+        }
+
+        /// <summary>Receives a complete batch from the worker.</summary>
+        public void Receive(IReadOnlyList<FaceDetectionOutcome> batch)
+        {
+            results = batch;
+            display?.Report(batch);
+        }
+
+        /// <summary>Publishes the retained batch before the terminal state.</summary>
+        public void PublishFinal()
+        {
+            if (results is { } batch) Publish(batch);
+        }
+
+        /// <summary>Publishes only within the generation reserved by this run.</summary>
+        private void Publish(IReadOnlyList<FaceDetectionOutcome> batch)
+        {
+            if (ticket is { } generation) cache?.Publish(generation, batch);
         }
     }
 
