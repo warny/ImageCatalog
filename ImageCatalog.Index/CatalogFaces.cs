@@ -51,13 +51,7 @@ public sealed partial class CatalogStore
 
         return Write((db, tx) =>
         {
-            RequireRevision(db, tx, photographId, expectedRevision);
-            if (observed is not null) RequireObservationLocation(db, tx, observed);
-            if (xmpHash is not null && Scalar(db, tx, "SELECT 1 FROM Photograph WHERE PhotographId=$id AND XmpContentHash IS $hash",
-                ("$id", photo), ("$hash", xmpHash)) is null) throw StaleObservation();
-            if (Scalar(db, tx, "SELECT 1 FROM Photograph WHERE PhotographId=$id AND FileLength=$length AND LastWriteUtc=$stamp",
-                ("$id", photo), ("$length", detection.Stamp.Length), ("$stamp", detection.Stamp.ModifiedTicks)) is null)
-                throw new IOException("Détection périmée pour la photographie indexée.");
+            RequireImportTarget(db, tx, photographId, detection, expectedRevision, xmpHash, observed);
             var current = Scalar(db, tx, "SELECT CurrentDetectionId FROM Photograph WHERE PhotographId=$id",
                 ("$id", photo)) as byte[];
             if (current is { } currentId && Scalar(db, tx, "SELECT VersionKey FROM Detection WHERE DetectionId=$d",
@@ -70,23 +64,8 @@ public sealed partial class CatalogStore
             }
             if (!allowHistorical && IsReplaced(db, tx, photo, key))
                 throw new IOException("Cette version de détection est historique et a été remplacée.");
-            byte[] detectionId;
-            if (Scalar(db, tx, "SELECT DetectionId FROM Detection WHERE PhotographId=$photo AND VersionKey=$key",
-                ("$photo", photo), ("$key", key)) is byte[] known)
-                detectionId = known;
-            else
-            {
-                detectionId = Bytes(identifiers.Next());
-                Execute(db, tx, """
-                    INSERT INTO Detection(DetectionId,PhotographId,VersionKey,InferenceVersion,DetectorIdentity,SourceLength,SourceLastWriteUtc,Width,Height,
-                        CreatedUtc,Origin,OccurrenceCount)
-                    VALUES($versionId,$id,$key,$inference,$detector,$length,$stamp,$width,$height,$now,$origin,$count)
-                    """, ("$versionId", detectionId), ("$id", photo), ("$key", key), ("$inference", detection.InferenceVersion is { } version ? Bytes(version) : null), ("$detector", detection.Detector), ("$length", detection.Stamp.Length),
-                    ("$stamp", detection.Stamp.ModifiedTicks), ("$width", (long)detection.Width), ("$height", (long)detection.Height),
-                    ("$now", Now()), ("$origin", detection.Origin == FaceDetectionOrigin.Xmp ? 1 : 0), ("$count", detection.Occurrences.Count));
-                for (int i = 0; i < detection.Occurrences.Count; i++)
-                    InsertOccurrence(db, tx, detectionId, photo, i, detection.Occurrences[i]);
-            }
+            var detectionId = Scalar(db, tx, "SELECT DetectionId FROM Detection WHERE PhotographId=$photo AND VersionKey=$key",
+                ("$photo", photo), ("$key", key)) as byte[] ?? InsertDetection(db, tx, photo, key, detection);
             if (replacedXmpVersion is not null && !key.AsSpan().SequenceEqual(replacedXmpVersion))
                 Execute(db, tx, "INSERT INTO ReplacedDetection VALUES($id,$key) ON CONFLICT DO NOTHING",
                     ("$id", photo), ("$key", replacedXmpVersion));
@@ -102,6 +81,38 @@ public sealed partial class CatalogStore
             RefreshOccurrenceSearch(db, tx, photographId);
             return ReadOccurrences(db, tx, detectionId);
         });
+    }
+
+    /// <summary>Rejects a photograph, location or companion changed since the detection was observed.</summary>
+    private static void RequireImportTarget(SqliteConnection db, SqliteTransaction tx, Guid photographId, PhotoFaceDetection detection,
+        long expectedRevision, byte[]? xmpHash, CatalogDetectionObservation? observed)
+    {
+        var photo = Bytes(photographId);
+        RequireRevision(db, tx, photographId, expectedRevision);
+        if (observed is not null) RequireObservationLocation(db, tx, observed);
+        if (xmpHash is not null && Scalar(db, tx, "SELECT 1 FROM Photograph WHERE PhotographId=$id AND XmpContentHash IS $hash",
+            ("$id", photo), ("$hash", xmpHash)) is null) throw StaleObservation();
+        if (Scalar(db, tx, "SELECT 1 FROM Photograph WHERE PhotographId=$id AND FileLength=$length AND LastWriteUtc=$stamp",
+            ("$id", photo), ("$length", detection.Stamp.Length), ("$stamp", detection.Stamp.ModifiedTicks)) is null)
+            throw new IOException("Détection périmée pour la photographie indexée.");
+    }
+
+    /// <summary>Stores an immutable detection version with its occurrences.</summary>
+    private byte[] InsertDetection(SqliteConnection db, SqliteTransaction tx, byte[] photo, byte[] key, PhotoFaceDetection detection)
+    {
+        var detectionId = Bytes(identifiers.Next());
+        Execute(db, tx, """
+            INSERT INTO Detection(DetectionId,PhotographId,VersionKey,InferenceVersion,DetectorIdentity,SourceLength,SourceLastWriteUtc,Width,Height,
+                CreatedUtc,Origin,OccurrenceCount)
+            VALUES($versionId,$id,$key,$inference,$detector,$length,$stamp,$width,$height,$now,$origin,$count)
+            """, ("$versionId", detectionId), ("$id", photo), ("$key", key),
+            ("$inference", detection.InferenceVersion is { } version ? Bytes(version) : null), ("$detector", detection.Detector),
+            ("$length", detection.Stamp.Length), ("$stamp", detection.Stamp.ModifiedTicks), ("$width", (long)detection.Width),
+            ("$height", (long)detection.Height), ("$now", Now()), ("$origin", detection.Origin == FaceDetectionOrigin.Xmp ? 1 : 0),
+            ("$count", detection.Occurrences.Count));
+        for (int i = 0; i < detection.Occurrences.Count; i++)
+            InsertOccurrence(db, tx, detectionId, photo, i, detection.Occurrences[i]);
+        return detectionId;
     }
 
     /// <summary>Validates restored geometry against its immutable detection version, including after a proven move.</summary>
