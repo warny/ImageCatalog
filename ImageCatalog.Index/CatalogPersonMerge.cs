@@ -68,17 +68,42 @@ public sealed partial class CatalogStore
         if (includeGrouping) before = before with { EncounteredHumanConflicts = CaptureEncounteredHumanConflicts(db, tx, source, target) };
         string? birth = Decide(checkedPreview.Source.BirthDate, checkedPreview.Target.BirthDate, decision.BirthDate);
         string? notes = Decide(checkedPreview.Source.Notes, checkedPreview.Target.Notes, decision.Notes, combine: true);
-        var sourcePortrait = checkedPreview.Source.RepresentativeFaceOccurrenceId;
-        var targetPortrait = checkedPreview.Target.RepresentativeFaceOccurrenceId;
-        if (decision.Portrait == PersonMergeChoice.Combine ||
-            (sourcePortrait.HasValue && targetPortrait.HasValue && decision.Portrait is null))
-            throw new InvalidOperationException("Choisissez le portrait à conserver.");
-        var portrait = decision.Portrait == PersonMergeChoice.Source ? sourcePortrait : targetPortrait ?? sourcePortrait;
+        var portrait = DecidePortrait(checkedPreview.Source.RepresentativeFaceOccurrenceId,
+            checkedPreview.Target.RepresentativeFaceOccurrenceId, decision.Portrait);
         var from = Bytes(source);
         var to = Bytes(target);
         var chosenName = decision.PreferSourceName ? Scalar(db, tx,
             "SELECT PersonNameId FROM PersonName WHERE PersonId=$from AND IsPrimary=1", ("$from", from)) as byte[] : null;
         Execute(db, tx, "UPDATE Person SET RepresentativeFaceOccurrenceId=NULL WHERE PersonId=$from", ("$from", from));
+        MoveAssociations(db, tx, from, to);
+        MoveNames(db, tx, from, to, chosenName);
+        Execute(db, tx, """
+            UPDATE Person SET RepresentativeFaceOccurrenceId=$face,BirthDate=$birth,Notes=$notes,ModifiedUtc=$now WHERE PersonId=$to
+            """, ("$to", to), ("$face", portrait is { } face ? Bytes(face) : null), ("$birth", birth), ("$notes", notes), ("$now", Now()));
+        // Any historical shortcuts pointing to the source now reach the active destination in one hop.
+        Execute(db, tx, "UPDATE PersonMerge SET TargetPersonId=$to WHERE TargetPersonId=$from", ("$from", from), ("$to", to));
+        Execute(db, tx, "INSERT INTO PersonMerge VALUES($from,$to,$now)", ("$from", from), ("$to", to), ("$now", Now()));
+        foreach (var id in AffectedPhotos(before))
+        {
+            token.ThrowIfCancellationRequested();
+            RefreshSearch(db, tx, id);
+        }
+        var operation = RecordRelationshipOperation(db, tx, source, target, split: false, before);
+        token.ThrowIfCancellationRequested();
+        return operation;
+    }, _ => new(CatalogPeopleChangeKind.Merge, [preview.Source.PersonId, preview.Target.PersonId], [], []), token);
+
+    /// <summary>Requires an explicit choice when both people have a portrait.</summary>
+    private static Guid? DecidePortrait(Guid? source, Guid? target, PersonMergeChoice? choice)
+    {
+        if (choice == PersonMergeChoice.Combine || source.HasValue && target.HasValue && choice is null)
+            throw new InvalidOperationException("Choisissez le portrait à conserver.");
+        return choice == PersonMergeChoice.Source ? source : target ?? source;
+    }
+
+    /// <summary>Moves every link, keeping a single link for a whole photograph and its applicable confirmation.</summary>
+    private void MoveAssociations(SqliteConnection db, SqliteTransaction tx, byte[] from, byte[] to)
+    {
         Execute(db, tx, """
             UPDATE PersonAssociation AS target SET ConfirmedContentVersion=(
                 SELECT source.ConfirmedContentVersion FROM PersonAssociation source
@@ -96,6 +121,11 @@ public sealed partial class CatalogStore
             """, ("$from", from), ("$to", to));
         Execute(db, tx, "UPDATE PersonAssociation SET PersonId=$to,ModifiedUtc=$now WHERE PersonId=$from",
             ("$from", from), ("$to", to), ("$now", Now()));
+    }
+
+    /// <summary>Moves the names without exact duplicates and keeps exactly one primary name.</summary>
+    private static void MoveNames(SqliteConnection db, SqliteTransaction tx, byte[] from, byte[] to, byte[]? chosenName)
+    {
         Execute(db, tx, """
             UPDATE PersonName SET IsPrimary=0,NameType=1 WHERE PersonId=$from AND IsPrimary=1
             AND EXISTS(SELECT 1 FROM PersonName WHERE PersonId=$to AND IsPrimary=1)
@@ -113,21 +143,7 @@ public sealed partial class CatalogStore
             Execute(db, tx, "UPDATE PersonName SET IsPrimary=0,NameType=1 WHERE PersonId=$id AND IsPrimary=1", ("$id", to));
             Execute(db, tx, "UPDATE PersonName SET IsPrimary=1,NameType=0 WHERE PersonNameId=$id", ("$id", chosenName));
         }
-        Execute(db, tx, """
-            UPDATE Person SET RepresentativeFaceOccurrenceId=$face,BirthDate=$birth,Notes=$notes,ModifiedUtc=$now WHERE PersonId=$to
-            """, ("$to", to), ("$face", portrait is { } face ? Bytes(face) : null), ("$birth", birth), ("$notes", notes), ("$now", Now()));
-        // Any historical shortcuts pointing to the source now reach the active destination in one hop.
-        Execute(db, tx, "UPDATE PersonMerge SET TargetPersonId=$to WHERE TargetPersonId=$from", ("$from", from), ("$to", to));
-        Execute(db, tx, "INSERT INTO PersonMerge VALUES($from,$to,$now)", ("$from", from), ("$to", to), ("$now", Now()));
-        foreach (var id in AffectedPhotos(before))
-        {
-            token.ThrowIfCancellationRequested();
-            RefreshSearch(db, tx, id);
-        }
-        var operation = RecordRelationshipOperation(db, tx, source, target, split: false, before);
-        token.ThrowIfCancellationRequested();
-        return operation;
-    }, _ => new(CatalogPeopleChangeKind.Merge, [preview.Source.PersonId, preview.Target.PersonId], [], []), token);
+    }
 
     /// <summary>Compares all SQLite values, including blob contents rather than array identities.</summary>
     private static bool SameField(JournalValue a, JournalValue b) =>
@@ -181,39 +197,62 @@ public sealed partial class CatalogStore
     public void UndoPersonMerge(Guid operation, CancellationToken token = default) => WritePeople((db, tx) =>
     {
         token.ThrowIfCancellationRequested();
-        Guid source, target;
-        string json;
-        byte[] expected;
-        using (var command = Command(db, tx, """
-            SELECT SourcePersonId,TargetPersonId,BeforeJson,AfterHash FROM PersonOperation
-            WHERE OperationId=$id AND Kind=0 AND UndoneUtc IS NULL
-            """, [("$id", Bytes(operation))]))
-        using (var row = command.ExecuteReader())
-        {
-            if (!row.Read()) throw new InvalidOperationException("Fusion réversible introuvable.");
-            source = Id((byte[])row[0]); target = Id((byte[])row[1]); json = row.GetString(2); expected = (byte[])row[3];
-        }
+        var (source, target, json, expected) = ReadReversibleMerge(db, tx, operation);
         RequirePerson(db, tx, target);
         var before = JsonSerializer.Deserialize<RelationshipSnapshot>(json) ?? throw new InvalidDataException("Journal de fusion invalide.");
         if (before.Grouping is { Version: not 1 }) throw new InvalidDataException("Version de journal de regroupement inconnue.");
         var current = CaptureRelationship(db, tx, source, target, before.Grouping is not null);
-        // Merge does not edit technical proofs. Normalize only the proof rows for the
-        // fingerprint, keeping all relationship, veto and applicability observations.
-        HashSet<Guid> refreshed = [];
-        if (before.Grouping is { } original && current.Grouping is { } active &&
-            active.AutomaticProofs.Length == original.AutomaticProofs.Length)
-        {
-            foreach (var (oldRow, newRow) in original.AutomaticProofs.Zip(active.AutomaticProofs))
-            {
-                if (oldRow.Length == newRow.Length && oldRow.Zip(newRow, SameField).All(equal => equal)) continue;
-                if (!TechnicalRefresh(db, tx, oldRow, newRow, target))
-                    throw new InvalidOperationException("La preuve modifiée ne correspond pas à une réévaluation compatible.");
-                refreshed.Add(Id(newRow[2].Blob!));
-            }
-            current = current with { Grouping = active with { AutomaticProofs = original.AutomaticProofs } };
-        }
+        (current, var refreshed) = NormalizeProofs(db, tx, before, current, target);
         if (!expected.AsSpan().SequenceEqual(Fingerprint(current)))
             throw new InvalidOperationException("La fusion a été suivie de modifications. Corrigez les associations par scission ou réaffectation.");
+        RestoreRelationship(db, tx, source, target, before, refreshed, token);
+        foreach (var photo in AffectedPhotos(before))
+        {
+            token.ThrowIfCancellationRequested();
+            RefreshSearch(db, tx, photo);
+        }
+        Execute(db, tx, "UPDATE PersonOperation SET UndoneUtc=$now WHERE OperationId=$id", ("$now", Now()), ("$id", Bytes(operation)));
+        token.ThrowIfCancellationRequested();
+        Guid[] changedPeople = new[] { source, target }.Concat(before.Redirects.Select(row => Id(row[0].Blob!))).Distinct().ToArray();
+        Guid[] changedFaces = before.Associations.Where(row => row[3].Blob is not null).Select(row => Id(row[3].Blob!)).Distinct().ToArray();
+        return new CatalogPeopleChange(CatalogPeopleChangeKind.MergeUndone, changedPeople, AffectedPhotos(before).ToArray(), changedFaces);
+    }, change => change, token);
+
+    /// <summary>Reads the journal entry of a merge that was not undone.</summary>
+    private static (Guid Source, Guid Target, string Before, byte[] Expected) ReadReversibleMerge(SqliteConnection db, SqliteTransaction tx, Guid operation)
+    {
+        using var command = Command(db, tx, """
+            SELECT SourcePersonId,TargetPersonId,BeforeJson,AfterHash FROM PersonOperation
+            WHERE OperationId=$id AND Kind=0 AND UndoneUtc IS NULL
+            """, [("$id", Bytes(operation))]);
+        using var row = command.ExecuteReader();
+        if (!row.Read()) throw new InvalidOperationException("Fusion réversible introuvable.");
+        return (Id((byte[])row[0]), Id((byte[])row[1]), row.GetString(2), (byte[])row[3]);
+    }
+
+    /// <summary>Accepts the proofs refreshed by a review since the merge, which never edits technical proofs.</summary>
+    /// <remarks>Only the proof rows are normalized. Every relationship, veto and applicability observation stays in the fingerprint.</remarks>
+    /// <returns>The comparable snapshot and the faces whose proof was refreshed.</returns>
+    private (RelationshipSnapshot Current, HashSet<Guid> Refreshed) NormalizeProofs(SqliteConnection db, SqliteTransaction tx,
+        RelationshipSnapshot before, RelationshipSnapshot current, Guid target)
+    {
+        HashSet<Guid> refreshed = [];
+        if (before.Grouping is not { } original || current.Grouping is not { } active ||
+            active.AutomaticProofs.Length != original.AutomaticProofs.Length) return (current, refreshed);
+        foreach (var (oldRow, newRow) in original.AutomaticProofs.Zip(active.AutomaticProofs))
+        {
+            if (oldRow.Length == newRow.Length && oldRow.Zip(newRow, SameField).All(equal => equal)) continue;
+            if (!TechnicalRefresh(db, tx, oldRow, newRow, target))
+                throw new InvalidOperationException("La preuve modifiée ne correspond pas à une réévaluation compatible.");
+            refreshed.Add(Id(newRow[2].Blob!));
+        }
+        return (current with { Grouping = active with { AutomaticProofs = original.AutomaticProofs } }, refreshed);
+    }
+
+    /// <summary>Replaces the merged rows with the journaled ones.</summary>
+    private static void RestoreRelationship(SqliteConnection db, SqliteTransaction tx, Guid source, Guid target,
+        RelationshipSnapshot before, HashSet<Guid> refreshed, CancellationToken token)
+    {
         var from = Bytes(source);
         var to = Bytes(target);
         Execute(db, tx, "UPDATE Person SET RepresentativeFaceOccurrenceId=NULL WHERE PersonId IN ($from,$to)", ("$from", from), ("$to", to));
@@ -233,17 +272,7 @@ public sealed partial class CatalogStore
             Execute(db, tx, """
                 UPDATE Person SET BirthDate=$1,RepresentativeFaceOccurrenceId=$2,Notes=$3,CreatedUtc=$4,ModifiedUtc=$5 WHERE PersonId=$0
                 """, BindRow(person));
-        foreach (var photo in AffectedPhotos(before))
-        {
-            token.ThrowIfCancellationRequested();
-            RefreshSearch(db, tx, photo);
-        }
-        Execute(db, tx, "UPDATE PersonOperation SET UndoneUtc=$now WHERE OperationId=$id", ("$now", Now()), ("$id", Bytes(operation)));
-        token.ThrowIfCancellationRequested();
-        Guid[] changedPeople = new[] { source, target }.Concat(before.Redirects.Select(row => Id(row[0].Blob!))).Distinct().ToArray();
-        Guid[] changedFaces = before.Associations.Where(row => row[3].Blob is not null).Select(row => Id(row[3].Blob!)).Distinct().ToArray();
-        return new CatalogPeopleChange(CatalogPeopleChangeKind.MergeUndone, changedPeople, AffectedPhotos(before).ToArray(), changedFaces);
-    }, change => change, token);
+    }
 
     /// <summary>Applies an explicit value choice whenever two non-empty profile values disagree.</summary>
     private static string? Decide(string? source, string? target, PersonMergeChoice? choice, bool combine = false)
