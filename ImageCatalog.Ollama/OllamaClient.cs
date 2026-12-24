@@ -67,76 +67,6 @@ public sealed class OllamaClient(HttpClient http, string model, int contextWindo
 
     public int GenerationLimit { get; } = AnalysisDefaults.ValidateGenerationLimit(generationLimit);
 
-    private const string TruncatedResponse = "Réponse tronquée par Ollama.";
-
-    /// <summary>Decodes a bounded sequence of UTF-8 JSON records. A complete final record is mandatory.</summary>
-    private async Task<string> ReceiveAsync(Stream body, Conversation.Entry? entry, CancellationToken token)
-    {
-        var result = new System.Text.StringBuilder();
-        byte[] chunk = new byte[8192];
-        using var line = new MemoryStream();
-        int total = 0;
-        bool done = false;
-        while (!done)
-        {
-            int read = await body.ReadAsync(chunk, token);
-            if ((total += read) > 4 * 1024 * 1024) throw new InvalidDataException("Flux Ollama trop volumineux.");
-            // Split on ASCII LF before decoding, retaining incomplete multi-byte characters across reads.
-            for (int i = 0; i < read || read == 0; i++)
-            {
-                if (read > 0 && chunk[i] != 10)
-                {
-                    if (line.Length >= 524288) throw new InvalidDataException("Ligne Ollama trop longue.");
-                    line.WriteByte(chunk[i]);
-                    continue;
-                }
-                if (line.Length > 0)
-                {
-                    using var doc = JsonDocument.Parse(line.GetBuffer().AsMemory(0, (int)line.Length),
-                        new JsonDocumentOptions { MaxDepth = 16, AllowDuplicateProperties = false });
-                    line.SetLength(0);
-                    var root = doc.RootElement;
-                    if (root.TryGetProperty("error", out var error))
-                    {
-                        if (error.GetString()?.Contains("think", StringComparison.OrdinalIgnoreCase) == true)
-                            throw new InvalidOperationException($"Ollama refuse la réflexion demandée ({Think}). Vérifiez les capacités du modèle.");
-                        throw new InvalidDataException("Ollama : " + error.GetString());
-                    }
-
-                    if (!root.TryGetProperty("done", out var end) || end.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
-                        throw new InvalidDataException("Marqueur done absent ou invalide.");
-                    done = end.GetBoolean();
-                    if (root.TryGetProperty("message", out var message) && message.ValueKind == JsonValueKind.Object)
-                    {
-                        if (message.TryGetProperty("thinking", out var thought) && thought.ValueKind != JsonValueKind.Null)
-                        {
-                            if (thought.ValueKind != JsonValueKind.String) throw new InvalidDataException("Réflexion Ollama invalide.");
-                            entry?.AppendThinking(thought.GetString()!);
-                        }
-                        if (message.TryGetProperty("content", out var part) && part.ValueKind != JsonValueKind.Null)
-                        {
-                            if (part.ValueKind != JsonValueKind.String) throw new InvalidDataException("Fragment Ollama invalide.");
-                            string fragment = part.GetString()!;
-                            if (result.Length + fragment.Length > 65536) throw new InvalidDataException("Réponse trop longue.");
-                            result.Append(fragment);
-                            entry?.Append(fragment);
-                        }
-                    }
-                    else if (!done) throw new InvalidDataException("Fragment Ollama invalide.");
-                    if (root.TryGetProperty("done_reason", out var reason) && reason.GetString() == "length")
-                    {
-                        if (Think != "false")
-                            throw new InvalidOperationException($"Réponse tronquée par Ollama (think={Think}, num_predict={GenerationLimit}, num_ctx={contextWindow}). Réduisez la réflexion ou ajustez les budgets.");
-                        throw new InvalidDataException(TruncatedResponse);
-                    }
-                }
-                if (done || read == 0) break;
-            }
-            if (read == 0 && !done) throw new InvalidDataException("Flux interrompu avant done=true.");
-        }
-        return result.Length == 0 ? throw new InvalidDataException("Réponse Ollama vide.") : result.ToString();
-    }
-
     /// <summary>Reads dimensions from the actual PNG preview without retaining the encoded payload.</summary>
     private static string ImageInfo(byte[]? image)
     {
@@ -180,15 +110,7 @@ public sealed class OllamaClient(HttpClient http, string model, int contextWindo
             TimeSpan delay = TimeSpan.FromSeconds(attempt + 1);
             try
             {
-                using var request = new HttpRequestMessage(HttpMethod.Post, "api/chat")
-                {
-                    Content = JsonContent.Create(new
-                    {
-                        model, stream = true, format = "json", think = Thinking.Wire(Think),
-                        options = new { temperature = 0, num_ctx = contextWindow, num_predict = GenerationLimit },
-                        messages = new[] { new ChatMessage("user", prompt, images) }
-                    }, options: RequestJson)
-                };
+                using var request = CreateRequest(prompt, images);
                 entry?.Set(ExchangeState.Sent);
                 var pending = http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
                 entry?.Set(ExchangeState.Waiting);
@@ -200,20 +122,11 @@ public sealed class OllamaClient(HttpClient http, string model, int contextWindo
                     throw new HttpRequestException($"Requête Ollama refusée ({(int)response.StatusCode}). Vérifiez le modèle et le niveau de réflexion demandé ({Think}).", null, response.StatusCode);
                 response.EnsureSuccessStatusCode();
                 using var body = await response.Content.ReadAsStreamAsync(timeout.Token);
-                var content = await ReceiveAsync(body, entry, timeout.Token);
+                var content = await new OllamaResponseReader(entry, Think, GenerationLimit, contextWindow).ReadAsync(body, timeout.Token);
                 ct.ThrowIfCancellationRequested();
                 entry?.Set(ExchangeState.Validating);
                 var value = validate(content);
-                if (entry != null)
-                {
-                    try
-                    {
-                        string resolved = value is ReferencedText text && references != null
-                            ? references.Resolve(text.Title) + "\n" + references.Resolve(text.Description) : "";
-                        entry.Set(ExchangeState.Accepted, value is string s ? s : JsonSerializer.Serialize(value, DisplayJson), resolved);
-                    }
-                    catch (Exception) { /* Formatting the optional diagnostic cannot invalidate a validated response. */ }
-                }
+                if (entry != null) RecordAcceptance(entry, value, references);
                 return value;
             }
             catch (HttpRequestException ex) when (attempt < 2 && (ex.StatusCode is null or HttpStatusCode.TooManyRequests || (int)ex.StatusCode >= 500))
@@ -231,17 +144,44 @@ public sealed class OllamaClient(HttpClient http, string model, int contextWindo
             }
             finally
             {
-                if (thinkingDiagnostic != null && entry != null)
-                {
-                    try
-                    {
-                        if (entry.Read().Thinking is { Length: > 0 } text)
-                            thinkingDiagnostic($"Réflexion Ollama · {phase} · {entry.Id} · {text}");
-                    }
-                    catch (Exception) { /* Optional diagnostics cannot affect publication. */ }
-                }
+                if (entry != null) ReportThinking(entry, phase);
             }
         }
+    }
+
+    /// <summary>Builds a deterministic structured request with the campaign budgets.</summary>
+    private HttpRequestMessage CreateRequest(string prompt, string[]? images) => new(HttpMethod.Post, "api/chat")
+    {
+        Content = JsonContent.Create(new
+        {
+            model, stream = true, format = "json", think = Thinking.Wire(Think),
+            options = new { temperature = 0, num_ctx = contextWindow, num_predict = GenerationLimit },
+            messages = new[] { new ChatMessage("user", prompt, images) }
+        }, options: RequestJson)
+    };
+
+    /// <summary>Displays the validated value and, for a caption, its text with resolved names.</summary>
+    private static void RecordAcceptance<T>(Conversation.Entry entry, T value, PersonReferences? references)
+    {
+        try
+        {
+            string resolved = value is ReferencedText text && references != null
+                ? references.Resolve(text.Title) + "\n" + references.Resolve(text.Description) : "";
+            entry.Set(ExchangeState.Accepted, value is string s ? s : JsonSerializer.Serialize(value, DisplayJson), resolved);
+        }
+        catch (Exception) { /* Formatting the optional diagnostic cannot invalidate a validated response. */ }
+    }
+
+    /// <summary>Forwards the reflection of a finished exchange when a diagnostic was requested.</summary>
+    private void ReportThinking(Conversation.Entry entry, string phase)
+    {
+        if (thinkingDiagnostic == null) return;
+        try
+        {
+            if (entry.Read().Thinking is { Length: > 0 } text)
+                thinkingDiagnostic($"Réflexion Ollama · {phase} · {entry.Id} · {text}");
+        }
+        catch (Exception) { /* Optional diagnostics cannot affect publication. */ }
     }
 
     /// <summary>Keeps the historical explicit null image field for text requests.</summary>
@@ -299,7 +239,7 @@ public sealed class OllamaClient(HttpClient http, string model, int contextWindo
             catch (Exception ex) when (attempt < 3 && ex is InvalidDataException or JsonException)
             {
                 token.ThrowIfCancellationRequested();
-                if (ex.Message == TruncatedResponse)
+                if (ex.Message == OllamaResponseReader.Truncated)
                     correction = "La synthèse précédente a été interrompue à la limite de génération. " +
                         (attempt == 1 ? "Condense les observations en quelques faits essentiels." :
                             "Donne une seule phrase de contexte et uniquement les faits indispensables.") +
