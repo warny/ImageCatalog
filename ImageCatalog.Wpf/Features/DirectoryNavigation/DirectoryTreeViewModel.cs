@@ -190,30 +190,9 @@ public sealed class DirectoryTreeViewModel : ViewModel, IDisposable
     /// <summary>Builds the required local or UNC ancestry and preserves known accessible shares.</summary>
     private async Task<DirectoryNode?> FindLocationAsync(string path, long generation)
     {
-        DirectoryNode node;
-        string basePath;
-        IEnumerable<string> parts;
-        if (UncPath.TryParse(path, out var unc) && unc.SharePath is { } share)
-        {
-            network.Visit(unc);
-            var server = EnsureChild(NetworkRoot, ServerEntry(unc.Server));
-            node = EnsureChild(server, new(DirectoryNodeKind.Share, unc.Share!, share));
-            node.SetNetworkStatus(network.State(unc.Server, unc.Share));
-            basePath = share;
-            parts = unc.Directories;
-            NetworkRoot.IsExpanded = true;
-            if (session.IsRefresh) await server.LoadAsync(refresh: true);
-            if (!node.IsAttached || !IsCurrent(generation)) return null;
-            server.IsExpanded = true;
-        }
-        else
-        {
-            basePath = Path.GetPathRoot(path) ?? "";
-            if (basePath.Length == 0) return null;
-            node = EnsureChild(ComputerRoot, new(DirectoryNodeKind.Drive, basePath, basePath));
-            parts = Path.GetRelativePath(basePath, path).Split(Path.DirectorySeparatorChar);
-            ComputerRoot.IsExpanded = true;
-        }
+        var start = UncPath.TryParse(path, out var unc) && unc.SharePath is { } share
+            ? await FindShareAsync(unc, share, generation) : FindDrive(path);
+        if (start is not var (node, basePath, parts)) return null;
 
         foreach (var part in parts)
         {
@@ -237,6 +216,31 @@ public sealed class DirectoryTreeViewModel : ViewModel, IDisposable
             node = child ?? EnsureChild(node, new(DirectoryNodeKind.Directory, part, basePath));
         }
         return node;
+    }
+
+    /// <summary>Prepares the server and share of a UNC path, refreshing the shares when requested.</summary>
+    private async Task<(DirectoryNode Node, string Path, IEnumerable<string> Remaining)?> FindShareAsync(UncPath unc, string share, long generation)
+    {
+        network.Visit(unc);
+        var server = EnsureChild(NetworkRoot, ServerEntry(unc.Server));
+        var node = EnsureChild(server, new(DirectoryNodeKind.Share, unc.Share!, share));
+        node.SetNetworkStatus(network.State(unc.Server, unc.Share));
+        NetworkRoot.IsExpanded = true;
+        if (session.IsRefresh) await server.LoadAsync(refresh: true);
+        if (!node.IsAttached || !IsCurrent(generation)) return null;
+        server.IsExpanded = true;
+        return (node, share, unc.Directories);
+    }
+
+    /// <summary>Prepares the root of a local path.</summary>
+    private (DirectoryNode Node, string Path, IEnumerable<string> Remaining)? FindDrive(string path)
+    {
+        string root = Path.GetPathRoot(path) ?? "";
+        if (root.Length == 0) return null;
+        var node = EnsureChild(ComputerRoot, new(DirectoryNodeKind.Drive, root, root));
+        var parts = Path.GetRelativePath(root, path).Split(Path.DirectorySeparatorChar);
+        ComputerRoot.IsExpanded = true;
+        return (node, root, parts);
     }
 
     /// <summary>Adds or updates the display of a computer reported by either discovery or manual navigation.</summary>
