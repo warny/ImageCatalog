@@ -13,6 +13,66 @@ namespace ImageCatalog.Wpf.WindowsTests;
 
 internal static partial class Program
 {
+    /// <summary>Checks page changes and the layout restored by the next window.</summary>
+    private static async Task CheckSearchContinuityAsync(bool background)
+    {
+        var temp = Directory.CreateTempSubdirectory("imagecatalog-search-pages-");
+        try
+        {
+            string root = temp.FullName;
+            var created = CatalogStore.Create(Path.Combine(root, "pages.imc"));
+            string[] paths = [.. Enumerable.Range(0, 170).Select(i => Path.Combine(root, $"photo-{i:D3}.png"))];
+            using (var picture = new ImageMagick.MagickImage(ImageMagick.MagickColors.Coral, 8, 8)) picture.Write(paths[0]);
+            foreach (string copy in paths.Skip(1)) File.Copy(paths[0], copy);
+            await new CatalogIndexer(created, created.GetOrAddRoot(root)).RunAsync(paths, default);
+            using var directory = new DirectorySession(new DirectoryBrowser());
+            var errors = new PeopleErrorPresenter();
+            var settings = new SettingsViewModel(new PreferencesStore(Path.Combine(root, "prefs.json")), new PeopleSettingsDialog(), errors);
+            using var catalog = new CatalogWorkspaceViewModel(new PeopleCatalogLocation(created.Path), directory, settings, errors);
+            await catalog.Connection.InitializeAsync();
+            SearchWindow Open() => new(catalog, new ThumbnailLoader(), root, new(() => { }),
+                _ => { }, _ => { }, _ => { }, _ => throw new InvalidOperationException("Unexpected inference")) { ShowActivated = !background };
+
+            var window = Open();
+            try
+            {
+                window.Show();
+                await CheckPagesAsync(window);
+                window.Width = 1111;
+                window.Mode.SelectedIndex = 1;
+                window.UpdateLayout();
+            }
+            finally { window.Close(); }
+            Check(File.Exists(Path.Combine(root, "search-layout.json")), "Closing saves the search layout.");
+            var next = Open();
+            try
+            {
+                next.Show();
+                await WaitAsync(() => next.Count.Text.EndsWith("/ 170", StringComparison.Ordinal));
+                Check(double.Abs(next.Width - 1111) < 2 && next.Mode.SelectedIndex == 1, "The next window restores the saved layout.");
+            }
+            finally { next.Close(); }
+        }
+        finally { temp.Delete(true); }
+    }
+
+    /// <summary>Checks that a cancelled page change keeps the displayed page as the starting point of the next one.</summary>
+    private static async Task CheckPagesAsync(SearchWindow window)
+    {
+        void Click(Button button) => button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        var cancel = window.Actions.Tabs.SelectMany(tab => tab.Groups).SelectMany(group => group.Items).Single(item => item.CommandId == "search.cancel");
+        await WaitAsync(() => window.Count.Text == "1 – 80 / 170" && window.Next.IsEnabled);
+        Click(window.Next);
+        cancel.Command.Execute(null);
+        await WaitAsync(() => window.Next.IsEnabled);
+        Check(window.Count.Text == "1 – 80 / 170", "Cancelling a page change keeps the displayed page.");
+        Click(window.Next);
+        await WaitAsync(() => window.Count.Text != "1 – 80 / 170");
+        Check(window.Count.Text == "81 – 160 / 170", "The page after a cancelled change is not skipped.");
+        Click(window.Back);
+        await WaitAsync(() => window.Count.Text == "1 – 80 / 170");
+    }
+
     /// <summary>Exercises the real dispatcher, multiple catalogs, recycled rows and shared write notifications.</summary>
     private static async Task CheckSearchAsync(bool background)
     {

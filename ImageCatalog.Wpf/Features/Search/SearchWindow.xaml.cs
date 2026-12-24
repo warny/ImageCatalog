@@ -23,6 +23,7 @@ public partial class SearchWindow : Window
     private readonly CatalogWorkspaceViewModel catalog;
     private readonly ThumbnailLoader thumbnails;
     private readonly string preferences;
+    private Layout? layout;
     private readonly Action<string?> folders;
     private readonly Action<string> edit, linked;
     private readonly Func<Features.Analysis.SearchCampaign,Task> run;
@@ -112,7 +113,7 @@ public partial class SearchWindow : Window
         };
         Loaded += Initialize;
         Closed += Shutdown;
-        Closing += (_, args) => { if (writing) { args.Cancel = true; Message.Text = "Enregistrement de l’album en cours."; } };
+        Closing += PrepareClosing;
     }
 
     private readonly List<Command> connectedCommands = [];
@@ -170,6 +171,32 @@ public partial class SearchWindow : Window
         Connect();
     }
 
+    /// <summary>Protects a pending album, then captures the layout while the window still has bounds.</summary>
+    private void PrepareClosing(object? sender, CancelEventArgs args)
+    {
+        if (writing)
+        {
+            args.Cancel = true;
+            Message.Text = "Enregistrement de l’album en cours.";
+            return;
+        }
+        if (RestoreBounds.IsEmpty) return;
+        layout = new(RestoreBounds.Width, RestoreBounds.Height, LeftPane.ActualWidth, RightPane.ActualWidth,
+            Mode.SelectedIndex, SizeSlider.Value, Order.SelectedIndex, Descending.IsChecked == true);
+    }
+
+    /// <summary>Saves the layout captured by the last closing request.</summary>
+    private void SaveLayout()
+    {
+        if (layout == null) return;
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(preferences)!);
+            File.WriteAllText(preferences, JsonSerializer.Serialize(layout));
+        }
+        catch (Exception ex) { Fail(ex); }
+    }
+
     /// <summary>Releases subscriptions, work and visible pixels before shutdown.</summary>
     private void Shutdown(object? sender, EventArgs args)
     {
@@ -183,13 +210,7 @@ public partial class SearchWindow : Window
         if (observed != null) observed.PeopleChanged -= PeopleChanged;
         foreach (var tile in tiles) tile.Thumbnail.Retire();
         _ = thumbnails.CloseDirectoryAsync();
-        try
-        {
-            Directory.CreateDirectory(Path.GetDirectoryName(preferences)!);
-            File.WriteAllText(preferences, JsonSerializer.Serialize(new Layout(RestoreBounds.Width, RestoreBounds.Height,
-                LeftPane.ActualWidth, RightPane.ActualWidth, Mode.SelectedIndex, SizeSlider.Value, Order.SelectedIndex, Descending.IsChecked == true)));
-        }
-        catch (Exception ex) { Fail(ex); }
+        SaveLayout();
     }
 
     /// <summary>Queues a single refresh for a burst of committed writes.</summary>
@@ -270,20 +291,19 @@ public partial class SearchWindow : Window
             Albums.ItemsSource = data.albums;
             Albums.SelectedItem = data.albums.FirstOrDefault(a => a.Id == album);
             filling = false;
-            QueueSearch(false, false, true);
+            QueueSearch(false, null, true);
         }
         catch (Exception ex) { filling = false; if (Store == store && serial == lookup) Fail(ex); }
     }
     private long lookup;
 
-    /// <summary>Cancels superseded queries and publishes only the latest generation.</summary>
-    private async void QueueSearch(bool delayed = true, bool first = true, bool preserve = false)
+    /// <summary>Cancels superseded queries and publishes only the latest generation. A null start keeps the displayed page.</summary>
+    private async void QueueSearch(bool delayed = true, int? start = 0, bool preserve = false)
     {
         if (closed || filling || Store is not { } store) return;
         active?.Cancel();
         using var request = new CancellationTokenSource();
         active = request;
-        if (first) offset = 0;
         var id = selected?.Photo.Id;
         Next.IsEnabled = Back.IsEnabled = false;
         Message.Text = "Recherche…";
@@ -291,11 +311,12 @@ public partial class SearchWindow : Window
         {
             if (delayed) await Task.Delay(320, request.Token);
             var query = Capture();
-            int skip = offset;
+            int skip = start ?? offset;
             var page = await Task.Run(() => store.FindPhotos(query, skip, PageSize, request.Token, anchor: preserve ? id : null), request.Token);
             if (active != request || request.IsCancellationRequested || Store != store) return;
+            if (page.Offset > 0 && page.Total <= page.Offset) { QueueSearch(false); return; }
+            // A cancelled or failed request must leave the displayed page as the reference for navigation.
             offset = page.Offset;
-            if (offset > 0 && page.Total <= offset) { offset = 0; QueueSearch(false); return; }
             AcceptScope(query);
             Display(page, id);
             Message.Text = total == 0 ? "Aucune photo ne correspond à ces critères." : $"{total:N0} photographies · catalogue local";
@@ -404,9 +425,9 @@ public partial class SearchWindow : Window
     /// <summary>Stops a pending query.</summary>
     private void CancelSearch(object sender, RoutedEventArgs args) { collecting?.Cancel(); active?.Cancel(); Message.Text = "Recherche annulée."; }
     /// <summary>Goes to the next page.</summary>
-    private void PageNext(object sender, RoutedEventArgs args) { offset += PageSize; QueueSearch(false,false); }
+    private void PageNext(object sender, RoutedEventArgs args) => QueueSearch(false, offset + PageSize);
     /// <summary>Goes to the previous page.</summary>
-    private void PageBack(object sender, RoutedEventArgs args) { offset = int.Max(0, offset - PageSize); QueueSearch(false,false); }
+    private void PageBack(object sender, RoutedEventArgs args) => QueueSearch(false, int.Max(0, offset - PageSize));
     /// <summary>Reveals the selected folder.</summary>
     private void OpenFolder(object sender, RoutedEventArgs args) { if (selected != null) folders(Path.GetDirectoryName(selected.Photo.Path)); }
     /// <summary>Delegates to the R7 session.</summary>

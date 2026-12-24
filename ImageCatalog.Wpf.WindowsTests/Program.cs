@@ -58,7 +58,7 @@ internal static partial class Program
                     ["failure"] = () => CheckFailureViewAsync(background),
                     ["thinking"] = () => CheckThinkingViewAsync(background),
                     ["r7"] = () => CheckPhotoEditorAsync(),
-                    ["r8"] = () => CheckSearchAsync(background),
+                    ["r8"] = async () => { await CheckSearchAsync(background); await CheckSearchContinuityAsync(background); },
                     ["navigation"] = () => CheckControlsAsync(background),
                     ["metadata-only"] = () => CheckMetadataControlsAsync(background, metadataDiagnostics, useDefaultPopup),
                     ["people"] = () => CheckPeopleWorkspaceAsync(background),
