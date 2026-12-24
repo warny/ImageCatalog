@@ -1,8 +1,7 @@
 using ImageCatalog.Core;
 using ImageCatalog.Formats;
-using System.Diagnostics;
-using System.Text.Json;
 using System.Text.Json.Serialization;
+using Microsoft.Data.Sqlite;
 
 namespace ImageCatalog.Index;
 
@@ -49,10 +48,7 @@ public sealed partial class CatalogStore
     internal (long Epoch, HashSet<Guid> Faces) SolidFaces(PersonGroupingPolicy policy, CancellationToken token)
     {
         policy.Validate();
-        GroupingState? captured = null;
-        var snapshot = ReadFaceSimilaritySnapshot(policy.ProviderIdentity, token, null,
-            captureRelated: (db, tx) => captured = ReadGroupingState(db, tx, null));
-        var state = captured!;
+        var (snapshot, state) = CaptureGrouping(policy, null, token);
         var validity = new GroupingValidity(snapshot, state.Owners, CompatiblePolicies(policy));
         return (state.Epoch, ResolveGroupingReferences(snapshot, state.Owners, validity)
             .Where(r => !r.Anchor).Select(r => r.Occurrence.FaceOccurrenceId).ToHashSet());
@@ -91,6 +87,13 @@ public sealed partial class CatalogStore
         var identity = Text(row, 8);
         row.Close();
         var detection = identity == null ? null : ReadCurrentDetection(db, tx, photo.PhotographId, photo.Path, stamp, identity, true);
+        return new(CatalogId, photo, version, stamp, hash, orientation, width, height, detectionId, detection,
+            ReadProjectedLinks(db, tx, photo.PhotographId, solid?.Faces)) { GroupingEpoch = epoch };
+    }
+
+    /// <summary>Reads the applicable links with every reason that may withhold their name.</summary>
+    private static ProjectedLink[] ReadProjectedLinks(SqliteConnection db, SqliteTransaction tx, Guid photograph, HashSet<Guid>? solid)
+    {
         using var links = Command(db, tx, $"""
             SELECT a.PersonId,a.PersonAssociationId,a.FaceOccurrenceId,f.XmpOccurrenceId,n.DisplayName,
                 l.PersonId IS NOT NULL,m.SourcePersonId IS NOT NULL,coalesce(f.IsIgnored,0),
@@ -101,7 +104,7 @@ public sealed partial class CatalogStore
             LEFT JOIN PersonLifecycle l ON l.PersonId=a.PersonId LEFT JOIN PersonMerge m ON m.SourcePersonId=a.PersonId
             LEFT JOIN AutomaticAssociationDecision d ON d.PersonAssociationId=a.PersonAssociationId
             WHERE a.PhotographId=$photo ORDER BY a.PersonAssociationId
-            """, [("$photo", Bytes(photo.PhotographId))]);
+            """, [("$photo", Bytes(photograph))]);
         using var rows = links.ExecuteReader();
         List<ProjectedLink> result = [];
         while (rows.Read())
@@ -109,9 +112,9 @@ public sealed partial class CatalogStore
             var face = OptionalId(rows, 2);
             result.Add(new(Id((byte[])rows[0]), Id((byte[])rows[1]), face, Text(rows, 3), Text(rows, 4), rows.GetBoolean(5),
                 rows.GetBoolean(6), rows.GetBoolean(7), rows.GetBoolean(8), rows.GetBoolean(9), rows.IsDBNull(10) ? null : rows.GetInt32(10),
-                face is Guid id && solid?.Faces.Contains(id) == true) { Policy = Text(rows, 11) });
+                face is Guid id && solid?.Contains(id) == true) { Policy = Text(rows, 11) });
         }
-        return new(CatalogId, photo, version, stamp, hash, orientation, width, height, detectionId, detection, result.ToArray()) { GroupingEpoch = epoch };
+        return result.ToArray();
     }
 
     /// <summary>Replays the selected scope from current state, including photos whose last link was deleted.</summary>
@@ -125,112 +128,7 @@ public sealed partial class CatalogStore
     {
         var report = new PeopleSyncReport { Total = photos.Count, Simulation = policy.Simulate };
         if (!policy.Enabled) return report;
-        var cache = new XmpFaceCache(policy.Append);
-        (long Epoch, HashSet<Guid> Faces)? solid = null;
-
-        /// <summary>Refreshes the shared proof snapshot only after the grouping epoch changes.</summary>
-        PeopleProjection Capture(RecognitionScopePhoto photo)
-        {
-            var start = Stopwatch.GetTimestamp();
-            try
-            {
-                for (int attempt = 0; attempt < 2; attempt++)
-                {
-                    if (policy.Solid != null && solid == null)
-                    {
-                        report.Transactions++;
-                        solid = SolidFaces(policy.Solid, token);
-                    }
-                    report.Transactions++;
-                    if (ProjectPeople(photo, solid) is { } observation) return observation;
-                    solid = null;
-                }
-                throw new IOException("Reconnaissance modifiée en cours de lecture.");
-            }
-            finally { report.ProjectionMs += Stopwatch.GetElapsedTime(start).TotalMilliseconds; }
-        }
-
-        foreach (var photo in photos)
-        {
-            var changes = new XmpNameChanges();
-            try
-            {
-                token.ThrowIfCancellationRequested();
-                var current = Capture(photo);
-                if (epoch.HasValue && current.GroupingEpoch != epoch) throw new IOException("Associations modifiées avant synchronisation.");
-                var desired = current.Links.Where(l => !l.Unknown && !l.Absorbed && !l.Ignored && !l.Conflict &&
-                    !string.IsNullOrWhiteSpace(l.Name) && (l.Face == null || l.Occurrence != null) &&
-                    (l.Confirmed ? policy.Human : l.ValidSolid || retained?.Contains(l.Association) == true))
-                    .Select(l => new XmpIdentity(l.Name!, l.Occurrence, l.Person, l.Association)).ToArray();
-                report.Excluded += current.Links.Length - desired.Length;
-                if (desired.Any(link => link.Occurrence != null) && current.Detection is { } geometry &&
-                    (current.Width != null && geometry.Width != current.Width || current.Height != null && geometry.Height != current.Height))
-                    throw new InvalidDataException("Dimensions incompatibles avec la photographie.");
-                var observation = JsonSerializer.Serialize(current);
-                /// <summary>Checks only the effective dependencies of this publication.</summary>
-                void Verify()
-                {
-                    var latest = Capture(photo);
-                    if (epoch.HasValue && latest.GroupingEpoch != epoch || JsonSerializer.Serialize(latest) != observation) throw new IOException("Projection modifiée.");
-                }
-                var result = await cache.SyncNamesAsync(CatalogId, photo.Path, current.Stamp, current.Orientation,
-                    current.Detection, desired, policy.Identifiers, policy.Simulate, changes, Verify, token, current.Hash, policy.PublicIds);
-                if (result.Changed)
-                {
-                    if (changes.Exists) report.Modified++; else report.Created++;
-                    if (changes.ReanalysisRequired) report.ReanalysisRequired++;
-                    report.Added += changes.Added;
-                    report.Replaced += changes.Replaced;
-                    report.Removed += changes.Removed;
-                    if (!policy.Simulate)
-                    {
-                        report.Bytes += result.PublishedBytes;
-                        written?.Report(photo.Path);
-                        Verify();
-                    }
-                }
-                else report.Unchanged++;
-            }
-            catch (OperationCanceledException) when (token.IsCancellationRequested) { report.Cancelled = true; break; }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or
-                ImageMagick.MagickException or JsonException or System.Xml.XmlException or ArgumentException or FormatException or OverflowException)
-            {
-                if (changes.Conflicts.Count > 0 || ex is InvalidDataException)
-                {
-                    report.Conflicts++;
-                    report.Details.AddRange(changes.Conflicts);
-                }
-                else if (ex is IndexedAbsence or FileNotFoundException or DirectoryNotFoundException or UnauthorizedAccessException) report.Unavailable++;
-                else if (ex is IOException) report.Deferred++;
-                else report.Failed++;
-                string reason = ex switch
-                {
-                    IndexedAbsence => "Absence déjà indexée",
-                    FileNotFoundException or DirectoryNotFoundException or UnauthorizedAccessException when !Directory.Exists(photo.Root.RootPath)
-                        => "Racine indisponible",
-                    FileNotFoundException or DirectoryNotFoundException or UnauthorizedAccessException when !File.Exists(photo.Path)
-                        => "Original indisponible",
-                    FileNotFoundException or DirectoryNotFoundException or UnauthorizedAccessException => "Compagnon inaccessible",
-                    InvalidDataException when changes.Conflicts.Count > 0 || ex.Message.Contains("Provenance") ||
-                        ex.Message.Contains("autre catalogue") => "Conflit de provenance",
-                    InvalidDataException or System.Xml.XmlException => "Structure XMP ou géométrie incompatible",
-                    IOException => "Observation modifiée ou écriture différée",
-                    _ => "Document incompatible"
-                };
-                report.Diagnostics.Add($"{photo.PhotographId} · {reason} · {(ex is IOException or InvalidDataException ? ex.Message : ex.GetType().Name)}");
-            }
-            finally
-            {
-                report.HashBytes += changes.HashBytes;
-                report.HashMilliseconds += changes.HashMilliseconds;
-            }
-            report.Done++;
-            progress?.Invoke(report);
-        }
-        report.Cancelled |= token.IsCancellationRequested;
-        report.Scans = cache.TargetedScans;
-        report.Reads = cache.Reads;
-        report.Originals += cache.OriginalOpensForSave;
+        await new PeopleSynchronization(this, policy, written, retained, epoch, report, token).RunAsync(photos, progress);
         return report;
     }
 }
