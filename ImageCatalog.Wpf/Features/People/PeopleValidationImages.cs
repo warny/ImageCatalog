@@ -49,77 +49,86 @@ internal sealed class PeopleValidationImages : IDisposable
     {
         var summary = face.Summary;
         var source = summary.ValidationSource;
-        if (mode != FaceValidationMode.Photographs)
+        if (mode == FaceValidationMode.Photographs)
         {
-            var portrait = await PortraitAsync(summary.FaceOccurrenceId, mode == FaceValidationMode.Expanded && source?.VerifiedGeometry == true
-                ? "Portrait SQLite · cadrage en cours"
-                : mode == FaceValidationMode.Expanded ? Unavailable(source) : "", publish, token).ConfigureAwait(false);
-            if (mode == FaceValidationMode.Faces || source?.VerifiedGeometry != true) return;
-            try
-            {
-                var wanted = FaceValidationCrop.Create(summary.Rectangle, source.Width, source.Height, factor);
-                double portion = (double)int.Max(wanted.Width, wanted.Height) / int.Max(source.Width, source.Height);
-                var edge = DecodeEdge(size / portion);
-                var request = new ThumbnailRequest(source.Path, source.Stamp);
-                if (await thumbnails.ProbeAsync(source.Path, token).ConfigureAwait(false) != source.Stamp)
-                    throw new ThumbnailSourceChangedException(source.Path);
-                var raster = thumbnails.FindOriginal(request);
-                if (raster is null || int.Max(raster.Width, raster.Height) < int.Min(edge, int.Max(source.Width, source.Height)))
-                    raster = await rasters.ReadAsync(new(source.PhotographId, source.ContentVersion, source.Path, source.Stamp, source.Orientation, edge), token).ConfigureAwait(false);
-                if (raster is null || !Matches(raster, source))
-                {
-                    await PortraitAsync(summary.FaceOccurrenceId, "Géométrie non vérifiée", publish, token).ConfigureAwait(false);
-                    return;
-                }
-                var cropped = await Task.Run(() => Crop(raster.Pixels, summary.Rectangle, factor, size, portrait), token).ConfigureAwait(false);
-                if (await thumbnails.ProbeAsync(source.Path, token).ConfigureAwait(false) != source.Stamp ||
-                    await ReadSourceAsync(summary.FaceOccurrenceId, token).ConfigureAwait(false) != source)
-                    throw new ThumbnailSourceChangedException(source.Path);
-                token.ThrowIfCancellationRequested();
-                publish(cropped);
-            }
-            catch (Exception ex) when (IsReadError(ex))
-            {
-                await PortraitAsync(summary.FaceOccurrenceId, ex is ThumbnailSourceChangedException ?
-                    "Source modifiée · géométrie non vérifiée" : "Cadrage indisponible", publish, token).ConfigureAwait(false);
-            }
+            if (source is null || !await PublishPhotographAsync(summary, source, publish, token).ConfigureAwait(false))
+                await PortraitAsync(summary.FaceOccurrenceId, Unavailable(source), publish, token).ConfigureAwait(false);
             return;
         }
-
-        ValidationImage? last = null;
-        if (source is not null)
+        bool expanded = mode == FaceValidationMode.Expanded;
+        bool verified = source?.VerifiedGeometry == true;
+        string diagnostic = !expanded ? "" : verified ? "Portrait SQLite · cadrage en cours" : Unavailable(source);
+        var portrait = await PortraitAsync(summary.FaceOccurrenceId, diagnostic, publish, token).ConfigureAwait(false);
+        if (mode == FaceValidationMode.Faces || !verified) return;
+        try
         {
-            try
+            var cropped = await ExpandAsync(summary, source!, factor, size, portrait, token).ConfigureAwait(false);
+            if (cropped is not null) publish(cropped);
+            else await PortraitAsync(summary.FaceOccurrenceId, "Géométrie non vérifiée", publish, token).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (IsReadError(ex))
+        {
+            await PortraitAsync(summary.FaceOccurrenceId, ex is ThumbnailSourceChangedException ?
+                "Source modifiée · géométrie non vérifiée" : "Cadrage indisponible", publish, token).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>Crops the original around a face and verifies that its source did not change meanwhile.</summary>
+    /// <returns>Null when the decoded original does not match the catalog geometry.</returns>
+    private async Task<ValidationImage?> ExpandAsync(CatalogOccurrenceSummary summary, FaceValidationSource source, double factor, int size,
+        BitmapSource? portrait, CancellationToken token)
+    {
+        if (await thumbnails.ProbeAsync(source.Path, token).ConfigureAwait(false) != source.Stamp)
+            throw new ThumbnailSourceChangedException(source.Path);
+        var raster = await ReadRasterAsync(summary, source, factor, size, token).ConfigureAwait(false);
+        if (raster is null || !Matches(raster, source)) return null;
+        var cropped = await Task.Run(() => Crop(raster.Pixels, summary.Rectangle, factor, size, portrait), token).ConfigureAwait(false);
+        if (await thumbnails.ProbeAsync(source.Path, token).ConfigureAwait(false) != source.Stamp ||
+            await ReadSourceAsync(summary.FaceOccurrenceId, token).ConfigureAwait(false) != source)
+            throw new ThumbnailSourceChangedException(source.Path);
+        token.ThrowIfCancellationRequested();
+        return cropped;
+    }
+
+    /// <summary>Reuses a sufficiently detailed thumbnail or decodes the original at the bounded size required.</summary>
+    private async Task<ThumbnailResult<BitmapSource>?> ReadRasterAsync(CatalogOccurrenceSummary summary, FaceValidationSource source,
+        double factor, int size, CancellationToken token)
+    {
+        int longest = int.Max(source.Width, source.Height);
+        var wanted = FaceValidationCrop.Create(summary.Rectangle, source.Width, source.Height, factor);
+        double portion = (double)int.Max(wanted.Width, wanted.Height) / longest;
+        int edge = DecodeEdge(size / portion);
+        var raster = thumbnails.FindOriginal(new ThumbnailRequest(source.Path, source.Stamp));
+        if (raster is not null && int.Max(raster.Width, raster.Height) >= int.Min(edge, longest)) return raster;
+        return await rasters.ReadAsync(new(source.PhotographId, source.ContentVersion, source.Path, source.Stamp, source.Orientation, edge), token).ConfigureAwait(false);
+    }
+
+    /// <summary>Publishes the progressive previews of a photograph and overlays only verified regions.</summary>
+    /// <returns>False when no preview was available.</returns>
+    private async Task<bool> PublishPhotographAsync(CatalogOccurrenceSummary summary, FaceValidationSource source,
+        Action<ValidationImage> publish, CancellationToken token)
+    {
+        ValidationImage? last = null;
+        try
+        {
+            await foreach (var preview in thumbnails.StreamAsync(source.Path, token).ConfigureAwait(false))
             {
-                await foreach (var preview in thumbnails.StreamAsync(source.Path, token).ConfigureAwait(false))
-                {
-                    // A preview of the current original may still be useful for a historical occurrence.
-                    bool verified = Matches(preview, source) &&
-                        await ReadSourceAsync(summary.FaceOccurrenceId, token).ConfigureAwait(false) == source;
-                    token.ThrowIfCancellationRequested();
-                    last = new(preview.Pixels, verified ? "" : "Aperçu photo · géométrie non vérifiée",
-                        verified ? summary.Rectangle : null);
-                    publish(last);
-                }
-            }
-            catch (ThumbnailSourceChangedException)
-            {
-                if (last is not null)
-                {
-                    publish(last with { Overlay = null, Status = "Aperçu photo · source modifiée" });
-                    return;
-                }
-            }
-            catch (Exception ex) when (IsReadError(ex))
-            {
-                if (last is not null)
-                {
-                    publish(last with { Overlay = null, Status = "Aperçu photo · original inaccessible" });
-                    return;
-                }
+                // A preview of the current original may still be useful for a historical occurrence.
+                bool verified = Matches(preview, source) &&
+                    await ReadSourceAsync(summary.FaceOccurrenceId, token).ConfigureAwait(false) == source;
+                token.ThrowIfCancellationRequested();
+                last = new(preview.Pixels, verified ? "" : "Aperçu photo · géométrie non vérifiée",
+                    verified ? summary.Rectangle : null);
+                publish(last);
             }
         }
-        if (last is null) await PortraitAsync(summary.FaceOccurrenceId, Unavailable(source), publish, token).ConfigureAwait(false);
+        catch (Exception ex) when (ex is ThumbnailSourceChangedException || IsReadError(ex))
+        {
+            if (last is not null)
+                publish(last with { Overlay = null, Status = ex is ThumbnailSourceChangedException
+                    ? "Aperçu photo · source modifiée" : "Aperçu photo · original inaccessible" });
+        }
+        return last is not null;
     }
 
     /// <summary>Distinguishes source failures from cancellation and programming errors.</summary>
