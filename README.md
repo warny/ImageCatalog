@@ -151,10 +151,10 @@ Le CLI renvoie 0 pour un succès ou l’aide, 1 pour une erreur et 130 après in
 - **ImageCatalog.Cli** : CommandLineParser, sélection des fichiers, configuration, annulation et code de sortie.
 - **ImageCatalog.Core** : interfaces `IImageFile`, `IImageFileFactory`, `IPhotoIntelligence`, pipeline borné, barrières entre phases et état de reprise.
 - **ImageCatalog.Formats** : une classe par format, orientation/aperçu avec Magick.NET, écriture XMP indépendante du décodage. Appeler `WriteMetadataAsync` n'ouvre pas l'image.
-- **ImageCatalog.Ollama** : client HTTP `/api/chat`, analyse visuelle, synthèse et révision JSON.
+- **ImageCatalog.Ollama** : analyse visuelle, synthèse et révision JSON par l’interface standard `IChatClient` (Microsoft.Extensions.AI), implémentée pour `/api/chat` d’Ollama.
 - **ImageCatalog.Tests** : exécutable de tests d'intégration sans service extérieur ; lance de vraies opérations sur les quatre formats, contrôle les empreintes des originaux et la fusion XMP, puis teste les phases avec une IA simulée et les échanges HTTP Ollama avec un handler simulé. Un échec produit une sortie non nulle. Ce projet se lance avec `dotnet run`, pas `dotnet test`.
 
-.NET 10 LTS ; CommandLineParser 2.9.1 ; Magick.NET-Q8-AnyCPU 15.1.0. Magick.NET est distribué sous licence Apache-2.0 ; ImageMagick et ses bibliothèques natives ont leurs propres notices, distribuées avec le paquet NuGet.
+.NET 10 LTS ; CommandLineParser 2.9.1 ; Microsoft.Extensions.AI.Abstractions 10.11.1 ; Magick.NET-Q8-AnyCPU 15.1.0. Magick.NET est distribué sous licence Apache-2.0 ; ImageMagick et ses bibliothèques natives ont leurs propres notices, distribuées avec le paquet NuGet.
 
 ## Publication Windows
 
