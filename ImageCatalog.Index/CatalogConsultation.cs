@@ -255,15 +255,7 @@ public sealed partial class CatalogStore : ICatalogPeopleReader
         const string ordinary = "FaceOccurrence o JOIN Photograph p USING(PhotographId)";
         const string reviewQueue = "Photograph p CROSS JOIN FaceOccurrence o ON o.DetectionId=p.CurrentDetectionId AND o.PhotographId=p.PhotographId";
         string from = queue ? reviewQueue : ordinary;
-        string order = queue ? "p.PhotographRowId,o.SortOrder" : "p.PhotographRowId,d.CreatedUtc,o.DetectionId,o.SortOrder";
-        const string captureDate = "CASE WHEN substr(p.CaptureDate,1,10)=date(p.CaptureDate,'+0 days') THEN julianday(p.CaptureDate) END";
-        order = query.Sort switch
-        {
-            OccurrenceSort.Chronological => $"(({captureDate}) IS NULL),({captureDate})," + order,
-            OccurrenceSort.Review => "(CASE WHEN HumanConflict=1 THEN 0 WHEN AutomaticStatus=4 THEN 1 WHEN AutomaticStatus=3 THEN 2 " +
-                "WHEN AutomaticStatus IN (5,6,7) THEN 3 WHEN AutomaticStatus=2 THEN 4 WHEN AutomaticStatus=1 THEN 5 ELSE 6 END)," + order,
-            _ => order
-        };
+        string order = OrderOccurrences(query, queue);
         // Keep the occurrence key index usable for reverse lookup and single-reference reads.
         string candidateFilter = query.CandidatePerson.HasValue ? """
             AND (o.FaceOccurrenceId IN (
@@ -271,7 +263,6 @@ public sealed partial class CatalogStore : ICatalogPeopleReader
                 LEFT JOIN PersonMerge m ON m.SourcePersonId=unhex(json_extract(ref.value,'$.Person'),'-')
                 WHERE coalesce(m.TargetPersonId,unhex(json_extract(ref.value,'$.Person'),'-'))=$candidate))
             """ : "";
-        if (query.FocusedOccurrence.HasValue) order = "(o.FaceOccurrenceId IS NOT $focus)," + order;
         using var cmd = Command(db, tx, $"""
             SELECT o.FaceOccurrenceId,o.PhotographId,o.DetectionId,o.XmpOccurrenceId,p.CurrentDetectionId IS o.DetectionId,
                    o.IsIgnored,a.PersonId,b.FaceOccurrenceId IS NOT NULL,o.X,o.Y,o.Width,o.Height,o.Confidence,
@@ -334,24 +325,51 @@ public sealed partial class CatalogStore : ICatalogPeopleReader
                 ("$focus", query.FocusedOccurrence is { } focus ? Bytes(focus) : null)]);
         using var rows = cmd.ExecuteReader();
         var result = new List<CatalogOccurrenceSummary>();
-        while (rows.Read())
-        {
-            var expectation = OptionalId(rows, 14) is { } association ? new PersonAssociationExpectation(association,
-                Id((byte[])rows[6]), Id((byte[])rows[1]), Id((byte[])rows[0]), Id((byte[])rows[2]), rows.GetBoolean(5),
-                rows.GetBoolean(16), rows.GetInt64(17), OptionalId(rows, 18)) : null;
-            result.Add(new(Id((byte[])rows[0]), Id((byte[])rows[1]), Id((byte[])rows[2]), Text(rows, 3),
-                rows.GetBoolean(4), rows.GetBoolean(5), rows.IsDBNull(6) ? null : Id((byte[])rows[6]), rows.GetBoolean(7),
-                new(rows.GetFloat(8), rows.GetFloat(9), rows.GetFloat(10), rows.GetFloat(11)), rows.GetFloat(12),
-                (PortraitAvailability)rows.GetInt32(13), OptionalId(rows, 14), rows.GetString(15), expectation, Text(rows, 19), rows.GetBoolean(20), rows.GetInt64(17)) { AutomaticStatus = (AutomaticFaceStatus)rows.GetInt32(21),
-                AssociationSimilarity = rows.IsDBNull(22) ? null : rows.GetDouble(22), IsHumanConfirmed = rows.GetBoolean(23),
-                IsHumanAssociation = rows.GetBoolean(24), HasHumanConflict = rows.GetBoolean(25), ValidationSource = ReadValidationSource(rows, 26),
-                CatalogId = CatalogId, UnknownOwner = rows.GetBoolean(38), HasEvaluation = rows.GetBoolean(39),
-                Admission = rows.IsDBNull(40) ? null : rows.GetDouble(40), Reliable = rows.IsDBNull(41) ? null : rows.GetDouble(41),
-                AnchorSimilarity = rows.IsDBNull(42) ? null : rows.GetDouble(42), LinkModifiedUtc = rows.IsDBNull(43) ? null : rows.GetInt64(43),
-                IncompleteCreation = rows.GetBoolean(45), CandidateRejected = rows.GetBoolean(44), CandidateResolved = query.CandidatePerson.HasValue && !rows.IsDBNull(14) });
-        }
+        while (rows.Read()) result.Add(ReadOccurrence(rows, query.CandidatePerson.HasValue));
         return result;
     }
+
+    /// <summary>Builds a stable order, preceded by the requested occurrence when a focus is supplied.</summary>
+    private static string OrderOccurrences(CatalogOccurrenceQuery query, bool queue)
+    {
+        string order = queue ? "p.PhotographRowId,o.SortOrder" : "p.PhotographRowId,d.CreatedUtc,o.DetectionId,o.SortOrder";
+        const string captureDate = "CASE WHEN substr(p.CaptureDate,1,10)=date(p.CaptureDate,'+0 days') THEN julianday(p.CaptureDate) END";
+        order = query.Sort switch
+        {
+            OccurrenceSort.Chronological => $"(({captureDate}) IS NULL),({captureDate})," + order,
+            OccurrenceSort.Review => "(CASE WHEN HumanConflict=1 THEN 0 WHEN AutomaticStatus=4 THEN 1 WHEN AutomaticStatus=3 THEN 2 " +
+                "WHEN AutomaticStatus IN (5,6,7) THEN 3 WHEN AutomaticStatus=2 THEN 4 WHEN AutomaticStatus=1 THEN 5 ELSE 6 END)," + order,
+            _ => order
+        };
+        return query.FocusedOccurrence.HasValue ? "(o.FaceOccurrenceId IS NOT $focus)," + order : order;
+    }
+
+    /// <summary>Maps one row of the occurrence query, whose columns are read by position.</summary>
+    private CatalogOccurrenceSummary ReadOccurrence(SqliteDataReader row, bool forCandidate)
+    {
+        var (face, photograph, detection) = (Id((byte[])row[0]), Id((byte[])row[1]), Id((byte[])row[2]));
+        var person = OptionalId(row, 6);
+        var association = OptionalId(row, 14);
+        bool ignored = row.GetBoolean(5);
+        long content = row.GetInt64(17);
+        var expectation = association is { } link ? new PersonAssociationExpectation(link, person!.Value, photograph, face, detection,
+            ignored, row.GetBoolean(16), content, OptionalId(row, 18)) : null;
+        return new(face, photograph, detection, Text(row, 3), row.GetBoolean(4), ignored, person, row.GetBoolean(7),
+            new(row.GetFloat(8), row.GetFloat(9), row.GetFloat(10), row.GetFloat(11)), row.GetFloat(12),
+            (PortraitAvailability)row.GetInt32(13), association, row.GetString(15), expectation, Text(row, 19), row.GetBoolean(20), content)
+        {
+            AutomaticStatus = (AutomaticFaceStatus)row.GetInt32(21), AssociationSimilarity = OptionalDouble(row, 22),
+            IsHumanConfirmed = row.GetBoolean(23), IsHumanAssociation = row.GetBoolean(24), HasHumanConflict = row.GetBoolean(25),
+            ValidationSource = ReadValidationSource(row, 26), CatalogId = CatalogId,
+            UnknownOwner = row.GetBoolean(38), HasEvaluation = row.GetBoolean(39),
+            Admission = OptionalDouble(row, 40), Reliable = OptionalDouble(row, 41), AnchorSimilarity = OptionalDouble(row, 42),
+            LinkModifiedUtc = row.IsDBNull(43) ? null : row.GetInt64(43), CandidateRejected = row.GetBoolean(44),
+            IncompleteCreation = row.GetBoolean(45), CandidateResolved = forCandidate && association.HasValue
+        };
+    }
+
+    /// <summary>Reads an optional floating-point column.</summary>
+    private static double? OptionalDouble(SqliteDataReader row, int column) => row.IsDBNull(column) ? null : row.GetDouble(column);
 
     private const string ValidationSourceColumns = """
         p.PhotographId,d.DetectionId,r.RootPath,p.RelativePath,p.ContentVersion,p.FileLength,p.LastWriteUtc,
