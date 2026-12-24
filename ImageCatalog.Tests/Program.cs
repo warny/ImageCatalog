@@ -159,6 +159,7 @@ try
     await ImageCatalog.Tests.ManualEditorTests.RunAsync(root, Assert);
     await ImageCatalog.Tests.EditorialReviewTests.RunAsync(root, Assert);
     if (args is ["--r7"]) { Console.WriteLine($"PASS R7 {checks}"); return; }
+    ImageCatalog.Tests.PipelineComponentTests.Run(Assert);
     await ImageCatalog.Tests.EnrichmentTests.RunAsync(root, Assert);
     await ImageCatalog.Tests.ConversationTests.RunAsync(Assert);
     await ImageCatalog.Tests.ReferenceSeriesTests.RunAsync(root, Assert);

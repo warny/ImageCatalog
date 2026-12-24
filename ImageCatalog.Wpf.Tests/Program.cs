@@ -45,6 +45,7 @@ internal static partial class Program
             CheckCacheAndZoom();
             CheckExifOrientation();
             CheckValidationCrops();
+            CheckPresentation();
             await CheckValidationRasterCacheAsync();
             await CheckValidationPreferencesAsync(root.FullName);
             CheckGalleryReflow();
