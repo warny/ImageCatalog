@@ -48,6 +48,23 @@ Les images originales sont **ouvertes en lecture uniquement** : pas de modificat
 
 Le pipeline dépend d'**interfaces** plutôt que des implémentations de formats et de l'IA ; le CLI et l’application Windows assemblent les implémentations concrètes.
 
+### Répartition du code
+
+Les classes d’orchestration enchaînent des étapes et délèguent chaque traitement à une classe dédiée.
+
+| Point d’entrée | Composants |
+| --- | --- |
+| `Program.cs` de la CLI | `Commands/` contient une classe par commande : analyse, visages seuls, catalogue, références et synchronisation des personnes. `CommandScope` porte les ressources communes. |
+| `CatalogPipeline` | `Core/Pipeline/` contient une classe par étape (détection, analyse, contexte, révision, publication), ainsi que `PipelineChecks`, `PipelineCheckpoint`, `PipelineProgress` et `ConfirmedContexts`. |
+| `ReferenceRunner` | `CampaignIdentity` calcule les empreintes persistées. Les noms des propriétés sérialisées font partie de ces empreintes. |
+| `OllamaClient` | `OllamaResponseReader` décode le flux borné de réponses. |
+| Écriture XMP | `XmpObservation`, `XmpAnalysisPublication`, `XmpEditorialRefresh`, `XmpNamePublication` et `OriginalMetadataReading` séparent lecture, décision et publication. |
+| `CatalogStore` | `CatalogGroupingCampaign`, `CatalogReviewCampaign` et `PeopleSynchronization` portent les campagnes longues. |
+| `CatalogIndexer` | `SemanticProjectionGuard` vérifie que les identités d’un compagnon sont encore autorisées par le catalogue. |
+| `AnalysisRunner` (WPF) | `AnalysisSession`, `FaceDetectionRun`, `CatalogReconciler` et `OfflineMetadataRun`. |
+| `CatalogRecognitionWorkflow` (WPF) | `RecognitionCampaign` enchaîne les étapes, `GroupingPresentation` formate le bilan. |
+| `PeopleWindow` (WPF) | Fichiers partiels `Page`, `Edits`, `Ribbon`, `Context`, `Identities` et `Proposals`. `PeopleEdit` fige la sélection d’une édition. `ProposalDialog`, `AmbiguityDialog`, `AmbiguityPresentation` et `PersonFaceBrowser` présentent les comparaisons. |
+
 ## 3. Traitement complet
 
 ```text
@@ -233,6 +250,10 @@ Afficher les arguments exacts : `dotnet run --project ImageCatalog.Cli -- --help
 ## 6. Tests et restrictions
 
 `ImageCatalog.Tests` est un **exécutable de vérification** à lancer avec `dotnet run`, pas une suite standard `dotnet test`. Il contrôle les formats pris en charge, les aperçus, l'immutabilité des images, les manipulations XMP, les barrières de phase, la reprise et le protocole HTTP avec un client simulé. `VERIFICATION.md` rapporte **24 vérifications réussies sur la version précédemment livrée** ; cela **ne vaut pas validation de la migration .NET 10**.
+
+Le workflow GitHub Actions `.github/workflows/tests.yml` compile la solution sous Windows, puis exécute `ImageCatalog.Tests` et `ImageCatalog.Wpf.Tests` à chaque pull request et à chaque mise à jour de `main`. L’IA y est simulée. `ImageCatalog.Wpf.WindowsTests` exige un bureau interactif et reste à lancer à la main.
+
+`PipelineComponentTests` contrôle la progression et les contextes confirmés sans fichier ni inférence. Dans `ImageCatalog.Wpf.Tests`, `PresentationTests` contrôle les règles d’édition des personnes et les textes de comparaison sans WPF.
 
 Les éléments suivants nécessitent une validation en environnement réel : exactitude des descriptions générées, modèle vision disponible, performance sur NAS/SMB, fiabilité des remplacements de fichiers sur le système de fichiers cible, et import des XMP par la version de **Lightcraft** utilisée. Ne pas faire fonctionner un catalogueur externe en écriture simultanée sur les sidecars.
 

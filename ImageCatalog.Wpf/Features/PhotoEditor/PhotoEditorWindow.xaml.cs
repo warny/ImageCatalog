@@ -42,34 +42,43 @@ public partial class PhotoEditorWindow : Window
         titleEditor = new(this, session, Caption, session.Title, Changed);
         descriptionEditor = new(this, session, DescriptionBox, session.Description, Changed);
         Terms.TextChanged += (_, _) => Changed();
-        Loaded += async (_, _) =>
-        {
-            try
-            {
-                var image = await Task.Run(() => Preview(lifetime.Token));
-                if (!lifetime.IsCancellationRequested) { Photo.Source = image; LayoutPhoto(); }
-            }
-            catch (Exception ex) when (!lifetime.IsCancellationRequested) { Failure(ex); }
-            catch (Exception) when (lifetime.IsCancellationRequested) { }
-        };
-        Closing += (_, e) =>
-        {
-            if (closing) return;
-            if (saving) { e.Cancel = true; return; }
-            if (!session.Dirty || session.Published) return;
-            var result = MessageBox.Show(this, "Enregistrer les modifications avant de fermer ?\nNon abandonne la session. Annuler revient à la photo.",
-                Title, MessageBoxButton.YesNoCancel, MessageBoxImage.Question);
-            e.Cancel = result != MessageBoxResult.No;
-            if (result == MessageBoxResult.Yes) Dispatcher.InvokeAsync(Submit);
-        };
+        Loaded += async (_, _) => await ShowPreviewAsync();
+        Closing += ConfirmClosing;
         Closed += (_, _) => { lifetime.Cancel(); Photo.Source = null; Overlay.Children.Clear(); };
-        PreviewKeyDown += (_, e) =>
-        {
-            if (Keyboard.Modifiers != ModifierKeys.Control) return;
-            if (e.Key == Key.S) { Submit(); e.Handled = true; }
-            if (e.Key == Key.D0) { zoom = 1; LayoutPhoto(); e.Handled = true; }
-        };
+        PreviewKeyDown += RunShortcut;
         RefreshLists();
+    }
+
+    /// <summary>Decodes the preview outside the dispatcher and ignores failures after the window is closed.</summary>
+    private async Task ShowPreviewAsync()
+    {
+        try
+        {
+            var image = await Task.Run(() => Preview(lifetime.Token));
+            if (!lifetime.IsCancellationRequested) { Photo.Source = image; LayoutPhoto(); }
+        }
+        catch (Exception ex) when (!lifetime.IsCancellationRequested) { Failure(ex); }
+        catch (Exception) when (lifetime.IsCancellationRequested) { }
+    }
+
+    /// <summary>Asks what to do with unsaved changes and keeps the window open during a write.</summary>
+    private void ConfirmClosing(object? sender, System.ComponentModel.CancelEventArgs e)
+    {
+        if (closing) return;
+        if (saving) { e.Cancel = true; return; }
+        if (!session.Dirty || session.Published) return;
+        var result = MessageBox.Show(this, "Enregistrer les modifications avant de fermer ?\nNon abandonne la session. Annuler revient à la photo.",
+            Title, MessageBoxButton.YesNoCancel, MessageBoxImage.Question);
+        e.Cancel = result != MessageBoxResult.No;
+        if (result == MessageBoxResult.Yes) Dispatcher.InvokeAsync(Submit);
+    }
+
+    /// <summary>Handles saving and the return to the fitted zoom.</summary>
+    private void RunShortcut(object sender, KeyEventArgs e)
+    {
+        if (Keyboard.Modifiers != ModifierKeys.Control) return;
+        if (e.Key == Key.S) { Submit(); e.Handled = true; }
+        if (e.Key == Key.D0) { zoom = 1; LayoutPhoto(); e.Handled = true; }
     }
 
     /// <summary>Opens the original for reading and releases it after a single decode.</summary>

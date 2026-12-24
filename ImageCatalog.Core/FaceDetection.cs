@@ -121,12 +121,6 @@ public sealed record FaceOccurrence
     public DetectedFace Face { get; }
 }
 
-/// <summary>Identifies a photo independently of its mutable path.</summary>
-public sealed record CatalogPhotograph([property: System.Text.Json.Serialization.JsonPropertyName("Id")] Guid PhotographId, string Path);
-
-/// <summary>Identifies a person independently of their mutable, potentially shared name.</summary>
-public sealed record CatalogPerson([property: System.Text.Json.Serialization.JsonPropertyName("Id")] Guid PersonId, string DisplayName);
-
 /// <summary>A confirmed photo annotation, optionally attached to a particular persistent occurrence.</summary>
 public sealed record ConfirmedPersonAssociation([property: System.Text.Json.Serialization.JsonPropertyName("Id")] Guid PersonAssociationId,
     Guid PhotographId, Guid PersonId,

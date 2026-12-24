@@ -93,15 +93,7 @@ public sealed class IncrementalRecognition
     private async Task ProcessAsync(RecognitionPhoto photo, RecognitionRun summary, CancellationToken token)
     {
         summary.Examined++;
-        if (photo.Status != RecognitionPhotoStatus.Ready)
-        {
-            summary.Skipped++;
-            if (photo.Status == RecognitionPhotoStatus.NoDetection) summary.NoDetection++;
-            if (photo.Status == RecognitionPhotoStatus.PendingContinuity) summary.PendingContinuity++;
-            if (photo.Status == RecognitionPhotoStatus.TooManyOccurrences) summary.TooManyOccurrences++;
-            return;
-        }
-
+        if (SkipUnavailable(photo, summary)) return;
         var work = photo.Faces.Where(face => face.Processing is not { State: RecognitionProcessingState.Completed, HasRepresentation: true }).ToArray();
         int reused = photo.Faces.Count - work.Length;
         summary.Reused += reused;
@@ -112,24 +104,10 @@ public sealed class IncrementalRecognition
             return;
         }
         summary.ToProcess++;
-
         if (!MatchesOriginal(photo, summary)) return;
         AlignedFaceImage? raster = null;
-        try
-        {
-            if (work.Any(face => face.Landmarks is not null))
-                raster = await load(photo, token).ConfigureAwait(false);
-        }
-        catch (InvalidDataException)
-        {
-            summary.DecodeErrors++;
-            return;
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            summary.ReadErrors++;
-            return;
-        }
+        if (work.Any(face => face.Landmarks is not null) &&
+            (raster = await TryLoadAsync(photo, summary, token).ConfigureAwait(false)) is null) return;
 
         var prepared = new List<RecognitionPrepared>();
         foreach (var face in work)
@@ -144,19 +122,40 @@ public sealed class IncrementalRecognition
         summary.ReusedWithVerifiedStamp += reused;
         token.ThrowIfCancellationRequested();
         var outcomes = catalog.PublishRecognitionPhoto(photo, prepared, token);
-        foreach (var result in prepared)
+        foreach (var result in prepared) Count(summary, outcomes[result.FaceOccurrenceId], failed: result.Failure is not null);
+    }
+
+    /// <summary>Counts a photograph that has no usable current detection.</summary>
+    private static bool SkipUnavailable(RecognitionPhoto photo, RecognitionRun summary)
+    {
+        if (photo.Status == RecognitionPhotoStatus.Ready) return false;
+        summary.Skipped++;
+        if (photo.Status == RecognitionPhotoStatus.NoDetection) summary.NoDetection++;
+        if (photo.Status == RecognitionPhotoStatus.PendingContinuity) summary.PendingContinuity++;
+        if (photo.Status == RecognitionPhotoStatus.TooManyOccurrences) summary.TooManyOccurrences++;
+        return true;
+    }
+
+    /// <summary>Decodes the original and distinguishes invalid content from an unreadable file.</summary>
+    private async Task<AlignedFaceImage?> TryLoadAsync(RecognitionPhoto photo, RecognitionRun summary, CancellationToken token)
+    {
+        try { return await load(photo, token).ConfigureAwait(false); }
+        catch (InvalidDataException) { summary.DecodeErrors++; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { summary.ReadErrors++; }
+        return null;
+    }
+
+    /// <summary>Counts the effective write of one face.</summary>
+    private static void Count(RecognitionRun summary, RecognitionWriteResult outcome, bool failed)
+    {
+        switch (outcome)
         {
-            switch (outcomes[result.FaceOccurrenceId])
-            {
-                case RecognitionWriteResult.Saved:
-                    if (result.Failure is null) summary.Persisted++;
-                    else summary.FailuresPersisted++;
-                    break;
-                case RecognitionWriteResult.AlreadyFresh: summary.AlreadyFresh++; break;
-                case RecognitionWriteResult.Unchanged: summary.Unchanged++; break;
-                case RecognitionWriteResult.Purged: summary.Purged++; summary.Refused++; break;
-                default: summary.Refused++; break;
-            }
+            case RecognitionWriteResult.Saved when failed: summary.FailuresPersisted++; break;
+            case RecognitionWriteResult.Saved: summary.Persisted++; break;
+            case RecognitionWriteResult.AlreadyFresh: summary.AlreadyFresh++; break;
+            case RecognitionWriteResult.Unchanged: summary.Unchanged++; break;
+            case RecognitionWriteResult.Purged: summary.Purged++; summary.Refused++; break;
+            default: summary.Refused++; break;
         }
     }
 

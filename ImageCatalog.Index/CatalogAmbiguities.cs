@@ -49,17 +49,7 @@ public sealed partial class CatalogStore
     private AmbiguityReview ReadAmbiguity(SqliteConnection db, SqliteTransaction tx, Guid occurrence)
     {
         var target = ListOccurrences(db, tx, new(ExactOccurrence: occurrence)).SingleOrDefault() ?? throw StaleObservation();
-        string json, policy;
-        long evaluated;
-        using (var command = Command(db, tx, "SELECT Evidence,Policy,EvaluatedUtc FROM GroupingAmbiguity WHERE FaceOccurrenceId=$id",
-            [("$id", Bytes(occurrence))]))
-        using (var row = command.ExecuteReader())
-        {
-            if (!row.Read()) throw StaleObservation();
-            json = row.GetString(0);
-            policy = row.GetString(1);
-            evaluated = row.GetInt64(2);
-        }
+        var (json, policy, evaluated) = ReadEvaluation(db, tx, occurrence);
         using var saved = JsonDocument.Parse(json);
         bool manual = saved.RootElement.TryGetProperty("ManualReview", out var pending) && pending.GetInt32() == 1;
         var proof = JsonSerializer.Deserialize<GroupEvidence>(json) ?? throw StaleObservation();
@@ -68,40 +58,8 @@ public sealed partial class CatalogStore
         var settings = document.RootElement.GetProperty("Policy").Deserialize<PersonGroupingPolicy>() ?? throw StaleObservation();
         var causes = proof.Causes ?? (proof.Reason == "UnavailableReferences" ? AmbiguityCause.Unavailable :
             proof.Margin == 0 ? AmbiguityCause.Tie : proof.Margin < settings.MinimumCandidateMargin ? AmbiguityCause.Margin : AmbiguityCause.Unknown);
-        List<AmbiguousCandidate> candidates = [];
-        foreach (var group in proof.References.GroupBy(reference => reference.Person))
-        {
-            var resolved = Scalar(db, tx, "SELECT TargetPersonId FROM PersonMerge WHERE SourcePersonId=$id",
-                ("$id", Bytes(group.Key))) is byte[] redirect ? Id(redirect) : group.Key;
-            var key = Bytes(resolved);
-            var name = Scalar(db, tx, "SELECT DisplayName FROM PersonName WHERE PersonId=$id AND IsPrimary=1", ("$id", key)) as string;
-            var state = Lifecycle(db, tx, resolved);
-            var portrait = Scalar(db, tx, """
-                SELECT coalesce(RepresentativeFaceOccurrenceId,(SELECT a.FaceOccurrenceId FROM PersonAssociation a
-                    JOIN FacePortrait b USING(FaceOccurrenceId) WHERE a.PersonId=$id ORDER BY a.CreatedUtc,a.FaceOccurrenceId LIMIT 1))
-                FROM Person WHERE PersonId=$id
-                """, ("$id", key)) as byte[];
-            bool rejected = Scalar(db, tx, """
-                SELECT 1 FROM GroupingRejection r LEFT JOIN PersonMerge m ON r.PersonId=m.SourcePersonId
-                WHERE r.FaceOccurrenceId=$face AND coalesce(m.TargetPersonId,r.PersonId)=$person
-                """, ("$face", Bytes(occurrence)), ("$person", key)) != null;
-            candidates.Add(new(group.Key, name, state, group.Select(reference =>
-            {
-                var id = reference.Occurrence.FaceOccurrenceId;
-                var face = ListOccurrences(db, tx, new(ExactOccurrence: id)).SingleOrDefault();
-                bool valid = face is { IsIgnored: false, ValidationSource.VerifiedGeometry: true } && face.PersonId == group.Key &&
-                    Scalar(db, tx, """
-                        SELECT 1 FROM RecognitionProcessing r JOIN RecognitionProvider rp USING(RecognitionProviderId)
-                        JOIN FaceOccurrence f USING(FaceOccurrenceId) JOIN Photograph p USING(PhotographId)
-                        WHERE r.FaceOccurrenceId=$id AND r.RecognitionProviderId=$provider AND rp.PurgeGeneration=$generation
-                        AND r.RecognitionProcessingVersionId=$version AND r.State=1 AND r.Representation IS NOT NULL
-                        AND r.ContentVersion=p.ContentVersion AND r.EffectiveOrientation=coalesce(p.Orientation,1)
-                        """, ("$id", Bytes(id)), ("$provider", Bytes(proof.Provider)), ("$generation", proof.Generation),
-                        ("$version", Bytes(reference.Occurrence.ProcessingVersionId))) != null;
-                return new CandidateReference(id, reference.SelectedAnchor ?? reference.Anchor, reference.Cosine, face,
-                    reference.Occurrence.ProcessingVersionId, reference.Best, valid);
-            }).ToArray(), resolved, portrait == null ? null : Id(portrait), group.First().Rank, rejected));
-        }
+        var candidates = proof.References.GroupBy(reference => reference.Person)
+            .Select(group => ReadCandidate(db, tx, occurrence, proof, group)).ToArray();
         // The confirmation also belongs to the displayed names and classifications.
         var version = Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new
         {
@@ -115,6 +73,56 @@ public sealed partial class CatalogStore
             Invalidated = proof.Invalidated == true,
             CandidatesRemoved = saved.RootElement.TryGetProperty("CandidatesRemoved", out var removed) && removed.GetBoolean()
         };
+    }
+
+    /// <summary>Reads the recorded evidence and policy of the last ambiguous evaluation.</summary>
+    private static (string Evidence, string Policy, long EvaluatedUtc) ReadEvaluation(SqliteConnection db, SqliteTransaction tx, Guid occurrence)
+    {
+        using var command = Command(db, tx, "SELECT Evidence,Policy,EvaluatedUtc FROM GroupingAmbiguity WHERE FaceOccurrenceId=$id",
+            [("$id", Bytes(occurrence))]);
+        using var row = command.ExecuteReader();
+        if (!row.Read()) throw StaleObservation();
+        return (row.GetString(0), row.GetString(1), row.GetInt64(2));
+    }
+
+    /// <summary>Resolves the current identity, portrait and rejection of a recorded candidate.</summary>
+    private AmbiguousCandidate ReadCandidate(SqliteConnection db, SqliteTransaction tx, Guid occurrence, GroupEvidence proof,
+        IGrouping<Guid, GroupReference> group)
+    {
+        var resolved = Scalar(db, tx, "SELECT TargetPersonId FROM PersonMerge WHERE SourcePersonId=$id",
+            ("$id", Bytes(group.Key))) is byte[] redirect ? Id(redirect) : group.Key;
+        var key = Bytes(resolved);
+        var name = Scalar(db, tx, "SELECT DisplayName FROM PersonName WHERE PersonId=$id AND IsPrimary=1", ("$id", key)) as string;
+        var state = Lifecycle(db, tx, resolved);
+        var portrait = Scalar(db, tx, """
+            SELECT coalesce(RepresentativeFaceOccurrenceId,(SELECT a.FaceOccurrenceId FROM PersonAssociation a
+                JOIN FacePortrait b USING(FaceOccurrenceId) WHERE a.PersonId=$id ORDER BY a.CreatedUtc,a.FaceOccurrenceId LIMIT 1))
+            FROM Person WHERE PersonId=$id
+            """, ("$id", key)) as byte[];
+        bool rejected = Scalar(db, tx, """
+            SELECT 1 FROM GroupingRejection r LEFT JOIN PersonMerge m ON r.PersonId=m.SourcePersonId
+            WHERE r.FaceOccurrenceId=$face AND coalesce(m.TargetPersonId,r.PersonId)=$person
+            """, ("$face", Bytes(occurrence)), ("$person", key)) != null;
+        var references = group.Select(reference => ReadReference(db, tx, proof, reference)).ToArray();
+        return new(group.Key, name, state, references, resolved, portrait == null ? null : Id(portrait), group.First().Rank, rejected);
+    }
+
+    /// <summary>Reads a recorded reference and whether its face and representation are still the compared ones.</summary>
+    private CandidateReference ReadReference(SqliteConnection db, SqliteTransaction tx, GroupEvidence proof, GroupReference reference)
+    {
+        var id = reference.Occurrence.FaceOccurrenceId;
+        var face = ListOccurrences(db, tx, new(ExactOccurrence: id)).SingleOrDefault();
+        bool valid = face is { IsIgnored: false, ValidationSource.VerifiedGeometry: true } && face.PersonId == reference.Person &&
+            Scalar(db, tx, """
+                SELECT 1 FROM RecognitionProcessing r JOIN RecognitionProvider rp USING(RecognitionProviderId)
+                JOIN FaceOccurrence f USING(FaceOccurrenceId) JOIN Photograph p USING(PhotographId)
+                WHERE r.FaceOccurrenceId=$id AND r.RecognitionProviderId=$provider AND rp.PurgeGeneration=$generation
+                AND r.RecognitionProcessingVersionId=$version AND r.State=1 AND r.Representation IS NOT NULL
+                AND r.ContentVersion=p.ContentVersion AND r.EffectiveOrientation=coalesce(p.Orientation,1)
+                """, ("$id", Bytes(id)), ("$provider", Bytes(proof.Provider)), ("$generation", proof.Generation),
+                ("$version", Bytes(reference.Occurrence.ProcessingVersionId))) != null;
+        return new(id, reference.SelectedAnchor ?? reference.Anchor, reference.Cosine, face,
+            reference.Occurrence.ProcessingVersionId, reference.Best, valid);
     }
 
     /// <summary>Lists persistent rejections independently of the most recent evaluation.</summary>

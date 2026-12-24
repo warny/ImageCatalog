@@ -85,7 +85,7 @@ internal static class RecognitionCatalogBenchmark
         cmd.CommandText = """
             WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<$count)
             INSERT INTO Photograph(PhotographId,StorageRootId,RelativePath,PathKey,FileName,FileLength,LastWriteUtc,MetadataState,Availability,IndexedUtc)
-            SELECT randomblob(16),$root,'photo-'||i,'photo-'||i,'photo-'||i,0,0,0,0,0 FROM n;
+            SELECT randomblob(16),$root,'photo-'||i,$prefix||i,'photo-'||i,0,0,0,0,0 FROM n;
             INSERT INTO Detection(DetectionId,PhotographId,VersionKey,DetectorIdentity,SourceLength,SourceLastWriteUtc,Width,Height,CreatedUtc,Origin,OccurrenceCount)
             SELECT randomblob(16),PhotographId,randomblob(32),'fixture',0,0,20,20,0,0,1 FROM Photograph;
             UPDATE Photograph SET CurrentDetectionId=(SELECT DetectionId FROM Detection WHERE Detection.PhotographId=Photograph.PhotographId);
@@ -94,6 +94,8 @@ internal static class RecognitionCatalogBenchmark
             """;
         cmd.Parameters.AddWithValue("$root", root.ToByteArray(bigEndian: true));
         cmd.Parameters.AddWithValue("$count", count);
+        // PathKey follows the native path comparison policy of the catalog.
+        cmd.Parameters.AddWithValue("$prefix", OperatingSystem.IsWindows() ? "PHOTO-" : "photo-");
         cmd.ExecuteNonQuery();
         tx.Commit();
     }

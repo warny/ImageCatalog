@@ -194,13 +194,7 @@ public sealed class MetadataDirectory(
                     index = await Task.Run(() =>
                     {
                         if (watch) created = CreateWatcher(source);
-                        var files = new List<string>();
-                        foreach (var file in listFiles?.Invoke(source.Path, token) ?? Directory.EnumerateFiles(source.Path))
-                        {
-                            token.ThrowIfCancellationRequested();
-                            files.Add(file);
-                        }
-                        return XmpSidecarResolver.Index(snapshot.Keys, files, append);
+                        return XmpSidecarResolver.Index(snapshot.Keys, ListFiles(source.Path, token), append);
                     }, token);
                 }
                 finally { indexLane.Release(); }
@@ -227,19 +221,32 @@ public sealed class MetadataDirectory(
             finally
             {
                 created?.Dispose();
-                if (ReferenceEquals(pending, request))
-                {
-                    IndexFailed = !applied;
-                    Finish(covered, applied);
-                    pending = null;
-                    if (repeat)
-                    {
-                        repeat = false;
-                        Schedule(immediate: false);
-                    }
-                }
+                if (ReferenceEquals(pending, request)) Complete(covered, applied);
             }
         }
+    }
+
+    /// <summary>Enumerates the files of a directory while allowing its cancellation.</summary>
+    private List<string> ListFiles(string directory, CancellationToken token)
+    {
+        var files = new List<string>();
+        foreach (var file in listFiles?.Invoke(directory, token) ?? Directory.EnumerateFiles(directory))
+        {
+            token.ThrowIfCancellationRequested();
+            files.Add(file);
+        }
+        return files;
+    }
+
+    /// <summary>Ends the current pass, then starts the one requested meanwhile.</summary>
+    private void Complete(long covered, bool applied)
+    {
+        IndexFailed = !applied;
+        Finish(covered, applied);
+        pending = null;
+        if (!repeat) return;
+        repeat = false;
+        Schedule(immediate: false);
     }
 
     /// <summary>Matches image paths and both companion conventions, including removed companions.</summary>

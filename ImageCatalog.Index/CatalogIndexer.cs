@@ -21,7 +21,7 @@ public sealed class CatalogIndexer(CatalogStore store, StorageRoot root, bool ap
     private readonly XmpSidecarReader reader = new();
     private IReadOnlyList<StorageRoot>? roots;
     private readonly ConditionalWeakTable<PhotoFaceDetection, DeferredDetection> detectionObservations = new();
-    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, (long Epoch, HashSet<Guid> Faces)> exportProofs = new();
+    private readonly SemanticProjectionGuard projectionGuard = new(store);
     private int xmpReads, directoryScans, inferences, portraits, headerOpens;
     private long portraitBytes;
 
@@ -59,23 +59,7 @@ public sealed class CatalogIndexer(CatalogStore store, StorageRoot root, bool ap
                 else if (changed) updated++;
                 else reused++;
                 if (detectorIdentity is not null)
-                {
-                    string relative = CatalogStore.RelativePath(root, path);
-                    var current = changed ? catalog.Find(root, relative) : old;
-                    if (current is null || current.PhotographId != id || current.Stamp != stamp)
-                        throw new IOException("Photographie modifiée avant la détection.");
-                    var observed = Observe(root, relative, current);
-                    BeforeDetectionResolution?.Invoke();
-                    var (face, verified) = await ResolveDetectionAsync(path, current, companion, token, diagnostic,
-                        useIndexedXmp: !refreshMetadata && !changed).ConfigureAwait(false);
-                    if (face is not null)
-                        await PersistObservedDetectionAsync(observed, face, verified, token).ConfigureAwait(false);
-                    else if (current.CurrentDetectionId is not null)
-                    {
-                        catalog.ClearDependentDetection(id, current.Revision, includeIndependent: true);
-                        catalog.NotifyFaceRegionsChanged(path);
-                    }
-                }
+                    await RefreshDetectionAsync(path, root, changed ? null : old, (id, stamp, companion), refreshMetadata, token, diagnostic).ConfigureAwait(false);
                 indexed?.Invoke(id);
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or XmlException or Microsoft.Data.Sqlite.SqliteException)
@@ -87,6 +71,27 @@ public sealed class CatalogIndexer(CatalogStore store, StorageRoot root, bool ap
         }
         foreach (var root in available) catalog.RecordRootAccess(root);
         return new(created, updated, reused, errors, xmpReads, directoryScans, inferences, portraits, portraitBytes, headerOpens);
+    }
+
+    /// <summary>Reuses or computes the faces of a photograph just indexed and publishes them for that exact version.</summary>
+    private async Task RefreshDetectionAsync(string path, StorageRoot root, IndexedSource? unchanged,
+        (Guid Id, SourceStamp Stamp, CompanionSnapshot Companion) indexed, bool refreshMetadata, CancellationToken token, Action<string>? diagnostic)
+    {
+        string relative = CatalogStore.RelativePath(root, path);
+        var current = unchanged ?? catalog.Find(root, relative);
+        if (current is null || current.PhotographId != indexed.Id || current.Stamp != indexed.Stamp)
+            throw new IOException("Photographie modifiée avant la détection.");
+        var observed = Observe(root, relative, current);
+        BeforeDetectionResolution?.Invoke();
+        var (face, verified) = await ResolveDetectionAsync(path, current, indexed.Companion, token, diagnostic,
+            useIndexedXmp: !refreshMetadata && unchanged is not null).ConfigureAwait(false);
+        if (face is not null)
+            await PersistObservedDetectionAsync(observed, face, verified, token).ConfigureAwait(false);
+        else if (current.CurrentDetectionId is not null)
+        {
+            catalog.ClearDependentDetection(indexed.Id, current.Revision, includeIndependent: true);
+            catalog.NotifyFaceRegionsChanged(path);
+        }
     }
 
     /// <summary>Compares the verified companion digest with the last indexed bytes without reopening the original.</summary>
@@ -116,15 +121,16 @@ public sealed class CatalogIndexer(CatalogStore store, StorageRoot root, bool ap
     }
 
     /// <summary>Checks R6a authority without implicitly exporting private identifiers, including in simulation.</summary>
-    public void CheckSemanticProjection(ReferenceInput input) => InspectSemanticProjection(input, true, out _, out _);
+    public void CheckSemanticProjection(ReferenceInput input) => InspectSemanticProjection(input, requireComplete: true);
 
     /// <summary>Upgrades missing catalog references before inference, retaining valid previously exported automatic links.</summary>
     public async Task<bool> PrepareSemanticProjectionAsync(ReferenceInput input, CancellationToken token)
     {
-        if (InspectSemanticProjection(input, false, out var projection, out var retained)) return false;
-        var result = await catalog.SyncPeopleCoreAsync([projection!.Photo],
+        var state = InspectSemanticProjection(input, requireComplete: false);
+        if (state.Complete) return false;
+        var result = await catalog.SyncPeopleCoreAsync([state.Projection!.Photo],
             new(PublicIds: true, Append: append, Identifiers: input.Exported.Any(e => e.Association.HasValue)),
-            null, null, token, retained, projection.GroupingEpoch);
+            null, null, token, state.Retained, state.Projection.GroupingEpoch);
         token.ThrowIfCancellationRequested();
         if (result.ExitCode != 0)
             throw new InvalidDataException($"Synchronisation des personnes impossible pour {input.Path}. {string.Join(" ", result.Diagnostics)}");
@@ -134,81 +140,13 @@ public sealed class CatalogIndexer(CatalogStore store, StorageRoot root, bool ap
     }
 
     /// <summary>Revalidates already disclosed automatic links using recorded evidence without inference or grouping.</summary>
-    internal HashSet<Guid> VerifiedEditorLinks(ReferenceInput input)
-    {
-        InspectSemanticProjection(input, false, out _, out var retained);
-        return retained;
-    }
+    internal HashSet<Guid> VerifiedEditorLinks(ReferenceInput input) => InspectSemanticProjection(input, requireComplete: false).Retained;
 
     /// <summary>Allows repair of missing confirmed references only during preparation.</summary>
-    private bool InspectSemanticProjection(ReferenceInput input, bool requireComplete, out PeopleProjection? projection, out HashSet<Guid> retained)
+    private SemanticProjectionState InspectSemanticProjection(ReferenceInput input, bool requireComplete)
     {
-        projection = null;
-        retained = [];
         var (location, source) = FindSource(input.Path);
-        bool owned = input.Exported.Length > 0 && input.PublicationOwner ==
-            Convert.ToHexString(SHA256.HashData(catalog.CatalogId.ToByteArray()));
-        InvalidDataException Stale() => new($"Association exportée devenue incompatible dans {input.Path}. Synchroniser les personnes avant de relancer l’analyse.");
-        if (source == null)
-        {
-            if (owned) throw Stale();
-            return true;
-        }
-        var current = catalog.ProjectPeople(new(source.PhotographId, location, input.Path), null)
-            ?? throw new IOException("Projection SQLite indisponible.");
-        projection = current;
-        if (input.Stamp != current.Stamp) throw new IOException($"Original modifié depuis l’indexation : {input.Path}");
-        if (owned)
-        {
-            var links = current.Links.Where(l => !l.Unknown && !l.Absorbed && !l.Ignored && !l.Conflict &&
-                (l.Face == null || l.Occurrence != null)).ToLookup(l => ($"urn:uuid:{l.Person:D}", l.Name, l.Occurrence));
-            foreach (var person in input.People.Where(p => p.ManualRegions is { Length: > 0 }))
-                if (!links[(person.Uri, person.Name, null)].Any(link => link.Confirmed)) throw Stale();
-            var automatic = new Dictionary<string, List<ProjectedLink>>();
-            foreach (var exported in input.Exported)
-            {
-                var candidates = links[(exported.PersonUri, exported.Name, exported.Occurrence)]
-                    .Where(l => exported.Association == null || l.Association == exported.Association).ToArray();
-                if (candidates.Length != 1) throw Stale();
-                var link = candidates[0];
-                if (link.Occurrence != null && input.Faces.Any(f => f.PersonUri == exported.PersonUri &&
-                    f.Uri.EndsWith(":" + link.Occurrence, StringComparison.Ordinal) &&
-                    (current.Detection == null || f.Uri != $"urn:imagecatalog:face:{current.Detection.InferenceVersion:N}:{link.Occurrence}" ||
-                    !current.Detection.Occurrences.Any(o => o.Id == link.Occurrence && o.Face.Rectangle == f.Region)))) throw Stale();
-                if (link.Confirmed) continue;
-                if (link.Policy == null) throw Stale();
-                if (!automatic.TryGetValue(link.Policy, out var group)) automatic.Add(link.Policy, group = []);
-                group.Add(link);
-                retained.Add(link.Association);
-            }
-            foreach (var (policy, group) in automatic)
-            {
-                if (!exportProofs.TryGetValue(policy, out var proof) || proof.Epoch != current.GroupingEpoch)
-                {
-                    using var document = System.Text.Json.JsonDocument.Parse(policy);
-                    var settings = System.Text.Json.JsonSerializer.Deserialize<PersonGroupingPolicy>(document.RootElement.GetProperty("Policy")) ?? throw Stale();
-                    proof = catalog.SolidFaces(settings, default);
-                    if (proof.Epoch != current.GroupingEpoch) throw Stale();
-                    exportProofs[policy] = proof;
-                }
-                if (group.Any(l => l.Face == null || !proof.Faces.Contains(l.Face.Value))) throw Stale();
-            }
-        }
-        foreach (var link in current.Links.Where(l => l.Confirmed && !l.Unknown && !l.Absorbed && !l.Ignored &&
-            !l.Conflict && !string.IsNullOrWhiteSpace(l.Name)))
-        {
-            string person = $"urn:uuid:{link.Person:D}";
-            if (!input.People.Any(p => p.Uri == person && p.Name == link.Name) ||
-                link.Face != null && (link.Occurrence == null || current.Detection == null ||
-                    !input.Faces.Any(f => f.PersonUri == person &&
-                        f.Uri == $"urn:imagecatalog:face:{current.Detection.InferenceVersion:N}:{link.Occurrence}" &&
-                        current.Detection.Occurrences.Any(o => o.Id == link.Occurrence && o.Face.Rectangle == f.Region))))
-            {
-                if (!requireComplete) return false;
-                throw new InvalidDataException($"Identité ou région SQLite non synchronisée dans {input.Path}. Synchroniser les personnes avec les identifiants IPTC persistants et les régions MWG avant l’analyse.");
-            }
-        }
-        return true;
+        return projectionGuard.Inspect(input, location, source, requireComplete);
     }
 
     /// <summary>Publishes only a previously captured analysis observation, never a new lookup at the same path.</summary>
@@ -222,14 +160,6 @@ public sealed class CatalogIndexer(CatalogStore store, StorageRoot root, bool ap
     /// <summary>Returns a cache-first detector for use by the analysis pipeline.</summary>
     public IFaceDetector ForAnalysis(Action<string>? diagnostic = null, IFaceDetector? force = null) =>
         new AnalysisDetector(this, diagnostic, force);
-
-    /// <summary>Explicitly imports a supplied version, including a historical version selected by a caller.</summary>
-    public async Task PersistDetectionAsync(Guid photographId, PhotoFaceDetection detection, CancellationToken token)
-    {
-        token.ThrowIfCancellationRequested();
-        if (SourceStamp.Read(detection.Path) != detection.Stamp) throw new IOException("Original modifié avant l’import de la détection.");
-        await SaveMissingPortraitsAsync(detection, catalog.ImportDetection(photographId, detection), token).ConfigureAwait(false);
-    }
 
     /// <summary>Publishes geometry only for its previously recorded photo and companion observations.</summary>
     private async Task PersistObservedDetectionAsync(CatalogDetectionObservation observation, PhotoFaceDetection detection,

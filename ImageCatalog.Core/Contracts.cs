@@ -72,20 +72,6 @@ public sealed class ExifData
 }
 
 /// <summary>
-/// Noms de tags EXIF courants pour la mapping.
-/// </summary>
-internal static class ExifTagName
-{
-    public const string DateTimeOriginal = "DateTimeOriginal";
-    public const string SequenceNumber = "SequenceNumber"; // Propriété dérivée de ImageDescription
-    public const string CameraModel = "MakeModel"; // Make + Model combinés
-    public const string FocalLength = "FocalLength";
-    public const string Aperture = "Aperture";
-    public const string ShutterSpeed = "ShutterSpeedValue";
-    public const string IsoSpeed = "ISOSpeedRatings";
-}
-
-/// <summary>
 /// Represents the metadata extracted from a photo analysis.
 /// Contains the title, description, and keywords fields for each image.
 /// </summary>

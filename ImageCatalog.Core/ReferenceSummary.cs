@@ -89,52 +89,72 @@ public static class ReferenceSummary
             if (value != null) PersonReferences.ValidatePlain(value);
         if (result.Facts is { Length: > 0 } || result.Uncertain?.Contains("[IC_", StringComparison.Ordinal) == true)
         {
-            var allowed = new HashSet<(string Image, string? Person, string? Face)>();
-            foreach (var item in batch)
-            {
-                using var document = JsonDocument.Parse(item);
-                var root = document.RootElement;
-                if (root.TryGetProperty("image", out var image))
-                {
-                    allowed.Add((image.GetString()!, null, null));
-                    foreach (var person in root.GetProperty("projection").GetProperty("persons").EnumerateArray())
-                    {
-                        string id = person.GetProperty("id").GetString()!;
-                        allowed.Add((image.GetString()!, id, null));
-                        foreach (var face in person.GetProperty("faces").EnumerateArray())
-                            allowed.Add((image.GetString()!, id, face.GetString()));
-                    }
-                }
-                else
-                    foreach (var fact in JsonSerializer.Deserialize<Summary>(item, Options)!.Facts ?? [])
-                        allowed.Add((fact.Image, fact.Person, fact.Face));
-            }
-            // Identity-specific uncertainty cannot be distributed as common series context.
-            if (result.Uncertain is { } uncertainty && uncertainty.Contains("[IC_", StringComparison.Ordinal))
-            {
-                string remaining = uncertainty;
-                foreach (var alias in allowed.Select(item => item.Person).Where(id => id != null).Distinct())
-                    remaining = remaining.Replace("[" + alias + "]", "", StringComparison.Ordinal);
-                PersonReferences.ValidatePlain(remaining);
-                if (remaining != uncertainty) result = result with { Uncertain = null };
-            }
+            var allowed = ReadScope(batch);
+            if (MentionsPerson(result.Uncertain, allowed)) result = result with { Uncertain = null };
             var facts = result.Facts ?? [];
-            for (int i = 0; i < facts.Length; i++)
-            {
-                var value = facts[i] ?? throw new InvalidDataException("Observation absente.");
-                var fact = value with { Image = Unwrap(value.Image), Person = value.Person == null ? null : Unwrap(value.Person),
-                    Face = value.Face == null ? null : Unwrap(value.Face) };
-                if (!allowed.Contains((fact.Image, fact.Person, fact.Face)) ||
-                    string.IsNullOrWhiteSpace(fact.Observation))
-                    throw new InvalidDataException("Observation hors du lot de synthèse.");
-                string literal = fact.Observation;
-                if (fact.Person != null) literal = literal.Replace("[" + fact.Person + "]", "", StringComparison.Ordinal);
-                if (fact.Face != null) literal = literal.Replace("[" + fact.Face + "]", "", StringComparison.Ordinal);
-                PersonReferences.ValidatePlain(literal);
-                facts[i] = fact;
-            }
+            for (int i = 0; i < facts.Length; i++) facts[i] = CheckFact(facts[i], allowed);
         }
         if (result.Uncertain != null) PersonReferences.ValidatePlain(result.Uncertain);
         return JsonSerializer.Serialize(final ? result with { Facts = null } : result, Options);
+    }
+
+    /// <summary>Lists the photo, person and occurrence combinations present in the input batch.</summary>
+    private static HashSet<(string Image, string? Person, string? Face)> ReadScope(IReadOnlyList<string> batch)
+    {
+        var allowed = new HashSet<(string Image, string? Person, string? Face)>();
+        foreach (var item in batch)
+        {
+            using var document = JsonDocument.Parse(item);
+            var root = document.RootElement;
+            if (root.TryGetProperty("image", out var image))
+                AddProjection(allowed, image.GetString()!, root.GetProperty("projection").GetProperty("persons"));
+            else
+                foreach (var fact in JsonSerializer.Deserialize<Summary>(item, Options)!.Facts ?? [])
+                    allowed.Add((fact.Image, fact.Person, fact.Face));
+        }
+        return allowed;
+    }
+
+    /// <summary>Adds a photograph with each of its people and occurrences.</summary>
+    private static void AddProjection(HashSet<(string Image, string? Person, string? Face)> allowed, string image, JsonElement persons)
+    {
+        allowed.Add((image, null, null));
+        foreach (var person in persons.EnumerateArray())
+        {
+            string id = person.GetProperty("id").GetString()!;
+            allowed.Add((image, id, null));
+            foreach (var face in person.GetProperty("faces").EnumerateArray())
+                allowed.Add((image, id, face.GetString()));
+        }
+    }
+
+    /// <summary>Detects identity-specific uncertainty, which cannot be distributed as common series context.</summary>
+    private static bool MentionsPerson(string? uncertainty, HashSet<(string Image, string? Person, string? Face)> allowed)
+    {
+        if (uncertainty?.Contains("[IC_", StringComparison.Ordinal) != true) return false;
+        string remaining = uncertainty;
+        foreach (var alias in allowed.Select(item => item.Person).Where(id => id != null).Distinct())
+            remaining = remaining.Replace("[" + alias + "]", "", StringComparison.Ordinal);
+        PersonReferences.ValidatePlain(remaining);
+        return remaining != uncertainty;
+    }
+
+    /// <summary>Normalizes the aliases of one observation and requires it to belong to the batch.</summary>
+    private static Fact CheckFact(Fact? value, HashSet<(string Image, string? Person, string? Face)> allowed)
+    {
+        if (value == null) throw new InvalidDataException("Observation absente.");
+        var fact = value with
+        {
+            Image = Unwrap(value.Image),
+            Person = value.Person == null ? null : Unwrap(value.Person),
+            Face = value.Face == null ? null : Unwrap(value.Face)
+        };
+        if (!allowed.Contains((fact.Image, fact.Person, fact.Face)) || string.IsNullOrWhiteSpace(fact.Observation))
+            throw new InvalidDataException("Observation hors du lot de synthèse.");
+        string literal = fact.Observation;
+        if (fact.Person != null) literal = literal.Replace("[" + fact.Person + "]", "", StringComparison.Ordinal);
+        if (fact.Face != null) literal = literal.Replace("[" + fact.Face + "]", "", StringComparison.Ordinal);
+        PersonReferences.ValidatePlain(literal);
+        return fact;
     }
 }

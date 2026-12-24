@@ -1,4 +1,3 @@
-using ImageCatalog.Core;
 using System.Xml.Linq;
 
 namespace ImageCatalog.Formats;
@@ -67,25 +66,44 @@ public sealed partial class XmpFaceCache
         if (property != null && (bag == null || property.Elements().Count() != 1))
             throw new InvalidDataException("Structure IPTC externe non prise en charge.");
         var previous = old?.PublicV2;
-        PublicProjection next = new([], []);
-        foreach (var n in names.Where(n => managed.Contains(n.Name) || n.Occurrence != null && owned.ContainsKey(n.Occurrence)))
+        var next = ProjectPeople(names.Where(n => managed.Contains(n.Name) || n.Occurrence != null && owned.ContainsKey(n.Occurrence)), owned);
+        foreach (var (id, item) in index)
+            LinkRegion(item, previous?.Faces.GetValueOrDefault(id), next.Faces.GetValueOrDefault(id));
+        ReplacePeople(target, bag, previous, next);
+        if (bag is { HasElements: false } && previous != null && bag.Attributes().All(a => a.IsNamespaceDeclaration) &&
+            property!.Attributes().All(a => a.IsNamespaceDeclaration))
+            property.Remove();
+        return next.Persons.Count == 0 ? null : next;
+    }
+
+    /// <summary>Builds the public identities and rejects a person published under two names.</summary>
+    private static PublicProjection ProjectPeople(IEnumerable<XmpIdentity> names, Dictionary<string, string> owned)
+    {
+        PublicProjection projection = new([], []);
+        foreach (var n in names)
         {
             string uri = $"urn:uuid:{n.Person:D}";
-            if (n.Person == Guid.Empty || !next.Persons.TryAdd(uri, n.Name) && next.Persons[uri] != n.Name)
+            if (n.Person == Guid.Empty || !projection.Persons.TryAdd(uri, n.Name) && projection.Persons[uri] != n.Name)
                 throw new InvalidDataException("Identité incohérente.");
-            if (n.Occurrence is { } id && owned.ContainsKey(id)) next.Faces.Add(id, uri);
+            if (n.Occurrence is { } id && owned.ContainsKey(id)) projection.Faces.Add(id, uri);
         }
-        foreach (var (id, item) in index)
-        {
-            var ext = Extensions(item);
-            var prior = previous?.Faces.GetValueOrDefault(id);
-            var wanted = next.Faces.GetValueOrDefault(id);
-            if (prior == null && wanted == null) continue;
-            if (ext.Attribute(PersonRef) != null || Literal(ext, PersonRef) != prior ||
-                ext.Element(PersonRef) is { HasAttributes: true })
-                throw new InvalidDataException("Lien externe vers une personne.");
-            if (prior != wanted) ext.SetElementValue(PersonRef, wanted);
-        }
+        return projection;
+    }
+
+    /// <summary>Updates a region link only when its current value is the previously published one.</summary>
+    private static void LinkRegion(XElement item, string? previous, string? wanted)
+    {
+        var extensions = Extensions(item);
+        if (previous == null && wanted == null) return;
+        if (extensions.Attribute(PersonRef) != null || Literal(extensions, PersonRef) != previous ||
+            extensions.Element(PersonRef) is { HasAttributes: true })
+            throw new InvalidDataException("Lien externe vers une personne.");
+        if (previous != wanted) extensions.SetElementValue(PersonRef, wanted);
+    }
+
+    /// <summary>Removes changed identities, then adds the new ones without adopting an external identifier.</summary>
+    private static void ReplacePeople(XElement target, XElement? bag, PublicProjection? previous, PublicProjection next)
+    {
         foreach (var (uri, name) in previous?.Persons ?? [])
             if (next.Persons.GetValueOrDefault(uri) != name)
                 bag!.Elements().Single(e => SameDetail(e, Detail(uri, name))).Remove();
@@ -101,8 +119,5 @@ public sealed partial class XmpFaceCache
                 throw new InvalidDataException("Identifiant IPTC externe déjà présent.");
             bag.Add(Detail(uri, name));
         }
-        if (bag is { HasElements: false } && previous != null && bag.Attributes().All(a => a.IsNamespaceDeclaration) && property!.Attributes().All(a => a.IsNamespaceDeclaration))
-            property.Remove();
-        return next.Persons.Count == 0 ? null : next;
     }
 }

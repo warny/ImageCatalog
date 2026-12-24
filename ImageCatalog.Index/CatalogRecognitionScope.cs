@@ -1,5 +1,3 @@
-using ImageCatalog.Core;
-
 namespace ImageCatalog.Index;
 
 /// <summary>A catalog photograph and the registered root and path observed at campaign start.</summary>

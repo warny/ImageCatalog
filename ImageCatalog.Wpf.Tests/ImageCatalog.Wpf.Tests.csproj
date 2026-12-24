@@ -5,6 +5,8 @@
   <ItemGroup>
     <ProjectReference Include="../ImageCatalog.RecognitionPipeline/ImageCatalog.RecognitionPipeline.csproj" />
     <Compile Include="../ImageCatalog.Wpf/Features/PhotoCatalog/CatalogRecognitionWorkflow.cs" Link="Desktop/CatalogRecognitionWorkflow.cs" />
+    <Compile Include="../ImageCatalog.Wpf/Features/PhotoCatalog/GroupingPresentation.cs" Link="Desktop/GroupingPresentation.cs" />
+    <Compile Include="../ImageCatalog.Wpf/Features/PhotoCatalog/RecognitionCampaign.cs" Link="Desktop/RecognitionCampaign.cs" />
     <ProjectReference Include="../ImageCatalog.Formats/ImageCatalog.Formats.csproj" />
     <ProjectReference Include="../ImageCatalog.Ollama/ImageCatalog.Ollama.csproj" />
     <Compile Include="../ImageCatalog.Wpf/Features/FaceRegions/FaceDetectionCache.cs" Link="Desktop/FaceDetectionCache.cs" />
@@ -26,6 +28,8 @@
     <Compile Include="../ImageCatalog.Wpf/Features/People/PeopleCountsService.cs" Link="Desktop/PeopleCountsService.cs" />
     <Compile Include="../ImageCatalog.Wpf/Features/People/PortraitReadCache.cs" Link="Desktop/PortraitReadCache.cs" />
     <Compile Include="../ImageCatalog.Wpf/Features/People/ValidationPresentation.cs" Link="Desktop/ValidationPresentation.cs" />
+    <Compile Include="../ImageCatalog.Wpf/Features/People/AmbiguityPresentation.cs" Link="Desktop/AmbiguityPresentation.cs" />
+    <Compile Include="../ImageCatalog.Wpf/Features/People/PeopleEdit.cs" Link="Desktop/PeopleEdit.cs" />
     <Compile Include="../ImageCatalog.Wpf/Features/People/PeopleNavigation.cs" Link="Desktop/PeopleNavigation.cs" />
     <Compile Include="../ImageCatalog.Wpf/Features/Ribbon/RibbonIcon.cs" Link="Desktop/RibbonIcon.cs" />
     <Compile Include="../ImageCatalog.Wpf/Features/People/PeopleReadCoordinator.cs" Link="Desktop/PeopleReadCoordinator.cs" />

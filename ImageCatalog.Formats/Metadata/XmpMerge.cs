@@ -51,80 +51,116 @@ internal sealed class XmpMerge(IReadOnlyList<XElement> resources, XElement targe
         }
         if (action == MergeAction.Remove)
         {
-            if (old is XElement element) element.Remove();
-            if (old is XAttribute attribute) attribute.Remove();
-            Changed |= old != null;
-            if (old != null) log.Add($"Retiré {name}");
+            Remove(old, name);
             return;
         }
         if (!source.HasElements && !source.HasAttributes && string.IsNullOrWhiteSpace(source.Value)) return;
         if (old == null)
         {
-            // Some XMP consumers only apply property-specific conversions to prefixed names.
-            var copy = new XElement(source);
-            var ns = name.Namespace;
-            if (ns != XNamespace.None && string.IsNullOrEmpty(target.GetPrefixOfNamespace(ns)))
-            {
-                string basis = ns == Dc ? "dc" : ns == Tiff ? "tiff" : ns == Exif ? "exif" :
-                    ns == Ps ? "photoshop" : ns == Aux ? "aux" : ns == Xmp ? "xmp" : "prop";
-                string prefix = basis;
-                for (int i = 1; target.GetNamespaceOfPrefix(prefix) != null || copy.GetNamespaceOfPrefix(prefix) != null; i++)
-                    prefix = basis + i;
-                target.SetAttributeValue(XNamespace.Xmlns + prefix, ns.NamespaceName);
-            }
-            target.Add(copy);
-            Changed = true;
-            log.Add($"Ajouté {name}");
+            Add(source);
             return;
         }
         if (old is XElement original && XNode.DeepEquals(original, source)) return;
-        if (language != null)
+        bool modified = language != null ? ReplaceLanguage(old, source, language) :
+            action == MergeAction.Merge ? MergeCollection(old, source) : ReplaceValue(old, source);
+        if (!modified) return;
+        Changed = true;
+        log.Add($"Modifié {name}");
+    }
+
+    /// <summary>Removes the element or compact attribute when it exists.</summary>
+    private void Remove(XObject? old, XName name)
+    {
+        if (old == null) return;
+        if (old is XElement element) element.Remove();
+        if (old is XAttribute attribute) attribute.Remove();
+        Changed = true;
+        log.Add($"Retiré {name}");
+    }
+
+    /// <summary>Adds a missing property with an explicit prefix, required by some XMP consumers.</summary>
+    private void Add(XElement source)
+    {
+        var copy = new XElement(source);
+        var ns = source.Name.Namespace;
+        if (ns != XNamespace.None && string.IsNullOrEmpty(target.GetPrefixOfNamespace(ns)))
         {
-            var value = source.Element(Rdf + "Alt")!.Elements(Rdf + "li").Single();
-            if (old is not XElement e || e.Elements().ToArray() is not [var alt] || alt.Name != Rdf + "Alt")
-                throw new InvalidDataException($"Alternative ambiguë : {name}");
-            var entries = alt.Elements().Where(i => string.Equals((string?)i.Attribute(XNamespace.Xml + "lang"),
-                language, StringComparison.OrdinalIgnoreCase)).ToArray();
-            if (alt.Elements().Any(i => i.Name != Rdf + "li" || i.Attribute(XNamespace.Xml + "lang") == null) ||
-                entries.Length > 1 || entries.Any(i => i.HasElements || i.Attribute(Rdf + "resource") != null)) throw new InvalidDataException($"Langue ambiguë : {name}");
-            if (entries.Length == 0) alt.AddFirst(new XElement(value));
-            else if (entries[0].Value == value.Value) return;
-            else entries[0].Value = value.Value;
+            string basis = ns == Dc ? "dc" : ns == Tiff ? "tiff" : ns == Exif ? "exif" :
+                ns == Ps ? "photoshop" : ns == Aux ? "aux" : ns == Xmp ? "xmp" : "prop";
+            string prefix = basis;
+            for (int i = 1; target.GetNamespaceOfPrefix(prefix) != null || copy.GetNamespaceOfPrefix(prefix) != null; i++)
+                prefix = basis + i;
+            target.SetAttributeValue(XNamespace.Xmlns + prefix, ns.NamespaceName);
         }
-        else if (action == MergeAction.Merge)
+        target.Add(copy);
+        Changed = true;
+        log.Add($"Ajouté {source.Name}");
+    }
+
+    /// <summary>Changes one translation and leaves the others untouched.</summary>
+    /// <returns>False when the translation already has the requested value.</returns>
+    private static bool ReplaceLanguage(XObject old, XElement source, string language)
+    {
+        var value = source.Element(Rdf + "Alt")!.Elements(Rdf + "li").Single();
+        if (old is not XElement e || e.Elements().ToArray() is not [var alt] || alt.Name != Rdf + "Alt")
+            throw new InvalidDataException($"Alternative ambiguë : {source.Name}");
+        var entries = alt.Elements().Where(i => string.Equals((string?)i.Attribute(XNamespace.Xml + "lang"),
+            language, StringComparison.OrdinalIgnoreCase)).ToArray();
+        if (alt.Elements().Any(i => i.Name != Rdf + "li" || i.Attribute(XNamespace.Xml + "lang") == null) ||
+            entries.Length > 1 || entries.Any(i => i.HasElements || i.Attribute(Rdf + "resource") != null))
+            throw new InvalidDataException($"Langue ambiguë : {source.Name}");
+        if (entries.Length == 0) alt.AddFirst(new XElement(value));
+        else if (entries[0].Value == value.Value) return false;
+        else entries[0].Value = value.Value;
+        return true;
+    }
+
+    /// <summary>Adds only the normalized terms missing from an unordered list.</summary>
+    /// <returns>False when every term is already present.</returns>
+    private static bool MergeCollection(XObject old, XElement source)
+    {
+        if (old is XElement empty && !empty.HasElements && string.IsNullOrWhiteSpace(empty.Value) &&
+            empty.Attributes().All(a => a.IsNamespaceDeclaration)) empty.Add(new XElement(Rdf + "Bag"));
+        if (old is not XElement e || e.Elements().ToArray() is not [var bag] || bag.Name != Rdf + "Bag" ||
+            !bag.Elements().All(IsLiteralItem) || source.Element(Rdf + "Bag") is not { } incoming)
+            throw new InvalidDataException($"Collection non fusionnable : {source.Name}");
+        var seen = Values(e).Select(TermKey).ToHashSet(StringComparer.Ordinal);
+        var items = incoming.Elements().ToArray();
+        if (!items.All(IsLiteralItem))
+            throw new InvalidDataException($"Source non fusionnable : {source.Name}");
+        var added = items.Where(i => seen.Add(TermKey(i.Value))).ToArray();
+        foreach (var value in added) bag.Add(new XElement(value));
+        return added.Length > 0;
+    }
+
+    /// <summary>Recognizes a list item that holds only text.</summary>
+    private static bool IsLiteralItem(XElement item) =>
+        item.Name == Rdf + "li" && !item.HasElements && item.Attribute(Rdf + "resource") == null;
+
+    /// <summary>Replaces an unqualified scalar or a simple list, and refuses any other structure.</summary>
+    /// <returns>False when the value is already the requested one.</returns>
+    private static bool ReplaceValue(XObject old, XElement source)
+    {
+        if (old is XAttribute attribute && !source.HasElements)
         {
-            if (old is XElement empty && !empty.HasElements && string.IsNullOrWhiteSpace(empty.Value) &&
-                empty.Attributes().All(a => a.IsNamespaceDeclaration)) empty.Add(new XElement(Rdf + "Bag"));
-            if (old is not XElement e || e.Elements().ToArray() is not [var bag] || bag.Name != Rdf + "Bag" ||
-                bag.Elements().Any(i => i.HasElements || i.Name != Rdf + "li" || i.Attribute(Rdf + "resource") != null) || source.Element(Rdf + "Bag") == null)
-                throw new InvalidDataException($"Collection non fusionnable : {name}");
-            var seen = Values(e).Select(TermKey).ToHashSet(StringComparer.Ordinal);
-            var items = source.Element(Rdf + "Bag")!.Elements().ToArray();
-            if (items.Any(i => i.Name != Rdf + "li" || i.HasElements || i.Attribute(Rdf + "resource") != null))
-                throw new InvalidDataException($"Source non fusionnable : {name}");
-            var added = items.Where(i => seen.Add(TermKey(i.Value))).ToArray();
-            if (added.Length == 0) return;
-            foreach (var value in added) bag.Add(new XElement(value));
+            if (attribute.Value == source.Value) return false;
+            attribute.Value = source.Value;
+            return true;
         }
-        else if (old is XAttribute a && !source.HasElements)
+        if (old is XElement scalar && !scalar.HasElements && !source.HasElements && scalar.Attributes().All(a => a.IsNamespaceDeclaration))
         {
-            if (a.Value == source.Value) return;
-            a.Value = source.Value;
-        }
-        else if (old is XElement scalar && !scalar.HasElements && !source.HasElements && scalar.Attributes().All(a => a.IsNamespaceDeclaration))
-        {
-            if (scalar.Value == source.Value) return;
+            if (scalar.Value == source.Value) return false;
             scalar.Value = source.Value;
+            return true;
         }
-        else if (old is XElement array && array.Elements().ToArray() is [var list] &&
+        if (old is XElement array && array.Elements().ToArray() is [var list] &&
             (list.Name == Rdf + "Bag" || list.Name == Rdf + "Seq") && source.Element(list.Name) is { } replacement &&
             list.Elements().All(i => i.Attributes().All(a => a.IsNamespaceDeclaration) && !i.HasElements && i.Name == Rdf + "li"))
         {
-            if (Values(array).SequenceEqual(Values(source))) return;
+            if (Values(array).SequenceEqual(Values(source))) return false;
             list.ReplaceNodes(replacement.Elements().Select(i => new XElement(i)).ToArray());
+            return true;
         }
-        else throw new InvalidDataException($"Remplacement complexe refusé : {name}");
-        Changed = true;
-        log.Add($"Modifié {name}");
+        throw new InvalidDataException($"Remplacement complexe refusé : {source.Name}");
     }
 }
