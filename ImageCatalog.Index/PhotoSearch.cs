@@ -202,7 +202,9 @@ public sealed partial class CatalogStore
             foreach (var (name, value) in new[] { ("Country",q.Country), ("State",q.Region), ("City",q.City),
                 ("Location",q.Place), ("Make",q.Make), ("Model",q.Model), ("LensModel",q.Lens) })
                 if (!string.IsNullOrWhiteSpace(value)) predicates.Add($"instr(lower(json_extract(f.Fields,'$.{name}')),lower({Bind(value.Trim())}))>0");
-            if (q.Gps != null) predicates.Add("f.Fields IS NOT NULL AND (json_extract(f.Fields,'$.GPSLatitude') IS NOT NULL AND json_extract(f.Fields,'$.GPSLongitude') IS NOT NULL)=" + Bind(q.Gps.Value));
+            const string located = "(json_extract(f.Fields,'$.GPSLatitude') IS NOT NULL AND json_extract(f.Fields,'$.GPSLongitude') IS NOT NULL)";
+            // An unreadable companion may hold coordinates: only a verified one proves their absence.
+            if (q.Gps != null) predicates.Add(q.Gps.Value ? located : "f.HasAnalysis IS NOT NULL AND NOT " + located);
             if (!string.IsNullOrWhiteSpace(q.Format))
             {
                 string suffix = Bind("." + q.Format.Trim().TrimStart('.'));

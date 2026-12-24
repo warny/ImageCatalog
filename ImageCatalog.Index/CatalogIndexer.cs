@@ -333,7 +333,8 @@ public sealed class CatalogIndexer(CatalogStore store, StorageRoot root, bool ap
             metadata?.Fields.GetValueOrDefault("Title"), metadata?.Fields.GetValueOrDefault("Description"),
             title?.DefaultValue, description?.DefaultValue, title?.Language, description?.Language,
             metadata?.Keywords ?? [], technical?.CaptureDate, technical?.Orientation, preservedDetection,
-            technical?.Width, technical?.Height, technicalState, continuesMoved, SearchFacts.Capture(metadata, header, previous?.Embedded));
+            technical?.Width, technical?.Height, technicalState, continuesMoved,
+            SearchFacts.Capture(metadata, header, previous?.Embedded, state is CatalogMetadataState.Valid or CatalogMetadataState.Absent));
         var id = catalog.SavePhotograph(root, relative, previous, update);
         if (previous is not null && (previous.CurrentDetectionId is not null || previous.Stamp != stamp ||
             previous.ContentVerificationPending || previous.Availability != PhotographAvailability.Available))

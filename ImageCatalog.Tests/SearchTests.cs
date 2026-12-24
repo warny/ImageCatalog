@@ -185,6 +185,42 @@ internal static class SearchTests
         check(store.FindPhotos(filter).Total == 1, "XMP-only change retains EXIF without consulting offline media");
     }
 
+    /// <summary>Keeps the fields of a readable original when its companion is damaged, then restores the companion's own.</summary>
+    internal static async Task UnreadableCompanionAsync(string root, Action<bool,string> check)
+    {
+        string folder = Directory.CreateDirectory(Path.Combine(root,"r8-unreadable")).FullName;
+        var store = CatalogStore.Create(Path.Combine(folder,"photo.imc"));
+        string path = Path.Combine(folder,"vue.jpg"), companion = Path.ChangeExtension(path,"xmp");
+        using (var picture = new ImageMagick.MagickImage(ImageMagick.MagickColors.White,120,80))
+        {
+            var profile = new ImageMagick.ExifProfile();
+            profile.SetValue(ImageMagick.ExifTag.Model,"Camera 8");
+            picture.SetProfile(profile);
+            picture.Write(path);
+        }
+        const string valid = """
+            <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+              <rdf:Description rdf:about="" xmlns:ps="http://ns.adobe.com/photoshop/1.0/" ps:City="Annecy" />
+            </rdf:RDF>
+            """;
+        var index = new CatalogIndexer(store,store.GetOrAddRoot(folder));
+        await File.WriteAllTextAsync(companion,valid);
+        await index.SynchronizeAsync(path,default);
+        check(store.FindPhotos(new(Model:"Camera 8",City:"Annecy",Gps:false,Analysis:AnalysisPresence.Absent)).Total == 1,
+            "A valid companion proves the absence of coordinates and analysis");
+        await File.WriteAllTextAsync(companion,"<incomplet");
+        try { await index.SynchronizeAsync(path,default); throw new Exception("Damaged companion accepted"); }
+        catch (InvalidDataException) { check(true,"Damaged companion reported"); }
+        check(store.FindPhotos(new(Model:"Camera 8",Analysis:AnalysisPresence.Unverified)).Total == 1,
+            "A damaged companion keeps the original searchable by its own EXIF fields");
+        check(store.FindPhotos(new(City:"Annecy")).Total == 0 && store.FindPhotos(new(Gps:false)).Total == 0,
+            "A damaged companion supports no claim about its own fields");
+        await File.WriteAllTextAsync(companion,valid);
+        await index.SynchronizeAsync(path,default);
+        check(store.FindPhotos(new(Model:"Camera 8",City:"Annecy",Analysis:AnalysisPresence.Absent)).Total == 1,
+            "A repaired companion restores its fields");
+    }
+
     /// <summary>Reports medians of five warm queries including count and managed allocations.</summary>
     private static void Measure(string root, int count)
     {

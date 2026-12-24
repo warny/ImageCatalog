@@ -20,9 +20,13 @@ internal sealed record SearchFacts(string Embedded, string Fields, bool? Analysi
         return double.IsFinite(result) ? result : null;
     }
 
-    /// <summary>Retains only searchable fields and presence flags from a verified metadata read.</summary>
-    internal static SearchFacts Capture(XmpMetadata? metadata, Dictionary<string,string>? header, string? previous)
+    /// <summary>
+    /// Retains only searchable fields and presence flags. An unverified companion contributes nothing and leaves
+    /// its flags unknown, while the fields read from the original remain searchable.
+    /// </summary>
+    internal static SearchFacts Capture(XmpMetadata? metadata, Dictionary<string,string>? header, string? previous, bool verified)
     {
+        if (!verified) metadata = null;
         Dictionary<string, object?> fields = [];
         var embedded = header?.Where(kv => kv.Key is "Make" or "Model" or "LensModel" or "Iso" or "Aperture" or
             "FocalLength" or "ExposureTime" or "GPSLatitude" or "GPSLongitude" or "GPSLatitudeRef" or "GPSLongitudeRef").ToDictionary()
@@ -34,7 +38,9 @@ internal sealed record SearchFacts(string Embedded, string Fields, bool? Analysi
                 fields[name] = value;
             if (name is "Iso" or "Aperture" or "FocalLength" or "ExposureTime" or "GPSLatitude" or "GPSLongitude") fields[name] = Number(value);
         }
-        return new(JsonSerializer.Serialize(embedded), JsonSerializer.Serialize(fields), metadata?.AnalysisPresent ?? false,
-            metadata == null ? false : metadata.Edited, metadata == null ? false : metadata.Anonymous);
+        return new(JsonSerializer.Serialize(embedded), JsonSerializer.Serialize(fields),
+            verified ? metadata?.AnalysisPresent ?? false : null,
+            metadata != null ? metadata.Edited : verified ? false : null,
+            metadata != null ? metadata.Anonymous : verified ? false : null);
     }
 }

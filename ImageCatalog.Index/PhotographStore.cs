@@ -322,7 +322,7 @@ public sealed partial class CatalogStore
                 """, ("$id", idBytes));
             Execute(db, tx, "UPDATE Photograph SET CurrentDetectionDependsOnXmp=0,CurrentDetectionXmpHash=NULL WHERE PhotographId=$id AND CurrentDetectionId IS NULL",
                 ("$id", idBytes));
-            if (authoritative && data.Facts is { } facts)
+            if (data.Facts is { } facts)
                 Execute(db, tx, "INSERT OR REPLACE INTO PhotographFacts VALUES($id,$embedded,$fields,$analysis,$edited,$anonymous)",
                     ("$id", idBytes), ("$embedded", facts.Embedded), ("$fields", facts.Fields), ("$analysis", facts.Analysis),
                     ("$edited", facts.Edited), ("$anonymous", facts.Anonymous));
