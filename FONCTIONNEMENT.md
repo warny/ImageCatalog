@@ -2,6 +2,14 @@
 
 > Référence fonctionnelle et technique. État du code examiné le 3 décembre 2026. **Lire ce document avant de modifier le projet et le mettre à jour après chaque modification** (voir [AGENTS.md](AGENTS.md)).
 
+## Espace principal de recherche (R8)
+
+Au démarrage, SearchWindow présente le catalogue connecté et le ruban partagé. Répertoires réactive la fenêtre historique MainWindow, désormais secondaire. Personnes ouvre son espace non modal sur la même génération de CatalogConnectionViewModel. La validation, les options, l’éditeur R7, la sauvegarde de la consigne et les gardes de traitement sont communs. La consultation n’initialise aucun moteur d’inférence. Les commandes de traitement d’une photo sont explicites et confirment leur périmètre.
+
+Core définit PhotoSearch, PhotoPage et AlbumDefinition. Index traduit les critères en SQL paramétré sur PhotographSearch et ApplicablePersonAssociation. Le décompte et la page partagent une transaction de lecture courte. Les réponses annulées ou d’une connexion précédente ne sont plus publiées. Les changements de personnes, d’indexation et de traitements sont regroupés puis la sélection est recherchée par UUID. Les 80 fiches de la page servent à former des rangées virtualisées. La galerie utilise les fournisseurs interrépertoires et la fiche affiche les données indexées même hors ligne.
+
+La migration 012 ajoute SearchAlbum et PhotographFacts. Les anciens enregistrements sans projection restent non vérifiés jusqu’à leur indexation. La présence d’une analyse ne garantit pas sa fraîcheur. Lire le [contrat, l’audit et les limites](docs/recherche-photographique.md) et les [règles de migration](docs/catalogue-sqlite.md#migration-012). Les tests SearchTests et ManualEditorTests couvrent le moteur, les albums, la migration et les zones R7. ProgressiveThumbnailTests vérifie le cache hors ligne. SearchControls est destiné au test WPF natif.
+
 ## Édition manuelle d’une photo indexée (R7)
 
 Depuis la galerie, la vue détaillée ou les photographies associées d’une personne, **Modifier les métadonnées…** ouvre une session WPF sur une photo du catalogue. Ctrl+M sur la vignette donne le même accès. PhotoEditSession porte les modifications jusqu’à la validation explicite. Le titre et la description x-default emploient des segments de texte et des pointeurs TEI atomiques. La recherche @ utilise les associations admissibles et le brouillon. @@ interroge le catalogue et prépare si nécessaire un lien confirmé sans occurrence. Les mots-clés saisis forment la liste finale.
@@ -816,7 +824,7 @@ concordance des versions avant toute migration, puis vérifie la structure cible
 et l’intégrité dans la transaction avant de la valider. Les contrôles incluent
 `quick_check` et les clés étrangères.
 
-L’extension officielle est `.imc` et le contenu est SQLite v11. WPF
+L’extension officielle est `.imc` et le contenu est SQLite v12. WPF
 complète l’extension dans le dialogue de création. Le CLI la complète pour
 une nouvelle destination de création, de sauvegarde ou de restauration.
 L’ouverture accepte aussi `.sqlite`, `.sqlite3` et `.db`, sans tenir compte

@@ -10,6 +10,9 @@ public sealed class ThumbnailLoader(ThumbnailProvidersConfiguration? configurati
 {
     private readonly ProgressiveThumbnailService<BitmapSource> service = new(new WindowsThumbnailProvider(), new OriginalProvider());
 
+    /// <summary>Consults only local cache providers for unavailable photographs.</summary>
+    internal Task<BitmapSource?> CachedAsync(string path, CancellationToken token) => service.CachedAsync(path, token);
+
     /// <inheritdoc />
     public Task<BitmapSource> LoadAsync(string path, CancellationToken token) => service.LoadAsync(path, token);
 

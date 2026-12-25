@@ -14,6 +14,7 @@ public sealed class PromptEditorViewModel : ViewModel
     private long revision;
     private static readonly StringComparer Paths = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
 
+    internal bool HasChanges => instruction != saved;
     public bool CanEdit => folder != null && Paths.Equals(folder, requested);
 
     public string Instruction

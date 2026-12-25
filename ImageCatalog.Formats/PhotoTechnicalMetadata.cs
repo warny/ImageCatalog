@@ -6,14 +6,17 @@ namespace ImageCatalog.Formats;
 public sealed record PhotoTechnicalMetadata(uint Width, uint Height, int? Orientation, string? CaptureDate)
 {
     /// <summary>Reads the first image header and EXIF without decoding a full raster.</summary>
-    public static PhotoTechnicalMetadata Read(string path)
+    public static PhotoTechnicalMetadata Read(string path) => Read(path, null);
+
+    /// <summary>Optionally projects the already parsed header tags for the catalog, without a second file read.</summary>
+    public static PhotoTechnicalMetadata Read(string path, Dictionary<string,string>? fields)
     {
         using var stream = File.OpenRead(path);
-        return ReadHeader(stream, Path.GetExtension(path));
+        return ReadHeader(stream, Path.GetExtension(path), fields);
     }
 
     /// <summary>Pings one frame, then extracts header orientation and EXIF DateTimeOriginal.</summary>
-    private static PhotoTechnicalMetadata ReadHeader(Stream stream, string extension)
+    private static PhotoTechnicalMetadata ReadHeader(Stream stream, string extension, Dictionary<string,string>? fields)
     {
         var format = extension.ToLowerInvariant() switch
         {
@@ -30,6 +33,7 @@ public sealed record PhotoTechnicalMetadata(uint Width, uint Height, int? Orient
             MagickFormat.Png => PhotoOrientation.ReadPng(stream),
             _ => []
         };
+        if (fields != null) Metadata.ImageMetadataReader.AddExif(tags, fields);
         int? orientation = tags.FirstOrDefault(tag => tag.Directory == "IFD0" && tag.TagId == 0x0112)?.Value is ushort value and >= 1 and <= 8
             ? value : null;
         string? raw = tags.FirstOrDefault(tag => tag.TagId == 0x9003)?.Value as string;

@@ -8,7 +8,8 @@ public sealed record XmpLanguageVariant(string Language, string? DefaultValue);
 
 /// <summary>Returns supported RDF properties with localized variants and recoverable structural warnings.</summary>
 public sealed record XmpMetadata(IReadOnlyDictionary<string, string> Fields, IReadOnlyList<string> Warnings,
-    IReadOnlyDictionary<string, XmpLanguageVariant>? Languages = null, IReadOnlyList<string>? Keywords = null);
+    IReadOnlyDictionary<string, XmpLanguageVariant>? Languages = null, IReadOnlyList<string>? Keywords = null,
+    bool AnalysisPresent = false, bool? Edited = null, bool? Anonymous = null);
 
 /// <summary>Reads existing XMP in isolation from the writer and the analysis pipeline.</summary>
 public sealed class XmpSidecarReader
@@ -95,7 +96,24 @@ public sealed class XmpSidecarReader
         XmpFaceCache.ReadNames(resource.ToArray(), fields, warnings);
         var languages = selectedLanguages.ToDictionary(entry => entry.Key,
             entry => new XmpLanguageVariant(entry.Value, defaultTexts.GetValueOrDefault(entry.Key)), StringComparer.Ordinal);
-        return new(fields, warnings.Distinct().ToArray(), languages, keywords ?? []);
+        bool? edited = false, anonymous = false;
+        var edits = resource.Elements(XName.Get("Edits", "https://warny.github.io/ImageCatalog/ns/manual/1.0/")).FirstOrDefault();
+        if (edits != null)
+        {
+            try
+            {
+                using var payload = System.Text.Json.JsonDocument.Parse(edits.Value);
+                var data = payload.RootElement;
+                edited = data.GetProperty("Title").ValueKind != System.Text.Json.JsonValueKind.Null ||
+                    data.GetProperty("Description").ValueKind != System.Text.Json.JsonValueKind.Null || data.GetProperty("Keywords").GetBoolean();
+                anonymous = data.GetProperty("Regions").EnumerateArray().Any(r =>
+                    r.GetProperty("Person").ValueKind == System.Text.Json.JsonValueKind.Null);
+            }
+            catch (Exception ex) when (ex is System.Text.Json.JsonException or InvalidOperationException or KeyNotFoundException)
+            { edited = anonymous = null; }
+        }
+        return new(fields, warnings.Distinct().ToArray(), languages, keywords ?? [],
+            resource.Elements(XName.Get("Analysis", "https://warny.github.io/ImageCatalog/ns/analysis/1.0/")).Any(), edited, anonymous);
 
         /// <summary>Retains the best localized scalar and reports conflicting duplicates.</summary>
         void Add(XName name, string raw, string? language = null)

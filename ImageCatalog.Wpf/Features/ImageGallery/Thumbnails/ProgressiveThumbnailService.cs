@@ -23,6 +23,14 @@ public sealed class ProgressiveThumbnailService<T>(
     private IThumbnailProvider<T>[] subDirectories = [];
     private long generation;
 
+    /// <summary>Looks up previous pixels and Windows cache entries without probing an offline original.</summary>
+    internal async Task<T?> CachedAsync(string path, CancellationToken token)
+    {
+        if (cache.TryGet(path, out var item)) return item!.Pixels;
+        var hit = await TryPreviewAsync(windowsSlots, windows, new(path, new(0,0)), null, token).ConfigureAwait(false);
+        return hit?.Pixels;
+    }
+
     /// <summary>Changes the directory index and expires cached previews and outstanding publications.</summary>
     public Task SetSubDirectoryProviders(IReadOnlyList<IThumbnailProvider<T>> providers, string? refreshDirectory = null)
     {

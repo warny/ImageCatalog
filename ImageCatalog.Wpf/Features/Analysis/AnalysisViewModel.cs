@@ -118,6 +118,15 @@ public sealed class AnalysisViewModel : ViewModel, IDisposable
             ResolveOnly: true, Report: new(), Restoration: mode), diagnostics);
     }
 
+    /// <summary>Runs a user-confirmed operation scoped to one current catalog result.</summary>
+    internal Task RunPhotoAsync(string path, bool consolidate)
+    {
+        if (!CanAnalyze() || directory.Current is not { } current || !current.Files.Contains(path, StringComparer.OrdinalIgnoreCase))
+            throw new InvalidOperationException("Photo indisponible ou dossier en cours de chargement.");
+        return running = RunAsync(new(current.Path, new[] { path }, instruction(), preferences(), !consolidate,
+            false, false, ConsolidateOnly: consolidate));
+    }
+
     /// <summary>Captures settings, instruction and images before starting an asynchronous run.</summary>
     private Task Start(bool force, bool facesOnly = false, bool resolve = false, bool consolidate = false)
     {

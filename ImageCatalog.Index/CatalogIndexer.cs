@@ -255,7 +255,7 @@ public sealed class CatalogIndexer(CatalogStore store, StorageRoot root, bool ap
             }
             if (!reread && previous is { Availability: PhotographAvailability.Available, ContentVerificationPending: false } && previous.Stamp == stamp &&
                 previous.MetadataState == state && previous.XmpPath == companionPath && previous.XmpStamp == companionStamp &&
-                previous.TechnicalState == 1 && state is CatalogMetadataState.Valid or CatalogMetadataState.Absent)
+                previous.Embedded != null && previous.TechnicalState == 1 && state is CatalogMetadataState.Valid or CatalogMetadataState.Absent)
                 return (previous.PhotographId, false, stamp, new(companion, companionStamp, previous.XmpHash, null));
             if (state == CatalogMetadataState.Valid)
             {
@@ -284,9 +284,10 @@ public sealed class CatalogIndexer(CatalogStore store, StorageRoot root, bool ap
 
         PhotoTechnicalMetadata? technical = null;
         int technicalState = 0;
-        if (previous?.Stamp != stamp || previous.TechnicalState != 1 || continuesMoved == false)
+        Dictionary<string,string>? header = null;
+        if (previous?.Stamp != stamp || previous.TechnicalState != 1 || continuesMoved == false || previous.Embedded == null)
         {
-            try { headerOpens++; technical = PhotoTechnicalMetadata.Read(path); technicalState = 1; }
+            try { headerOpens++; header = []; technical = PhotoTechnicalMetadata.Read(path, header); technicalState = 1; }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or ImageMagick.MagickException)
             { technicalState = 2; }
         }
@@ -319,7 +320,7 @@ public sealed class CatalogIndexer(CatalogStore store, StorageRoot root, bool ap
             metadata?.Fields.GetValueOrDefault("Title"), metadata?.Fields.GetValueOrDefault("Description"),
             title?.DefaultValue, description?.DefaultValue, title?.Language, description?.Language,
             metadata?.Keywords ?? [], technical?.CaptureDate, technical?.Orientation, preservedDetection,
-            technical?.Width, technical?.Height, technicalState, continuesMoved);
+            technical?.Width, technical?.Height, technicalState, continuesMoved, SearchFacts.Capture(metadata, header, previous?.Embedded));
         var id = catalog.SavePhotograph(root, relative, previous, update);
         if (previous is not null && (previous.CurrentDetectionId is not null || previous.Stamp != stamp ||
             previous.ContentVerificationPending || previous.Availability != PhotographAvailability.Available))

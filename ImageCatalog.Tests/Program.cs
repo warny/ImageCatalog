@@ -156,6 +156,10 @@ int checks = 0;
 void Assert(bool ok, string message) { if (!ok) throw new Exception(message); checks++; }
 try
 {
+    if (args is ["--bench-r8"]) { ImageCatalog.Tests.SearchTests.Run(root, Assert, true); return; }
+    if (args is not ["--r7"]) ImageCatalog.Tests.SearchTests.Run(root, Assert, false);
+    if (args is not ["--r7"]) await ImageCatalog.Tests.SearchTests.MetadataAsync(root, Assert);
+    if (args is ["--r8"]) { Console.WriteLine($"PASS R8 {checks}"); return; }
     await ImageCatalog.Tests.ManualEditorTests.RunAsync(root, Assert);
     await ImageCatalog.Tests.EditorialReviewTests.RunAsync(root, Assert);
     if (args is ["--r7"]) { Console.WriteLine($"PASS R7 {checks}"); return; }

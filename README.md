@@ -13,6 +13,12 @@ dotnet build ImageCatalog.sln -c Release
 dotnet run --project ImageCatalog.Wpf -c Release
 ```
 
+L’application s’ouvre sur **ImageCatalog — Recherche**. Ouvrez ou créez un catalogue, puis utilisez **Répertoires** pour indexer un dossier ou **Personnes** pour gérer les identités. La recherche fonctionne hors ligne avec les données indexées, sans démarrer Ollama, YuNet ou SFace. Le panneau de gauche combine texte, personnes, mots-clés, dates, emplacements, données techniques et états. Le panneau de droite permet de consulter la sélection, de l’éditer avec R7 et de gérer les albums dynamiques.
+
+**Première ouverture en v12.** Le catalogue est sauvegardé avant migration. Les critères supplémentaires apparaissent au fil des indexations. Pour compléter les anciennes fiches, réindexez les dossiers accessibles. Consultez le [guide de recherche, les mesures et la feuille de route](docs/recherche-photographique.md).
+
+### Répertoires
+
 Ouvrez un dossier depuis la barre d’outils, l’arborescence ou le champ de chemin (Entrée). Les chemins locaux, les lecteurs montés et les chemins UNC sont acceptés. **Actualiser** recharge les images, les sous-dossiers immédiats et les dossiers voisins. Utilisez Ctrl + molette ou les boutons de la barre de statut pour ajuster les miniatures. Les miniatures suivent l’orientation EXIF, y compris les miroirs, et la galerie tente de conserver la position lors du zoom. La consigne d’analyse est facultative et peut couvrir plusieurs lignes.
 
 Les boutons **Galerie** et **Vue détaillée** changent la présentation et mémorisent le choix. Survolez une miniature pour consulter ses métadonnées EXIF et XMP, ou ouvrez la vue détaillée pour les lire à côté de la photo. Une étoile dorée signale la présence d’un fichier XMP compagnon. La fiche signale séparément son éventuelle ambiguïté ou erreur de lecture. La consultation ouvre les originaux et leurs compagnons en lecture seule.
@@ -232,7 +238,7 @@ ImageCatalog.Cli --catalog photos.imc --backup-catalog sauvegarde.imc
 ImageCatalog.Cli --catalog restaure.imc --restore-catalog sauvegarde.imc
 ```
 
-Les nouveaux catalogues utilisent l’extension `.imc` et le format SQLite v11.
+Les nouveaux catalogues utilisent l’extension `.imc` et le format SQLite v12.
 Le CLI complète l’extension pour les nouvelles destinations de création,
 de sauvegarde et de restauration. Les fichiers `.sqlite`, `.sqlite3` et
 `.db` restent ouvrables sous leur nom d’origine. WPF valide le chemin
@@ -248,7 +254,7 @@ n’ont pas changé. Utilisez `--rebuild-catalog-search` pour reconstruire FTS5.
 Les dossiers imbriqués réutilisent les identifiants déjà enregistrés.
 La commande `--estimate-detection-cleanup` estime l’historique supprimable
 avant l’action explicite `--prune-detections`. Une ouverture normale migre
-les catalogues SQLite v1 à v10 vers le schéma v11 en conservant leurs données.
+les catalogues SQLite v1 à v11 vers le schéma v12 en conservant leurs données.
 Les identifiants sont des UUID binaires de 16 octets en ordre réseau.
 Le type déclaré SQLite `UUID_BLOB` a l’affinité BLOB. Les nouveaux identifiants
 générés sont des UUIDv7 et les UUID existants conservent leurs octets.
@@ -315,7 +321,7 @@ originaux dont le stamp a été vérifié durant le passage.
 ### Similarité faciale sur un catalogue existant
 
 Exécuter avec l’identité technique exacte de `RecognitionProvider` et
-l’UUID d’une occurrence connue. La commande ouvre un catalogue v11 sans
+l’UUID d’une occurrence connue. La commande ouvre un catalogue v12 sans
 le migrer et fonctionne avec les représentations déjà calculées.
 
 ```bash

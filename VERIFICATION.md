@@ -124,3 +124,13 @@ diagnostic. L’association incompatible des options retourne le code 2.
 Les essais au premier plan des deux configurations se sont arrêtés au
 contrôle Win32 du premier plan avant la première frappe. La campagne
 interactive de vingt passages par configuration reste à exécuter.
+
+## R8 — Recherche WPF et feuille de route
+
+Le [guide de la fenêtre Recherche](docs/recherche-photographique.md) décrit le partage du catalogue, les albums et les actions contextuelles. Les étapes suivantes restent séparées de R8, notamment les cartes et la similarité visuelle.
+
+- Moteur ciblé avec `dotnet run -c Release --project ImageCatalog.Tests -- --r8`.
+- Corpus synthétiques et plans avec `dotnet run -c Release --project ImageCatalog.Tests -- --bench-r8`.
+- Intégration de l’édition des régions dans la suite complète et dans `--r7`.
+- Tests portables via `dotnet run -c Release --project ImageCatalog.Wpf.Tests`.
+- [Recette interactive et tests STA Windows](docs/recherche-photographique.md#validation-windows), dont le changement de catalogue et l’accès à une sélection hors ligne.

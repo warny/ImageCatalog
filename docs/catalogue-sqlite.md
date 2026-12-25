@@ -1477,3 +1477,18 @@ La projection applique les règles du contenu courant et exclut les propriétair
 Le [brouillon d’édition](edition-manuelle-metadonnees.md) ne conserve aucune transaction ouverte pendant la saisie. Les identifiants réservés ne deviennent des personnes que si une présence est encore demandée à la validation. Le schéma v11 conserve son unicité du lien confirmé personne/photo sans occurrence, avec ConfirmedContentVersion. Plusieurs régions MWG peuvent partager ce lien. La distinction entre présence indépendante et présence exclusivement liée à des zones est conservée dans le compagnon. Les identifications de visages réels passent par les associations d’occurrences existantes. Aucune migration ni donnée synthétique de reconnaissance.
 
 Après vérification de la projection et publication XMP sous transaction d’identités, SynchronizeAsync actualise le texte et les mots-clés de la seule photographie. L’empreinte indexée doit correspondre aux octets publiés. Un échec après validation SQL permet de rejouer cette dernière étape. Une interruption avant cette validation demande de rapprocher le compagnon, sa sauvegarde et les associations.
+
+## Migration 012
+
+Le schéma courant est la v12. Le script [012.sql](../ImageCatalog.Index/Migrations/012.sql) ajoute deux tables strictes sans rowid. L’ouverture normale suit la procédure existante de sauvegarde SQLite sous `.avant-v11-<uuid>.sqlite` pour une base v11, validation du schéma puis migration en transaction. Une simulation exige un catalogue déjà migré. Conserver la sauvegarde pour revenir au binaire v11 sur une copie. Les UUID, les journaux de personnes, les détections, les liens et les compagnons ne sont pas convertis.
+
+| Table | Fonction |
+| --- | --- |
+| SearchAlbum | AlbumId sur 16 octets, nom et clé unique normalisée, version de format, révision optimiste et définition JSON. Aucune ligne de résultat stockée. Une fusion se résout à la lecture par PersonMerge. |
+| PhotographFacts | Clé étrangère PhotographId avec suppression en cascade. Embedded conserve la projection EXIF utile pour une modification du seul compagnon. Fields contient les valeurs consolidées et les scalaires numériques. HasAnalysis, Edited et Anonymous sont des indicateurs de présence. |
+
+La migration n’ouvre aucun original. L’absence de ligne de projection exprime un état non vérifié. Au prochain passage d’indexation, le lecteur enrichit les photos concernées à partir de l’en-tête et du compagnon déjà ouverts. Un compagnon ambigu ou non fiable invalide les indicateurs. Un déplacement explicite invalide la projection jusqu’à réindexation. La seule recherche ne renseigne jamais ces tables. La sauvegarde en ligne et la restauration incluent les deux tables.
+
+Le lecteur partage le tokenizer littéral et les tables FTS de la CLI. Les prénoms et alias proviennent des associations confirmées actives. Les changements de cycle de vie actualisent les entrées concernées, y compris à la migration pour les inconnus déjà présents. Le filtrage structuré par personne emploie la vue des associations applicables, y compris automatiques, avec option de restriction humaine.
+
+Les index existants couvrent date, disponibilité, associations par personne, clés de mot-clé et liens photographiques. Les champs JSON occasionnels et la sélection par sous-chaîne peuvent requérir un parcours. Les [mesures et plans SQLite](recherche-photographique.md#mesures-locales) servent de référence avant d’ajouter des index spécialisés.
