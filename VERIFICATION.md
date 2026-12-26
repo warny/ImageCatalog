@@ -134,3 +134,7 @@ Le [guide de la fenêtre Recherche](docs/recherche-photographique.md) décrit le
 - Intégration de l’édition des régions dans la suite complète et dans `--r7`.
 - Tests portables via `dotnet run -c Release --project ImageCatalog.Wpf.Tests`.
 - [Recette interactive et tests STA Windows](docs/recherche-photographique.md#validation-windows), dont le changement de catalogue et l’accès à une sélection hors ligne.
+
+### Isolation des contrôles natifs
+
+Sur un bureau Windows interactif, lancer `dotnet run -c Release --project ImageCatalog.Wpf.WindowsTests -- --background --r8` puis répéter sans `--background`. Isoler de même `--thinking --r7 --people --navigation`. Conserver les sorties et les erreurs de nettoyage. Exécuter ensuite la suite complète dans les deux modes. Vérifier les exclusions hors ligne et le texte de confirmation avant toute publication sur des copies. Les [résultats Linux](docs/r8-validation.md) ne couvrent pas les entrées natives.

@@ -121,3 +121,7 @@ Le dossier `tools/` contient des scripts Python de vérification et de mesure :
 - `verify-sface-opencv.py` compare les résultats de SFace avec OpenCV ;
 - `verify-person-grouping.py` et `compare-grouping.py` évaluent le regroupement ;
 - `benchmark-catalog-layout.py` compare des organisations de la base.
+
+## Finalisation de la recherche
+
+Le [guide de recherche](recherche-photographique.md) explique les états, la sélection et les campagnes. Le [rapport de validation](r8-validation.md) distingue les contrôles exécutés et les vérifications Windows restantes.

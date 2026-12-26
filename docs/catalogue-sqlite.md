@@ -1492,3 +1492,7 @@ La migration n’ouvre aucun original. L’absence de ligne de projection exprim
 Le lecteur partage le tokenizer littéral et les tables FTS de la CLI. Les prénoms et alias proviennent des associations confirmées actives. Les changements de cycle de vie actualisent les entrées concernées, y compris à la migration pour les inconnus déjà présents. Le filtrage structuré par personne emploie la vue des associations applicables, y compris automatiques, avec option de restriction humaine.
 
 Les index existants couvrent date, disponibilité, associations par personne, clés de mot-clé et liens photographiques. Les champs JSON occasionnels et la sélection par sous-chaîne peuvent requérir un parcours. Les [mesures et plans SQLite](recherche-photographique.md#mesures-locales) servent de référence avant d’ajouter des index spécialisés.
+
+### Contrôles explicites en v12
+
+RecordInspection enrichit le JSON Fields avec Local, Series, Documentary, RevisionState, Configuration et Projection. Ces valeurs concernent le dernier contrôle demandé. Elles ne contiennent ni consigne ni nom de personne. Une projection remplacée par l’indexeur ne conserve pas ces conclusions. Une ancienne ligne sans ces propriétés reste consultable. La révision de la photo et la racine sont contrôlées avant écriture. Les résultats d’un contrôle interrompu peuvent être partiels. Aucun changement de 012.sql ni nouvel index.

@@ -4,7 +4,7 @@
 
 ## Espace principal de recherche (R8)
 
-Au démarrage, SearchWindow présente le catalogue connecté et le ruban partagé. Répertoires réactive la fenêtre historique MainWindow, désormais secondaire. Personnes ouvre son espace non modal sur la même génération de CatalogConnectionViewModel. La validation, les options, l’éditeur R7, la sauvegarde de la consigne et les gardes de traitement sont communs. La consultation n’initialise aucun moteur d’inférence. Les commandes de traitement d’une photo sont explicites et confirment leur périmètre.
+Au démarrage, SearchWindow présente le catalogue connecté et le ruban partagé. Répertoires réactive la fenêtre historique MainWindow, désormais secondaire. Personnes ouvre son espace non modal sur la même génération de CatalogConnectionViewModel. La validation, les options, l’éditeur R7, la sauvegarde de la consigne et les gardes de traitement sont communs. La consultation n’initialise aucun moteur d’inférence. Les commandes de traitement de la sélection sont explicites et confirment leur périmètre.
 
 Core définit PhotoSearch, PhotoPage et AlbumDefinition. Index traduit les critères en SQL paramétré sur PhotographSearch et ApplicablePersonAssociation. Le décompte et la page partagent une transaction de lecture courte. Les réponses annulées ou d’une connexion précédente ne sont plus publiées. Les changements de personnes, d’indexation et de traitements sont regroupés puis la sélection est recherchée par UUID. Les 80 fiches de la page servent à former des rangées virtualisées. La galerie utilise les fournisseurs interrépertoires et la fiche affiche les données indexées même hors ligne.
 
@@ -792,7 +792,7 @@ accompagnent le [script SQL versionné](ImageCatalog.Index/Migrations/001.sql).
 La création explicite réserve un nouveau fichier et installe le schéma initial
 dans une transaction. La base contient une seule ligne `CatalogInfo` avec
 `CatalogId` permanent. `application_id` identifie ImageCatalog et `user_version` correspond à la
-version enregistrée dans `CatalogInfo`. Le schéma courant est la version 11.
+version enregistrée dans `CatalogInfo`. Le schéma courant est la version 12.
 La [migration 002](ImageCatalog.Index/Migrations/002.sql) ajoute la révision
 relationnelle, l’état technique et la dépendance au compagnon. La
 [migration 003](ImageCatalog.Index/Migrations/003.sql) ajoute l’empreinte du
@@ -1834,7 +1834,7 @@ Voir [les garanties de lot](docs/multi-ancrages.md#cohérence-du-lot-de-réexame
 
 ## R6a — Projection explicite des identités
 
-`CatalogStore.SyncPeopleAsync` pilote le CLI et le traitement de la fenêtre Personnes. Il capture les associations applicables dans SQLite v11 puis libère la lecture avant tout accès au compagnon. Les confirmations humaines sans conflit sont retenues par défaut. L’option des liens solides valide récursivement les références. Les personnes inconnues ou anonymes sont exclues. Une présence globale alimente IPTC sans région artificielle. Les noms MWG sont liés aux occurrences persistantes et contrôlés géométriquement. La détection reste anonyme.
+`CatalogStore.SyncPeopleAsync` pilote le CLI et le traitement de la fenêtre Personnes. Il capture les associations applicables dans SQLite v12 puis libère la lecture avant tout accès au compagnon. Les confirmations humaines sans conflit sont retenues par défaut. L’option des liens solides valide récursivement les références. Les personnes inconnues ou anonymes sont exclues. Une présence globale alimente IPTC sans région artificielle. Les noms MWG sont liés aux occurrences persistantes et contrôlés géométriquement. La détection reste anonyme.
 
 La commande explicite peut initialiser des régions absentes à partir d’une détection autonome vérifiée. La simple consultation ou la restauration passive ne les écrit toujours pas. Le writer partagé vérifie la provenance et la fraîcheur, puis publie uniquement les différences. La simulation ne crée ni fichier ni sauvegarde. La commande relit même les photos sans lien pour nettoyer les noms gérés après suppression. Une annotation externe incompatible bloque la photo. Les notifications WPF d’écriture sont réservées aux publications réelles.
 

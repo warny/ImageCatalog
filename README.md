@@ -15,6 +15,8 @@ dotnet run --project ImageCatalog.Wpf -c Release
 
 L’application s’ouvre sur **ImageCatalog — Recherche**. Ouvrez ou créez un catalogue, puis utilisez **Répertoires** pour indexer un dossier ou **Personnes** pour gérer les identités. La recherche fonctionne hors ligne avec les données indexées, sans démarrer Ollama, YuNet ou SFace. Le panneau de gauche combine texte, personnes, mots-clés, dates, emplacements, données techniques et états. Le panneau de droite permet de consulter la sélection, de l’éditer avec R7 et de gérer les albums dynamiques.
 
+Pour traiter un album, exécutez-le, choisissez **Tous les résultats** puis **Traiter la sélection…**. Le contrôle de fraîcheur est explicite. Par défaut, chaque dossier conserve sa consigne et sa propre synthèse. Pour réunir plusieurs dossiers, cochez **Série unique pour l’analyse** et saisissez une consigne commune. Vérifiez la liste des fichiers et le mode de publication avant de confirmer.
+
 **Première ouverture en v12.** Le catalogue est sauvegardé avant migration. Les critères supplémentaires apparaissent au fil des indexations. Pour compléter les anciennes fiches, réindexez les dossiers accessibles. Consultez le [guide de recherche, les mesures et la feuille de route](docs/recherche-photographique.md).
 
 ### Répertoires

@@ -351,3 +351,7 @@ Si le modèle textuel ne propose pas le niveau hérité ou ne décrit pas ses ca
 2. Sur un dossier d’essai, analyser et contrôler les réponses initiales dans les XMP. La conversation doit contenir seulement les appels avec image. Fermer puis relancer l’application.
 3. Lancer **Analyse → Consolider uniquement**. Vérifier le modèle, le niveau et l’absence d’images dans les requêtes de synthèse et de révision. Vérifier que les corrections manuelles restent protégées.
 4. Ajouter une photo jamais analysée et répéter la commande. Vérifier le refus avant toute inférence. Retirer cette photo, changer le niveau de consolidation et contrôler que les étapes textuelles seules sont recalculées en mode automatique.
+
+## Depuis la recherche
+
+L’inspection explicite appelle InspectSeriesAsync, la clé de configuration de CampaignIdentity et le contrôle de projection du catalogue. La comparaison de configuration porte sur l’observation visuelle. Elle ne valide pas les paramètres du réducteur ou de la révision. ReferenceCampaign reste responsable du réemploi des observations et des révisions pour le périmètre effectif. Un changement de sélection seul ne prouve aucune obsolescence. La commande de résolution suit le chemin hors ligne existant. Voir les [périmètres](recherche-photographique.md#sélection-et-traitements).

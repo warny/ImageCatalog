@@ -26,10 +26,11 @@ Catalogue SQLite des photos, des visages et des personnes. Dépend de `Core`, `F
 
 ## Base de données
 
-Un catalogue est un fichier `.imc` au schéma version 11, en journal WAL.
+Un catalogue est un fichier `.imc` au schéma version 12, en journal WAL.
 
 | Tables | Contenu |
 | --- | --- |
+| `SearchAlbum`, `PhotographFacts` | Critères dynamiques et dernière projection de recherche |
 | `CatalogInfo`, `StorageRoot` | Identité du catalogue et dossiers racines |
 | `Photograph`, `Keyword`, `PhotographKeyword`, `PhotographSearch` | Photos, mots-clés et recherche plein texte FTS5 |
 | `Detection`, `ReplacedDetection`, `FaceOccurrence`, `FacePortrait` | Détections, visages et portraits |
@@ -37,6 +38,8 @@ Un catalogue est un fichier `.imc` au schéma version 11, en journal WAL.
 | `Person`, `PersonName`, `PersonAssociation`, `PersonLifecycle` | Personnes, noms, liens et état |
 | `PersonMerge`, `PersonOperation` | Fusions et journal |
 | `GroupingEpoch`, `AutomaticAssociationDecision`, `GroupingRejection`, `GroupingAmbiguity` | Décisions du regroupement |
+
+FindPhotos lit une page. SearchIds ne collecte que les UUID. SearchScope fige les chemins des UUID retenus dans une transaction de lecture. RecordInspection refuse une révision concurrente. Voir le [contrat v12](../docs/catalogue-sqlite.md#migration-012).
 
 Règles d’accès :
 

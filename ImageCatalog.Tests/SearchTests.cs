@@ -198,6 +198,39 @@ internal static class SearchTests
         if (check.ExecuteScalar() != null) throw new InvalidDataException("foreign_key_check");
         Console.WriteLine($"SQLite {count} integrity_check ok, foreign_key_check ok");
         var people = new PhotoSearch(People: new([id],[],[]));
+        var album = store.SaveAlbum("Mesure", new(people));
+        var anchor = store.FindPhotos(new(), count - 1, 1).Photos.Single().Id;
+        /// <summary>Measures complete public calls, including allocation and transaction setup.</summary>
+        void Sample(string label, Action operation)
+        {
+            operation();
+            List<double> samples = [];
+            long before = GC.GetAllocatedBytesForCurrentThread();
+            for (int i = 0; i < 5; i++)
+            {
+                var timer = Stopwatch.StartNew();
+                operation();
+                samples.Add(timer.Elapsed.TotalMilliseconds);
+            }
+            Console.WriteLine($"Scope {count} {label} {samples.Order().ElementAt(2):F2} ms {(GC.GetAllocatedBytesForCurrentThread()-before)/5} B");
+        }
+        Sample("album", () => store.ReadAlbum(album));
+        Sample("anchor", () => store.FindPhotos(new(), anchor: anchor));
+        Sample("ids", () => store.SearchIds(new(), default));
+        Sample("paths", () => store.SearchScope(new(), default));
+        using var cancel = new CancellationTokenSource();
+        var elapsed = Stopwatch.StartNew();
+        cancel.CancelAfter(5);
+        try
+        {
+            store.FindPhotos(people with { Order = PhotoOrder.Title }, token: cancel.Token);
+            Console.WriteLine($"Cancel {count} completed");
+        }
+        catch (OperationCanceledException) when (cancel.IsCancellationRequested)
+        {
+            Console.WriteLine($"Cancel {count} {elapsed.Elapsed.TotalMilliseconds:F2} ms including 5 ms delay");
+        }
+        Console.WriteLine($"Peak {count} {Process.GetCurrentProcess().PeakWorkingSet64} B");
         foreach (var (name, query, skip) in new (string, PhotoSearch, int)[] {
             ("text", new("randonnée"), 0), ("person", people, 0),
             ("mixed", people with { Text="lac", Keywords=new(["Été"],[],[]), From=new(2001,1,1) }, 0),
