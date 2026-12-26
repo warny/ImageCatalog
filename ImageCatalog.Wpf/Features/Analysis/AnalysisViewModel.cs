@@ -16,7 +16,7 @@ namespace ImageCatalog.Wpf.Features.Analysis;
 public enum ExecutionState { Idle, Running, Finalizing, Success, Warning, Cancelled, Failed }
 
 /// <summary>Manages commands, the active run lifetime, and the status reported by the pipeline.</summary>
-public sealed class AnalysisViewModel : ViewModel, IDisposable
+public sealed partial class AnalysisViewModel : ViewModel, IDisposable
 {
     private readonly DirectorySession directory;
     private readonly Func<CatalogPreferences> preferences;
@@ -41,7 +41,7 @@ public sealed class AnalysisViewModel : ViewModel, IDisposable
         Reanalyze = new(() => Start(true), CanAnalyze, errors);
         Resolve = new(() => Start(false, resolve: true), CanStart, errors);
         DetectFaces = new(() => Start(false, facesOnly: true), CanStart, errors);
-        Cancel = new(RequestCancel, () => active is not null && !cancelling, errors);
+        Cancel = new(RequestCancel, () => IsRunning && !cancelling, errors);
         directory.Changed += OnDirectoryChanged;
     }
 
@@ -51,7 +51,7 @@ public sealed class AnalysisViewModel : ViewModel, IDisposable
     public Command Resolve { get; }
     public Command DetectFaces { get; }
     public Command Cancel { get; }
-    public bool IsRunning => active is not null;
+    public bool IsRunning => active is not null || batch is not null;
     internal Func<bool>? CanStartCatalogOperation { get; set; }
     public event Action<string>? CompanionWritten;
     internal event Action<CatalogConnectionException>? CatalogUnavailable;
@@ -118,15 +118,6 @@ public sealed class AnalysisViewModel : ViewModel, IDisposable
             ResolveOnly: true, Report: new(), Restoration: mode), diagnostics);
     }
 
-    /// <summary>Runs a user-confirmed operation scoped to one current catalog result.</summary>
-    internal Task RunPhotoAsync(string path, bool consolidate)
-    {
-        if (!CanAnalyze() || directory.Current is not { } current || !current.Files.Contains(path, StringComparer.OrdinalIgnoreCase))
-            throw new InvalidOperationException("Photo indisponible ou dossier en cours de chargement.");
-        return running = RunAsync(new(current.Path, new[] { path }, instruction(), preferences(), !consolidate,
-            false, false, ConsolidateOnly: consolidate));
-    }
-
     /// <summary>Captures settings, instruction and images before starting an asynchronous run.</summary>
     private Task Start(bool force, bool facesOnly = false, bool resolve = false, bool consolidate = false)
     {
@@ -136,17 +127,22 @@ public sealed class AnalysisViewModel : ViewModel, IDisposable
     }
 
     /// <summary>Executes the run and reports completion, cancellation or structured exception details.</summary>
-    private async Task RunAsync(AnalysisRequest request, Action<string>? diagnostics = null)
+    private async Task RunAsync(AnalysisRequest request, Action<string>? diagnostics = null, string? group = null)
     {
         using var source = new CancellationTokenSource();
         request = Begin(request, source);
+        if (group != null)
+        {
+            Message = $"Groupe {group} · {Message}";
+            Notify(nameof(Message));
+        }
         var stages = TrackProgress(source);
         var checkpoints = TrackCheckpoint(source);
         var faces = new FacePublication(faceCache, BeginDetection(request), () => !source.IsCancellationRequested && ReferenceEquals(active, source));
         try
         {
             var display = new DisplayProgress(stages, TrackCompanions(request));
-            if (!request.ResolveOnly && !request.FacesOnly && SavePrompt != null)
+            if (group == null && !request.ResolveOnly && !request.FacesOnly && SavePrompt != null)
                 await SavePrompt(request.Directory, request.Instruction);
             source.Token.ThrowIfCancellationRequested();
             await runner.RunWithFacesAsync(request, display, checkpoints.Report,
@@ -365,6 +361,7 @@ public sealed class AnalysisViewModel : ViewModel, IDisposable
     /// <summary>Requests cancellation once while the pipeline is active.</summary>
     private void RequestCancel()
     {
+        batch?.Cancel();
         if (active is not { IsCancellationRequested: false } source) return;
         cancelling = true;
         Message = "Annulation en cours…";

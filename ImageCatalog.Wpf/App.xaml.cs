@@ -210,17 +210,13 @@ public partial class App : Application
             if (folder != null) UiTasks.Start(() => directory.SelectAsync(folder), errors);
         }
 
-        /// <summary>Opens the correct prompt context before capturing an explicit single-photo job.</summary>
-        async Task RunSelected(string file, bool consolidate)
+        /// <summary>Shares the existing pipeline and keeps unrelated prompt drafts intact.</summary>
+        Task RunSelected(SearchCampaign campaign)
         {
-            var context = catalog.Connection.FaceCatalog;
-            string folder = Path.GetDirectoryName(file)!;
+            if (openingEditor || prompt.HasChanges)
+                throw new InvalidOperationException("Terminez l’édition et enregistrez la consigne avant le traitement.");
             ShowFolders(null);
-            await directory.SelectAsync(folder);
-            if (directory.Current?.Path != folder) throw new IOException("Dossier inaccessible ou sélection modifiée.");
-            await prompt.SelectAsync(folder);
-            if (context == null || catalog.Connection.FaceCatalog != context) throw new InvalidOperationException("Catalogue changé.");
-            await analysis.RunPhotoAsync(file, consolidate);
+            return analysis.RunSelectionAsync(campaign);
         }
         var window = search = new Features.Search.SearchWindow(catalog, new ThumbnailLoader(thumbnails), dataPath,
             openPeople, ShowFolders, gallery.EditMetadata, gallery.EditPeople, RunSelected);

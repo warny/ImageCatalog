@@ -52,6 +52,11 @@ internal static partial class Program
             await CancelObsoleteThumbnailAsync();
             await CheckPreferencesAsync(root.FullName);
             await CheckDirectoryPromptsAsync(root.FullName);
+            var batch = new SearchCampaign(new[] {"a/1.jpg", "b/2.jpg", "a/3.jpg" }.Select(path =>
+                new ImageCatalog.Index.SearchTarget(Guid.NewGuid(), Guid.NewGuid(), path, default, 1)).ToArray(),
+                SearchOperation.Analyze, new(), null);
+            Assert(batch.Groups().Select(g => g.Length).SequenceEqual([2, 1]), "Selection defaults to distinct folder campaigns");
+            Assert((batch with { CommonPrompt = "Série" }).Groups().Single().Length == 3, "Shared prompt explicitly joins folders");
             await CheckRecognitionWorkflowAsync(root.FullName);
             await CheckCatalogConnectionAsync(root.FullName);
             await CheckCommandSnapshotAsync();

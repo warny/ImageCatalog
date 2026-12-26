@@ -52,7 +52,7 @@ public sealed class PromptEditorViewModel : ViewModel
     }
 
     /// <summary>Reads the folder's prompt, treating a missing file as an empty draft.</summary>
-    private static string Read(string path)
+    internal static string Read(string path)
     {
         try { return File.ReadAllText(Path.Combine(path, "prompt.md")); }
         catch (FileNotFoundException) { return ""; }

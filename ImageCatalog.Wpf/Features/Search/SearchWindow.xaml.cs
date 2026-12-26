@@ -25,7 +25,7 @@ public partial class SearchWindow : Window
     private readonly string preferences;
     private readonly Action<string?> folders;
     private readonly Action<string> edit, linked;
-    private readonly Func<string,bool,Task> run;
+    private readonly Func<Features.Analysis.SearchCampaign,Task> run;
     private readonly DispatcherTimer changes = new() { Interval = TimeSpan.FromMilliseconds(650) };
     private CatalogStore? Store => catalog.Connection.FaceCatalog?.Store;
     private CatalogStore? observed;
@@ -81,7 +81,7 @@ public partial class SearchWindow : Window
 
     /// <summary>Composes the workspace without opening directories or initializing inference engines.</summary>
     internal SearchWindow(CatalogWorkspaceViewModel catalog, ThumbnailLoader thumbnails, string dataPath,
-        Command peopleCommand, Action<string?> folders, Action<string> edit, Action<string> linked, Func<string,bool,Task> run)
+        Command peopleCommand, Action<string?> folders, Action<string> edit, Action<string> linked, Func<Features.Analysis.SearchCampaign,Task> run)
     {
         this.catalog = catalog;
         this.thumbnails = thumbnails;
@@ -175,6 +175,7 @@ public partial class SearchWindow : Window
     {
         closed = true;
         changes.Stop();
+        ClearScope();
         active?.Cancel();
         suggestions?.Cancel();
         catalog.Connection.PropertyChanged -= ConnectionChanged;
@@ -212,6 +213,7 @@ public partial class SearchWindow : Window
     /// <summary>Resets catalog-specific identities and selections.</summary>
     private void Connect()
     {
+        ClearScope();
         active?.Cancel();
         suggestions?.Cancel();
         if (observed != null) observed.PeopleChanged -= PeopleChanged;
@@ -294,6 +296,7 @@ public partial class SearchWindow : Window
             if (active != request || request.IsCancellationRequested || Store != store) return;
             offset = page.Offset;
             if (offset > 0 && page.Total <= offset) { offset = 0; QueueSearch(false); return; }
+            AcceptScope(query);
             Display(page, id);
             Message.Text = total == 0 ? "Aucune photo ne correspond à ces critères." : $"{total:N0} photographies · catalogue local";
         }
@@ -338,11 +341,11 @@ public partial class SearchWindow : Window
     /// <summary>Displays cached metadata independently of original availability.</summary>
     private void Select(Tile? item)
     {
-        selected?.Select(false);
+
         selected = item;
-        selected?.Select(true);
+        Highlight();
         var hit = item?.Photo;
-        FileActions.IsEnabled = AiActions.IsEnabled = hit?.Availability == PhotographAvailability.Available;
+        FileActions.IsEnabled = hit?.Availability == PhotographAvailability.Available;
         Linked.IsEnabled = hit != null;
         Caption.Text = item?.Caption ?? "Aucune sélection";
         Availability.Text = hit?.Availability switch
@@ -391,7 +394,7 @@ public partial class SearchWindow : Window
     /// <summary>Releases recycled preview requests.</summary>
     private void Release(object sender, RoutedEventArgs args) => ((sender as FrameworkElement)?.DataContext as ImageThumbnailViewModel<BitmapSource>)?.Unrealize();
     /// <summary>Highlights the clicked result.</summary>
-    private void SelectPhoto(object sender, RoutedEventArgs args) => Select((Tile)((Button)sender).DataContext);
+    private void SelectPhoto(object sender, RoutedEventArgs args) => Choose((Tile)((Button)sender).DataContext);
     /// <summary>Opens a large preview on double click.</summary>
     private void OpenPhoto(object sender, RoutedEventArgs args) { SelectPhoto(sender,args); Enlarge(sender,args); }
     /// <summary>Runs without debounce.</summary>
@@ -399,7 +402,7 @@ public partial class SearchWindow : Window
     /// <summary>Clears the current query.</summary>
     private void Reset(object sender, RoutedEventArgs args) { Apply(new()); QueueSearch(false); }
     /// <summary>Stops a pending query.</summary>
-    private void CancelSearch(object sender, RoutedEventArgs args) { active?.Cancel(); Message.Text = "Recherche annulée."; }
+    private void CancelSearch(object sender, RoutedEventArgs args) { collecting?.Cancel(); active?.Cancel(); Message.Text = "Recherche annulée."; }
     /// <summary>Goes to the next page.</summary>
     private void PageNext(object sender, RoutedEventArgs args) { offset += PageSize; QueueSearch(false,false); }
     /// <summary>Goes to the previous page.</summary>
@@ -410,20 +413,6 @@ public partial class SearchWindow : Window
     private void Edit(object sender, RoutedEventArgs args) { if (selected != null) edit(selected.Photo.Path); }
     /// <summary>Opens the shared person consultation.</summary>
     private void ShowPeople(object sender, RoutedEventArgs args) { if (selected != null) linked(selected.Photo.Path); }
-    /// <summary>Requests one explicit reanalysis.</summary>
-    private void Analyze(object sender, RoutedEventArgs args) => RunPhoto(false);
-    /// <summary>Requests one explicit consolidation.</summary>
-    private void Consolidate(object sender, RoutedEventArgs args) => RunPhoto(true);
-
-    /// <summary>Confirms inference separately from browsing.</summary>
-    private async void RunPhoto(bool consolidate)
-    {
-        if (selected is not { } item || MessageBox.Show(this, (consolidate ? "Consolider " : "Réanalyser ") +
-            item.Photo.Name + " uniquement ?", "Ollama", MessageBoxButton.YesNo) != MessageBoxResult.Yes) return;
-        try { await run(item.Photo.Path, consolidate); }
-        catch (Exception ex) { Fail(ex); }
-    }
-
     /// <summary>Passes the selected file to Explorer without shell interpolation.</summary>
     private void Explorer(object sender, RoutedEventArgs args)
     {

@@ -33,7 +33,7 @@ internal static partial class Program
             int folders = 0, people = 0;
             string? edit = null;
             var window = new SearchWindow(catalog, new ThumbnailLoader(), root, new(() => { people++; }),
-                _ => folders++, file => edit = file, _ => { }, (_,_) => throw new Exception("Unexpected inference"))
+                _ => folders++, file => edit = file, _ => { }, _ => throw new Exception("Unexpected inference"))
                 { ShowActivated = !background };
             try
             {
@@ -42,6 +42,8 @@ internal static partial class Program
                 var id = await new CatalogIndexer(store,store.GetOrAddRoot(root)).SynchronizeAsync(path,default);
                 await WaitAsync(() => window.Count.Text.EndsWith("/ 1",StringComparison.Ordinal));
                 Check(window.DataContext == catalog && window.Caption.Text == "validation.png", "Shared index publication is visible");
+                window.SelectPageButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Check(window.SelectedCount.Text.StartsWith("1 "), "Page selection uses persistent identities");
                 window.Words.Text = "absent";
                 window.Words.Text = "validation";
                 await Task.Delay(500);
@@ -66,6 +68,7 @@ internal static partial class Program
                 Check(window.Capture() is { City:"Annecy", Iso.Min:100, Latitude.Max:46 }, "Album controls round-trip");
                 await catalog.Connection.SelectAsync(second.Path,false);
                 await WaitAsync(() => window.Count.Text == "0 résultat" && window.Capture().City == "");
+                Check(window.SelectedCount.Text.StartsWith("0 "), "Catalog switch clears selected identities");
                 await catalog.Connection.SelectAsync(first.Path,false);
                 await WaitAsync(() => window.Caption.Text == "Vue du lac");
                 Check(errors.Last == null, "Catalog switch remains usable");

@@ -1952,3 +1952,7 @@ La synthèse peut conserver un fait de scène rattaché à une photo sans person
 ### Contrôles explicites de recherche
 
 La recherche lit MetadataState et les conclusions du dernier contrôle local et collectif dans PhotographFacts.Fields (v12). Une fiche sans contrôle reste indéterminée. Le remplacement de la fiche par l’indexeur efface ces conclusions. La comparaison de modèle et de consigne reste celle de la campagne effective. Les albums v1 sans ces critères restent sans restriction supplémentaire.
+
+### Traitement de la sélection
+
+Recherche mémorise les UUID marqués et recoupe le périmètre avec un instantané avant confirmation. Les commandes de traitement réutilisent AnalysisViewModel, CatalogRecognitionWorkflow, CatalogIndexer et InspectSeriesAsync. Les dossiers ont des consignes indépendantes. La série volontaire utilise un checkpoint par catalogue dans les données locales et une consigne commune qui ne modifie aucun prompt.md. Les tests portables couvrent la séparation des groupes.

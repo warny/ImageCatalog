@@ -165,6 +165,12 @@
                     <Button Content="‹ Précédente" DockPanel.Dock="Left" x:Name="Back" Click="PageBack"/>
                     <TextBlock x:Name="Count" TextAlignment="Center" VerticalAlignment="Center"/>
                 </DockPanel>
+                <WrapPanel DockPanel.Dock="Top">
+                    <Button x:Name="SelectPageButton" Content="Ajouter la page" Click="MarkPage"/>
+                    <Button Content="Tous les résultats" Click="MarkAll"/>
+                    <Button Content="Désélectionner" Click="Unmark"/>
+                    <TextBlock x:Name="SelectedCount" VerticalAlignment="Center"/>
+                </WrapPanel>
                 <ListBox x:Name="Gallery" Background="Transparent" BorderThickness="0" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                     VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling"
                     VirtualizingPanel.ScrollUnit="Pixel" VirtualizingPanel.CacheLength="0" ScrollViewer.CanContentScroll="True">
@@ -205,8 +211,21 @@
                             <Button Content="Explorateur" Click="Explorer"/>
                         </WrapPanel>
                         <WrapPanel x:Name="AiActions" Margin="0,6">
-                            <Button Content="Réanalyser…" Click="Analyze"/>
-                            <Button Content="Consolider…" Click="Consolidate"/>
+                            <ComboBox x:Name="Operation" SelectedIndex="0">
+                                <ComboBoxItem>Analyser · incrémental</ComboBoxItem>
+                                <ComboBoxItem>Forcer la réanalyse</ComboBoxItem>
+                                <ComboBoxItem>Consolider uniquement</ComboBoxItem>
+                                <ComboBoxItem>Résoudre les références</ComboBoxItem>
+                                <ComboBoxItem>Vérifier la fraîcheur locale</ComboBoxItem>
+                                <ComboBoxItem>Actualiser l’indexation</ComboBoxItem>
+                                <ComboBoxItem>Détecter les visages</ComboBoxItem>
+                                <ComboBoxItem>Synchroniser les personnes</ComboBoxItem>
+                                <ComboBoxItem>Reconnaissance faciale</ComboBoxItem>
+                            </ComboBox>
+                            <CheckBox x:Name="SharedSeries" Content="Série unique pour l’analyse" IsChecked="False"/>
+                            <TextBox x:Name="CommonPrompt" Width="190" TextWrapping="Wrap" AcceptsReturn="True"
+                                IsEnabled="{Binding IsChecked, ElementName=SharedSeries}" ToolTip="Consigne commune de la série"/>
+                            <Button Content="Traiter la sélection…" Click="ProcessSelection"/>
                         </WrapPanel>
                         <Button x:Name="Linked" Content="Personnes de cette photo" Click="ShowPeople"/>
                         <WrapPanel x:Name="Related" Margin="0,6,0,0"/>
