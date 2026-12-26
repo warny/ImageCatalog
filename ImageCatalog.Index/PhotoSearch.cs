@@ -175,6 +175,15 @@ public sealed partial class CatalogStore
             if (q.Review) predicates.Add($"p.PhotographId IN (SELECT a.PhotographId FROM ApplicablePersonAssociation a JOIN {GroupingReview} g USING(PersonAssociationId) WHERE g.ReviewStatus IN (3,4))");
             if (q.AnonymousRegions) predicates.Add("f.Anonymous=1");
             if (q.Edited) predicates.Add("f.Edited=1");
+            if (!Enum.IsDefined(q.Local) || !Enum.IsDefined(q.Series) ||
+                q.Metadata is { } state && !Enum.IsDefined(state)) throw new ArgumentException("État inconnu.");
+            if (q.Metadata is { } metadata) predicates.Add("p.MetadataState=" + Bind((int)metadata));
+            if (q.Local != LocalCheck.Any)
+                predicates.Add("coalesce(json_extract(f.Fields,'$.Local'),'Unknown')=" + Bind(q.Local.ToString()));
+            if (q.Series != SeriesCheck.Any)
+                predicates.Add("coalesce(json_extract(f.Fields,'$.Series'),'Unknown')=" + Bind(q.Series.ToString()));
+            if (q.RevisionStale) predicates.Add("json_extract(f.Fields,'$.RevisionState')='Stale'");
+            if (q.DocumentaryStale) predicates.Add("json_extract(f.Fields,'$.Documentary')='Stale'");
             if (q.Analysis != AnalysisPresence.Any) predicates.Add(q.Analysis switch
             {
                 AnalysisPresence.Unverified => "f.HasAnalysis IS NULL",

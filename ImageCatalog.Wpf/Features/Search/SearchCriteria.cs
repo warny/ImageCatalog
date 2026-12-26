@@ -24,6 +24,9 @@ public partial class SearchWindow
         PersonGroup.SelectedIndex = TermGroup.SelectedIndex = 0;
         Available.ItemsSource = new[] { "Tous les supports", "Accessible", "Photo disparue", "Support indisponible" };
         Gps.ItemsSource = new[] { "GPS indifférent", "Avec GPS", "Sans GPS" };
+        XmpState.ItemsSource = new[] { "Tous les XMP", "XMP absent", "XMP valide", "XMP invalide", "XMP ambigu", "XMP inaccessible", "XMP modifié" };
+        LocalState.ItemsSource = new[] { "Tous les états locaux", "Compatible localement", "Noms à résoudre", "Observation obsolète", "Projection invalide", "Conflit", "Erreur de lecture", "Observation absente", "Classique ou externe", "Non contrôlé" };
+        SeriesState.ItemsSource = new[] { "Toutes les séries", "Série contrôlée compatible", "Série obsolète", "Série incomplète", "Série indéterminée" };
         Semantic.ItemsSource = new[] { "Toutes les analyses", "Analyse présente", "Sans analyse", "Non vérifié" };
         Order.ItemsSource = new[] { "Pertinence", "Date de prise de vue", "Fichier", "Titre", "Répertoire", "Modification" };
         Mode.ItemsSource = new[] { "Galerie", "Liste détaillée", "Grand format" };
@@ -46,9 +49,9 @@ public partial class SearchWindow
         Apply(new());
         foreach (var text in fields.Values.Concat([Words, Exclude, Folder, Month, Year]))
             text.TextChanged += (_, _) => QueueSearch();
-        foreach (var box in new[] { Match, Field, Available, Gps, Semantic, Order })
+        foreach (var box in new[] { Match, Field, Available, Gps, Semantic, XmpState, LocalState, SeriesState, Order })
             box.SelectionChanged += (_, _) => QueueSearch();
-        foreach (var check in new[] { Descending, AnonymousFaces, AnonymousRegions, Review, Edited, Undated, Confirmed, Recursive })
+        foreach (var check in new[] { Descending, RevisionDue, DocumentDue, AnonymousFaces, AnonymousRegions, Review, Edited, Undated, Confirmed, Recursive })
             check.Click += (_, _) => QueueSearch();
         StartDate.SelectedDateChanged += (_, _) => QueueSearch();
         EndDate.SelectedDateChanged += (_, _) => QueueSearch();
@@ -96,7 +99,10 @@ public partial class SearchWindow
             Range("ISO"), Range("Focale (mm)"), Range("Ouverture"), Range("Exposition (s)"), Range("Largeur"), Range("Hauteur"),
             Number(fields["Orientation EXIF (1–8)"]), (AnalysisPresence)Semantic.SelectedIndex, AnonymousFaces.IsChecked == true,
             AnonymousRegions.IsChecked == true, Review.IsChecked == true, Edited.IsChecked == true, (PhotoOrder)Order.SelectedIndex,
-            Descending.IsChecked == true, Range("Latitude"), Range("Longitude"));
+            Descending.IsChecked == true, Range("Latitude"), Range("Longitude"),
+            XmpState.SelectedIndex <= 0 ? null : (CatalogMetadataState)(XmpState.SelectedIndex - 1),
+            (LocalCheck)LocalState.SelectedIndex, (SeriesCheck)SeriesState.SelectedIndex,
+            RevisionDue.IsChecked == true, DocumentDue.IsChecked == true);
     }
 
     /// <summary>Restores an album without generating intermediate searches.</summary>
@@ -124,6 +130,11 @@ public partial class SearchWindow
             Recursive.IsChecked = q.Recursive;
             Available.SelectedIndex = q.Availability == null ? 0 : (int)q.Availability + 1;
             Gps.SelectedIndex = q.Gps == null ? 0 : q.Gps.Value ? 1 : 2;
+            XmpState.SelectedIndex = q.Metadata is { } state ? (int)state + 1 : 0;
+            LocalState.SelectedIndex = (int)q.Local;
+            SeriesState.SelectedIndex = (int)q.Series;
+            RevisionDue.IsChecked = q.RevisionStale;
+            DocumentDue.IsChecked = q.DocumentaryStale;
             Semantic.SelectedIndex = (int)q.Analysis;
             AnonymousFaces.IsChecked = q.AnonymousFaces;
             AnonymousRegions.IsChecked = q.AnonymousRegions;

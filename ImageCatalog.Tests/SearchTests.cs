@@ -70,6 +70,13 @@ internal static class SearchTests
         check(store.FindPhotos(new(Undated: true, Availability: PhotographAvailability.Unavailable)).Total == 12, "Missing date stays unknown");
         check(store.FindPhotos(new(Analysis: AnalysisPresence.Unverified)).Total == 60, "Unknown facts are not absent");
         check(store.FindPhotos(new(Review:true, AnonymousFaces:true)).Total == 0, "Review uses existing current views");
+        var offline = person with { Local = LocalCheck.Unknown, Series = SeriesCheck.Unknown };
+        var snapshot = store.SearchScope(offline, default);
+        check(snapshot.Count == 15 && snapshot.All(t => t.Availability == PhotographAvailability.Unavailable),
+            "Scope respects unknown legacy states and offline identity");
+        var saved = store.SaveAlbum("Contrôle", new(offline));
+        check(store.ReadAlbum(saved).Search.Local == LocalCheck.Unknown, "Album retains inspection criteria");
+        store.DeleteAlbum(saved);
         var byName = new PhotoSearch(Order: PhotoOrder.File);
         check(store.FindPhotos(byName, 0, 30).Photos.Concat(store.FindPhotos(byName, 30, 30).Photos)
             .Select(h => h.Id).Distinct().Count() == 60, "Stable pagination without duplicates");
@@ -156,6 +163,12 @@ internal static class SearchTests
         check(store.FindPhotos(filter).Total == 1, "Technical, date and geographic intersection");
         await File.AppendAllTextAsync(companion," ");
         await index.SynchronizeAsync(path,default);
+        var target = store.SearchScope(filter, default).Single();
+        var assessment = (await new ImageCatalog.Formats.XmpFaceCache().InspectSeriesAsync([path], default)).Single();
+        store.RecordInspection(target, assessment);
+        check(store.FindPhotos(filter with { Metadata = CatalogMetadataState.Valid, Local = LocalCheck.Unknown }).Total == 0 &&
+            store.FindPhotos(filter with { Metadata = CatalogMetadataState.Valid, Series = SeriesCheck.Unknown }).Total == 1,
+            "Explicit inspection separates local and collective evidence");
         File.Delete(path);
         File.Delete(companion);
         check(store.FindPhotos(filter).Total == 1, "XMP-only change retains EXIF without consulting offline media");

@@ -1948,3 +1948,7 @@ La validation rejette les identifiants techniques en texte libre et les désigna
 Dans WPF, la consigne additionnelle appartient au dossier affiché. Elle est lue depuis `prompt.md` et ses modifications sont enregistrées en UTF-8 au lancement d’une analyse ou réanalyse, au changement de dossier et à la fermeture. Un dossier sans fichier présente une consigne vide. Effacer une consigne existante enregistre un fichier vide.
 
 La synthèse peut conserver un fait de scène rattaché à une photo sans personne ni visage. Dans le texte d’un fait identifié, les alias entre crochets doivent correspondre à sa personne ou à son occurrence. Une réserve citant des personnes du lot est écartée du contexte commun pour éviter sa diffusion aux autres photos.
+
+### Contrôles explicites de recherche
+
+La recherche lit MetadataState et les conclusions du dernier contrôle local et collectif dans PhotographFacts.Fields (v12). Une fiche sans contrôle reste indéterminée. Le remplacement de la fiche par l’indexeur efface ces conclusions. La comparaison de modèle et de consigne reste celle de la campagne effective. Les albums v1 sans ces critères restent sans restriction supplémentaire.

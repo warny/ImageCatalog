@@ -8,6 +8,10 @@ public enum SearchField { Everywhere, Title, Description, Keywords, Persons, Fil
 public enum PhotoOrder { Relevance, Capture, File, Title, Folder, Modified }
 /// <summary>Distinguishes missing evidence from an indexed absence.</summary>
 public enum AnalysisPresence { Any, Present, Absent, Unverified }
+/// <summary>Describes the last local check independently of model configuration.</summary>
+public enum LocalCheck { Any, Current, Rename, Stale, InvalidProjection, Conflict, Error, Missing, ClassicOrExternal, Unknown }
+/// <summary>Describes the inspected series without inferring validity for a new selection.</summary>
+public enum SeriesCheck { Any, Current, Stale, Incomplete, Unknown }
 /// <summary>Combines independent mandatory, alternative and forbidden values.</summary>
 public sealed record Criteria<T>(T[] All, T[] Any, T[] None);
 /// <summary>Stores an inclusive interval in native units.</summary>
@@ -24,7 +28,9 @@ public sealed record PhotoSearch(
     Bounds? Width = null, Bounds? Height = null, int? Orientation = null,
     AnalysisPresence Analysis = AnalysisPresence.Any, bool AnonymousFaces = false, bool AnonymousRegions = false,
     bool Review = false, bool Edited = false, PhotoOrder Order = PhotoOrder.Relevance, bool Descending = false,
-    Bounds? Latitude = null, Bounds? Longitude = null);
+    Bounds? Latitude = null, Bounds? Longitude = null, CatalogMetadataState? Metadata = null,
+    LocalCheck Local = LocalCheck.Any, SeriesCheck Series = SeriesCheck.Any, bool RevisionStale = false,
+    bool DocumentaryStale = false);
 /// <summary>Identifies a result by catalog identity even when the path is offline.</summary>
 public sealed record PhotoHit(Guid Id, Guid RootId, string Root, string Relative, string Path, string Name,
     string? Title, string? Description, string? Date, PhotographAvailability Availability, string Keywords,

@@ -136,6 +136,12 @@
                             <Expander Header="Traitement">
                                 <StackPanel>
                                     <ComboBox x:Name="Semantic"/>
+                                    <ComboBox x:Name="XmpState"/>
+                                    <TextBlock Text="Dernier contrôle, hors modèle"/>
+                                    <ComboBox x:Name="LocalState"/>
+                                    <ComboBox x:Name="SeriesState"/>
+                                    <CheckBox x:Name="RevisionDue" Content="Révision à reprendre"/>
+                                    <CheckBox x:Name="DocumentDue" Content="Contexte documentaire obsolète"/>
                                     <CheckBox x:Name="AnonymousFaces" Content="Visages non identifiés"/>
                                     <CheckBox x:Name="AnonymousRegions" Content="Zones manuelles anonymes"/>
                                     <CheckBox x:Name="Review" Content="Fragiles ou à vérifier"/>
