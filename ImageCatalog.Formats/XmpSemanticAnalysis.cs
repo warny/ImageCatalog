@@ -12,7 +12,9 @@ public enum ReferenceStatus { Missing, ClassicOrExternal, Current, Rename, Stale
 /// <summary>Describes local and collective freshness independently of catalog availability.</summary>
 public sealed record ReferenceAssessment(string Path, ReferenceStatus Status, string Visual = "", string? Scope = null,
     string? Revision = null, string? CompanionHash = null, bool CollectiveStale = false, bool RevisionStale = false,
-    string? Membership = null, string History = "Unknown", bool SelectionChanged = false, string Documentary = "Unchecked")
+    string? Membership = null, string History = "Unknown", bool SelectionChanged = false, string Documentary = "Unchecked",
+    ConfigurationCheck Configuration = ConfigurationCheck.Unknown, ProjectionCheck Projection = ProjectionCheck.Unknown,
+    bool InitialOnly = false)
 {
     /// <summary>Indicates scope compatibility only, independently of model configuration.</summary>
     public bool NeedsInference => Status is ReferenceStatus.Missing or ReferenceStatus.Stale || Documentary == "Stale" || RevisionStale;
@@ -148,13 +150,14 @@ public sealed partial class XmpFaceCache : IReferenceStore
         (await InspectAsync(image, token)).Status;
 
     /// <summary>Collects independent local, collective and revision indicators for a selected scope.</summary>
-    public async Task<IReadOnlyList<ReferenceAssessment>> InspectSeriesAsync(IReadOnlyList<string> files, CancellationToken token, bool documentary = false, EnrichmentOptions? policy = null)
+    public async Task<IReadOnlyList<ReferenceAssessment>> InspectSeriesAsync(IReadOnlyList<string> files, CancellationToken token, bool documentary = false,
+        EnrichmentOptions? policy = null, string? configuration = null, Func<ReferenceInput, ProjectionCheck>? projection = null)
     {
         List<ReferenceAssessment> rows = [];
         foreach (var file in files.Order(StringComparer.Ordinal))
         {
             token.ThrowIfCancellationRequested();
-            var row = await InspectAsync(file, token);
+            var row = await InspectAsync(file, token, configuration, projection);
             if (documentary && row.Status is ReferenceStatus.Current or ReferenceStatus.Rename)
                 row = row with { Documentary = await InspectDocumentaryAsync(row, policy, token) };
             rows.Add(row);
@@ -201,7 +204,8 @@ public sealed partial class XmpFaceCache : IReferenceStore
     }
 
     /// <summary>Retains hashes only, so the status list cannot keep large documents or resolved names alive.</summary>
-    private async Task<ReferenceAssessment> InspectAsync(string image, CancellationToken token)
+    private async Task<ReferenceAssessment> InspectAsync(string image, CancellationToken token,
+        string? configuration = null, Func<ReferenceInput, ProjectionCheck>? projection = null)
     {
         try
         {
@@ -210,7 +214,10 @@ public sealed partial class XmpFaceCache : IReferenceStore
             var complete = old?.Series is { InitialOnly: false } series ? series : null;
             return new(image, status, input.Visual, complete?.Scope, complete == null ? null : complete.InputKey + Fingerprint(complete.Summary),
                 input.CompanionHash, Membership: old?.Series?.Membership,
-                RevisionStale: old != null && (complete == null || status == ReferenceStatus.Stale));
+                RevisionStale: old != null && (complete == null || status == ReferenceStatus.Stale),
+                Configuration: old == null || configuration == null ? ConfigurationCheck.Unknown :
+                    old.Configuration == configuration ? ConfigurationCheck.Compatible : ConfigurationCheck.Changed,
+                Projection: projection?.Invoke(input) ?? ProjectionCheck.Unknown, InitialOnly: old?.Series?.InitialOnly == true);
         }
         catch (InvalidDataException ex) when (ex.Message.StartsWith("Analyse invalide", StringComparison.Ordinal) ||
             ex.Message.StartsWith("Provenance d’analyse", StringComparison.Ordinal)) { return new(image, ReferenceStatus.Conflict); }

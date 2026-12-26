@@ -2,6 +2,9 @@ using ImageCatalog.Formats;
 using ImageCatalog.Index;
 using ImageCatalog.Wpf.Features.PhotoCatalog;
 using System.IO;
+using System.Net.Http;
+using ImageCatalog.Ollama;
+using ImageCatalog.Wpf.Features.PromptEditor;
 
 namespace ImageCatalog.Wpf.Features.Analysis;
 
@@ -29,11 +32,20 @@ internal static class SearchMaintenance
                 done += paths.Length;
                 continue;
             }
-            var assessments = await new XmpFaceCache(append).InspectSeriesAsync(paths, token, true, campaign.Settings.Enrichment);
+            var options = campaign.Settings;
+            using var http = new HttpClient { BaseAddress = options.Validate() };
+            var model = new OllamaClient(http, options.Model, options.ContextWindow, null, options.EffectiveNames,
+                options.GenerationLimit, options.Prompts, options.Think);
+            var configuration = ReferenceRunner.ObservationConfiguration(model, options.Model, http.BaseAddress,
+                options.ContextWindow, options.PipelineSettings(PromptEditorViewModel.Read(folder)));
+            var storage = store.ResolveRoot(folder, false) ?? throw new IOException("Racine inconnue.");
+            var index = new CatalogIndexer(store, storage, append);
+            var assessments = await new XmpFaceCache(append).InspectSeriesAsync(paths, token, true,
+                options.Enrichment, configuration, index.AssessProjection);
             foreach (var row in assessments)
             {
                 token.ThrowIfCancellationRequested();
-                store.RecordInspection(targets[row.Path], row);
+                store.RecordInspection(targets[row.Path], row, options.AutoConsolidate);
                 progress.Report(new(folder, ++done, targets.Count));
             }
         }

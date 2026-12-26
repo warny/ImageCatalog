@@ -26,7 +26,9 @@ public partial class SearchWindow
         Gps.ItemsSource = new[] { "GPS indifférent", "Avec GPS", "Sans GPS" };
         XmpState.ItemsSource = new[] { "Tous les XMP", "XMP absent", "XMP valide", "XMP invalide", "XMP ambigu", "XMP inaccessible", "XMP modifié" };
         LocalState.ItemsSource = new[] { "Tous les états locaux", "Compatible localement", "Noms à résoudre", "Observation obsolète", "Projection invalide", "Conflit", "Erreur de lecture", "Observation absente", "Classique ou externe", "Non contrôlé" };
-        SeriesState.ItemsSource = new[] { "Toutes les séries", "Série contrôlée compatible", "Série obsolète", "Série incomplète", "Série indéterminée" };
+        SeriesState.ItemsSource = new[] { "Toutes les séries", "Série contrôlée compatible", "Série obsolète", "Série incomplète", "Série indéterminée", "Consolidation désactivée", "Observation à consolider" };
+        ConfigurationState.ItemsSource = new[] { "Toutes les configurations", "Modèle et consigne compatibles", "Configuration modifiée", "Configuration indéterminée" };
+        ProjectionState.ItemsSource = new[] { "Toutes les projections", "Personnes synchronisées", "Personnes à synchroniser", "Projection conflictuelle", "Projection indéterminée" };
         Semantic.ItemsSource = new[] { "Toutes les analyses", "Analyse présente", "Sans analyse", "Non vérifié" };
         Order.ItemsSource = new[] { "Pertinence", "Date de prise de vue", "Fichier", "Titre", "Répertoire", "Modification" };
         Mode.ItemsSource = new[] { "Galerie", "Liste détaillée", "Grand format" };
@@ -49,7 +51,7 @@ public partial class SearchWindow
         Apply(new());
         foreach (var text in fields.Values.Concat([Words, Exclude, Folder, Month, Year]))
             text.TextChanged += (_, _) => QueueSearch();
-        foreach (var box in new[] { Match, Field, Available, Gps, Semantic, XmpState, LocalState, SeriesState, Order })
+        foreach (var box in new[] { Match, Field, Available, Gps, Semantic, XmpState, LocalState, SeriesState, ConfigurationState, ProjectionState, Order })
             box.SelectionChanged += (_, _) => QueueSearch();
         foreach (var check in new[] { Descending, RevisionDue, DocumentDue, AnonymousFaces, AnonymousRegions, Review, Edited, Undated, Confirmed, Recursive })
             check.Click += (_, _) => QueueSearch();
@@ -102,7 +104,8 @@ public partial class SearchWindow
             Descending.IsChecked == true, Range("Latitude"), Range("Longitude"),
             XmpState.SelectedIndex <= 0 ? null : (CatalogMetadataState)(XmpState.SelectedIndex - 1),
             (LocalCheck)LocalState.SelectedIndex, (SeriesCheck)SeriesState.SelectedIndex,
-            RevisionDue.IsChecked == true, DocumentDue.IsChecked == true);
+            RevisionDue.IsChecked == true, DocumentDue.IsChecked == true,
+            (ConfigurationCheck)ConfigurationState.SelectedIndex, (ProjectionCheck)ProjectionState.SelectedIndex);
     }
 
     /// <summary>Restores an album without generating intermediate searches.</summary>
@@ -133,6 +136,8 @@ public partial class SearchWindow
             XmpState.SelectedIndex = q.Metadata is { } state ? (int)state + 1 : 0;
             LocalState.SelectedIndex = (int)q.Local;
             SeriesState.SelectedIndex = (int)q.Series;
+            ConfigurationState.SelectedIndex = (int)q.Configuration;
+            ProjectionState.SelectedIndex = (int)q.Projection;
             RevisionDue.IsChecked = q.RevisionStale;
             DocumentDue.IsChecked = q.DocumentaryStale;
             Semantic.SelectedIndex = (int)q.Analysis;

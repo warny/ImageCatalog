@@ -74,6 +74,10 @@ internal static class SearchTests
         var snapshot = store.SearchScope(offline, default);
         check(snapshot.Count == 15 && snapshot.All(t => t.Availability == PhotographAvailability.Unavailable),
             "Scope respects unknown legacy states and offline identity");
+        var ids = store.SearchIds(offline, default);
+        check(ids.SetEquals(snapshot.Select(t => t.Id)), "All matching IDs without loading thumbnails");
+        ids.Remove(snapshot[0].Id);
+        check(store.SearchScope(offline, default, ids).Count == 14 && snapshot.Count == 15, "Exclusion leaves frozen scope intact");
         var saved = store.SaveAlbum("Contrôle", new(offline));
         check(store.ReadAlbum(saved).Search.Local == LocalCheck.Unknown, "Album retains inspection criteria");
         store.DeleteAlbum(saved);
@@ -169,6 +173,13 @@ internal static class SearchTests
         check(store.FindPhotos(filter with { Metadata = CatalogMetadataState.Valid, Local = LocalCheck.Unknown }).Total == 0 &&
             store.FindPhotos(filter with { Metadata = CatalogMetadataState.Valid, Series = SeriesCheck.Unknown }).Total == 1,
             "Explicit inspection separates local and collective evidence");
+        store.RecordInspection(target, assessment with { Configuration = ConfigurationCheck.Changed,
+            Projection = ProjectionCheck.Synchronize, RevisionStale = true }, consolidate: false);
+        var inspected = filter with { Projection = ProjectionCheck.Synchronize, Configuration = ConfigurationCheck.Changed,
+            Series = SeriesCheck.Disabled };
+        var stored = store.SaveAlbum("À synchroniser", new(inspected));
+        check(store.FindPhotos(store.ReadAlbum(stored).Search).Total == 1 &&
+            store.FindPhotos(inspected with { RevisionStale = true }).Total == 0, "Disabled consolidation is not a pending revision");
         File.Delete(path);
         File.Delete(companion);
         check(store.FindPhotos(filter).Total == 1, "XMP-only change retains EXIF without consulting offline media");

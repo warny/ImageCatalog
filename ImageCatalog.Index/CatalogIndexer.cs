@@ -123,6 +123,19 @@ public sealed class CatalogIndexer(CatalogStore store, StorageRoot root, bool ap
     /// <summary>Checks R6a authority without implicitly exporting private identifiers, including in simulation.</summary>
     public void CheckSemanticProjection(ReferenceInput input) => InspectSemanticProjection(input, requireComplete: true);
 
+    /// <summary>Compares the captured human projection without publishing any changes.</summary>
+    public ProjectionCheck AssessProjection(ReferenceInput input)
+    {
+        try
+        {
+            var state = InspectSemanticProjection(input, requireComplete: false);
+            if (state.Projection == null) return ProjectionCheck.Unknown;
+            return state.Complete ? ProjectionCheck.Complete : ProjectionCheck.Synchronize;
+        }
+        catch (InvalidDataException) { return ProjectionCheck.Conflict; }
+        catch (IOException) { return ProjectionCheck.Unknown; }
+    }
+
     /// <summary>Upgrades missing catalog references before inference, retaining valid previously exported automatic links.</summary>
     public async Task<bool> PrepareSemanticProjectionAsync(ReferenceInput input, CancellationToken token)
     {

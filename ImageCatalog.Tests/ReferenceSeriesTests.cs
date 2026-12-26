@@ -530,6 +530,15 @@ internal static class ReferenceSeriesTests
         await Run();
         assert(handler.Calls == calls && File.Exists(sidecars[3]) && !File.Exists(path), "Resume simulation and finalize");
         assert(handler.Observations.Any(o => o.Contains("IC_P2")), "Distinct homonyms in series");
+        /// <summary>Compares real persisted evidence using the production configuration key.</summary>
+        async Task<bool> Matches(string model, string instruction, ConfigurationCheck expected)
+        {
+            var key = ReferenceRunner.ObservationConfiguration(client, model, http.BaseAddress, 16384, new(1, 1, 1, 2000, instruction));
+            return (await cache.InspectSeriesAsync(files, default, configuration: key)).All(r => r.Configuration == expected);
+        }
+        assert(await Matches("test", "", ConfigurationCheck.Compatible) &&
+            await Matches("other", "", ConfigurationCheck.Changed) && await Matches("test", "new", ConfigurationCheck.Changed)
+            && handler.Calls == calls, "Configuration checks never infer or invalidate the published campaign");
         var before = File.ReadAllBytes(sidecars[0]);
         await Run(scope: files.Reverse().ToArray());
         assert(handler.Calls == calls && before.SequenceEqual(File.ReadAllBytes(sidecars[0])), "Durable series replay");

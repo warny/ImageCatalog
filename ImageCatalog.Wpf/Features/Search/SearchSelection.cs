@@ -22,6 +22,8 @@ public partial class SearchWindow
     {
         collecting?.Cancel();
         displayed = null;
+        SharedSeries.IsChecked = false;
+        CommonPrompt.Clear();
         anchor = null;
         marked.Clear();
     }
@@ -96,15 +98,17 @@ public partial class SearchWindow
         Highlight();
         try
         {
-            var scope = await Task.Run(() => store.SearchScope(query, source.Token), source.Token);
-            if (source.IsCancellationRequested || Store != store || closed || active != null) return;
             if (operation == null)
             {
+                var ids = await Task.Run(() => store.SearchIds(query, source.Token), source.Token);
+                if (source.IsCancellationRequested || Store != store || closed || active != null) return;
                 marked.Clear();
-                marked.UnionWith(scope.Select(t => t.Id));
+                marked.UnionWith(ids);
                 return;
             }
-            var matches = scope.Where(t => marked.Contains(t.Id)).ToArray();
+            var frozen = marked.ToHashSet();
+            var matches = await Task.Run(() => store.SearchScope(query, source.Token, frozen), source.Token);
+            if (source.IsCancellationRequested || Store != store || closed || active != null) return;
             var targets = matches.Where(t => t.Availability == PhotographAvailability.Available).ToArray();
             if (targets.Length == 0) { Message.Text = "Aucune photo accessible dans la sélection actuelle."; return; }
             var settings = catalog.Connection.CapturePreferences();
@@ -113,10 +117,12 @@ public partial class SearchWindow
             if (common is "" || ((semantic || operation == SearchOperation.Resolve) && settings.ActiveCatalog != store))
                 throw new InvalidOperationException("Vérifiez la consigne commune et l’utilisation du catalogue dans l’analyse.");
             var campaign = new SearchCampaign(targets, operation.Value, settings, common);
-            if (!Confirm(campaign, marked.Count - matches.Length, matches.Length - targets.Length)) return;
+            if (!Confirm(campaign, frozen.Count - matches.Count, matches.Count - targets.Length)) return;
             if (source.IsCancellationRequested || Store != store || settings != catalog.Connection.CapturePreferences() ||
                 !catalog.CanRunRecognition) throw new InvalidOperationException("Contexte modifié ou traitement en cours.");
             collecting = null;
+            SharedSeries.IsChecked = false;
+            CommonPrompt.Clear();
             if (operation is SearchOperation.Sync or SearchOperation.Detect or SearchOperation.Recognize)
             {
                 var treatment = operation == SearchOperation.Sync ? CatalogTreatment.SyncPeople :

@@ -68,6 +68,7 @@
             </StackPanel>
         </Border>
         <DockPanel DockPanel.Dock="Bottom" Margin="0,9,0,0">
+            <Button Content="Annuler le traitement catalogue" Command="{Binding Cancel}" DockPanel.Dock="Right"/>
             <Button Content="Diagnostics…" Click="Errors" DockPanel.Dock="Right"/>
             <TextBlock Text="{Binding Status}" DockPanel.Dock="Right" MaxWidth="340" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
             <TextBlock x:Name="Message" TextWrapping="Wrap" VerticalAlignment="Center"/>
@@ -137,9 +138,11 @@
                                 <StackPanel>
                                     <ComboBox x:Name="Semantic"/>
                                     <ComboBox x:Name="XmpState"/>
-                                    <TextBlock Text="Dernier contrôle, hors modèle"/>
+                                    <TextBlock Text="Dernier contrôle explicite"/>
                                     <ComboBox x:Name="LocalState"/>
                                     <ComboBox x:Name="SeriesState"/>
+                                    <ComboBox x:Name="ConfigurationState"/>
+                                    <ComboBox x:Name="ProjectionState"/>
                                     <CheckBox x:Name="RevisionDue" Content="Révision à reprendre"/>
                                     <CheckBox x:Name="DocumentDue" Content="Contexte documentaire obsolète"/>
                                     <CheckBox x:Name="AnonymousFaces" Content="Visages non identifiés"/>
