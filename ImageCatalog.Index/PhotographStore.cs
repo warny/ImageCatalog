@@ -8,13 +8,13 @@ public sealed record StorageRoot(Guid StorageRootId, string RootPath);
 
 /// <summary>Technical state used for incremental comparison.</summary>
 internal sealed record IndexedSource(Guid PhotographId, SourceStamp Stamp, string? XmpPath, SourceStamp? XmpStamp,
-    CatalogMetadataState MetadataState, PhotographAvailability Availability, Guid? CurrentDetectionId, long Revision, bool DependsOnXmp, int TechnicalState, byte[]? XmpHash, byte[]? BoundXmpHash, byte[]? ContentHash, bool ContentVerificationPending);
+    CatalogMetadataState MetadataState, PhotographAvailability Availability, Guid? CurrentDetectionId, long Revision, bool DependsOnXmp, int TechnicalState, byte[]? XmpHash, byte[]? BoundXmpHash, byte[]? ContentHash, bool ContentVerificationPending, string? Embedded = null);
 
 /// <summary>Displays independent original and companion observations prepared outside the database.</summary>
 internal sealed record PhotographUpdate(SourceStamp Stamp, CatalogMetadataState MetadataState, string? CompanionPath,
     SourceStamp? CompanionStamp, byte[]? XmpHash, string? Title, string? Description, string? DefaultTitle,
     string? DefaultDescription, string? TitleLanguage, string? DescriptionLanguage, IReadOnlyList<string> Keywords,
-    string? CaptureDate, int? Orientation, byte[]? MatchingDetectionVersion, uint? Width, uint? Height, int TechnicalState, bool? ContinuesMovedOriginal = null);
+    string? CaptureDate, int? Orientation, byte[]? MatchingDetectionVersion, uint? Width, uint? Height, int TechnicalState, bool? ContinuesMovedOriginal = null, SearchFacts? Facts = null);
 
 public sealed partial class CatalogStore
 {
@@ -151,6 +151,8 @@ public sealed partial class CatalogStore
                 ("$keep", keepIndependent ? 1 : 0), ("$verified", verified ? 1 : 0), ("$pending", pending ? 1 : 0), ("$hash", hash),
                 ("$length", verified ? target!.Value.Stamp.Length : null), ("$stamp", verified ? target!.Value.Stamp.ModifiedTicks : null)) != 1)
                 throw new InvalidOperationException("Photographie inconnue.");
+            // The new location has no verified sidecar until its next indexing pass.
+            Execute(db, tx, "DELETE FROM PhotographFacts WHERE PhotographId=$id", ("$id", Bytes(photographId)));
             RefreshSearch(db, tx, photographId);
             return true;
         });
@@ -238,14 +240,15 @@ public sealed partial class CatalogStore
     private static IndexedSource? Find(SqliteConnection db, SqliteTransaction? tx, StorageRoot root, string relative)
     {
         using var cmd = Command(db, tx, """
-            SELECT PhotographId,FileLength,LastWriteUtc,XmpRelativePath,XmpFileLength,XmpLastWriteUtc,MetadataState,Availability,CurrentDetectionId,Revision,CurrentDetectionDependsOnXmp,TechnicalState,XmpContentHash,CurrentDetectionXmpHash,ContentHash,ContentVerificationPending
+            SELECT PhotographId,FileLength,LastWriteUtc,XmpRelativePath,XmpFileLength,XmpLastWriteUtc,MetadataState,Availability,CurrentDetectionId,Revision,CurrentDetectionDependsOnXmp,TechnicalState,XmpContentHash,CurrentDetectionXmpHash,ContentHash,ContentVerificationPending,
+                (SELECT Embedded FROM PhotographFacts f WHERE f.PhotographId=Photograph.PhotographId)
             FROM Photograph WHERE StorageRootId=$root AND PathKey=$key
             """, [("$root", Bytes(root.StorageRootId)), ("$key", PathKey(relative))]);
         using var row = cmd.ExecuteReader();
         return !row.Read() ? null : new(Id((byte[])row[0]), new(row.GetInt64(1), row.GetInt64(2)),
             Text(row, 3), row.IsDBNull(4) ? null : new(row.GetInt64(4), row.GetInt64(5)),
             (CatalogMetadataState)row.GetInt32(6), (PhotographAvailability)row.GetInt32(7), OptionalId(row, 8), row.GetInt64(9), row.GetBoolean(10), row.GetInt32(11),
-            row.IsDBNull(12) ? null : (byte[])row[12], row.IsDBNull(13) ? null : (byte[])row[13], row.IsDBNull(14) ? null : (byte[])row[14], row.GetBoolean(15));
+            row.IsDBNull(12) ? null : (byte[])row[12], row.IsDBNull(13) ? null : (byte[])row[13], row.IsDBNull(14) ? null : (byte[])row[14], row.GetBoolean(15), Text(row, 16));
     }
 
     /// <summary>Writes prepared metadata and refreshes the text index atomically.</summary>
@@ -319,6 +322,11 @@ public sealed partial class CatalogStore
                 """, ("$id", idBytes));
             Execute(db, tx, "UPDATE Photograph SET CurrentDetectionDependsOnXmp=0,CurrentDetectionXmpHash=NULL WHERE PhotographId=$id AND CurrentDetectionId IS NULL",
                 ("$id", idBytes));
+            if (authoritative && data.Facts is { } facts)
+                Execute(db, tx, "INSERT OR REPLACE INTO PhotographFacts VALUES($id,$embedded,$fields,$analysis,$edited,$anonymous)",
+                    ("$id", idBytes), ("$embedded", facts.Embedded), ("$fields", facts.Fields), ("$analysis", facts.Analysis),
+                    ("$edited", facts.Edited), ("$anonymous", facts.Anonymous));
+            else Execute(db, tx, "DELETE FROM PhotographFacts WHERE PhotographId=$id", ("$id", idBytes));
             RefreshSearch(db, tx, id);
             return id;
         });
@@ -397,7 +405,7 @@ public sealed partial class CatalogStore
     private static string PathKey(string path) => OperatingSystem.IsWindows() ? path.ToUpperInvariant() : path;
 
     /// <summary>Normalizes spelling case without folding accents or punctuation.</summary>
-    private static string KeywordKey(string text) => text.Trim().ToUpperInvariant();
+    private static string KeywordKey(string text) => text.Trim().Normalize().ToUpperInvariant();
 
     /// <summary>Reads an optional string column.</summary>
     private static string? Text(SqliteDataReader row, int field) => row.IsDBNull(field) ? null : row.GetString(field);

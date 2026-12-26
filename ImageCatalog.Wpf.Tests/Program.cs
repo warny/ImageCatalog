@@ -52,6 +52,11 @@ internal static partial class Program
             await CancelObsoleteThumbnailAsync();
             await CheckPreferencesAsync(root.FullName);
             await CheckDirectoryPromptsAsync(root.FullName);
+            var batch = new SearchCampaign(new[] {"a/1.jpg", "b/2.jpg", "a/3.jpg" }.Select(path =>
+                new ImageCatalog.Index.SearchTarget(Guid.NewGuid(), Guid.NewGuid(), path, default, 1)).ToArray(),
+                SearchOperation.Analyze, new(), null);
+            Assert(batch.Groups().Select(g => g.Length).SequenceEqual([2, 1]), "Selection defaults to distinct folder campaigns");
+            Assert((batch with { CommonPrompt = "Série" }).Groups().Single().Length == 3, "Shared prompt explicitly joins folders");
             await CheckRecognitionWorkflowAsync(root.FullName);
             await CheckCatalogConnectionAsync(root.FullName);
             await CheckCommandSnapshotAsync();
@@ -609,6 +614,30 @@ internal static partial class Program
         Assert(File.ReadAllText(Path.Combine(a, "prompt.md")) == "", "Analysis saves an explicitly cleared prompt");
         await Task.WhenAll(editor.SelectAsync(b), editor.SelectAsync(null));
         Assert(!editor.CanEdit && editor.Instruction == "", "Late reads cannot restore a previous folder prompt");
+        File.WriteAllText(Path.Combine(a, "prompt.md"), "Lac");
+        File.WriteAllText(Path.Combine(b, "prompt.md"), "Forêt");
+        var store = ImageCatalog.Index.CatalogStore.Create(Path.Combine(root, "selection.imc"));
+        var options = new CatalogPreferences(DryRun: true) { ActiveCatalog = store, ActiveCatalogPath = store.Path };
+        var targets = new[] { a, b }.Select(folder => new ImageCatalog.Index.SearchTarget(Guid.NewGuid(), Guid.NewGuid(),
+            Path.Combine(folder, "photo.jpg"), default, 1)).ToArray();
+        var job = new SearchCampaign(targets, SearchOperation.Analyze, options, null);
+        var capture = new SelectionRunner();
+        using var model = new AnalysisViewModel(session, () => options, () => "unused", capture);
+        model.SavePrompt = (_, _) => throw new InvalidOperationException("Unexpected prompt write");
+        await model.RunSelectionAsync(job);
+        Assert(capture.Requests.Select(r => r.Instruction).SequenceEqual(["Lac", "Forêt"]) &&
+            capture.Requests.All(r => !r.Force && r.Files.Count == 1), "Incremental jobs use each directory instruction");
+        await model.RunSelectionAsync(job with { CommonPrompt = "Voyage", Operation = SearchOperation.Consolidate });
+        Assert(capture.Requests.Count == 3 && capture.Requests.Last() is { ConsolidateOnly: true, Files.Count: 2, Instruction: "Voyage" }
+            && File.ReadAllText(Path.Combine(a, "prompt.md")) == "Lac" && File.ReadAllText(Path.Combine(b, "prompt.md")) == "Forêt",
+            "A voluntary series uses one request and preserves folder prompts");
+        var blocker = new BlockingRunner();
+        using var stopped = new AnalysisViewModel(session, () => options, () => "", blocker);
+        var task = stopped.RunSelectionAsync(job with { CommonPrompt = "Voyage" });
+        await stopped.StopAsync();
+        await task;
+        Assert(blocker.Token.IsCancellationRequested && stopped.State == ExecutionState.Cancelled && !stopped.IsRunning,
+            "Stopping a search campaign awaits the active pipeline and releases the workspace");
     }
 
     /// <summary>Captures the actual chat request and returns a valid streamed response.</summary>
@@ -1069,6 +1098,20 @@ internal static partial class Program
 
         /// <inheritdoc />
         public void Show(Exception error) => Messages.Add(error.Message);
+    }
+
+    /// <summary>Records folder and series boundaries without performing inference.</summary>
+    private sealed class SelectionRunner : IAnalysisRunner
+    {
+        internal List<AnalysisRequest> Requests { get; } = [];
+
+        /// <inheritdoc />
+        public Task RunAsync(AnalysisRequest request, IProgress<AnalysisProgress> progress, Action<string> stateOpened,
+            Action<string> diagnostic, CancellationToken token)
+        {
+            Requests.Add(request);
+            return Task.CompletedTask;
+        }
     }
 
     /// <summary>Records the captured request and waits until cancellation.</summary>

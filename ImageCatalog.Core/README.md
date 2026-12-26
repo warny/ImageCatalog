@@ -35,3 +35,7 @@ Réglages par défaut (`AnalysisDefaults`) : 2 lecteurs, 1 appel IA à la fois, 
 `PersonReferences` associe à chaque photo des alias locaux (`IC_P…` pour une personne, `IC_F…` pour un visage). Le modèle cite ces alias ; ils sont validés, puis conservés sous forme de références. `ReferenceSummary` refuse toute référence absente du lot résumé.
 
 `ICheckpointFixture` et le contexte confirmé de `CatalogPipeline` ne servent qu’aux tests.
+
+## Recherche photographique
+
+PhotoSearch sépare présence, disponibilité, état XMP, contrôle local, configuration, projection humaine et série. Any désactive une restriction. Unknown recherche une preuve manquante. Les nouveaux paramètres sont facultatifs pour les albums v1. Le contrat ne déclenche aucun contrôle de fichier.

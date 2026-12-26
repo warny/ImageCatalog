@@ -2,6 +2,14 @@
 
 > Référence fonctionnelle et technique. État du code examiné le 3 décembre 2026. **Lire ce document avant de modifier le projet et le mettre à jour après chaque modification** (voir [AGENTS.md](AGENTS.md)).
 
+## Espace principal de recherche (R8)
+
+Au démarrage, SearchWindow présente le catalogue connecté et le ruban partagé. Répertoires réactive la fenêtre historique MainWindow, désormais secondaire. Personnes ouvre son espace non modal sur la même génération de CatalogConnectionViewModel. La validation, les options, l’éditeur R7, la sauvegarde de la consigne et les gardes de traitement sont communs. La consultation n’initialise aucun moteur d’inférence. Les commandes de traitement de la sélection sont explicites et confirment leur périmètre.
+
+Core définit PhotoSearch, PhotoPage et AlbumDefinition. Index traduit les critères en SQL paramétré sur PhotographSearch et ApplicablePersonAssociation. Le décompte et la page partagent une transaction de lecture courte. Les réponses annulées ou d’une connexion précédente ne sont plus publiées. Les changements de personnes, d’indexation et de traitements sont regroupés puis la sélection est recherchée par UUID. Les 80 fiches de la page servent à former des rangées virtualisées. La galerie utilise les fournisseurs interrépertoires et la fiche affiche les données indexées même hors ligne.
+
+La migration 012 ajoute SearchAlbum et PhotographFacts. Les anciens enregistrements sans projection restent non vérifiés jusqu’à leur indexation. La présence d’une analyse ne garantit pas sa fraîcheur. Lire le [contrat, l’audit et les limites](docs/recherche-photographique.md) et les [règles de migration](docs/catalogue-sqlite.md#migration-012). Les tests SearchTests et ManualEditorTests couvrent le moteur, les albums, la migration et les zones R7. ProgressiveThumbnailTests vérifie le cache hors ligne. SearchControls est destiné au test WPF natif.
+
 ## Édition manuelle d’une photo indexée (R7)
 
 Depuis la galerie, la vue détaillée ou les photographies associées d’une personne, **Modifier les métadonnées…** ouvre une session WPF sur une photo du catalogue. Ctrl+M sur la vignette donne le même accès. PhotoEditSession porte les modifications jusqu’à la validation explicite. Le titre et la description x-default emploient des segments de texte et des pointeurs TEI atomiques. La recherche @ utilise les associations admissibles et le brouillon. @@ interroge le catalogue et prépare si nécessaire un lien confirmé sans occurrence. Les mots-clés saisis forment la liste finale.
@@ -784,7 +792,7 @@ accompagnent le [script SQL versionné](ImageCatalog.Index/Migrations/001.sql).
 La création explicite réserve un nouveau fichier et installe le schéma initial
 dans une transaction. La base contient une seule ligne `CatalogInfo` avec
 `CatalogId` permanent. `application_id` identifie ImageCatalog et `user_version` correspond à la
-version enregistrée dans `CatalogInfo`. Le schéma courant est la version 11.
+version enregistrée dans `CatalogInfo`. Le schéma courant est la version 12.
 La [migration 002](ImageCatalog.Index/Migrations/002.sql) ajoute la révision
 relationnelle, l’état technique et la dépendance au compagnon. La
 [migration 003](ImageCatalog.Index/Migrations/003.sql) ajoute l’empreinte du
@@ -816,7 +824,7 @@ concordance des versions avant toute migration, puis vérifie la structure cible
 et l’intégrité dans la transaction avant de la valider. Les contrôles incluent
 `quick_check` et les clés étrangères.
 
-L’extension officielle est `.imc` et le contenu est SQLite v11. WPF
+L’extension officielle est `.imc` et le contenu est SQLite v12. WPF
 complète l’extension dans le dialogue de création. Le CLI la complète pour
 une nouvelle destination de création, de sauvegarde ou de restauration.
 L’ouverture accepte aussi `.sqlite`, `.sqlite3` et `.db`, sans tenir compte
@@ -1826,7 +1834,7 @@ Voir [les garanties de lot](docs/multi-ancrages.md#cohérence-du-lot-de-réexame
 
 ## R6a — Projection explicite des identités
 
-`CatalogStore.SyncPeopleAsync` pilote le CLI et le traitement de la fenêtre Personnes. Il capture les associations applicables dans SQLite v11 puis libère la lecture avant tout accès au compagnon. Les confirmations humaines sans conflit sont retenues par défaut. L’option des liens solides valide récursivement les références. Les personnes inconnues ou anonymes sont exclues. Une présence globale alimente IPTC sans région artificielle. Les noms MWG sont liés aux occurrences persistantes et contrôlés géométriquement. La détection reste anonyme.
+`CatalogStore.SyncPeopleAsync` pilote le CLI et le traitement de la fenêtre Personnes. Il capture les associations applicables dans SQLite v12 puis libère la lecture avant tout accès au compagnon. Les confirmations humaines sans conflit sont retenues par défaut. L’option des liens solides valide récursivement les références. Les personnes inconnues ou anonymes sont exclues. Une présence globale alimente IPTC sans région artificielle. Les noms MWG sont liés aux occurrences persistantes et contrôlés géométriquement. La détection reste anonyme.
 
 La commande explicite peut initialiser des régions absentes à partir d’une détection autonome vérifiée. La simple consultation ou la restauration passive ne les écrit toujours pas. Le writer partagé vérifie la provenance et la fraîcheur, puis publie uniquement les différences. La simulation ne crée ni fichier ni sauvegarde. La commande relit même les photos sans lien pour nettoyer les noms gérés après suppression. Une annotation externe incompatible bloque la photo. Les notifications WPF d’écriture sont réservées aux publications réelles.
 
@@ -1940,3 +1948,21 @@ La validation rejette les identifiants techniques en texte libre et les désigna
 Dans WPF, la consigne additionnelle appartient au dossier affiché. Elle est lue depuis `prompt.md` et ses modifications sont enregistrées en UTF-8 au lancement d’une analyse ou réanalyse, au changement de dossier et à la fermeture. Un dossier sans fichier présente une consigne vide. Effacer une consigne existante enregistre un fichier vide.
 
 La synthèse peut conserver un fait de scène rattaché à une photo sans personne ni visage. Dans le texte d’un fait identifié, les alias entre crochets doivent correspondre à sa personne ou à son occurrence. Une réserve citant des personnes du lot est écartée du contexte commun pour éviter sa diffusion aux autres photos.
+
+### Contrôles explicites de recherche
+
+La recherche lit MetadataState et les conclusions du dernier contrôle local et collectif dans PhotographFacts.Fields (v12). Une fiche sans contrôle reste indéterminée. Le remplacement de la fiche par l’indexeur efface ces conclusions. La comparaison de modèle et de consigne reste celle de la campagne effective. Les albums v1 sans ces critères restent sans restriction supplémentaire.
+
+### Traitement de la sélection
+
+Recherche mémorise les UUID marqués et recoupe le périmètre avec un instantané avant confirmation. Les commandes de traitement réutilisent AnalysisViewModel, CatalogRecognitionWorkflow, CatalogIndexer et InspectSeriesAsync. Les dossiers ont des consignes indépendantes. La série volontaire utilise un checkpoint par catalogue dans les données locales et une consigne commune qui ne modifie aucun prompt.md. Les tests portables couvrent la séparation des groupes.
+
+Les groupes de WindowsTests sont exécutés dans des processus STA séparés. Les options --r7, --r8 et --navigation isolent les contrôles correspondants. Reveal recalcule la position après la mise en page et vérifie le conteneur associé au nœud.
+
+Le banc --bench-r8 mesure aussi les intersections, mots-clés et états indéterminés hors ligne jusqu’à 100 000 lignes et vérifie l’intégrité SQLite et les clés étrangères de chaque corpus.
+
+La préparation asynchrone de l’éditeur R7 réserve le droit de mutation avant la lecture de la fiche. Le catalogue reste consultable. La fermeture de l’éditeur ou une erreur libère les commandes. Le contrôle natif --r8 vérifie cette garde et la disponibilité des lectures.
+
+Le contrôle explicite par dossier compare aussi la configuration visuelle via CampaignIdentity.ConfigurationKey et la projection via SemanticProjectionGuard sans publication. Il distingue la consolidation désactivée et une observation initiale en attente. La sélection globale lit les seuls UUID. Les chemins sont matérialisés pour les membres retenus au lancement. Les tests simulent les changements de modèle et de consigne, deux dossiers distincts, une série volontaire et son annulation.
+
+Le [rapport de stabilisation R8](docs/r8-validation.md) rassemble les résultats Debug et Release, les contrôles SQLite et les mesures comparatives jusqu’à 100 000 photos.

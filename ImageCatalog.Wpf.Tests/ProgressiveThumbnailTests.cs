@@ -13,6 +13,11 @@ internal static class ProgressiveThumbnailTests
     /// <summary>Runs filesystem and scheduling regressions through the portable thumbnail pipeline.</summary>
     internal static async Task RunAsync(string root, Action<bool, string> assert)
     {
+        var offline = new ProgressiveThumbnailService<string>(
+            new Provider((request, _) => Result(request, "cache", ThumbnailSource.WindowsCache)),
+            new Provider((_, _) => throw new Exception("Original decode")),
+            readStamp: _ => throw new Exception("Original probe"));
+        assert(await offline.CachedAsync("offline.jpg", default) == "cache", "R8 offline previews never probe or decode the original");
         CheckNas(root, assert);
         CheckCrossDirectoryPreviews(root, assert);
         await CheckSharingAsync(assert);

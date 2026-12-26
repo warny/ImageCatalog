@@ -11,9 +11,19 @@ public sealed partial class CatalogStore
             coalesce(p.Description,'') || ' ' || coalesce(p.DefaultDescription,''),
             coalesce((SELECT group_concat(k.OriginalName,' ') FROM PhotographKeyword k WHERE k.PhotographId=p.PhotographId),''),
             coalesce((SELECT group_concat(n.DisplayName,' ') FROM PersonName n WHERE n.PersonId IN
-                (SELECT a.PersonId FROM ApplicablePersonAssociation a JOIN PersonAssociation confirmed USING(PersonAssociationId) WHERE a.PhotographId=p.PhotographId AND confirmed.ConfirmedUtc IS NOT NULL)),'')
+                (SELECT a.PersonId FROM ApplicablePersonAssociation a JOIN PersonAssociation confirmed USING(PersonAssociationId) WHERE a.PhotographId=p.PhotographId AND confirmed.ConfirmedUtc IS NOT NULL
+                 AND NOT EXISTS(SELECT 1 FROM PersonLifecycle l WHERE l.PersonId=a.PersonId))),'')
         FROM Photograph p
         """;
+
+    /// <summary>Tokenizes untrusted text for both legacy CLI and structured searches.</summary>
+    private static string[] LiteralTerms(string input)
+    {
+        if (input.Length > 8192) throw new ArgumentException("Requête textuelle trop longue.");
+        var words = Regex.Matches(input, @"[\p{L}\p{M}\p{N}]+").Select(match => match.Value).ToArray();
+        if (words.Length > 128) throw new ArgumentException("Trop de termes de recherche.");
+        return words;
+    }
 
     /// <inheritdoc />
     public IReadOnlyList<IndexedPhotograph> Search(PhotographQuery query) => Search(query, includeHistoricalAssociations: false);
@@ -69,11 +79,9 @@ public sealed partial class CatalogStore
         void AddText(string? value, string? column)
         {
             if (string.IsNullOrWhiteSpace(value)) return;
-            if (value.Length > 8192) throw new ArgumentException("Requête textuelle trop longue.");
-            var tokens = Regex.Matches(value, @"[\p{L}\p{M}\p{N}]+");
-            if (tokens.Count == 0) { clauses.Add("0"); return; }
-            if (tokens.Count > 128) throw new ArgumentException("Trop de termes de recherche.");
-            foreach (Match token in tokens) text.Add((column is null ? "" : column + ":") + "\"" + token.Value + "\"");
+            var tokens = LiteralTerms(value);
+            if (tokens.Length == 0) { clauses.Add("0"); return; }
+            foreach (var token in tokens) text.Add((column is null ? "" : column + ":") + "\"" + token + "\"");
         }
 
         /// <summary>Binds one optional relational condition to a uniquely named parameter.</summary>

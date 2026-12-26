@@ -51,6 +51,9 @@ internal static class ManualEditorTests
             "Repeated boxes reuse a single whole-photo association");
         check(store.Search(new(Text: "ete", Keywords: ["Lac"], PersonIds: [pending.Id!.Value])).Single().PhotographId == photo,
             "The same photo is immediately searchable by text, keyword and person");
+        check(store.FindPhotos(new(People: new([pending.Id.Value, person], [], [other]), AnonymousRegions: true,
+            Edited: true, Confirmed: true)).Photos.Single().Id == photo,
+            "R8 combines two manual boxes, an anonymous region and a confirmed whole-photo link exactly once");
         var first = File.ReadAllBytes(xmp);
         var reopened = await store.OpenEditorAsync(image);
         check(!reopened.Dirty && reopened.Snapshot.Keywords.Length == 62 && reopened.Snapshot.Keywords.Take(2).SequenceEqual(["Lac", "Été"]),

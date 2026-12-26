@@ -78,10 +78,16 @@ public partial class DirectoryTreeView : UserControl
                 owner.ApplyTemplate();
                 owner.UpdateLayout();
                 var panel = FindItemsHost(owner, owner);
-                panel?.BringIndexIntoViewPublic(index);
+                if (panel == null || !panel.IsLoaded || model?.SelectedNode != selected || !node.IsAttached)
+                    return false;
+                index = owner.Items.IndexOf(node);
+                if (index < 0 || index >= owner.Items.Count) return false;
+                panel.BringIndexIntoViewPublic(index);
                 owner.UpdateLayout();
             }
-            if (owner.ItemContainerGenerator.ContainerFromIndex(index) is not TreeViewItem item) return false;
+            if (!node.IsAttached || model?.SelectedNode != selected ||
+                owner.ItemContainerGenerator.ContainerFromItem(node) is not TreeViewItem item ||
+                !ReferenceEquals(item.DataContext, node)) return false;
             if (ancestry.Count > 0 && node.IsExpanded && !item.IsExpanded)
                 item.SetCurrentValue(TreeViewItem.IsExpandedProperty, true);
             owner = item;
