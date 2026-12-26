@@ -97,7 +97,7 @@ public partial class App : Application
         analysis.AwaitMetadata = metadata.WaitForCurrentAsync;
         catalog.DisplayOperation = analysis.UpdateCatalog;
         catalog.IsAnalysisRunning = () => analysis.IsRunning;
-        analysis.CanStartCatalogOperation = () => !catalog.IsIndexing && !catalog.IsPeopleEditing;
+        analysis.CanStartCatalogOperation = () => !catalog.IsIndexing && !catalog.IsPeopleEditing && !catalog.IsPhotoEditing && !catalog.Connection.IsValidating;
         analysis.PropertyChanged += (_, args) =>
         {
             if (args.PropertyName == nameof(AnalysisViewModel.IsRunning)) catalog.Refresh();
@@ -111,15 +111,15 @@ public partial class App : Application
         analysis.CompanionWritten += metadata.CompanionWritten;
         PeopleWindow? people = null;
         Features.Search.SearchWindow? search = null;
-        bool openingEditor = false;
         var openPeople = new Command(() => OpenPeople(null), () => catalog.Connection.IsConnected, errors);
         gallery.EditMetadata = photo => UiTasks.Start(async () =>
         {
             if (catalog.Connection.FaceCatalog is not { } context)
                 throw new InvalidOperationException("Ouvrez un catalogue pour modifier cette photo.");
-            if (analysis.IsRunning || catalog.IsIndexing || catalog.IsPeopleEditing || openingEditor)
+            if (!catalog.CanRunRecognition)
                 throw new InvalidOperationException("Attendez la fin de l’opération en cours.");
-            openingEditor = true;
+            catalog.IsPhotoEditing = true;
+            catalog.Refresh();
             try
             {
                 while (true)
@@ -133,7 +133,7 @@ public partial class App : Application
                     break;
                 }
             }
-            finally { openingEditor = false; }
+            finally { catalog.IsPhotoEditing = false; catalog.Refresh(); }
             search?.InvalidateResults();
             metadata.CompanionWritten(photo);
             faces.InvalidateCatalogPath(photo);
@@ -213,7 +213,7 @@ public partial class App : Application
         /// <summary>Shares the existing pipeline and keeps unrelated prompt drafts intact.</summary>
         Task RunSelected(SearchCampaign campaign)
         {
-            if (openingEditor || prompt.HasChanges)
+            if (catalog.IsPhotoEditing || prompt.HasChanges)
                 throw new InvalidOperationException("Terminez l’édition et enregistrez la consigne avant le traitement.");
             ShowFolders(null);
             return analysis.RunSelectionAsync(campaign);
@@ -254,7 +254,7 @@ public partial class App : Application
         {
             if (allowClose || args.Cancel) return;
             args.Cancel = true;
-            if (openingEditor || catalog.IsPeopleEditing)
+            if (catalog.IsPhotoEditing || catalog.IsPeopleEditing)
             {
                 MessageBox.Show(window, "Terminez l’édition en cours avant de quitter.");
                 return;

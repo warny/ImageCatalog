@@ -1960,3 +1960,5 @@ Recherche mémorise les UUID marqués et recoupe le périmètre avec un instanta
 Les groupes de WindowsTests sont exécutés dans des processus STA séparés. Les options --r7, --r8 et --navigation isolent les contrôles correspondants. Reveal recalcule la position après la mise en page et vérifie le conteneur associé au nœud.
 
 Le banc --bench-r8 mesure aussi les intersections, mots-clés et états indéterminés hors ligne jusqu’à 100 000 lignes et vérifie l’intégrité SQLite et les clés étrangères de chaque corpus.
+
+La préparation asynchrone de l’éditeur R7 réserve le droit de mutation avant la lecture de la fiche. Le catalogue reste consultable. La fermeture de l’éditeur ou une erreur libère les commandes. Le contrôle natif --r8 vérifie cette garde et la disponibilité des lectures.

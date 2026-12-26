@@ -42,6 +42,13 @@ internal static partial class Program
                 var id = await new CatalogIndexer(store,store.GetOrAddRoot(root)).SynchronizeAsync(path,default);
                 await WaitAsync(() => window.Count.Text.EndsWith("/ 1",StringComparison.Ordinal));
                 Check(window.DataContext == catalog && window.Caption.Text == "validation.png", "Shared index publication is visible");
+                catalog.IsPhotoEditing = true;
+                catalog.Refresh();
+                Check(!catalog.CanRunRecognition && !catalog.Open.CanExecute(null) && store.FindPhotos(new()).Total == 1,
+                    "Preparing the editor blocks mutations but preserves catalog reads");
+                catalog.IsPhotoEditing = false;
+                catalog.Refresh();
+                Check(catalog.CanRunRecognition, "Editor release restores the shared commands");
                 window.SelectPageButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 Check(window.SelectedCount.Text.StartsWith("1 "), "Page selection uses persistent identities");
                 window.Words.Text = "absent";

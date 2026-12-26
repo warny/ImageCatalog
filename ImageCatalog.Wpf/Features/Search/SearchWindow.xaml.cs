@@ -480,6 +480,7 @@ public partial class SearchWindow : Window
             {
                 var definition = action is "rename" or "copy" ? await Task.Run(() => store.ReadAlbum(previous!)) :
                     new AlbumDefinition(Capture(),Mode.SelectedIndex,(int)SizeSlider.Value);
+                if (Store != store || closed) return;
                 if (action == "copy" && name == previous!.Name) name += " — copie";
                 previous = await Task.Run(() => store.SaveAlbum(name, definition, action is "new" or "copy" ? null : previous));
             }
@@ -487,7 +488,7 @@ public partial class SearchWindow : Window
             AlbumName.Text = action == "delete" ? "" : name;
             RefreshData(previous?.Id);
         }
-        catch (Exception ex) { Fail(ex); }
+        catch (Exception ex) { if (Store == store && !closed) Fail(ex); }
         finally { writing = false; }
     }
 
