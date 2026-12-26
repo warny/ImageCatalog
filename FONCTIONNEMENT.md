@@ -1964,3 +1964,5 @@ Le banc --bench-r8 mesure aussi les intersections, mots-clés et états indéter
 La préparation asynchrone de l’éditeur R7 réserve le droit de mutation avant la lecture de la fiche. Le catalogue reste consultable. La fermeture de l’éditeur ou une erreur libère les commandes. Le contrôle natif --r8 vérifie cette garde et la disponibilité des lectures.
 
 Le contrôle explicite par dossier compare aussi la configuration visuelle via CampaignIdentity.ConfigurationKey et la projection via SemanticProjectionGuard sans publication. Il distingue la consolidation désactivée et une observation initiale en attente. La sélection globale lit les seuls UUID. Les chemins sont matérialisés pour les membres retenus au lancement. Les tests simulent les changements de modèle et de consigne, deux dossiers distincts, une série volontaire et son annulation.
+
+Le [rapport de stabilisation R8](docs/r8-validation.md) rassemble les résultats Debug et Release, les contrôles SQLite et les mesures comparatives jusqu’à 100 000 photos.
