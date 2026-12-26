@@ -34,6 +34,14 @@ internal static partial class Program
             Console.Error.WriteLine("--metadata-default-popup requiert le survol natif et ne peut pas être combiné avec --background.");
             return 2;
         }
+        string[] groups = ["failure", "thinking", "r7", "r8", "navigation", "metadata-only",
+            "people", "thumbnails", "overlay", "worker", "network"];
+        var requested = groups.Where(name => name != "network" && args.Contains("--" + name)).ToArray();
+        if (requested.Length == 0) requested = groups[..^1];
+        if (args.Contains("--network")) requested = [.. requested, "network"];
+        string? group = args.FirstOrDefault(arg => arg.StartsWith("--child=", StringComparison.Ordinal))?[8..];
+        if (group == null) return RunGroups(requested, args);
+        Console.WriteLine($"RUN {group}");
         var application = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         application.Resources.MergedDictionaries.Add(new()
         {
@@ -45,26 +53,23 @@ internal static partial class Program
             {
                 if (background) Console.WriteLine("Mode arrière-plan : événements WPF et ouverture programmée de l’infobulle, sans entrée système.");
                 bool metadataDiagnostics = args.Contains("--metadata-diagnostics", StringComparer.Ordinal);
-                if (args.Contains("--metadata-only", StringComparer.Ordinal))
+                var checks = new Dictionary<string, Func<Task>>
                 {
-                    await CheckMetadataControlsAsync(background, metadataDiagnostics, useDefaultPopup);
-                    Console.WriteLine("PASS : intégration des métadonnées WPF.");
-                    application.Shutdown(0);
-                    return;
-                }
-                await CheckFailureViewAsync(background);
-                await CheckThinkingViewAsync(background);
-                await CheckPhotoEditorAsync();
-                await CheckSearchAsync(background);
-                await CheckControlsAsync(background);
-                await CheckMetadataControlsAsync(background, metadataDiagnostics, useDefaultPopup);
-                await CheckPeopleWorkspaceAsync(background);
-                await CheckThumbnailProvidersAsync();
-                CheckFaceOverlayRendering();
-                await CheckWorkerLifetimeAsync();
-                if (args.Contains("--network", StringComparer.Ordinal)) await RunNetworkProbeAsync(args.Contains("--shell-diagnostics", StringComparer.Ordinal));
-                else Console.WriteLine("Découverte réseau native ignorée par défaut. Utilisez --network sur le réseau de test.");
-                Console.WriteLine("PASS : intégration des contrôles WPF et arrêt du worker.");
+                    ["failure"] = () => CheckFailureViewAsync(background),
+                    ["thinking"] = () => CheckThinkingViewAsync(background),
+                    ["r7"] = () => CheckPhotoEditorAsync(),
+                    ["r8"] = () => CheckSearchAsync(background),
+                    ["navigation"] = () => CheckControlsAsync(background),
+                    ["metadata-only"] = () => CheckMetadataControlsAsync(background, metadataDiagnostics, useDefaultPopup),
+                    ["people"] = () => CheckPeopleWorkspaceAsync(background),
+                    ["thumbnails"] = () => CheckThumbnailProvidersAsync(),
+                    ["overlay"] = () => { CheckFaceOverlayRendering(); return Task.CompletedTask; },
+                    ["worker"] = () => CheckWorkerLifetimeAsync(),
+                    ["network"] = () => RunNetworkProbeAsync(args.Contains("--shell-diagnostics", StringComparer.Ordinal)),
+                };
+                await checks[group]();
+                if (application.Windows.Count != 0)
+                    throw new InvalidOperationException($"Nettoyage incomplet · {application.Windows.Count} fenêtre(s) restante(s).");
                 application.Shutdown(0);
             }
             catch (Exception ex)
@@ -74,6 +79,42 @@ internal static partial class Program
             }
         });
         return application.Run();
+    }
+
+    /// <summary>Gives each group a fresh dispatcher, process lifetime and independent exit status.</summary>
+    private static int RunGroups(string[] names, string[] args)
+    {
+        int failed = 0, unavailable = 0;
+        foreach (var name in names)
+        {
+            try
+            {
+                var executable = Environment.ProcessPath ?? throw new InvalidOperationException("Exécutable introuvable.");
+                var start = new ProcessStartInfo(executable) { UseShellExecute = false };
+                if (Path.GetFileNameWithoutExtension(executable).Equals("dotnet", StringComparison.OrdinalIgnoreCase))
+                    start.ArgumentList.Add(typeof(Program).Assembly.Location);
+                foreach (string argument in args) start.ArgumentList.Add(argument);
+                start.ArgumentList.Add("--child=" + name);
+                using var process = Process.Start(start) ?? throw new IOException("Démarrage impossible.");
+                if (!process.WaitForExit(180000))
+                {
+                    failed++;
+                    Console.Error.WriteLine($"FAIL {name} · délai dépassé");
+                    try { process.Kill(entireProcessTree: true); process.WaitForExit(); }
+                    catch (Exception ex) { Console.Error.WriteLine($"Nettoyage {name} · {ex}"); }
+                    continue;
+                }
+                if (process.ExitCode != 0) failed++;
+                Console.WriteLine($"{(process.ExitCode == 0 ? "PASS" : "FAIL")} {name} · code {process.ExitCode}");
+            }
+            catch (Exception ex)
+            {
+                unavailable++;
+                Console.Error.WriteLine($"Non exécuté {name} · {ex}");
+            }
+        }
+        Console.WriteLine($"{names.Length - unavailable} exécutés · {names.Length - failed - unavailable} réussis · {failed} échecs · {unavailable} indisponibles");
+        return failed + unavailable == 0 ? 0 : 1;
     }
 
     /// <summary>Checks native activation, immutable error selection and read-only details after progress.</summary>
@@ -366,16 +407,17 @@ internal static partial class Program
     }
 
     /// <summary>Waits for an asynchronous binding or native callback without blocking the dispatcher.</summary>
-    private static async Task WaitAsync(Func<bool> ready, Func<string>? describe = null)
+    private static async Task WaitAsync(Func<bool> ready, Func<string>? describe = null,
+        [System.Runtime.CompilerServices.CallerArgumentExpression(nameof(ready))] string? condition = null)
     {
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
         try
         {
             while (!ready()) await Task.Delay(20, deadline.Token);
         }
-        catch (OperationCanceledException ex) when (deadline.IsCancellationRequested && describe is not null)
+        catch (OperationCanceledException ex) when (deadline.IsCancellationRequested)
         {
-            if (!ready()) throw new TimeoutException(describe(), ex);
+            throw new TimeoutException(describe?.Invoke() ?? condition, ex);
         }
     }
 

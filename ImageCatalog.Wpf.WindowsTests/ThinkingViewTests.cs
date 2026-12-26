@@ -59,7 +59,7 @@ internal static partial class Program
             var text = (TextBox)viewer.FindName("ThoughtText");
             var pending = new OllamaClient(http, "test", history: history, think: "high")
                 .AnalyzeReferencedAsync([1], new PersonReferences(1, 1, [], []), "", default);
-            await WaitAsync(() => history.Snapshot().Single().Read().State == ExchangeState.Receiving);
+            await WaitAsync(() => history.Snapshot().SingleOrDefault()?.Read().State == ExchangeState.Receiving);
             if (panel.IsVisible) throw new InvalidOperationException("Réflexion visible par défaut.");
             toggle.IsChecked = true;
             await WaitAsync(() => text.IsVisible && text.Text == "Texte témoin");
