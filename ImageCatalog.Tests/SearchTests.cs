@@ -49,7 +49,7 @@ internal static class SearchTests
     {
         if (benchmark)
         {
-            foreach (int count in new[] { 1000, 10000, 50000 }) Measure(root, count);
+            foreach (int count in new[] { 1000, 10000, 50000, 100000 }) Measure(root, count);
             return;
         }
         var (store, a, b) = Seed(root, 60);
@@ -177,11 +177,22 @@ internal static class SearchTests
     /// <summary>Reports medians of five warm queries including count and managed allocations.</summary>
     private static void Measure(string root, int count)
     {
-        var (store, id, _) = Seed(root, count);
+        var (store, id, second) = Seed(root, count);
+        using var db = new SqliteConnection($"Data Source={store.Path};Pooling=False");
+        db.Open();
+        using var check = db.CreateCommand();
+        check.CommandText = "PRAGMA integrity_check";
+        if ((string?)check.ExecuteScalar() != "ok") throw new InvalidDataException("integrity_check");
+        check.CommandText = "PRAGMA foreign_key_check";
+        if (check.ExecuteScalar() != null) throw new InvalidDataException("foreign_key_check");
+        Console.WriteLine($"SQLite {count} integrity_check ok, foreign_key_check ok");
         var people = new PhotoSearch(People: new([id],[],[]));
         foreach (var (name, query, skip) in new (string, PhotoSearch, int)[] {
             ("text", new("randonnée"), 0), ("person", people, 0),
             ("mixed", people with { Text="lac", Keywords=new(["Été"],[],[]), From=new(2001,1,1) }, 0),
+            ("intersection", new(People:new([id, second], [], [])), 0),
+            ("keyword", new(Keywords:new(["Été"], [], [])), 0),
+            ("unknown", new(Local:LocalCheck.Unknown, Availability:PhotographAvailability.Unavailable), 0),
             ("first", new(), 0), ("deep", new(), count-80) })
         {
             List<string> plan = [];

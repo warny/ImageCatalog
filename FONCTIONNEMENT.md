@@ -1958,3 +1958,5 @@ La recherche lit MetadataState et les conclusions du dernier contrôle local et 
 Recherche mémorise les UUID marqués et recoupe le périmètre avec un instantané avant confirmation. Les commandes de traitement réutilisent AnalysisViewModel, CatalogRecognitionWorkflow, CatalogIndexer et InspectSeriesAsync. Les dossiers ont des consignes indépendantes. La série volontaire utilise un checkpoint par catalogue dans les données locales et une consigne commune qui ne modifie aucun prompt.md. Les tests portables couvrent la séparation des groupes.
 
 Les groupes de WindowsTests sont exécutés dans des processus STA séparés. Les options --r7, --r8 et --navigation isolent les contrôles correspondants. Reveal recalcule la position après la mise en page et vérifie le conteneur associé au nœud.
+
+Le banc --bench-r8 mesure aussi les intersections, mots-clés et états indéterminés hors ligne jusqu’à 100 000 lignes et vérifie l’intégrité SQLite et les clés étrangères de chaque corpus.
