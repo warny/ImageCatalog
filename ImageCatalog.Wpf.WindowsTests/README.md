@@ -20,11 +20,6 @@ dotnet run --project ImageCatalog.Wpf.WindowsTests -c Release
 
 Pour tester les partages d’un serveur autorisé, définir `IMAGECATALOG_TEST_UNC_SERVER`.
 
-## Échecs connus
+## En cas d’échec
 
-Constatés le 24 décembre 2026 et non corrigés :
-
-- `CheckThinkingViewAsync`, `CheckPhotoEditorAsync` et `CheckPeopleWorkspaceAsync` échouent ;
-- `DirectoryTreeView.Reveal` lève parfois une `ArgumentOutOfRangeException`.
-
-La suite s’arrête au premier échec : les contrôles suivants ne sont alors pas exécutés. Le protocole détaillé est dans [VERIFICATION.md](../VERIFICATION.md#infobulle-de-métadonnées-sous-windows).
+Chaque groupe démarre dans un processus STA indépendant avec une limite de trois minutes. Le bilan conserve les échecs et les groupes indisponibles. Une fenêtre laissée ouverte est une erreur de nettoyage. Les sélecteurs cumulables sont `--failure`, `--thinking`, `--r7`, `--r8`, `--navigation`, `--metadata-only`, `--people`, `--thumbnails`, `--overlay` et `--worker`. Le réseau reste facultatif. Le protocole détaillé est dans [VERIFICATION.md](../VERIFICATION.md#infobulle-de-métadonnées-sous-windows).

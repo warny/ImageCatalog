@@ -11,6 +11,12 @@ public sealed partial class CatalogStore
     {
         using var db = Connect(readOnly: true);
         using var tx = db.BeginTransaction(deferred: true);
+        return ResolvePersonId(db, tx, personId);
+    }
+
+    /// <summary>Follows redirects inside the caller's consistent read snapshot.</summary>
+    private static Guid ResolvePersonId(SqliteConnection db, SqliteTransaction tx, Guid personId)
+    {
         var visited = new HashSet<Guid>();
         while (visited.Count < 256 && visited.Add(personId))
         {

@@ -50,6 +50,7 @@ public sealed partial class CatalogStore
             else Execute(db, tx, "DELETE FROM PersonLifecycle WHERE PersonId=$id", ("$id", key));
             Execute(db, tx, "UPDATE GroupingEpoch SET Epoch=Epoch+1 WHERE Singleton=1");
             TouchPerson(db, tx, id);
+            RefreshPersonSearch(db, tx, id);
             return new CatalogPeopleChange(CatalogPeopleChangeKind.Identity, [id], AffectedPhotos(snapshot).ToArray(),
                 snapshot.Associations.Where(row => row[3].Blob != null).Select(row => Id(row[3].Blob!)).ToArray());
         }, change => change!, token, change => change != null);

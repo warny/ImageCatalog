@@ -21,7 +21,8 @@ internal sealed record PersonRow(EditPerson Person, string Detail)
 /// <summary>Shared search dialog for text insertion, association and region identification.</summary>
 internal sealed class PersonPicker : Window
 {
-    private readonly PhotoEditSession session;
+    private readonly PhotoEditSession? session;
+    private readonly CatalogStore? store;
     private readonly TextBox query = new() { Padding = new(6) };
     private readonly CheckBox global = new() { Content = "Tout le catalogue", Margin = new(0, 10, 0, 10) };
     private readonly ListBox results = new();
@@ -30,9 +31,11 @@ internal sealed class PersonPicker : Window
     public EditPerson? Choice { get; private set; }
 
     /// <summary>Builds a cancellable picker without persisting identity reservations.</summary>
-    internal PersonPicker(Window owner, PhotoEditSession session, bool catalog, bool identify)
+    internal PersonPicker(Window owner, PhotoEditSession? session, bool catalog, bool identify, CatalogStore? store = null)
     {
         this.session = session;
+        this.store = store;
+        if (store != null) global.Visibility = Visibility.Collapsed;
         Owner = owner;
         Width = 480;
         Height = 535;
@@ -51,7 +54,7 @@ internal sealed class PersonPicker : Window
         var actions = new WrapPanel();
         var cancel = new Button { Content = "Annuler", IsCancel = true, Padding = new(8) };
         var ok = new Button { Content = "Choisir", IsDefault = true, Padding = new(8), Margin = new(6, 0, 0, 0) };
-        if (identify)
+        if (identify && session != null)
         {
             var create = new Button { Content = "Créer ce nom", Padding = new(8), Margin = new(0, 0, 8, 0) };
             create.Click += (_, _) =>
@@ -96,9 +99,12 @@ internal sealed class PersonPicker : Window
         try
         {
             if (global.IsChecked == true) await Task.Delay(170, request.Token);
-            var people = await session.SearchAsync(query.Text, global.IsChecked == true, request.Token);
+            string term = query.Text;
+            var people = store != null ? await Task.Run(() => store.FindEditPeople(term, request.Token)) :
+                await session!.SearchAsync(term, global.IsChecked == true, request.Token);
             if (request.IsCancellationRequested) return;
-            results.ItemsSource = PersonRow.Rows(session, people);
+            results.ItemsSource = session != null ? PersonRow.Rows(session, people) :
+                people.Select(p => new PersonRow(p, $"{p.Detail} · {p.Id:N}")).ToArray();
             message.Text = people.Length == 0 ? "Aucun résultat" : $"{people.Length} résultats · précisez le nom pour affiner.";
         }
         catch (Exception) when (request.IsCancellationRequested) { }

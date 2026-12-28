@@ -97,7 +97,7 @@ public partial class App : Application
         analysis.AwaitMetadata = metadata.WaitForCurrentAsync;
         catalog.DisplayOperation = analysis.UpdateCatalog;
         catalog.IsAnalysisRunning = () => analysis.IsRunning;
-        analysis.CanStartCatalogOperation = () => !catalog.IsIndexing && !catalog.IsPeopleEditing;
+        analysis.CanStartCatalogOperation = () => !catalog.IsIndexing && !catalog.IsPeopleEditing && !catalog.IsPhotoEditing && !catalog.Connection.IsValidating;
         analysis.PropertyChanged += (_, args) =>
         {
             if (args.PropertyName == nameof(AnalysisViewModel.IsRunning)) catalog.Refresh();
@@ -110,23 +110,31 @@ public partial class App : Application
         catalog.CompanionWritten += metadata.CompanionWritten;
         analysis.CompanionWritten += metadata.CompanionWritten;
         PeopleWindow? people = null;
+        Features.Search.SearchWindow? search = null;
         var openPeople = new Command(() => OpenPeople(null), () => catalog.Connection.IsConnected, errors);
         gallery.EditMetadata = photo => UiTasks.Start(async () =>
         {
             if (catalog.Connection.FaceCatalog is not { } context)
                 throw new InvalidOperationException("Ouvrez un catalogue pour modifier cette photo.");
-            if (analysis.IsRunning || catalog.IsIndexing)
+            if (!catalog.CanRunRecognition)
                 throw new InvalidOperationException("Attendez la fin de l’opération en cours.");
-            while (true)
+            catalog.IsPhotoEditing = true;
+            catalog.Refresh();
+            try
             {
-                var session = await context.Store.OpenEditorAsync(photo, settings.Current.Naming == "append");
-                if (context != catalog.Connection.FaceCatalog) throw new InvalidOperationException("Catalogue changé.");
-                var editor = new Features.PhotoEditor.PhotoEditorWindow(session) { Owner = MainWindow };
-                editor.ShowDialog();
-                if (editor.ReloadRequested) continue;
-                if (!session.Published) return;
-                break;
+                while (true)
+                {
+                    var session = await context.Store.OpenEditorAsync(photo, settings.Current.Naming == "append");
+                    if (context != catalog.Connection.FaceCatalog) throw new InvalidOperationException("Catalogue changé.");
+                    var editor = new Features.PhotoEditor.PhotoEditorWindow(session) { Owner = MainWindow };
+                    editor.ShowDialog();
+                    if (editor.ReloadRequested) continue;
+                    if (!session.Published) return;
+                    break;
+                }
             }
+            finally { catalog.IsPhotoEditing = false; catalog.Refresh(); }
+            search?.InvalidateResults();
             metadata.CompanionWritten(photo);
             faces.InvalidateCatalogPath(photo);
             catalog.Refresh();
@@ -180,11 +188,42 @@ public partial class App : Application
                 people.Closed += (_, _) => people = null;
                 people.Show();
             }
+            if (people.WindowState == WindowState.Minimized) people.WindowState = WindowState.Normal;
             people.Activate();
             if (photo is not null) await people.OpenPhotoAsync(photo);
         }
         using var status = new StatusBarViewModel(analysis, gallery, settings, directory);
-        var window = new MainWindow { DataContext = new MainWindowViewModel(toolbar, path, tree, prompt, gallery, status) };
+        var folders = new MainWindow { Title = "ImageCatalog — Répertoires", DataContext = new MainWindowViewModel(toolbar, path, tree, prompt, gallery, status) };
+        bool initialized = false;
+        /// <summary>Reuses the same folder workspace and defers drive enumeration until first use.</summary>
+        void ShowFolders(string? folder)
+        {
+            if (!initialized)
+            {
+                folders.Owner = MainWindow;
+                initialized = true;
+                UiTasks.Start(tree.InitializeAsync, errors);
+            }
+            folders.Show();
+            if (folders.WindowState == WindowState.Minimized) folders.WindowState = WindowState.Normal;
+            folders.Activate();
+            if (folder != null) UiTasks.Start(() => directory.SelectAsync(folder), errors);
+        }
+
+        /// <summary>Shares the existing pipeline and keeps unrelated prompt drafts intact.</summary>
+        Task RunSelected(SearchCampaign campaign)
+        {
+            if (catalog.IsPhotoEditing || prompt.HasChanges)
+                throw new InvalidOperationException("Terminez l’édition et enregistrez la consigne avant le traitement.");
+            ShowFolders(null);
+            return analysis.RunSelectionAsync(campaign);
+        }
+        var window = search = new Features.Search.SearchWindow(catalog, new ThumbnailLoader(thumbnails), dataPath,
+            openPeople, ShowFolders, gallery.EditMetadata, gallery.EditPeople, RunSelected);
+        analysis.PropertyChanged += (_, change) =>
+        {
+            if (change.PropertyName == nameof(analysis.IsRunning) && !analysis.IsRunning) window.InvalidateResults();
+        };
         MainWindow = window;
         await settings.InitializeAsync();
         faces.SetVisible(settings.Current.ShowFaceRegions);
@@ -193,12 +232,17 @@ public partial class App : Application
         var closed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         bool closing = false;
         bool allowClose = false;
+        folders.Closing += (_, e) =>
+        {
+            if (allowClose) return;
+            e.Cancel = true;
+            folders.Hide();
+        };
         window.Closing += CloseAfterAnalysis;
         window.Closed += (_, _) => closed.TrySetResult();
         ShutdownMode = ShutdownMode.OnExplicitShutdown;
         window.Show();
         UiTasks.Start(catalog.Connection.InitializeAsync, errors);
-        UiTasks.Start(tree.InitializeAsync, errors);
         await closed.Task;
         await settings.SavePeopleGalleryAsync();
         window.Closing -= CloseAfterAnalysis;
@@ -208,10 +252,20 @@ public partial class App : Application
         /// <summary>Waits for the pipeline to release files and preserve completed checkpoints before closing.</summary>
         void CloseAfterAnalysis(object? sender, CancelEventArgs args)
         {
-            if (allowClose) return;
+            if (allowClose || args.Cancel) return;
             args.Cancel = true;
+            if (catalog.IsPhotoEditing || catalog.IsPeopleEditing)
+            {
+                MessageBox.Show(window, "Terminez l’édition en cours avant de quitter.");
+                return;
+            }
             if (closing) return;
+            if ((analysis.IsRunning || catalog.IsIndexing || prompt.HasChanges) &&
+                MessageBox.Show(window, "Arrêter les traitements, enregistrer la consigne et quitter ?", "ImageCatalog",
+                    MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes) return;
             closing = true;
+            folders.IsEnabled = false;
+            if (people != null) people.IsEnabled = false;
             window.IsEnabled = false;
             UiTasks.Start(FinishCloseAsync, errors);
         }
@@ -232,7 +286,8 @@ public partial class App : Application
                 closing = false;
                 if (!allowClose)
                 {
-                    window.IsEnabled = true;
+                    window.IsEnabled = folders.IsEnabled = true;
+                    if (people != null) people.IsEnabled = true;
                     await prompt.SelectAsync(directory.Virtual == null ? directory.Current?.Path : null);
                 }
             }

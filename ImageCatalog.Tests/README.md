@@ -32,5 +32,10 @@ Certaines options remplacent les tests par une mesure ou un diagnostic :
 | `--face-similarity-benchmark` | Similarité |
 | `--incremental-recognition-benchmark` | Reconnaissance incrémentale |
 | `--recognition-catalog-benchmark` | Reconnaissance dans le catalogue |
+| `--bench-r8` | Recherche photographique |
 
 La liste complète est au début de `Program.cs`. Voir aussi [VERIFICATION.md](../VERIFICATION.md).
+
+## Recherche
+
+Utiliser `--r8` pour les requêtes, albums et projections. Les tests de compatibilité des consignes et modèles sont dans la suite complète. Avec `--bench-r8`, le programme vérifie l’intégrité des corpus puis mesure les lectures sur 1 000 à 100 000 photos synthétiques.

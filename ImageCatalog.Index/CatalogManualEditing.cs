@@ -15,7 +15,7 @@ public sealed partial class CatalogStore
     internal Guid ReservePerson() => identifiers.Next();
 
     /// <summary>Loads a bounded selection including aliases and already available portraits.</summary>
-    internal EditPerson[] FindEditPeople(string query, CancellationToken token)
+    public EditPerson[] FindEditPeople(string query, CancellationToken token)
     {
         using var db = Connect(readOnly: true);
         var terms = EditorialText.SearchKey(query).Split(' ', StringSplitOptions.RemoveEmptyEntries);

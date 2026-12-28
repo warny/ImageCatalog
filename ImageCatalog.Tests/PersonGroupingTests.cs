@@ -794,7 +794,7 @@ internal static class PersonGroupingTests
                     Evidence=json_remove(Evidence,'$.Causes','$.Format','$.References[0].HumanAnchor','$.References[1].HumanAnchor',
                     '$.References[0].Cosine','$.References[0].Rank','$.References[0].Best','$.References[0].SelectedAnchor',
                     '$.References[1].Cosine','$.References[1].Rank','$.References[1].Best','$.References[1].SelectedAnchor');
-                DROP TABLE PersonLifecycle;
+                DROP TABLE SearchAlbum; DROP TABLE PhotographFacts; DROP TABLE PersonLifecycle;
                 PRAGMA user_version=10;
                 UPDATE CatalogInfo SET SchemaVersion=10;
                 """);
@@ -924,7 +924,7 @@ internal static class PersonGroupingTests
         var b = store.CreatePersonWithFaces(null, [ids[1]]);
         var merged = store.MergePeople(store.PreviewPersonMerge(a, b), new(), default);
         using (var db = Connect(store.Path))
-            Execute(db, "DROP TABLE PersonLifecycle; PRAGMA user_version=10; UPDATE CatalogInfo SET SchemaVersion=10");
+            Execute(db, "DROP TABLE SearchAlbum; DROP TABLE PhotographFacts; DROP TABLE PersonLifecycle; PRAGMA user_version=10; UPDATE CatalogInfo SET SchemaVersion=10");
         store = CatalogStore.Open(store.Path);
         store.UndoPersonMerge(merged);
         assert(store.ListPeople().Count == 2 && store.ResolvePersonId(a) == a, "A v10 merge is still reversible after v11 migration.");
@@ -1266,7 +1266,7 @@ internal static class PersonGroupingTests
         collision.CreatePerson();
         using (var old = Connect(collision.Path))
         {
-            Execute(old, "DROP TABLE PersonLifecycle; PRAGMA user_version=10; UPDATE CatalogInfo SET SchemaVersion=10; CREATE TABLE PersonLifecycle(Unexpected INTEGER)");
+            Execute(old, "DROP TABLE SearchAlbum; DROP TABLE PhotographFacts; DROP TABLE PersonLifecycle; PRAGMA user_version=10; UPDATE CatalogInfo SET SchemaVersion=10; CREATE TABLE PersonLifecycle(Unexpected INTEGER)");
             Reject<Microsoft.Data.Sqlite.SqliteException>(() => CatalogStore.Open(collision.Path));
             using var check = old.CreateCommand();
             check.CommandText = "SELECT SchemaVersion=10 AND (SELECT user_version FROM pragma_user_version)=10 AND (SELECT count(*) FROM Person)=1 FROM CatalogInfo";

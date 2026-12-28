@@ -5,6 +5,10 @@ namespace ImageCatalog.Formats;
 /// <summary>Shares selection leases, pipeline scheduling and checkpoint finalization across both clients.</summary>
 public static class ReferenceRunner
 {
+    /// <summary>Uses the campaign identity algorithm for explicit checks without opening checkpoints or running inference.</summary>
+    public static string ObservationConfiguration(IReferenceModel model, string tag, Uri endpoint, int window, RunSettings settings) =>
+        CampaignIdentity.ConfigurationKey(model, tag, endpoint, window, settings);
+
     /// <summary>Runs a versioned campaign with deterministic photo numbering and bounded pipeline workers.</summary>
     public static async Task<RunCompletion> RunAsync(string directory, IReadOnlyList<string> selection,
         IReferenceModel model, string tag, Uri endpoint, int window, string naming, string statePath,

@@ -7,12 +7,13 @@ Application Windows d’ImageCatalog. Elle utilise les mêmes moteurs que la CLI
 | Emplacement | Contenu |
 | --- | --- |
 | `App.xaml.cs` | Construit et relie les modules, sans conteneur d’injection |
-| `Shell/` | Fenêtre principale |
+| `Shell/` | Fenêtre Répertoires |
 | `Features/` | Un dossier par fonction |
 | `Infrastructure/` | Commandes, notifications, cache borné et historique des erreurs |
 
 | Fonction | Rôle |
 | --- | --- |
+| `Search` | Fenêtre principale, filtres, sélection par UUID et confirmation des opérations |
 | `Analysis` | Lancement, suivi et annulation d’une analyse |
 | `DirectoryNavigation` | Arborescence, champ de chemin, complétion et réseau |
 | `ImageGallery` | Galerie, vue détaillée et miniatures |
@@ -46,6 +47,11 @@ Application Windows d’ImageCatalog. Elle utilise les mêmes moteurs que la CLI
 | --- | --- |
 | `%LOCALAPPDATA%\ImageCatalog\preferences.json` | Préférences |
 | `%LOCALAPPDATA%\ImageCatalog\gallery-view.txt` | Mode d’affichage |
+| `%LOCALAPPDATA%\ImageCatalog\search-layout.json` | Disposition de la fenêtre de recherche |
 | `HKCU\Software\ImageCatalog`, valeur `CatalogPath` | Catalogue sélectionné |
 
-Voir [la reconnaissance sous Windows](../docs/reconnaissance-wpf.md) et [la validation des identités](../docs/validation-identites.md).
+Voir [la recherche photographique](../docs/recherche-photographique.md), [la reconnaissance sous Windows](../docs/reconnaissance-wpf.md) et [la validation des identités](../docs/validation-identites.md).
+
+## Campagnes de recherche
+
+SearchCampaign constitue les groupes. AnalysisViewModel conserve la garde et l’annulation entre les groupes. SearchMaintenance réutilise le contrôle XMP ou l’indexation sous la garde du catalogue. Voir la [recette multi-fenêtres](../docs/recherche-photographique.md#validation-windows).

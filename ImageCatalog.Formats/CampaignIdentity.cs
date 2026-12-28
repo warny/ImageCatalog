@@ -28,7 +28,7 @@ internal sealed record CampaignIdentity(string Configuration, string Checkpoint,
     }
 
     /// <summary>Identifies the settings of the visual observations. Default options keep the historical digest.</summary>
-    private static string ConfigurationKey(IReferenceModel model, string tag, Uri endpoint, int window, RunSettings settings)
+    internal static string ConfigurationKey(IReferenceModel model, string tag, Uri endpoint, int window, RunSettings settings)
     {
         string configuration = Digest(new
         {

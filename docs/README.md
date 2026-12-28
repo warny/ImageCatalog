@@ -106,6 +106,7 @@ Les avertissements sont traités comme des erreurs. Les conventions de code et d
 | Confidentialité des noms | [confidentialite-ollama.md](confidentialite-ollama.md) |
 | Fusion des métadonnées XMP | [fusion-metadonnees-xmp.md](fusion-metadonnees-xmp.md) |
 | Écriture des identités dans les XMP | [synchronisation-identites-xmp.md](synchronisation-identites-xmp.md) |
+| Recherche photographique et albums | [recherche-photographique.md](recherche-photographique.md) |
 | Édition manuelle | [edition-manuelle-metadonnees.md](edition-manuelle-metadonnees.md) |
 | Catalogue SQLite | [catalogue-sqlite.md](catalogue-sqlite.md) |
 | Reconnaissance dans l’application Windows | [reconnaissance-wpf.md](reconnaissance-wpf.md) |
@@ -121,3 +122,7 @@ Le dossier `tools/` contient des scripts Python de vérification et de mesure :
 - `verify-sface-opencv.py` compare les résultats de SFace avec OpenCV ;
 - `verify-person-grouping.py` et `compare-grouping.py` évaluent le regroupement ;
 - `benchmark-catalog-layout.py` compare des organisations de la base.
+
+## Finalisation de la recherche
+
+Le [guide de recherche](recherche-photographique.md) explique les états, la sélection et les campagnes. Le [rapport de validation](r8-validation.md) distingue les contrôles exécutés et les vérifications Windows restantes.

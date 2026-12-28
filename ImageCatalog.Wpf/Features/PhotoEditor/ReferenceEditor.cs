@@ -1,5 +1,6 @@
 using ImageCatalog.Core;
 using ImageCatalog.Index;
+using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
@@ -105,8 +106,8 @@ internal sealed class ReferenceEditor
                     var text = p.GetTextInRun(LogicalDirection.Forward);
                     yield return new(text[..Math.Min(text.Length, p.GetOffsetToPosition(range.End))]);
                     break;
-                case TextPointerContext.EmbeddedElement when next is TextBlock { Tag: EditorialPart part }:
-                    yield return part;
+                case TextPointerContext.EmbeddedElement when next is TextBlock { Tag: string reference }:
+                    yield return JsonSerializer.Deserialize<EditorialPart>(reference)!;
                     break;
                 case TextPointerContext.ElementStart when next is LineBreak:
                 case TextPointerContext.ElementEnd when next is Paragraph { NextBlock: not null }:
@@ -143,7 +144,8 @@ internal sealed class ReferenceEditor
                 box.CaretPosition = box.Selection.End;
                 continue;
             }
-            var tag = new TextBlock { Tag = part, Text = part.Text, Background = Brushes.LightCyan,
+            // Undo rebuilds embedded elements from XAML, which keeps a string tag but drops a record.
+            var tag = new TextBlock { Tag = JsonSerializer.Serialize(part), Text = part.Text, Background = Brushes.LightCyan,
                 Foreground = Brushes.DarkSlateBlue, FontWeight = FontWeights.SemiBold, IsHitTestVisible = false };
             var container = new InlineUIContainer(tag, box.CaretPosition);
             box.CaretPosition = container.ElementEnd.GetInsertionPosition(LogicalDirection.Forward);

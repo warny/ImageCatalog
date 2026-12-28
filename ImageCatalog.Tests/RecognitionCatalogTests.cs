@@ -372,7 +372,7 @@ internal static class RecognitionCatalogTests
         {
             Execute(db, "DROP INDEX IX_RecognitionProcessing_FaceOccurrence");
             Reject<InvalidDataException>(() => CatalogStore.Open(bad.Path));
-            assert((long)Scalar(db, "PRAGMA user_version")! == 11, "An incompatible v11 index is rejected without repair or version change.");
+            assert((long)Scalar(db, "PRAGMA user_version")! == 12, "An incompatible v12 index is rejected without repair or version change.");
         }
     }
 
@@ -406,7 +406,7 @@ internal static class RecognitionCatalogTests
         foreach (var name in names) Execute(db, "DROP TRIGGER " + name);
         Execute(db, """
             DROP VIEW GroupingAssociationReview;
-            DROP TABLE PersonLifecycle;
+            DROP TABLE SearchAlbum; DROP TABLE PhotographFacts; DROP TABLE PersonLifecycle;
             DROP TABLE GroupingAmbiguity;
             DROP TABLE GroupingRejection;
             DROP TABLE AutomaticAssociationDecision;

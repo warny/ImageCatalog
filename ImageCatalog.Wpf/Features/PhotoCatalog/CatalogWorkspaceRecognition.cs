@@ -153,7 +153,9 @@ public sealed partial class CatalogWorkspaceViewModel
         bool unindexed = root is not null && path is not null && selectedRoot is null;
         if (unindexed && !detect) return run.End("Périmètre vide", "La racine sélectionnée ne contient aucune photographie indexée.");
         IReadOnlyList<RecognitionScopePhoto> selection = unindexed ? [] : store.CaptureRecognitionScope(path, request.Recursive, selectedRoot, token);
-        string[] discovery = !detect || path is null ? [] :
+        if (request.Selected is { } ids)
+            selection = selection.Where(photo => ids.Contains(photo.PhotographId)).ToArray();
+        string[] discovery = request.Selected != null || !detect || path is null ? [] :
             request.Recursive ? ImageSelection.Enumerate(path, token, recursive: true).ToArray() : request.Files;
         var provider = represent ? new SFaceProvider(request.Preferences.Recognition.ModelPath) : null;
         return await CatalogRecognitionWorkflow.RunAsync(store, treatment, policy, selection, provider,

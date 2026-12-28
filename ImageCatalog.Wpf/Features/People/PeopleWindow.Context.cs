@@ -42,7 +42,11 @@ public partial class PeopleWindow
     private void RetireMenu()
     {
         Interlocked.Increment(ref menuVersion);
-        if (ActiveMenu is { } menu) menu.IsOpen = false;
+        if (ActiveMenu is not { } menu) return;
+        // Closed is raised later: a retired menu must not remain the active one in the meantime.
+        ActiveMenu = null;
+        menuCurrent = null;
+        menu.IsOpen = false;
     }
 
     /// <summary>Builds only the requested menu and delegates to the original dispatcher commands.</summary>

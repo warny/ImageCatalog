@@ -21,6 +21,7 @@ public sealed partial class CatalogWorkspaceViewModel : ViewModel, IDisposable
     internal Func<bool>? IsAnalysisRunning { get; set; }
     public string? SelectedDirectory => directory.Current?.Path;
     public bool IsIndexing => Volatile.Read(ref active) is not null;
+    internal bool IsPhotoEditing { get; set; }
     internal bool IsPeopleEditing { get; set; }
     public string Status => indexStatus ?? Connection.Status;
     public string? PermanentRoot { get; private set; }
@@ -148,7 +149,7 @@ public sealed partial class CatalogWorkspaceViewModel : ViewModel, IDisposable
 
     /// <summary>Checks whether the current directory can be indexed.</summary>
     private bool CanIndex() => CanRun && directory.Current is not null;
-    private bool CanRun => active is null && !IsPeopleEditing && !Connection.IsValidating && IsAnalysisRunning?.Invoke() != true;
+    private bool CanRun => active is null && !IsPhotoEditing && !IsPeopleEditing && !Connection.IsValidating && IsAnalysisRunning?.Invoke() != true;
 
     /// <summary>Updates the indexer's status text.</summary>
     private void SetStatus(string status)
